@@ -72,10 +72,13 @@ type taskSection struct {
 	// underlined heading, whose title lines title holds.
 	headingLength int
 	underlined    bool
-	// nested marks a heading inside a list item, which the list above gives
-	// its meaning.
-	nested bool
-	title  []string
+	// nested marks a heading inside a list item, which gives it its meaning;
+	// the item begins itemBefore bytes before the section.
+	nested     bool
+	itemBefore int
+	// listItem marks a section that begins at a list item, not a heading.
+	listItem bool
+	title    []string
 	// blocks are the section's code and HTML blocks, relative to text.
 	blocks []markdownBlock
 	// holdsNextTitle marks the section before an underlined title that is
@@ -103,10 +106,11 @@ func (s taskSection) indented() bool {
 }
 
 // mayJoin reports whether the section could continue whatever precedes it: an
-// underlined title or a note without a heading continues a paragraph, list or
-// quote with no blank line before it, and an indented one even with it.
+// underlined title, a note without a heading or a list item continues a
+// paragraph, list or quote with no blank line before it, and an indented one
+// even with it.
 func (s taskSection) mayJoin() bool {
-	return s.underlined || s.afterPointer || s.indented()
+	return s.underlined || s.afterPointer || s.listItem || s.indented()
 }
 
 // label names a section in the history pointer's list of moved sections.
@@ -139,34 +143,85 @@ func (s taskSection) from(offset int) taskSection {
 	return rest
 }
 
-// joinNested joins each section inside a list item to the one holding the
-// list, so compaction never moves one without the other.
-func joinNested(sections []taskSection) []taskSection {
-	var out []taskSection
-	var texts []string
-	join := func() {
-		if len(out) > 0 {
-			out[len(out)-1].text = strings.Join(texts, "")
-		}
-	}
+// join returns the sections, which follow one another, as one named as the
+// first.
+func join(sections []taskSection) taskSection {
+	joined := sections[0]
+	texts := make([]string, len(sections))
+	joined.blocks = nil
 	length := 0
-	for _, section := range sections {
-		if !section.nested || len(out) == 0 {
-			join()
-			out = append(out, section)
-			texts, length = []string{section.text}, len(section.text)
-			continue
-		}
-		holder := &out[len(out)-1]
+	for i, section := range sections {
 		for _, block := range section.blocks {
 			block.start, block.end = block.start+length, block.end+length
-			holder.blocks = append(holder.blocks, block)
+			joined.blocks = append(joined.blocks, block)
 		}
-		holder.holdsNextTitle = section.holdsNextTitle
-		texts, length = append(texts, section.text), length+len(section.text)
+		texts[i], length = section.text, length+len(section.text)
+		joined.holdsNextTitle = section.holdsNextTitle
 	}
-	join()
+	joined.text = strings.Join(texts, "")
+	return joined
+}
+
+// groupListItems keeps each list item holding headings together, so compaction
+// never moves part of one without the rest. An item keeps says stays, given
+// its offset, is a section of its own from its first line on, and what
+// precedes it is moved or cut as ever. Any other joins what precedes it, as
+// does one that begins before the first heading. The sections begin at offset.
+func groupListItems(sections []taskSection, offset int, keeps func(int, taskSection) bool) []taskSection {
+	var out []taskSection
+	// parts are what the next section of out is joined from.
+	var parts []taskSection
+	for i := 0; i < len(sections); {
+		if !sections[i].nested || len(parts) == 0 {
+			if len(parts) > 0 {
+				out = append(out, join(parts))
+			}
+			parts = []taskSection{sections[i]}
+			offset += len(sections[i].text)
+			i++
+			continue
+		}
+		// The sections of one list item, which begins before the first of
+		// them, in the section before it.
+		item, end, n := offset-sections[i].itemBefore, offset, i
+		for ; n < len(sections) && sections[n].nested && end-sections[n].itemBefore == item; n++ {
+			end += len(sections[n].text)
+		}
+		before := parts[len(parts)-1]
+		at := item - (offset - len(before.text))
+		// The preamble is kept as it is, so nothing is parted from it.
+		preamble := len(out) == 0 && len(parts) == 1
+		if !preamble && sections[i].itemBefore > 0 && at >= before.headingLength {
+			held := join(append([]taskSection{before.from(at)}, sections[i:n]...))
+			held.listItem = true
+			if keeps(item, held) {
+				parts[len(parts)-1] = before.until(at)
+				out = append(out, join(parts))
+				parts = []taskSection{held}
+				offset, i = end, n
+				continue
+			}
+		}
+		parts = append(parts, sections[i:n]...)
+		offset, i = end, n
+	}
+	if len(parts) > 0 {
+		out = append(out, join(parts))
+	}
 	return out
+}
+
+// until returns what precedes offset in the section.
+func (s taskSection) until(offset int) taskSection {
+	s.text, s.holdsNextTitle = s.text[:offset], false
+	var blocks []markdownBlock
+	for _, block := range s.blocks {
+		if block.start < offset {
+			blocks = append(blocks, block)
+		}
+	}
+	s.blocks = blocks
+	return s
 }
 
 // splitAtPointerEnd separates text written after a history pointer's end
@@ -219,6 +274,7 @@ func (d taskDocument) sections(from, to int) []taskSection {
 			section.headingLength = min(h.end, end) - start
 			section.underlined, section.title = h.underlined, h.title
 			section.nested = !h.underlined && !h.topLevel
+			section.itemBefore = h.start - h.item
 			if h.underlined {
 				section.heading, _ = h2Heading("## " + strings.Join(h.title, " "))
 			} else {
@@ -368,7 +424,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	// text before the first heading stays with the structure, and the pointer
 	// goes right after it, so text the agent appends later never becomes part
 	// of the pointer.
-	tail := splitAtPointerEnd(joinNested(doc.sections(bounds.StructureEnd, len(content))))
+	tail := splitAtPointerEnd(groupListItems(doc.sections(bounds.StructureEnd, len(content)), bounds.StructureEnd, keeps))
 	offsets := make([]int, len(tail))
 	for i, offset := 0, bounds.StructureEnd; i < len(tail); i++ {
 		offsets[i], offset = offset, offset+len(tail[i].text)
@@ -680,12 +736,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	var kept []bool
 	size := 0
 	if from < to {
-		// Past the step's own section, which a cut keeps from its start, a
-		// heading inside a list stays with the section holding the list.
-		sections = doc.sections(from, to)
-		if len(sections) > 2 {
-			sections = append(sections[:2:2], joinNested(sections[2:])...)
-		}
+		sections = groupListItems(doc.sections(from, to), from, keeps)
 		kept = make([]bool, len(sections))
 		for i, offset := 0, from; i < len(sections); i++ {
 			if kept[i] = keeps(offset, sections[i]); !kept[i] {

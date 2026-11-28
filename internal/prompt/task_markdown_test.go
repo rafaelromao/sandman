@@ -965,9 +965,9 @@ func TestCompactTask_ClosesADeclarationCutInAQuote(t *testing.T) {
 // A plan indented under a list item in Next Step keeps the item, so it still
 // reads as it did.
 func TestCompactTask_KeepsANextStepPlanWithItsList(t *testing.T) {
-	list := "## Old checkpoint\n\n- Original list item\n  ## Plan\n\n    Verify the rollback.\n"
+	list := "- Original list item\n  ## Plan\n\n    Verify the rollback.\n"
 	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n",
-		"Implement the first slice.\n"+paragraph("now", 6000)+"\n"+list, 1)
+		"Implement the first slice.\n"+paragraph("now", 6000)+"\n## Old checkpoint\n\n"+list, 1)
 
 	got := compact(task, true)
 
@@ -1016,6 +1016,8 @@ func TestCompactTask_AllocatesInProportionToTheTask(t *testing.T) {
 		"one-line raw blocks": "<pre>x</pre>\n",
 		"fences":              "```\nx\n```\n",
 		"list headings":       "- x\n  ## H\n",
+		"list plans":          "- x\n  ## Plan\n\n  ```\n  a\n  ```\n",
+		"mixed list headings": "- x\n  ## H\n- y\n  ## Plan\n",
 		"underlined titles":   "a\n---\n\n",
 		"protected sections":  "## Plan\n\nx\n",
 	} {
@@ -1031,4 +1033,82 @@ func TestCompactTask_AllocatesInProportionToTheTask(t *testing.T) {
 			t.Errorf("%s: twice the units allocate %d bytes, over three times %d", name, large, small)
 		}
 	}
+}
+
+// A list item holding a plan is kept from its first line on, so the plan still
+// reads as it did, and what precedes the item is cut or moved as ever.
+func TestCompactTask_KeepsOnlyTheListItemHoldingAPlan(t *testing.T) {
+	log := strings.Repeat("old log line\n", 600)
+	bullet := "- Review checklist\n  ## Plan\n\n    Verify the rollback.\n"
+	ordered := "1. Review checklist\n   ## Plan\n\n    Verify the rollback.\n"
+	ninth := "9. Review checklist\n   ## Plan\n\n    Verify the rollback.\n"
+	for name, step := range map[string]struct{ before, item string }{
+		"bullet":           {log, bullet},
+		"ordered":          {log, ordered},
+		"bullet siblings":  {strings.Repeat("- old log line\n", 600), bullet},
+		"ordered siblings": {strings.Repeat("1. old log line\n", 600), ninth},
+		"another section":  {"## Old checkpoint\n\n" + log, bullet},
+		"after a blank":    {log + "\n", ordered},
+	} {
+		for where, task := range map[string]string{
+			"next step": strings.Replace(structuredTask(), "Implement the first slice.\n",
+				"Implement the first slice.\n"+step.before+step.item, 1),
+			"history": structuredTask("\n## Checkpoint 1\n\n"+step.before+step.item, checkpoint(2, 3000)),
+		} {
+			t.Run(name+" in "+where, func(t *testing.T) {
+				got := compact(task, true)
+
+				if !got.Compacted || !strings.Contains(got.Content, step.item) {
+					t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+				}
+				if where == "next step" && !strings.Contains(got.Content, "Implement the first slice.\n") {
+					t.Fatalf("the current instruction was lost:\n%s", got.Content)
+				}
+				if kept := strings.Count(got.Content, "old log line"); kept >= 600 {
+					t.Fatalf("the log was not capped:\n%s", got.Content)
+				}
+				requirePlanInList(t, got.Content)
+				if again := compact(got.Content, true); again.Compacted {
+					t.Fatalf("compacted twice:\n%s", again.Content)
+				}
+			})
+		}
+	}
+}
+
+// requirePlanInList fails unless the plan is a heading inside a list item and
+// its instruction is not code.
+func requirePlanInList(t *testing.T, content string) {
+	t.Helper()
+	doc := readTask(content)
+	plan := strings.Index(content, "## Plan\n")
+	found := false
+	for _, h := range doc.headings {
+		if h.start <= plan && plan < h.end {
+			found = h.startsSection() && !h.topLevel
+		}
+	}
+	at := strings.Index(content, "Verify the rollback.")
+	for _, block := range doc.blocks {
+		if block.start <= at && at < block.end {
+			found = false
+		}
+	}
+	if !found || at < 0 {
+		t.Fatalf("the plan does not read as it did:\n%s", content)
+	}
+}
+
+// A list numbered from nine cannot interrupt a paragraph, so a kept one left
+// after kept text gets a blank line.
+func TestCompactTask_SeparatesAKeptListItemFromWhatItNowFollows(t *testing.T) {
+	item := "9. Review checklist\n   ## Plan\n\n    Verify the rollback.\n"
+	task := structuredTask("\n## Status: ready\ntext\n", "## Checkpoint 1\n\n"+paragraph("c", 3000)+"\n"+item, checkpoint(2, 3000))
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, "text\n\n"+item) {
+		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+	}
+	requirePlanInList(t, got.Content)
 }

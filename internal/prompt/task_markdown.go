@@ -34,6 +34,9 @@ type markdownHeading struct {
 	underlined bool
 	topLevel   bool     // not inside a block quote or list
 	title      []string // the lines of an underlined title
+	// item is where the outermost list item holding the heading begins, or
+	// the heading's own start.
+	item int
 }
 
 // markdownBlock is a code or HTML block, the blocks whose lines are not
@@ -379,7 +382,12 @@ func (d *taskDocument) addHeading(node *ast.Heading) {
 	if indent > 3 {
 		return
 	}
-	heading := markdownHeading{start: start, end: lineEnd(d.content, at), level: node.Level, topLevel: node.Parent().Kind() == ast.KindDocument}
+	heading := markdownHeading{start: start, end: lineEnd(d.content, at), level: node.Level, topLevel: node.Parent().Kind() == ast.KindDocument, item: start}
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if at := parent.Pos(); parent.Kind() == ast.KindListItem && at >= 0 && at < len(d.content) {
+			heading.item = lineStart(d.content, at)
+		}
+	}
 	// An underlined heading is placed where its title's first line is, an ATX
 	// one before its title, at its number signs.
 	heading.underlined = node.Lines().Len() > 0 && node.Lines().At(0).Start == at
