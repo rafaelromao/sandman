@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -104,6 +105,20 @@ const maxLabel = 120
 // markup: it can neither open a block there nor end one left open above.
 var pointerSafe = strings.NewReplacer("<", "&lt;", ">", "&gt;", "```", "\\`\\`\\`", "~~~", "\\~\\~\\~")
 
+// blockStart matches what else would start a block where the pointer lists a
+// title: a heading, a list, a thematic break or a link reference.
+var blockStart = regexp.MustCompile(`^(?:#{1,6}(?:[ \t]|$)|[-+*](?:[ \t]|$)|(?:\*[ \t]*){3,}$|(?:-[ \t]*){3,}$|(?:_[ \t]*){3,}$|\[.*\]:|[0-9]{1,9}[.)](?:[ \t]|$))`)
+
+// asText escapes a title that would start a block.
+func asText(title string) string {
+	if !blockStart.MatchString(title) {
+		return title
+	}
+	// A numbered one is escaped at the dot or parenthesis after its number.
+	at := len(title) - len(strings.TrimLeft(title, "0123456789"))
+	return title[:at] + `\` + title[at:]
+}
+
 // indented reports whether the section's first line of text is indented, so a
 // list above could take it in.
 func (s taskSection) indented() bool {
@@ -128,7 +143,7 @@ func (s taskSection) label() string {
 	if s.underlined && len(name) > maxLabel {
 		name = runePrefix(name, maxLabel) + "..."
 	}
-	return pointerSafe.Replace(name)
+	return "## " + asText(strings.TrimPrefix(pointerSafe.Replace(name), "## "))
 }
 
 // protectedTitle reports whether the section's underlined title names one
@@ -608,10 +623,9 @@ const joinRule = "***\n\n"
 
 // separatorFor returns what keeps an underlined title, a list item or a note,
 // written after written rather than what preceded it, from continuing the
-// paragraph, list or quote now above it: a blank line, and a rule that ends any
-// list for an indented one, which a list would take in all the same, and for
-// one starting a list other than the one now above. after is where the last of
-// written ends in the Task, or negative for the history pointer.
+// paragraph, list or quote now above it: a blank line, and a rule where one
+// must end the lists above. after is where the last of written ends in the
+// Task, or negative for the history pointer.
 func (d taskDocument) separatorFor(written string, after int, section taskSection) string {
 	if !section.mayJoin() {
 		return ""
@@ -619,21 +633,25 @@ func (d taskDocument) separatorFor(written string, after int, section taskSectio
 	gap := blankLineAfter(written)
 	// The history pointer's closing comment already ends whatever is above;
 	// anything added after it would read as a note.
-	if (section.indented() || d.otherList(after-1, section)) && !strings.HasSuffix(written, pointerEnd) {
+	if d.endsLists(after-1, section) && !strings.HasSuffix(written, pointerEnd) {
 		gap += joinRule
 	}
 	return gap
 }
 
-// otherList reports whether section starts in a list, and offset is in
-// another.
-func (d taskDocument) otherList(offset int, section taskSection) bool {
-	if offset < 0 {
+// endsLists reports whether the lists above section, which end at offset in the
+// Task, must be ended before it: it starts another list, or it is indented,
+// which a list would take in. An item of the list above stays in it.
+func (d taskDocument) endsLists(offset int, section taskSection) bool {
+	above := -1
+	if offset >= 0 {
+		above = d.listAt(offset)
+	}
+	own := d.listAt(section.start + len(section.text) - len(strings.TrimLeft(section.text, blankSpace)))
+	if section.listItem && own >= 0 && own == above {
 		return false
 	}
-	first := section.start + len(section.text) - len(strings.TrimLeft(section.text, blankSpace))
-	above, own := d.listAt(offset), d.listAt(first)
-	return above >= 0 && own >= 0 && above != own
+	return section.indented() || own >= 0 && above >= 0 && own != above
 }
 
 // gapCount follows the size of the blank lines gapBefore adds as history is

@@ -139,13 +139,14 @@ updates it.
   predecessor moved or was cut, so it cannot continue the paragraph, list or
   quote now above it. An indented one, which a list would still take in, also
   gets a `***` rule above it, as does a list that would join a list other than
-  its own. A compaction is not applied unless its result reads as it was put
-  together: sections starting, inside a list or not, lists starting, headings
-  kept in lists and quotes, and code and HTML blocks starting and ending,
-  exactly where they were written, and no block left open that was not. Before
-  giving up it cuts Next Step only between blocks, then leaves it whole. Titles
-  the pointer lists are escaped, so they can neither open a block there nor end
-  one left open above it. A parser failure leaves the Task unchanged.
+  its own; items following others of their own list get none. A compaction is
+  not applied unless its result reads as it was put together: sections
+  starting, inside a list or not, lists starting, headings kept in lists and
+  quotes, and code and HTML blocks starting and ending, exactly where they were
+  written, and no block left open that was not. Before giving up it cuts Next
+  Step only between blocks, then leaves it whole. Titles the pointer lists are
+  escaped, so they read as text there: none can open a block or end one left
+  open above it. A parser failure leaves the Task unchanged.
 - **Where.** Compaction happens once, where the composed Task is written before
   an implementation launch, so every continuation path shares it. Reviews,
   quota probes of the reviewer, health repairs and other prompt-only launches

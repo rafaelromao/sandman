@@ -1222,3 +1222,75 @@ func TestCompactTask_NeverPartsAListBeforeTheFirstHistoryHeading(t *testing.T) {
 		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
 	}
 }
+
+// Items of one indented list stay one list: no rule goes between them.
+func TestCompactTask_CapsAnIndentedListHoldingAPlan(t *testing.T) {
+	for name, list := range map[string]struct{ old, item string }{
+		"bullet":    {" - old log line\n", " - Review checklist\n   ## Plan\n\n     Verify the rollback.\n"},
+		"deeper":    {"   - old log line\n", "   - Review checklist\n     ## Plan\n"},
+		"ordered":   {" 1. old log line\n", " 1. Review\n    ## Plan\n\n      Verify the rollback.\n"},
+		"separated": {" - old log line\n\n", " - Review checklist\n   ## Plan\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := strings.Replace(structuredTask(), "Implement the first slice.\n",
+				"Implement the first slice.\n"+strings.Repeat(list.old, 600)+list.item, 1)
+
+			got := compact(task, true)
+
+			kept := strings.Count(got.Content, "old log line")
+			if !got.Compacted || !strings.Contains(got.Content, list.item) || kept == 0 || kept >= 600 || strings.Contains(got.Content, "***") {
+				t.Fatalf("compacted = %t (%s), kept %d:\n%s", got.Compacted, got.Reason, kept, got.Content)
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+}
+
+// The pointer lists a moved title as text, whatever it looks like.
+func TestCompactTask_ListsMovedTitlesAsText(t *testing.T) {
+	for _, title := range []string{
+		"## Plan examples", "# Execution Checklist", "### Status: x", "- ## Plan", "* x", "+ x", "1. ## Plan",
+		"2) x", "***", "___", "- - -", "[a]: b", "```", "~~~", "<!-- x", "> ## Plan", "##", "#", "-", "10.",
+	} {
+		t.Run(title, func(t *testing.T) {
+			task := structuredTask("\n## "+title+"\n\n"+paragraph("old", 9000), checkpoint(2, 2000))
+
+			got := compact(task, true)
+
+			if !got.Compacted || strings.Contains(got.Content, "old old") {
+				t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+			}
+			pointer := got.Content[strings.Index(got.Content, TaskHistoryHeading):strings.Index(got.Content, taskHistoryEnd)]
+			doc := readTask(pointer)
+			if len(doc.headings) != 1 || len(doc.protected) != 0 || len(doc.blocks) != 0 {
+				t.Fatalf("the title is not text: %+v %+v %+v\n%s", doc.headings, doc.protected, doc.blocks, pointer)
+			}
+			items := 0
+			_ = ast.Walk(parseMarkdown([]byte(pointer), parser.NewContext()), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+				if entering && node.Kind() != ast.KindDocument && node.Kind() != ast.KindList {
+					switch node.Kind() {
+					case ast.KindListItem:
+						items++
+					case ast.KindParagraph, ast.KindTextBlock, ast.KindText:
+					case ast.KindHeading:
+						if node.Parent().Kind() != ast.KindDocument {
+							t.Errorf("a listed title is a heading:\n%s", pointer)
+						}
+					default:
+						t.Errorf("a listed title is a %s:\n%s", node.Kind(), pointer)
+					}
+				}
+				return ast.WalkContinue, nil
+			})
+			if items != len(got.Moved) {
+				t.Errorf("%d list items for %d moved titles:\n%s", items, len(got.Moved), pointer)
+			}
+			grown := got.Content + checkpoint(3, 9000) + checkpoint(4, 9000)
+			if again := compact(grown, true); !again.Compacted || strings.Count(again.Content, TaskHistoryHeading+"\n") != 1 {
+				t.Fatalf("again: compacted = %t (%s)", again.Compacted, again.Reason)
+			}
+		})
+	}
+}
