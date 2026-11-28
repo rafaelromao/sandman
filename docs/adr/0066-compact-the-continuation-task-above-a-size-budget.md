@@ -131,11 +131,12 @@ updates it.
   any block gets no closing line.
 - **Departures from CommonMark.** A top-level fenced code block, or HTML
   comment, raw-text, processing-instruction, declaration or CDATA block, that
-  nothing closes is read as text, so a truncated log swallows nothing; a
-  Sandman marker line never closes a comment it did not open. An ATX heading
-  indented inside a list item still starts a section. Block quotes and lists
-  nest at most 64 deep, and link reference definitions are read only in
-  paragraphs of at most 64 lines, because both otherwise cost quadratic time.
+  nothing closes is read as text, so a truncated log swallows nothing; a line
+  holding only a Sandman marker comment never closes a comment it did not open.
+  An ATX heading indented inside a list item still starts a section. Block
+  quotes and lists nest at most 64 deep, and link reference definitions are
+  read only in paragraphs of at most 64 lines, because both otherwise cost
+  quadratic time.
 - **Joining what is left.** A blank line is added before a kept underlined
   title, kept list item or quote, or note left after an earlier pointer, whose
   predecessor moved or was cut, so it cannot continue the paragraph, list or

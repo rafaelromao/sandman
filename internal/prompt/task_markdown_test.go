@@ -1336,3 +1336,53 @@ func TestCompactTask_ReadsAnUnderlinedTitleAfterALinkDefinition(t *testing.T) {
 		})
 	}
 }
+
+// Only a complete marker comment alone on its line is a marker: any other line
+// closes a comment as CommonMark says.
+func TestCompactTask_ClosesACommentAtAMarkerLookalike(t *testing.T) {
+	plan := "## Plan\n\n<!-- ordinary comment\n## Draft example\n<!-- sandman:next-step-end abc --> end of comment\nVerify the rollback.\n"
+	task := structuredTask(checkpoint(1, 3000), "\n"+plan, checkpoint(2, 3000))
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, plan) || slices.Contains(headingsIn(got.Content), "## Draft example") {
+		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+	}
+	if again := compact(got.Content, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%s", again.Content)
+	}
+	for line, headings := range map[string]int{
+		"<!-- sandman:next-step-end abc -->":                1,
+		"  <!-- sandman:note -->  ":                         1,
+		"<!-- end of Sandman Task History -->":              1,
+		"<!-- sandman:note --> and -->":                     0,
+		"<!-- sandman:next-step-end abc --> end of comment": 0,
+		" <!-- sandman:note -->":                            0,
+	} {
+		if got := len(splitTaskSections("<!-- open\n## Draft\n"+line+"\n")) - 1; got != headings {
+			t.Errorf("%q: %d headings, want %d", line, got, headings)
+		}
+	}
+}
+
+// Only the parser's blank lines part a title from link definitions, not what a
+// definition holds.
+func TestCompactTask_KeepsALinkDefinitionOverSeveralLines(t *testing.T) {
+	section := "[link]: /url \"first\n \nsecond\"\n    Newest checkpoint\n---\n\nRemember this.\n"
+	task := structuredTask("\n## Old Log\n\n"+paragraph("old", 50_000)+"\n"+section, "")
+
+	got := compactTo(task, 36_000, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, section) || strings.Contains(got.Content, "old old") {
+		t.Fatalf("compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+	}
+	if again := compactTo(got.Content, 36_000, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%s", again.Content)
+	}
+	for name, apart := range map[string]string{"blank": "\n", "spaces": " \t\n"} {
+		sections := splitTaskSections("[link]: /url\n" + apart + "Newest\n---\n")
+		if len(sections) != 2 || !strings.HasPrefix(sections[1].text, "Newest\n") {
+			t.Errorf("%s: sections = %q", name, sections[len(sections)-1].text)
+		}
+	}
+}

@@ -326,9 +326,11 @@ func (c *blockClosers) ends(node ast.Node, line []byte, offset int) bool {
 	return true
 }
 
+// isSandmanMarker recognises a line holding one of Sandman's marker comments
+// and nothing else.
 func isSandmanMarker(line string) bool {
-	line = strings.TrimSpace(line)
-	return line == taskHistoryEnd || strings.HasPrefix(line, "<!-- sandman:")
+	line = strings.Trim(line, blankSpace)
+	return line == taskHistoryEnd || strings.HasPrefix(line, "<!-- sandman:") && strings.Index(line, "-->") == len(line)-len("-->")
 }
 
 // isFenceLine recognises a line written as a code fence, indented by at most
@@ -445,13 +447,15 @@ func (d *taskDocument) definitionsStart(node ast.Node, start int) int {
 		if at < 0 || at >= start {
 			break
 		}
-		from := lineStart(d.content, at)
-		for line := range strings.Lines(d.content[from:start]) {
-			if strings.TrimSpace(line) == "" {
+		// A blank line after the definition ends its paragraph: what the
+		// definition holds does not.
+		last := previous.Lines().At(previous.Lines().Len() - 1)
+		for line := range strings.Lines(d.content[min(lineEnd(d.content, last.Start), start):start]) {
+			if util.IsBlank([]byte(line)) {
 				return start
 			}
 		}
-		start = from
+		start = lineStart(d.content, at)
 	}
 	return start
 }
