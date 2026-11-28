@@ -113,20 +113,22 @@ updates it.
   Nothing is rendered: what is written is sliced from the original bytes, and
   reading takes time in proportion to the Task's size. A section starts at
   every H2 written as `##` and indented by at most three spaces, inside a list
-  item too, and at every underlined H2 outside lists and block quotes. A line
-  inside a code block, HTML comment or HTML block starts none. A list item
-  holding sections counts from its first line, the outermost item's when items
-  nest: one that must be kept is kept from that line, and what precedes it is
-  moved or cut like any other text, while any other stays with the section it
-  begins in. A heading of a section compaction keeps also keeps what holds it
-  when it is inside a list item or block quote and starts no section, such as
-  an underlined or quoted one, in the same way. Nothing before the first
-  section heading of the history is parted, so the pointer never goes inside a
-  list there. A code block that crosses the end of the structure stays whole,
-  with the pointer after it, and a Next Step whose bounds fall inside a code or
-  HTML block is not capped. Next Step is cut by the block ranges of that one
-  reading, never by reading a section again, so text read as outside any block
-  gets no closing line.
+  item too, and at every underlined H2 outside lists and block quotes, however
+  it is indented. An underlined one following link definitions in their
+  paragraph starts at them, because its title may read as a heading only there.
+  A line inside a code block, HTML comment or HTML block starts none. A list
+  item holding sections counts from its first line, the outermost item's when
+  items nest: one that must be kept is kept from that line, and what precedes
+  it is moved or cut like any other text, while any other stays with the
+  section it begins in. A heading of a section compaction keeps also keeps what
+  holds it when it is inside a list item or block quote and starts no section,
+  such as an underlined or quoted one, in the same way. Nothing before the
+  first section heading of the history is parted, so the pointer never goes
+  inside a list there. A code block that crosses the end of the structure stays
+  whole, with the pointer after it, and a Next Step whose bounds fall inside a
+  code or HTML block is not capped. Next Step is cut by the block ranges of
+  that one reading, never by reading a section again, so text read as outside
+  any block gets no closing line.
 - **Departures from CommonMark.** A top-level fenced code block, or HTML
   comment, raw-text, processing-instruction, declaration or CDATA block, that
   nothing closes is read as text, so a truncated log swallows nothing; a

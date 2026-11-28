@@ -27,9 +27,11 @@ const (
 )
 
 // markdownHeading is a heading that begins its line, indented by at most three
-// spaces. Headings after a block quote or list marker are not recorded.
+// spaces unless it is an underlined one outside any block. Headings after a
+// block quote or list marker are not recorded.
 type markdownHeading struct {
-	start, end int // its lines
+	// its lines, from the link definitions a title outside any block follows
+	start, end int
 	level      int
 	underlined bool
 	topLevel   bool     // not inside a block quote or list
@@ -402,13 +404,15 @@ func (d *taskDocument) addHeading(node *ast.Heading) bool {
 	line := d.content[start:lineEnd(d.content, at)]
 	body := strings.TrimLeft(line, " ")
 	indent := len(line) - len(body)
-	if indent > 3 {
-		return false
-	}
 	heading := markdownHeading{start: start, end: lineEnd(d.content, at), level: node.Level, topLevel: node.Parent().Kind() == ast.KindDocument, item: d.containerStart(node)}
 	// An underlined heading is placed where its title's first line is, an ATX
 	// one before its title, at its number signs.
 	heading.underlined = node.Lines().Len() > 0 && node.Lines().At(0).Start == at
+	// A title outside any block is a heading however it is indented: it can be
+	// what follows link definitions in their paragraph.
+	if titled := heading.underlined && heading.topLevel; !titled && indent > 3 {
+		return false
+	}
 	if !heading.underlined {
 		// One behind a quote or list marker does not begin its line, and a
 		// section needs a name h2Heading reads.
@@ -416,8 +420,11 @@ func (d *taskDocument) addHeading(node *ast.Heading) bool {
 			return false
 		}
 	} else {
-		if at-start > indent {
+		if !heading.topLevel && at-start > indent {
 			return false // behind a quote or list marker
+		}
+		if heading.topLevel {
+			heading.start = d.definitionsStart(node, start)
 		}
 		for i := range node.Lines().Len() {
 			segment := node.Lines().At(i)
@@ -428,6 +435,25 @@ func (d *taskDocument) addHeading(node *ast.Heading) bool {
 	}
 	d.headings = append(d.headings, heading)
 	return heading.startsSection()
+}
+
+// definitionsStart returns where the link definitions of node's paragraph, which
+// starts at start, begin: its title may read as a heading only after them.
+func (d *taskDocument) definitionsStart(node ast.Node, start int) int {
+	for previous := node.PreviousSibling(); previous != nil && previous.Kind() == ast.KindLinkReferenceDefinition; previous = previous.PreviousSibling() {
+		at := previous.Pos()
+		if at < 0 || at >= start {
+			break
+		}
+		from := lineStart(d.content, at)
+		for line := range strings.Lines(d.content[from:start]) {
+			if strings.TrimSpace(line) == "" {
+				return start
+			}
+		}
+		start = from
+	}
+	return start
 }
 
 // containerStart returns where the outermost list item or block quote holding

@@ -3,6 +3,7 @@ package prompt
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1290,6 +1291,47 @@ func TestCompactTask_ListsMovedTitlesAsText(t *testing.T) {
 			grown := got.Content + checkpoint(3, 9000) + checkpoint(4, 9000)
 			if again := compact(grown, true); !again.Compacted || strings.Count(again.Content, TaskHistoryHeading+"\n") != 1 {
 				t.Fatalf("again: compacted = %t (%s)", again.Compacted, again.Reason)
+			}
+		})
+	}
+}
+
+// An underlined title after a link definition is a heading however it is
+// indented, and keeps the definition it reads as one after.
+func TestCompactTask_ReadsAnUnderlinedTitleAfterALinkDefinition(t *testing.T) {
+	for name, title := range map[string]string{
+		"four spaces":     "    Newest checkpoint",
+		"tab":             "\tNewest checkpoint",
+		"three spaces":    "   Newest checkpoint",
+		"numbered":        "2. Newest checkpoint",
+		"tag":             "<newest>",
+		"two defs":        "[other]: /other\n    Newest checkpoint",
+		"titled":          "    \"quoted\" checkpoint",
+		"wrapped":         "    Newest\n      checkpoint",
+		"crlf":            "    Newest checkpoint\r",
+		"after paragraph": "    Newest checkpoint",
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := ""
+			if name == "after paragraph" {
+				before = "text\n\n"
+			}
+			section := "[link]: /url\n" + title + "\n---\n\nRemember this.\n"
+			task := structuredTask("\n## Old Log\n\n"+paragraph("old", 50_000)+"\n"+before+section, "")
+
+			got := compactTo(task, 36_000, true)
+
+			if !got.Compacted || !strings.Contains(got.Content, section) || strings.Contains(got.Content, "old old") {
+				t.Fatalf("compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+			}
+			at := strings.Index(got.Content, section)
+			if !slices.ContainsFunc(readTask(got.Content).headings, func(h markdownHeading) bool {
+				return h.start == at && h.topLevel && h.startsSection()
+			}) {
+				t.Fatalf("the title does not start its section:\n%s", got.Content[at:])
+			}
+			if again := compactTo(got.Content, 36_000, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
 			}
 		})
 	}
