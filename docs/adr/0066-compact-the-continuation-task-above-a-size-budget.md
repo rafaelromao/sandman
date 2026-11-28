@@ -82,33 +82,34 @@ updates it.
   agent rather than the template. This cannot prove that an older template had
   no section after the requirements, which would move into the archive; the
   operator accepts that by asking. Anything else is left unchanged.
-- **What moves.** Only what follows the structure is history. The fewest
-  oldest sections move for the Task, with a pointer naming exactly what moved,
-  to fit; a result that would not be smaller is not written. The located Next
-  Step keeps its first 4 KiB, a prefix that never resumes past the cut. It is
-  cut at a line break outside code and HTML blocks; when a long line or block
-  would leave less than half the limit used that way, it is cut inside and an
-  open block closed, unless the block's delimiter and its closer do not both
-  fit. The rest of the structure, every `## Plan`, execution checklists, status
+- **What moves.** Only what follows the structure is history. The fewest oldest
+  sections move for the Task, with a pointer naming exactly what moved, to fit;
+  a result that would not be smaller is not written. The located Next Step
+  keeps its first 4 KiB, a prefix that never resumes past the cut. It is cut at
+  a line break outside code and HTML blocks; when a long line or block would
+  leave less than half the limit used that way, it is cut inside and an open
+  block closed, unless the block's delimiter and its closer do not both fit.
+  The rest of the structure, every `## Plan`, execution checklists, status
   lines and Sandman's sections are kept byte for byte. Those headings are
-  recognised indented, with a tab or closing number signs, underlined, in any
-  capitalisation, and with a suffix after `Plan` or `Execution Checklist`. An
-  underline is easily written under a line by accident, so an underlined one of
-  those keeps the section above it too. So is a section that holds one of those
-  where it is not read as a heading, as in a code or HTML block that swallowed
-  it, unless the block is clearly a language-tagged code example that starts
-  with that heading while a real one exists. Any section with a line a
-  continuation takes for a Runtime Context heading, even inside a code block, is also kept, so compaction never
-  moves review settings. How a continuation picks the section it writes them
-  to is unchanged: that is composition, which reads lines, and compaction does
-  not depend on it. Composition and compaction do not read every heading alike,
-  so every section that span runs into, as composition reads it, is kept, the
-  pointer goes after it, and a compaction that would still change the span is
-  not applied. If an agent removes the Next Step markers the step is kept
-  whole; if it removes the closing marker and the layout cannot be verified,
-  the Task is left unchanged.
+  recognised indented, with a tab or closing number signs, underlined, inside a
+  list item or block quote, in any capitalisation, and with a suffix after
+  `Plan` or `Execution Checklist`. An underline is easily written under a line
+  by accident, so an underlined one of those that starts a section keeps the
+  section above it too. So is a section that holds one of those where it is not
+  read as a heading, as in a code or HTML block that swallowed it, unless the
+  block is clearly a language-tagged code example that starts with that heading
+  while a real one exists. Any section with a line a continuation takes for a
+  Runtime Context heading, even inside a code block, is also kept, so
+  compaction never moves review settings. How a continuation picks the section
+  it writes them to is unchanged: that is composition, which reads lines, and
+  compaction does not depend on it. Composition and compaction do not read
+  every heading alike, so every section that span runs into, as composition
+  reads it, is kept, the pointer goes after it, and a compaction that would
+  still change the span is not applied. If an agent removes the Next Step
+  markers the step is kept whole; if it removes the closing marker and the
+  layout cannot be verified, the Task is left unchanged.
 - **Reading.** A CommonMark parser (goldmark, block parsing only) reads the
-  Task for the byte offsets of its headings and of its code and HTML blocks.
+  Task for the byte offsets of its headings, lists and code and HTML blocks.
   Nothing is rendered: what is written is sliced from the original bytes, and
   reading takes time in proportion to the Task's size. A section starts at
   every H2 written as `##` and indented by at most three spaces, inside a list
@@ -117,12 +118,15 @@ updates it.
   holding sections counts from its first line, the outermost item's when items
   nest: one that must be kept is kept from that line, and what precedes it is
   moved or cut like any other text, while any other stays with the section it
-  begins in. A code block
-  that crosses the end of the structure stays whole, with the pointer after
-  it, and a Next Step whose bounds fall inside a code or HTML block is not
-  capped. Next Step is cut by the block ranges of that one reading, never by
-  reading a section again, so text read as outside any block gets no closing
-  line.
+  begins in. A heading of a section compaction keeps also keeps what holds it
+  when it is inside a list item or block quote and starts no section, such as
+  an underlined or quoted one, in the same way. Nothing before the first
+  section heading of the history is parted, so the pointer never goes inside a
+  list there. A code block that crosses the end of the structure stays whole,
+  with the pointer after it, and a Next Step whose bounds fall inside a code or
+  HTML block is not capped. Next Step is cut by the block ranges of that one
+  reading, never by reading a section again, so text read as outside any block
+  gets no closing line.
 - **Departures from CommonMark.** A top-level fenced code block, or HTML
   comment, raw-text, processing-instruction, declaration or CDATA block, that
   nothing closes is read as text, so a truncated log swallows nothing; a
@@ -131,16 +135,17 @@ updates it.
   nest at most 64 deep, and link reference definitions are read only in
   paragraphs of at most 64 lines, because both otherwise cost quadratic time.
 - **Joining what is left.** A blank line is added before a kept underlined
-  title, kept list item, or note left after an earlier pointer, whose
-  predecessor moved, so it cannot continue the paragraph, list or quote now
-  above it; an indented one, which a list would still take in, also gets a
-  `***` rule above it. A compaction is not applied unless its result reads as
-  it was put together: sections starting, inside a list or not, and code and
-  HTML blocks starting and ending, exactly where they were written, and no
-  block left open that was not. Before giving up it cuts Next Step only between
-  blocks, then leaves it whole. Titles the pointer lists are escaped, so they
-  can neither open a block there nor end one left open above it. A parser
-  failure leaves the Task unchanged.
+  title, kept list item or quote, or note left after an earlier pointer, whose
+  predecessor moved or was cut, so it cannot continue the paragraph, list or
+  quote now above it. An indented one, which a list would still take in, also
+  gets a `***` rule above it, as does a list that would join a list other than
+  its own. A compaction is not applied unless its result reads as it was put
+  together: sections starting, inside a list or not, lists starting, headings
+  kept in lists and quotes, and code and HTML blocks starting and ending,
+  exactly where they were written, and no block left open that was not. Before
+  giving up it cuts Next Step only between blocks, then leaves it whole. Titles
+  the pointer lists are escaped, so they can neither open a block there nor end
+  one left open above it. A parser failure leaves the Task unchanged.
 - **Where.** Compaction happens once, where the composed Task is written before
   an implementation launch, so every continuation path shares it. Reviews,
   quota probes of the reviewer, health repairs and other prompt-only launches

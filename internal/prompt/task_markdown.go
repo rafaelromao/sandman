@@ -34,9 +34,22 @@ type markdownHeading struct {
 	underlined bool
 	topLevel   bool     // not inside a block quote or list
 	title      []string // the lines of an underlined title
-	// item is where the outermost list item holding the heading begins, or
-	// the heading's own start.
+	// item is where the outermost list item or block quote holding the
+	// heading begins, or -1.
 	item int
+}
+
+// containedHeading is a heading that starts no section but names one
+// compaction keeps, held by a list item or block quote.
+type containedHeading struct {
+	start int // its first line
+	item  int // as markdownHeading's
+}
+
+// markdownList is a list outside any other block: its first line, the end of
+// its last line of text and where what follows it begins.
+type markdownList struct {
+	start, last, end int
 }
 
 // markdownBlock is a code or HTML block, the blocks whose lines are not
@@ -87,9 +100,11 @@ type fence struct {
 }
 
 type taskDocument struct {
-	content  string
-	headings []markdownHeading
-	blocks   []markdownBlock
+	content   string
+	headings  []markdownHeading
+	blocks    []markdownBlock
+	protected []containedHeading
+	lists     []markdownList
 }
 
 var markdownParser = parser.NewParser(
@@ -357,7 +372,13 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 		}
 		switch node := node.(type) {
 		case *ast.Heading:
-			doc.addHeading(node)
+			if !doc.addHeading(node) && node.Level == 2 {
+				doc.addProtected(node)
+			}
+		case *ast.List:
+			if node.Parent().Kind() == ast.KindDocument {
+				doc.addList(node)
+			}
 		case *ast.CodeBlock:
 			doc.addIndentedCode(node)
 		case *ast.FencedCodeBlock:
@@ -370,24 +391,21 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 	return doc
 }
 
-func (d *taskDocument) addHeading(node *ast.Heading) {
+// addHeading records a heading that begins its line, and reports whether it
+// starts a section.
+func (d *taskDocument) addHeading(node *ast.Heading) bool {
 	at := node.Pos()
 	if at < 0 || at >= len(d.content) {
-		return
+		return false
 	}
 	start := lineStart(d.content, at)
 	line := d.content[start:lineEnd(d.content, at)]
 	body := strings.TrimLeft(line, " ")
 	indent := len(line) - len(body)
 	if indent > 3 {
-		return
+		return false
 	}
-	heading := markdownHeading{start: start, end: lineEnd(d.content, at), level: node.Level, topLevel: node.Parent().Kind() == ast.KindDocument, item: start}
-	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
-		if at := parent.Pos(); parent.Kind() == ast.KindListItem && at >= 0 && at < len(d.content) {
-			heading.item = lineStart(d.content, at)
-		}
-	}
+	heading := markdownHeading{start: start, end: lineEnd(d.content, at), level: node.Level, topLevel: node.Parent().Kind() == ast.KindDocument, item: d.containerStart(node)}
 	// An underlined heading is placed where its title's first line is, an ATX
 	// one before its title, at its number signs.
 	heading.underlined = node.Lines().Len() > 0 && node.Lines().At(0).Start == at
@@ -395,11 +413,11 @@ func (d *taskDocument) addHeading(node *ast.Heading) {
 		// One behind a quote or list marker does not begin its line, and a
 		// section needs a name h2Heading reads.
 		if _, named := h2Heading(line); !strings.HasPrefix(body, "#") || node.Level == 2 && !named {
-			return
+			return false
 		}
 	} else {
 		if at-start > indent {
-			return // behind a quote or list marker
+			return false // behind a quote or list marker
 		}
 		for i := range node.Lines().Len() {
 			segment := node.Lines().At(i)
@@ -409,6 +427,61 @@ func (d *taskDocument) addHeading(node *ast.Heading) {
 		heading.end = lineEnd(d.content, lineEnd(d.content, last.Start))
 	}
 	d.headings = append(d.headings, heading)
+	return heading.startsSection()
+}
+
+// containerStart returns where the outermost list item or block quote holding
+// node begins, or -1.
+func (d *taskDocument) containerStart(node ast.Node) int {
+	start := -1
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if kind := parent.Kind(); kind != ast.KindListItem && kind != ast.KindBlockquote {
+			continue
+		}
+		if at := parent.Pos(); at >= 0 && at < len(d.content) {
+			start = lineStart(d.content, at)
+		}
+	}
+	return start
+}
+
+// addProtected records a level-2 heading starting no section whose title, as
+// its container holds it, names a section compaction keeps.
+func (d *taskDocument) addProtected(node *ast.Heading) {
+	at, item := node.Pos(), d.containerStart(node)
+	if at < 0 || at >= len(d.content) || item < 0 {
+		return
+	}
+	var title []string
+	for i := range node.Lines().Len() {
+		segment := node.Lines().At(i)
+		title = append(title, strings.TrimSpace(d.content[segment.Start:segment.Stop]))
+	}
+	if len(title) > 0 && underlinesProtected(title) {
+		d.protected = append(d.protected, containedHeading{start: lineStart(d.content, at), item: item})
+	}
+}
+
+func (d *taskDocument) addList(node *ast.List) {
+	at := node.Pos()
+	if at < 0 || at >= len(d.content) {
+		return
+	}
+	list := markdownList{start: lineStart(d.content, at), end: len(d.content)}
+	if next := node.NextSibling(); next != nil && next.Pos() >= at && next.Pos() < len(d.content) {
+		list.end = lineStart(d.content, next.Pos())
+	}
+	list.last = list.start + len(strings.TrimRight(d.content[list.start:list.end], blankSpace))
+	d.lists = append(d.lists, list)
+}
+
+// listAt returns the index of the list holding offset, or -1.
+func (d taskDocument) listAt(offset int) int {
+	i := sort.Search(len(d.lists), func(n int) bool { return d.lists[n].end > offset })
+	if i < len(d.lists) && d.lists[i].start <= offset {
+		return i
+	}
+	return -1
 }
 
 func (d *taskDocument) addFence(node *ast.FencedCodeBlock) {

@@ -1018,6 +1018,8 @@ func TestCompactTask_AllocatesInProportionToTheTask(t *testing.T) {
 		"list headings":       "- x\n  ## H\n",
 		"list plans":          "- x\n  ## Plan\n\n  ```\n  a\n  ```\n",
 		"mixed list headings": "- x\n  ## H\n- y\n  ## Plan\n",
+		"marker plans":        "- ## Plan\n\n  ```\n  a\n  ```\n",
+		"quoted plans":        "> ## Plan\n\n```\na\n```\n\n",
 		"underlined titles":   "a\n---\n\n",
 		"protected sections":  "## Plan\n\nx\n",
 	} {
@@ -1111,4 +1113,112 @@ func TestCompactTask_SeparatesAKeptListItemFromWhatItNowFollows(t *testing.T) {
 		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
 	}
 	requirePlanInList(t, got.Content)
+}
+
+// A protected heading inside a list item or block quote keeps what holds it,
+// however it is written.
+func TestCompactTask_KeepsProtectedHeadingsInListsAndQuotes(t *testing.T) {
+	log := strings.Repeat("old log line\n", 600)
+	for name, plan := range map[string]string{
+		"underlined in a list":  "- Plan\n  ---\n\n  Verify rollback.\n",
+		"underlined in a quote": "> Plan\n> ---\n>\n> Verify rollback.\n",
+		"later in an item":      "- Review\n\n  Plan\n  ---\n\n  Verify rollback.\n",
+		"wrapped title":         "- Execution\n  Checklist\n  ---\n\n  Verify rollback.\n",
+		"marker heading":        "- ## Plan\n\n  Verify rollback.\n",
+		"quoted heading":        "> ## Status: ready\n>\n> Verify rollback.\n",
+		"indented under item":   "10. Review\n\n    Plan\n    ---\n\n    Verify rollback.\n",
+		"nested containers":     "> - Plan\n>   ---\n>\n>   Verify rollback.\n",
+	} {
+		for where, task := range map[string]string{
+			"next step": strings.Replace(structuredTask(), "Implement the first slice.\n",
+				"Implement the first slice.\n"+log+"\n"+plan, 1),
+			"history": structuredTask("\n## Old attempt\n\n"+log+"\n"+plan, checkpoint(2, 3000)),
+		} {
+			t.Run(name+" in "+where, func(t *testing.T) {
+				got := compact(task, true)
+
+				if !got.Compacted || !strings.Contains(got.Content, plan) {
+					t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+				}
+				if strings.Count(got.Content, "old log line") >= 600 {
+					t.Fatalf("the log was not capped:\n%s", got.Content)
+				}
+				if again := compact(got.Content, true); again.Compacted {
+					t.Fatalf("compacted twice:\n%s", again.Content)
+				}
+			})
+		}
+	}
+}
+
+// A kept list item never continues a list it was not part of, and stays with
+// the items of its own.
+func TestCompactTask_KeepsListsApart(t *testing.T) {
+	log := strings.Repeat("   old log line\n", 600)
+	item := "1. Review checklist\n   ## Plan\n\n    Verify the rollback.\n"
+	for name, task := range map[string]string{
+		"after a cut": strings.Replace(structuredTask(), "Implement the first slice.\n",
+			"Implement the first slice.\n1. Old attempts\n\n"+log+"\nBreak\n\n"+item, 1),
+		"after a cut ending blank": strings.Replace(structuredTask(), "Implement the first slice.\n",
+			"Implement the first slice.\n1. Old attempts\n\n"+strings.Repeat("   old log line\n\n", 400)+"Break\n\n"+item, 1),
+		"after moved history": structuredTask("\n## Status: ready\n\n1. Earlier list\n",
+			"## Checkpoint 1\n\n"+paragraph("c", 3000)+"\nBreak\n\n1. Old\n"+item, checkpoint(2, 3000)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := compact(task, true)
+
+			if !got.Compacted || !strings.Contains(got.Content, item) {
+				t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+			}
+			at := strings.Index(got.Content, item)
+			doc := readTask(got.Content)
+			if l := doc.listAt(at); l < 0 || doc.lists[l].start != at {
+				t.Fatalf("the item joined the list above it:\n%s", got.Content)
+			}
+			requirePlanInList(t, got.Content)
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+	siblings := strings.Replace(structuredTask(), "Implement the first slice.\n",
+		"Implement the first slice.\n"+strings.Repeat("1. old log line\n", 600)+item, 1)
+	if got := compact(siblings, true); !got.Compacted || strings.Contains(got.Content, "***") {
+		t.Fatalf("items of one list were parted: %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+	}
+}
+
+// A list that joins another reads differently.
+func TestReadsAs_ComparesWhereListsStart(t *testing.T) {
+	content := "1. a\n\nBreak\n\n1. b\n"
+	var want outline
+	want.copied(readTask(content), 0, len(content), 0)
+
+	if !readsAs(content, want) || readsAs("1. a\n\n     \n\n1. b\n", want) {
+		t.Fatalf("outline = %+v", want)
+	}
+}
+
+// A protected heading in a list that turns into text reads differently.
+func TestReadsAs_ComparesProtectedHeadingsInLists(t *testing.T) {
+	content := "- Plan\n  ---\n"
+	var want outline
+	want.copied(readTask(content), 0, len(content), 0)
+
+	if !readsAs(content, want) || readsAs("- Plan\n  and\n", want) {
+		t.Fatalf("outline = %+v", want)
+	}
+}
+
+// A list before the first history heading stays whole: the pointer never goes
+// between its items.
+func TestCompactTask_NeverPartsAListBeforeTheFirstHistoryHeading(t *testing.T) {
+	list := "- ## Plan\n- ## Status: ready\n- ## Status: done\n"
+	task := structuredTask("\n"+list, checkpoint(1, 3000), checkpoint(2, 3000))
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, list) {
+		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+	}
 }

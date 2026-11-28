@@ -68,17 +68,23 @@ type TaskCompactionResult struct {
 type taskSection struct {
 	heading string // "## title" for classification; empty for the preamble
 	text    string
+	start   int // where text begins in the Task
 	// headingLength is the length of the heading's lines, two or more for an
 	// underlined heading, whose title lines title holds.
 	headingLength int
 	underlined    bool
-	// nested marks a heading inside a list item, which gives it its meaning;
-	// the item begins itemBefore bytes before the section.
+	// nested marks a heading inside a list item or block quote, which gives
+	// it its meaning; that begins itemBefore bytes before the section, or
+	// itemBefore is negative.
 	nested     bool
 	itemBefore int
-	// listItem marks a section that begins at a list item, not a heading.
+	// listItem marks a section that begins at a list item or block quote, not
+	// a heading.
 	listItem bool
-	title    []string
+	// protected marks a section holding a heading compaction keeps that is
+	// inside a list item or block quote.
+	protected bool
+	title     []string
 	// blocks are the section's code and HTML blocks, relative to text.
 	blocks []markdownBlock
 	// holdsNextTitle marks the section before an underlined title that is
@@ -133,7 +139,7 @@ func (s taskSection) protectedTitle() bool {
 
 // from returns what follows offset in the section, without a heading.
 func (s taskSection) from(offset int) taskSection {
-	rest := taskSection{text: s.text[offset:], holdsNextTitle: s.holdsNextTitle}
+	rest := taskSection{text: s.text[offset:], start: s.start + offset, holdsNextTitle: s.holdsNextTitle}
 	for _, block := range s.blocks {
 		if block.start >= offset {
 			block.start, block.end = block.start-offset, block.end-offset
@@ -157,16 +163,51 @@ func join(sections []taskSection) taskSection {
 		}
 		texts[i], length = section.text, length+len(section.text)
 		joined.holdsNextTitle = section.holdsNextTitle
+		joined.protected = joined.protected || section.protected
 	}
 	joined.text = strings.Join(texts, "")
 	return joined
 }
 
-// groupListItems keeps each list item holding headings together, so compaction
-// never moves part of one without the rest. An item keeps says stays, given
-// its offset, is a section of its own from its first line on, and what
-// precedes it is moved or cut as ever. Any other joins what precedes it, as
-// does one that begins before the first heading. The sections begin at offset.
+// splitContained splits each of the sections, which follow one another, at
+// the headings compaction keeps that lists and quotes hold. Each block goes to
+// its piece in one pass.
+func (d taskDocument) splitContained(sections []taskSection) []taskSection {
+	var out []taskSection
+	i := sort.Search(len(d.protected), func(n int) bool { return d.protected[n].start >= sections[0].start })
+	for _, section := range sections {
+		end := section.start + len(section.text)
+		piece, from, block := section, 0, 0
+		// next adds the piece up to at.
+		next := func(at int) {
+			piece.text, piece.start = section.text[from:at], section.start+from
+			piece.blocks = nil
+			for ; block < len(section.blocks) && section.blocks[block].start < at; block++ {
+				b := section.blocks[block]
+				b.start, b.end = b.start-from, b.end-from
+				piece.blocks = append(piece.blocks, b)
+			}
+			out, from = append(out, piece), at
+		}
+		for ; i < len(d.protected) && d.protected[i].start < end; i++ {
+			h := d.protected[i]
+			// Only the last piece comes before the next section's title.
+			piece.holdsNextTitle = false
+			next(h.start - section.start)
+			piece = taskSection{nested: true, protected: true, itemBefore: h.start - h.item}
+		}
+		piece.holdsNextTitle = section.holdsNextTitle
+		next(len(section.text))
+	}
+	return out
+}
+
+// groupListItems keeps each list item or block quote holding headings
+// together, so compaction never moves part of one without the rest. One keeps
+// says stays, given its offset, is a section of its own from its first line
+// on, and what precedes it is moved or cut as ever. Any other joins what
+// precedes it, as does one that begins before the first heading. The sections
+// begin at offset.
 func groupListItems(sections []taskSection, offset int, keeps func(int, taskSection) bool) []taskSection {
 	var out []taskSection
 	// parts are what the next section of out is joined from.
@@ -189,9 +230,9 @@ func groupListItems(sections []taskSection, offset int, keeps func(int, taskSect
 		}
 		before := parts[len(parts)-1]
 		at := item - (offset - len(before.text))
-		// The preamble is kept as it is, so nothing is parted from it.
-		preamble := len(out) == 0 && len(parts) == 1
-		if !preamble && sections[i].itemBefore > 0 && at >= before.headingLength {
+		// The preamble is kept as it is, so nothing before the first section
+		// is parted: the history pointer would go between.
+		if len(out) > 0 && sections[i].itemBefore >= 0 && at >= before.headingLength {
 			held := join(append([]taskSection{before.from(at)}, sections[i:n]...))
 			held.listItem = true
 			if keeps(item, held) {
@@ -274,14 +315,17 @@ func (d taskDocument) sections(from, to int) []taskSection {
 			section.headingLength = min(h.end, end) - start
 			section.underlined, section.title = h.underlined, h.title
 			section.nested = !h.underlined && !h.topLevel
-			section.itemBefore = h.start - h.item
+			section.itemBefore = -1
+			if h.item >= 0 {
+				section.itemBefore = h.start - h.item
+			}
 			if h.underlined {
 				section.heading, _ = h2Heading("## " + strings.Join(h.title, " "))
 			} else {
 				section.heading, _ = h2Heading(d.content[start:min(h.end, end)])
 			}
 		}
-		section.text = d.content[start:end]
+		section.text, section.start = d.content[start:end], start
 		for ; block < len(d.blocks) && d.blocks[block].start < end; block++ {
 			b := d.blocks[block]
 			b.start, b.end = b.start-start, b.end-start
@@ -344,7 +388,7 @@ func holdsRuntimeContext(text string) bool {
 // one of those, including a note without a heading of its own.
 func isKeptSection(section taskSection, topLevel map[string]bool) bool {
 	return runtimeHeadings[section.heading] || isProtectedHeading(section.heading) ||
-		section.protectedTitle() || section.holdsNextTitle ||
+		section.protected || section.protectedTitle() || section.holdsNextTitle ||
 		holdsRuntimeContext(section.text) || swallowsProtected(section, topLevel)
 }
 
@@ -424,7 +468,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	// text before the first heading stays with the structure, and the pointer
 	// goes right after it, so text the agent appends later never becomes part
 	// of the pointer.
-	tail := splitAtPointerEnd(groupListItems(doc.sections(bounds.StructureEnd, len(content)), bounds.StructureEnd, keeps))
+	tail := splitAtPointerEnd(groupListItems(doc.splitContained(doc.sections(bounds.StructureEnd, len(content))), bounds.StructureEnd, keeps))
 	offsets := make([]int, len(tail))
 	for i, offset := 0, bounds.StructureEnd; i < len(tail); i++ {
 		offsets[i], offset = offset, offset+len(tail[i].text)
@@ -461,7 +505,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 		}
 		kept[i] = section.text
 	}
-	gaps := newGapCount(tail, kept, rest)
+	gaps := newGapCount(doc, tail, kept, rest)
 
 	// Move the fewest oldest history sections for the Task, with the pointer
 	// naming exactly what moves, to fit the target; if none fits, move all.
@@ -512,18 +556,25 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	var b strings.Builder
 	b.WriteString(prefix + separator)
 	pointer := renderHistoryPointer(opts, len(content)-keptSize, moved)
-	// The pointer is a section, and the comment ending it a block.
+	// The pointer is a section, the comment ending it a block, and what it
+	// lists a list.
 	want.sections = append(want.sections, sectionStart{offset: b.Len()})
+	for _, list := range readTask(pointer).lists {
+		want.lists = append(want.lists, b.Len()+list.start)
+	}
 	endMarker := b.Len() + strings.LastIndex(pointer, taskHistoryEnd)
 	want.blocks = append(want.blocks, blockSpan{endMarker, endMarker + len(taskHistoryEnd), true})
 	b.WriteString(pointer)
+	// after is where what was last written ends in the Task.
+	after := -1
 	for i := rest; i < len(tail); i++ {
 		if kept[i] == "" {
 			continue
 		}
-		b.WriteString(gapBefore(b.String(), tail, kept, i))
+		b.WriteString(doc.gapBefore(b.String(), after, tail, kept, i))
 		want.copied(doc, offsets[i], offsets[i]+len(kept[i]), b.Len())
 		b.WriteString(kept[i])
+		after = offsets[i] + len(kept[i])
 	}
 	compacted := b.String()
 	if !readsAs(compacted, want) {
@@ -545,64 +596,79 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 
 // gapBefore returns what is written between written and section i once what
 // preceded it is gone (see separatorFor).
-func gapBefore(written string, tail []taskSection, kept []string, i int) string {
+func (d taskDocument) gapBefore(written string, after int, tail []taskSection, kept []string, i int) string {
 	if i > 0 && kept[i-1] != "" {
 		return ""
 	}
-	return separatorFor(written, tail[i])
+	return d.separatorFor(written, after, tail[i])
 }
 
 // joinRule ends any list or quote above it.
 const joinRule = "***\n\n"
 
-// separatorFor returns what keeps an underlined title or a note, written after
-// written rather than what preceded it, from continuing the paragraph, list or
-// quote now above it: a blank line, and for an indented one, which a list
-// would take in all the same, a rule that ends any.
-func separatorFor(written string, section taskSection) string {
+// separatorFor returns what keeps an underlined title, a list item or a note,
+// written after written rather than what preceded it, from continuing the
+// paragraph, list or quote now above it: a blank line, and a rule that ends any
+// list for an indented one, which a list would take in all the same, and for
+// one starting a list other than the one now above. after is where the last of
+// written ends in the Task, or negative for the history pointer.
+func (d taskDocument) separatorFor(written string, after int, section taskSection) string {
 	if !section.mayJoin() {
 		return ""
 	}
 	gap := blankLineAfter(written)
 	// The history pointer's closing comment already ends whatever is above;
 	// anything added after it would read as a note.
-	if section.indented() && !strings.HasSuffix(written, pointerEnd) {
+	if (section.indented() || d.otherList(after-1, section)) && !strings.HasSuffix(written, pointerEnd) {
 		gap += joinRule
 	}
 	return gap
 }
 
+// otherList reports whether section starts in a list, and offset is in
+// another.
+func (d taskDocument) otherList(offset int, section taskSection) bool {
+	if offset < 0 {
+		return false
+	}
+	first := section.start + len(section.text) - len(strings.TrimLeft(section.text, blankSpace))
+	above, own := d.listAt(offset), d.listAt(first)
+	return above >= 0 && own >= 0 && above != own
+}
+
 // gapCount follows the size of the blank lines gapBefore adds as history is
 // dropped, oldest first.
 type gapCount struct {
+	doc   taskDocument
 	tail  []taskSection
 	kept  []string
 	sizes []int
 	total int
-	// previous is what is written before the section being dropped, found
-	// by looking at each section once.
-	previous string
-	scanned  int
+	// previous is what is written before the section being dropped, and ends
+	// at previousEnd in the Task, found by looking at each section once.
+	previous    string
+	previousEnd int
+	scanned     int
 }
 
 // pointerEnd is how the history pointer, written before every section counted,
 // ends.
 const pointerEnd = taskHistoryEnd + "\n"
 
-func newGapCount(tail []taskSection, kept []string, rest int) *gapCount {
-	g := &gapCount{tail: tail, kept: kept, sizes: make([]int, len(tail)), previous: pointerEnd, scanned: rest}
-	previous := pointerEnd
+func newGapCount(doc taskDocument, tail []taskSection, kept []string, rest int) *gapCount {
+	g := &gapCount{doc: doc, tail: tail, kept: kept, sizes: make([]int, len(tail)), previous: pointerEnd, previousEnd: -1, scanned: rest}
+	previous, end := pointerEnd, -1
 	for i := rest; i < len(tail); i++ {
 		if kept[i] != "" {
-			g.set(i, previous)
-			previous = kept[i]
+			g.set(i, previous, end)
+			previous, end = kept[i], tail[i].start+len(kept[i])
 		}
 	}
 	return g
 }
 
-func (g *gapCount) set(i int, written string) {
-	size := len(gapBefore(written, g.tail, g.kept, i))
+func (g *gapCount) set(i int, written string, after int) {
+	size := len(g.doc.gapBefore(written, after, g.tail, g.kept, i))
 	g.total += size - g.sizes[i]
 	g.sizes[i] = size
 }
@@ -614,26 +680,30 @@ func (g *gapCount) drop(i int) {
 	g.sizes[i] = 0
 	for ; g.scanned < i; g.scanned++ {
 		if g.kept[g.scanned] != "" {
-			g.previous = g.kept[g.scanned]
+			g.previous, g.previousEnd = g.kept[g.scanned], g.tail[g.scanned].start+len(g.kept[g.scanned])
 		}
 	}
 	for next := i + 1; next < len(g.tail); next++ {
 		if g.kept[next] != "" {
-			g.set(next, g.previous)
+			g.set(next, g.previous, g.previousEnd)
 			return
 		}
 	}
 }
 
 // outline is how a Task reads where compaction cares: where its sections
-// start, and where its code and HTML blocks start and end and whether each is
-// closed.
+// and lists start, where the headings it keeps inside lists and quotes are, and
+// where its code and HTML blocks start and end and whether each is closed.
 type outline struct {
-	sections []sectionStart
-	blocks   []blockSpan
+	sections  []sectionStart
+	blocks    []blockSpan
+	protected []int
+	lists     []int
 	// What is copied is written in the order it is read, so each of these
-	// moves forward through the headings and blocks once.
-	heading, block int
+	// moves forward through what the Task holds once.
+	heading, block, contained, list int
+	// listed counts the lists whose start in what is written is known.
+	listed int
 }
 
 // sectionStart is a section's place; nested says its heading is inside a list.
@@ -664,6 +734,20 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 			o.sections = append(o.sections, sectionStart{at + h.start - from, !h.underlined && !h.topLevel})
 		}
 	}
+	for ; o.contained < len(d.protected) && d.protected[o.contained].start < to; o.contained++ {
+		if h := d.protected[o.contained]; h.start >= from {
+			o.protected = append(o.protected, at+h.start-from)
+		}
+	}
+	for ; o.list < len(d.lists) && d.lists[o.list].start < to; o.list++ {
+		l := d.lists[o.list]
+		if first := max(l.start, from); first < min(l.last, to) && o.listed <= o.list {
+			o.lists, o.listed = append(o.lists, at+first-from), o.list+1
+		}
+		if l.end > to {
+			break // more of it may be written later
+		}
+	}
 	for ; o.block < len(d.blocks) && d.blocks[o.block].start < to; o.block++ {
 		if b := d.blocks[o.block]; b.start >= from {
 			span := blockSpan{at + b.start - from, at + b.start - from + len(strings.TrimRight(d.content[b.start:b.end], blankSpace)), b.closed}
@@ -676,11 +760,13 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 }
 
 // readsAs reports whether content reads as want says: no section or block lost,
-// none made out of what was text, and no block left open that was not.
+// none made out of what was text, no list joined or parted, and no block left
+// open that was not.
 func readsAs(content string, want outline) bool {
 	var got outline
 	got.copied(readTask(content), 0, len(content), 0)
-	return slices.Equal(got.sections, want.sections) && slices.Equal(got.blocks, want.blocks)
+	return slices.Equal(got.sections, want.sections) && slices.Equal(got.blocks, want.blocks) &&
+		slices.Equal(got.protected, want.protected) && slices.Equal(got.lists, want.lists)
 }
 
 // settingsSpan returns the byte range of the section a continuation writes the
@@ -736,7 +822,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	var kept []bool
 	size := 0
 	if from < to {
-		sections = groupListItems(doc.sections(from, to), from, keeps)
+		sections = groupListItems(doc.splitContained(doc.sections(from, to)), from, keeps)
 		kept = make([]bool, len(sections))
 		for i, offset := 0, from; i < len(sections); i++ {
 			if kept[i] = keeps(offset, sections[i]); !kept[i] {
@@ -764,11 +850,16 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	cut, dropped := false, false
+	// after is where what was last written ends in the Task.
+	after := from
 	// write adds text, which holds the first keep bytes of the section at
 	// offset, and returns where it lands.
 	write := func(section taskSection, offset, keep int, text string) int {
 		if dropped {
-			b.WriteString(separatorFor(b.String(), section))
+			b.WriteString(doc.separatorFor(b.String(), after, section))
+		}
+		if keep > 0 {
+			after = offset + keep
 		}
 		at := from + b.Len()
 		want.cut(doc, offset, offset+keep, at, at+len(strings.TrimRight(text, blankSpace)))
@@ -800,7 +891,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 				text := strings.TrimRight(section.text[:keep]+closer, blankSpace)
 				want.blocks = append(want.blocks, blockSpan{at + opened, at + len(text), true})
 			}
-			cut = true
+			cut, dropped = true, true
 		default:
 			cut, dropped = true, true
 			moved = append(moved, section.label())
