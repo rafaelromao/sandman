@@ -102,7 +102,7 @@ func (b markdownBlock) endsBy(prefix string) bool {
 		// An HTML block can end on the line that opens it, which a marker
 		// further down does not.
 		content := unquoted(line, b.quotes)
-		return (at <= b.start || !isSandmanMarker(content)) && holdsHTMLEnd(content, b.htmlKind)
+		return (at <= b.start || !keepsOpen(content, b.htmlKind)) && holdsHTMLEnd(content, b.htmlKind)
 	}
 	if at <= b.start {
 		return false
@@ -207,11 +207,11 @@ func (p leafParser) Continue(node ast.Node, reader text.Reader, context parser.C
 	return state
 }
 
-// passesMarker reports whether line is a Sandman marker line that would end a
-// block it did not open, and so is part of it.
+// passesMarker reports whether line is a Sandman line that would end a block it
+// did not open, and so is part of it.
 func passesMarker(node *ast.HTMLBlock, line string, source []byte) bool {
 	kind := int(node.HTMLBlockType)
-	if kind >= len(htmlEnds) || !isSandmanMarker(line) || !holdsHTMLEnd(line, kind) {
+	if kind >= len(htmlEnds) || !keepsOpen(line, kind) || !holdsHTMLEnd(line, kind) {
 		return false
 	}
 	// A block its first line ends closes here, before this line is read.
@@ -281,7 +281,10 @@ func closingFence(line string) (char byte, length int, ok bool) {
 var rawTagEnd = regexp.MustCompile(`(?i)^.*</(?:script|pre|style|textarea)>.*`)
 
 // htmlEnds are the end conditions of HTML block types 2 to 5.
-var htmlEnds = [6]string{2: "-->", 3: "?>", 4: ">", 5: "]]>"}
+var htmlEnds = [6]string{htmlComment: "-->", 3: "?>", 4: ">", 5: "]]>"}
+
+// htmlComment is the HTML block type of a comment.
+const htmlComment = 2
 
 var rawTags = []string{"script", "pre", "style", "textarea"}
 
@@ -304,11 +307,8 @@ func findClosers(content string) *blockClosers {
 			lines.starts = append(lines.starts, start)
 			lines.longest = append(lines.longest, length)
 		}
-		if isSandmanMarker(line) {
-			continue
-		}
 		for kind := 1; kind < len(c.html); kind++ {
-			if holdsHTMLEnd(line, kind) {
+			if holdsHTMLEnd(line, kind) && !keepsOpen(line, kind) {
 				c.html[kind].starts = append(c.html[kind].starts, start)
 			}
 		}
@@ -347,6 +347,13 @@ func (c *blockClosers) ends(node ast.Node, line []byte, offset int) bool {
 		return holdsHTMLEnd(string(line), kind) || c.html[kind].from(start+1) < len(c.html[kind].starts)
 	}
 	return true
+}
+
+// keepsOpen reports whether line ends no HTML block of type kind that it did
+// not open: a marker comment ends no comment, and the history pointer's closing
+// line, which Sandman writes after text of any kind, ends no block at all.
+func keepsOpen(line string, kind int) bool {
+	return isSandmanMarker(line) && (kind == htmlComment || strings.Trim(line, blankSpace) == taskHistoryEnd)
 }
 
 // isSandmanMarker recognises a line holding one of Sandman's marker comments

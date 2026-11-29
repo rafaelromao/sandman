@@ -1766,8 +1766,8 @@ func TestCompactTask_CutsAHeadingBetweenLinesWhenACutLineWouldBeABlock(t *testin
 	}
 }
 
-// A cut that would leave none of the step's own text leaves the step whole, and
-// a heading keeps its level.
+// A cut stopping short at a long underlined title leaves the step whole, and a
+// heading keeps its level.
 func TestCompactTask_NeverDropsTheOpeningOfNextStep(t *testing.T) {
 	long := strings.Repeat("=", 6000) + "x"
 	for name, body := range map[string]string{
@@ -1776,6 +1776,13 @@ func TestCompactTask_NeverDropsTheOpeningOfNextStep(t *testing.T) {
 		"quoted heading":                "> NOW: verify rollback\n> " + long + "\n> more log text\n> ---\n",
 		"listed heading":                "- NOW: verify rollback\n  " + long + "\n  more log text\n  ---\n",
 		"with a status after":           "[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n## Status: z\n",
+		"after a comment":               "<!-- Active step below -->\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after a long comment":          "<!--\nnote\n-->\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after a link definition":       "[ref]: /u\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after a heading":               "### Current position\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after a rule":                  "***\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after a paragraph":             "Context:\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"after an empty code block":     "```\n```\n\n[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", body, 1)
@@ -1805,5 +1812,21 @@ func TestReadsAs_ComparesHeadingLevels(t *testing.T) {
 
 	if !readsAs(content, want) || readsAs("> a\n> ===\n", want) {
 		t.Fatalf("outline = %+v", want)
+	}
+}
+
+// A Sandman marker line ends a block it does not own unless that block is a
+// comment, as CommonMark says.
+func TestCompactTask_EndsADeclarationAtAMarkerLine(t *testing.T) {
+	plan := "## Plan\n\n<!DOCTYPE\n## Draft example\n<!-- sandman:note abc -->\n\nVerify the rollback.\n"
+	task := structuredTask(checkpoint(1, 3000), "\n"+plan, checkpoint(2, 3000))
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, plan) || slices.Contains(headingsIn(got.Content), "## Draft example") {
+		t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+	}
+	if again := compact(got.Content, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%s", again.Content)
 	}
 }

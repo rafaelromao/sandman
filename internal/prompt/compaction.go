@@ -883,25 +883,21 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	// The step's own section is kept from its heading: one that does not fit
-	// leaves the step whole, as does a cut keeping none of the step's body.
+	// leaves the step whole, as does a cut stopping at an underlined title with
+	// less than half the limit used, since so long a title may be the
+	// instruction.
 	uncut := *want
 	whole := func() (string, []string, bool) {
 		*want = uncut
 		want.copied(doc, from, end, from)
 		return structure, nil, false
 	}
-	// opening is where the first line of the body begins, or -1.
-	opening, held := -1, false
 	for i, section := range sections {
 		if section.text == "" {
 			continue
 		}
 		if !kept[i] && section.headingLength > room {
 			return whole()
-		}
-		opening = firstLineAfter(doc.content[from:to], section.headingLength)
-		if opening >= 0 {
-			opening += from
 		}
 		break
 	}
@@ -920,7 +916,6 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		if keep > 0 {
 			after = offset + keep
 		}
-		held = held || offset <= opening && opening < offset+keep
 		at := from + b.Len()
 		want.cut(doc, offset, offset+keep, at, at+len(strings.TrimRight(text, blankSpace)))
 		b.WriteString(text)
@@ -979,6 +974,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 					}
 				}
 			}
+			if nextStepLimit-room+keep < nextStepLimit/2 && doc.titleAt(start+keep) {
+				return whole()
+			}
 			if keep <= 0 {
 				cut, dropped = true, true
 				moved = append(moved, section.label())
@@ -997,22 +995,26 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			moved = append(moved, section.label())
 		}
 	}
-	if opening >= 0 && !held {
-		return whole()
-	}
 	want.copied(doc, to, end, from+b.Len())
 	return structure[:from] + b.String() + structure[to:], moved, true
 }
 
-// firstLineAfter returns where the first line of text after offset begins that
-// is neither blank nor a Sandman marker, or -1.
-func firstLineAfter(text string, offset int) int {
-	for start := offset; start < len(text); start = lineEnd(text, start) {
-		if line := text[start:lineEnd(text, start)]; strings.TrimSpace(line) != "" && !isSandmanMarker(line) {
-			return start
+// titleAt reports whether the text at offset, blank and marker lines aside, is
+// part of an underlined heading's title.
+func (d taskDocument) titleAt(offset int) bool {
+	for offset < len(d.content) {
+		line := d.content[offset:lineEnd(d.content, offset)]
+		if strings.TrimSpace(line) != "" && !isSandmanMarker(line) {
+			break
+		}
+		offset += len(line)
+	}
+	for _, h := range d.others {
+		if h.underline > 0 && h.start <= offset && offset < h.underline {
+			return true
 		}
 	}
-	return -1
+	return false
 }
 
 // keptItemBound returns the index of the first kept list item after text that
