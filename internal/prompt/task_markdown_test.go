@@ -372,9 +372,8 @@ func TestCompactTask_CapsNextStepWithAddedHeadings(t *testing.T) {
 // Cutting inside an HTML block closes it, as cutting a code block does.
 func TestCompactTask_ClosesAnHTMLBlockItCutsInNextStep(t *testing.T) {
 	for name, block := range map[string]struct{ open, prefix, closer string }{
-		"comment":          {"<!--\n", "", "-->"},
-		"raw tag":          {"<pre>\n", "", "</pre>"},
-		"quoted a comment": {"> <!--\n", "> ", "> -->"},
+		"raw tag":              {"<pre>\n", "", "</pre>"},
+		"quoted a declaration": {"> <!DOCTYPE\n", "> ", "> >"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			step := block.open + block.prefix + "NOW: fix the test.\n" + strings.Repeat(block.prefix+"FAIL some test line\n", 300) + block.closer
@@ -395,6 +394,42 @@ func TestCompactTask_ClosesAnHTMLBlockItCutsInNextStep(t *testing.T) {
 				t.Fatal("a second compaction changed the Task")
 			}
 		})
+	}
+}
+
+// A comment is no text, so none is cut into: the step is cut before it, or left
+// whole.
+func TestCompactTask_NeverCutsIntoAComment(t *testing.T) {
+	for name, block := range map[string]struct{ open, prefix, closer string }{
+		"comment":          {"<!--\n", "", "-->"},
+		"quoted a comment": {"> <!--\n", "> ", "> -->"},
+	} {
+		comment := block.open + strings.Repeat(block.prefix+"FAIL some test line\n", 300) + block.closer
+		for placing, step := range map[string]struct {
+			text string
+			cut  bool
+		}{
+			"first":      {comment, false},
+			"after text": {openingText + "\n" + comment, true},
+		} {
+			t.Run(name+" "+placing, func(t *testing.T) {
+				task := strings.Replace(structuredTask(checkpoints(12, 1000)...), "Implement the first slice.", step.text, 1)
+
+				got := compact(task, true)
+
+				from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+				if !got.Compacted || from < 0 || to < from {
+					t.Fatalf("compacted = %t (%s)", got.Compacted, got.Reason)
+				}
+				kept := got.Content[from:to]
+				if cut := !strings.Contains(kept, step.text); cut != step.cut || cut && (strings.Contains(kept, "FAIL") || len(kept) > nextStepLimit) {
+					t.Fatalf("kept %d bytes: %q", len(kept), kept[max(len(kept)-200, 0):])
+				}
+				if again := compact(got.Content, true); again.Compacted {
+					t.Fatal("a second compaction changed the Task")
+				}
+			})
+		}
 	}
 }
 
@@ -1875,6 +1910,9 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 		"empty code blocks before a list":  strings.Repeat("```\n```\n", 320) + "\n- " + opening + "\n" + rows,
 		"quote lines before a long title":  strings.Repeat(">\n", 1250) + "\n[" + opening + "]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
 		"a blank code block before a list": "```\n" + strings.Repeat("\n", 2500) + "```\n\n- " + opening + "\n" + rows,
+		"a comment with text after it":     "<!--\n" + strings.Repeat("metadata line\n", 200) + "--> a\n\n[" + opening + "]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"a comment longer than the limit":  "<!--\n" + strings.Repeat("metadata line\n", 400) + "-->\n\n" + opening + "\n",
+		"the same in a quote":              "> <!--\n" + strings.Repeat("> metadata line\n", 400) + "> -->\n\n" + opening + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if step := compacted(t, body); !strings.Contains(step, body) {
@@ -1884,10 +1922,11 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 	}
 	// What a quote, list or code block holds counts.
 	for name, row := range map[string]string{
-		"a long log is still cut":   "old log line\n\n",
-		"a quoted log is still cut": "> old log line\n",
-		"a listed log is still cut": "- old log line\n",
-		"a fenced log is still cut": "```\nold log line\n```\n",
+		"a long log is still cut":    "old log line\n\n",
+		"a quoted log is still cut":  "> old log line\n",
+		"a listed log is still cut":  "- old log line\n",
+		"a fenced log is still cut":  "```\nold log line\n```\n",
+		"text after comments counts": "<!-- n --> old log line\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := "- " + opening + "\n\n" + strings.Repeat(row, 600)

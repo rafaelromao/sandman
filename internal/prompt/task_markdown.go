@@ -57,14 +57,6 @@ type headingLines struct {
 	closer     string // an underline closing the heading cut short
 }
 
-// textLine is the part of a line a block holds as its content.
-type textLine struct {
-	from, to int
-	// comment is past where the last line of the comment holding it begins,
-	// or 0.
-	comment int
-}
-
 // markdownList is a list outside any other block: its first line, the end of
 // its last line of text and where what follows it begins.
 type markdownList struct {
@@ -135,9 +127,9 @@ type taskDocument struct {
 	// others are the lines of every H1 and underlined heading, whatever
 	// holds it.
 	others []headingLines
-	// text maps the start of every line a block holds content on, whatever
-	// holds the block, to that content.
-	text map[int]textLine
+	// text maps the start of every line a block holds text on, whatever holds
+	// the block, to that text.
+	text map[int]text.Segment
 	// contained maps each line of a code or HTML block that quote or list
 	// markers precede to where the block's own text on it begins.
 	contained map[int]int
@@ -526,47 +518,45 @@ func (d *taskDocument) containers(node ast.Node) (start, depth int) {
 	return start, depth
 }
 
-// noteText records the content of node, which only a leaf block has. A link
-// reference definition holds no text.
+// noteText records the text of node, which only a leaf block has. A link
+// reference definition holds none, and a comment only what follows its end,
+// however little of the comment a cut would keep.
 func (d *taskDocument) noteText(node ast.Node) {
 	if node.Type() != ast.TypeBlock || node.Kind() == ast.KindLinkReferenceDefinition {
 		return
 	}
 	lines := segments(node.Lines())
-	comment := 0
 	if html, ok := node.(*ast.HTMLBlock); ok {
 		if html.HasClosure() {
 			lines = append(lines, html.ClosureLine)
 		}
 		if int(html.HTMLBlockType) == htmlComment && len(lines) > 0 {
 			last := lines[len(lines)-1]
-			line := d.content[last.Start:last.Stop]
-			end := strings.LastIndex(line, htmlEnds[htmlComment])
-			if end >= 0 && strings.TrimSpace(line[end+len(htmlEnds[htmlComment]):]) == "" {
-				comment = lineStart(d.content, last.Start) + 1
+			end := strings.LastIndex(d.content[last.Start:last.Stop], htmlEnds[htmlComment])
+			if end < 0 {
+				return
 			}
+			last.Start += end + len(htmlEnds[htmlComment])
+			lines = []text.Segment{last}
 		}
 	}
 	if d.text == nil && len(lines) > 0 {
-		d.text = map[int]textLine{}
+		d.text = map[int]text.Segment{}
 	}
 	for _, line := range lines {
-		d.text[lineStart(d.content, line.Start)] = textLine{line.Start, line.Stop, comment}
+		d.text[lineStart(d.content, line.Start)] = line
 	}
 }
 
-// textSize returns how many bytes of block content the lines from from to to
-// hold. Markers, blank lines, rules, empty items and link reference definitions
-// are none of it, nor is a comment kept whole: one to cuts through is content,
-// since it is then what is cut.
+// textSize returns how many bytes of text the lines from from to to hold.
+// Markers, blank lines, rules, empty items, link reference definitions and
+// comments are none of it.
 func (d taskDocument) textSize(from, to int) (size int) {
 	for start := from; start < to; start = lineEnd(d.content, start) {
-		line, ok := d.text[start]
-		if !ok || line.comment > 0 && line.comment <= to || line.from >= to {
-			continue
-		}
-		if part := d.content[line.from:min(line.to, to)]; strings.TrimSpace(part) != "" {
-			size += len(part)
+		if line, ok := d.text[start]; ok && line.Start < to {
+			if part := d.content[line.Start:min(line.Stop, to)]; strings.TrimSpace(part) != "" {
+				size += len(part)
+			}
 		}
 	}
 	return size
