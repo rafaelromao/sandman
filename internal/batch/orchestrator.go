@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1613,6 +1614,11 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		return nil, fmt.Errorf("resolve runtime: %w", err)
 	}
 	sandboxMode = resolvedMode
+	// Refuse ports the resolved runtime cannot forward before any preflight,
+	// image build or container start; the docker fallback lands here too.
+	if len(cfg.SandboxHostPorts) > 0 && sandboxMode == "docker" {
+		return nil, fmt.Errorf("sandbox_host_ports requires the podman sandbox; the resolved docker runtime cannot forward host loopback ports (use --sandbox podman, or remove sandbox_host_ports)")
+	}
 
 	agentName := strings.TrimSpace(req.Agent)
 	if agentName == "" {
@@ -2466,6 +2472,9 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		startOpts.SSH = true
 	}
 	startOpts.RemoteScheme = rm
+	if sandboxMode == "podman" {
+		startOpts.HostPorts = slices.Clone(cfg.SandboxHostPorts)
+	}
 
 	sbFactory := o.sandboxFactory
 	if sbFactory == nil {
