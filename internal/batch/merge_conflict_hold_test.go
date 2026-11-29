@@ -1,0 +1,111 @@
+package batch
+
+import (
+	"testing"
+
+	"github.com/rafaelromao/sandman/internal/events"
+)
+
+// A merge-conflict hold waits for a new head or new review evidence. The
+// observer attaches the PR's review request to some observations and drops it
+// at expiry boundaries on others, so the same request appearing or vanishing
+// must not read as new evidence (#3051). A different request or response, or
+// a new head, still is.
+
+func mergeConflictEvidence(trigger string, responses ...string) map[string]any {
+	evidence := map[string]any{"gate": "merge-conflict", "reason": "MERGE_CONFLICT", "head_sha": "head-1"}
+	if trigger == "" {
+		return evidence
+	}
+	list := make([]any, 0, len(responses))
+	for _, id := range responses {
+		list = append(list, map[string]any{"id": id})
+	}
+	evidence["review_request"] = map[string]any{"trigger_id": trigger, "responses": list}
+	return evidence
+}
+
+// stalledSession returns a session whose Run already waits on the given
+// stalled evidence, observed at head.
+func stalledSession(head string, stalled ...map[string]any) *runSession {
+	signatures := make([]any, 0, len(stalled))
+	for _, evidence := range stalled {
+		signatures = append(signatures, resumeSignature(evidence, "head-1"))
+	}
+	log := &spyEventLog{events: []events.Event{
+		{Type: "run.started", RunID: "run", Payload: map[string]any{"branch": "b"}},
+		{Type: "run.await", RunID: "run", Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: signatures}},
+	}}
+	return &runSession{deps: runDeps{eventLog: log}, decisionPRHead: head}
+}
+
+func TestMergeConflictHold_SameReviewEvidenceAppearingOrVanishingKeepsWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		stalled, latest map[string]any
+	}{
+		{"request appears after the stall", mergeConflictEvidence(""), mergeConflictEvidence("T1", "R1")},
+		{"request vanishes after the stall", mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := stalledSession("head-1", tc.stalled)
+			verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest})
+			if verdict.Action != lifecycleAwait || verdict.Evidence["reason"] != resumeStalledReason {
+				t.Fatalf("verdict = %v/%v, want the stalled hold to keep waiting", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+}
+
+func TestMergeConflictHold_NewReviewEvidenceOrHeadRelaunches(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		head    string
+		stalled []map[string]any
+		latest  map[string]any
+	}{
+		{"new response", "head-1", []map[string]any{mergeConflictEvidence("T1", "R1")}, mergeConflictEvidence("T1", "R1", "R2")},
+		{"new request", "head-1", []map[string]any{mergeConflictEvidence("T1", "R1")}, mergeConflictEvidence("T2")},
+		// Once a request is known for this head, a different one is progress.
+		{"new request after a stall without one", "head-1",
+			[]map[string]any{mergeConflictEvidence(""), mergeConflictEvidence("T1", "R1")}, mergeConflictEvidence("T2")},
+		{"new head", "head-2", []map[string]any{mergeConflictEvidence("")}, mergeConflictEvidence("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := stalledSession(tc.head, tc.stalled...)
+			verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest})
+			if verdict.Action != lifecycleResume {
+				t.Fatalf("verdict = %v/%v, want a relaunch on new evidence", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+}
+
+// With no request recorded for the head, the first request seen cannot be
+// told apart from the retained one returning, so the hold keeps waiting.
+func TestMergeConflictHold_FirstRequestAfterAStallWithoutOneWaits(t *testing.T) {
+	s := stalledSession("head-1", mergeConflictEvidence(""))
+	verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T2")})
+	if verdict.Action != lifecycleAwait {
+		t.Fatalf("verdict = %v/%v, want the hold to keep waiting", verdict.Action, verdict.Evidence)
+	}
+	if stalled := stalledResumes(verdict.Evidence); !containsSignature(stalled, resumeSignature(mergeConflictEvidence("T2"), "head-1")) {
+		t.Fatalf("stalled = %v, want the request recorded so a later different one is progress", stalled)
+	}
+}
+
+// The relaxed match belongs to merge-conflict holds only: review gates still
+// treat a request appearing as new evidence.
+func TestMergeConflictHold_EquivalenceStaysConfined(t *testing.T) {
+	for _, gate := range []string{gateActionableFeedback, gateBlindReviewRequired} {
+		t.Run(gate, func(t *testing.T) {
+			without := map[string]any{"gate": gate, "reason": informalFeedbackReason, "head_sha": "head-1"}
+			with := cloneLifecycleExtras(without)
+			with["review_request"] = map[string]any{"trigger_id": "T1"}
+			stalled := []string{resumeSignature(without, "head-1")}
+			if containsSignature(stalled, resumeSignature(with, "head-1")) {
+				t.Fatalf("%s: a request appearing matched a stall without one", gate)
+			}
+		})
+	}
+}

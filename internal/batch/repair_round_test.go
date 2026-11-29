@@ -1,0 +1,69 @@
+package batch
+
+import "testing"
+
+// The in-session relaunch allowance is per repair round (head and review
+// request). A request appearing or vanishing on the same head is the same
+// round, so it must not grant a fresh allowance (#3051); a different request
+// or a new head still starts a new one.
+
+func triggerEvidence(gate, reason, trigger string) map[string]any {
+	evidence := map[string]any{"gate": gate, "reason": reason, "head_sha": "head-1"}
+	if trigger != "" {
+		evidence["review_request"] = map[string]any{"trigger_id": trigger}
+	}
+	return evidence
+}
+
+// relaunches feeds each observation to the continuity decision in order and
+// reports which ones relaunched the implementor.
+func relaunches(t *testing.T, gate, reason string, triggers ...string) []bool {
+	t.Helper()
+	s := &runSession{deps: runDeps{eventLog: &spyEventLog{}}, decisionPRHead: "head-1"}
+	got := make([]bool, 0, len(triggers))
+	for _, trigger := range triggers {
+		evidence := triggerEvidence(gate, reason, trigger)
+		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: evidence})
+		resumed := verdict.Action == lifecycleResume
+		if resumed {
+			s.recordResume(evidence, false)
+		}
+		got = append(got, resumed)
+	}
+	return got
+}
+
+func TestRepairRound_RequestFlappingSharesOneAllowance(t *testing.T) {
+	for _, gate := range []struct{ gate, reason string }{
+		{"merge-conflict", "MERGE_CONFLICT"},
+		{"ci-failure", "CI_FAILURE"},
+	} {
+		t.Run(gate.gate, func(t *testing.T) {
+			got := relaunches(t, gate.gate, gate.reason, "", "T1", "", "T1", "")
+			want := []bool{true, true, true, false, false}
+			if !equalBools(got, want) {
+				t.Fatalf("relaunches = %v, want %v: the allowance must not reset when the same request flaps", got, want)
+			}
+		})
+	}
+}
+
+func TestRepairRound_DifferentRequestStartsANewRound(t *testing.T) {
+	got := relaunches(t, "merge-conflict", "MERGE_CONFLICT", "T1", "T1", "T1", "T1", "", "T2")
+	want := []bool{true, true, true, false, false, true}
+	if !equalBools(got, want) {
+		t.Fatalf("relaunches = %v, want %v: T1 then no request then T2 is a new round", got, want)
+	}
+}
+
+func equalBools(a, b []bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

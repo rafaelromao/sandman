@@ -413,7 +413,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	used := o.resumeCount
 	if gate == gateActionableFeedback {
 		used = o.feedbackAllowance.usedFor(allowanceRound)
-	} else if o.lastResumeRound != "" && allowanceRound != o.lastResumeRound {
+	} else if o.lastResumeRound != "" && !sameRepairRound(o.lastResumeRound, allowanceRound) {
 		o.resumeCount = 0
 		used = 0
 	}

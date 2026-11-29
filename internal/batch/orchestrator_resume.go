@@ -235,7 +235,7 @@ func (s *runSession) recordResume(evidence map[string]any, entry bool) {
 		}
 		return
 	}
-	s.lastResumeRound = s.pendingResumeRound
+	s.lastResumeRound = specificRepairRound(s.lastResumeRound, s.pendingResumeRound)
 	if !entry {
 		s.resumeCount++
 	}

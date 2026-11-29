@@ -242,7 +242,8 @@ func latestStalledResumes(log events.EventLog, runID string) ([]string, error) {
 
 // repairRound identifies the relaunch allowance in use, independently of
 // resumeSignature. A new request can change the feedback evidence, but only
-// a new head starts a fresh feedback allowance. Other gates use request and head.
+// a new head starts a fresh feedback allowance. Other gates use request and
+// head; sameRepairRound decides when two of those rounds are the same.
 func repairRound(evidence map[string]any, liveHead string) string {
 	head := strings.ToLower(strings.TrimSpace(liveHead))
 	if head == "" {
@@ -261,6 +262,44 @@ func repairRound(evidence map[string]any, liveHead string) string {
 		}
 	}
 	return fmt.Sprintf("%s|%v", head, trigger)
+}
+
+// sameRepairRound reports whether two repair rounds share one relaunch
+// allowance. A round without a review request on the same head is the same
+// round as one with a request: the observer attaches the PR's request to some
+// observations and drops it at expiry boundaries on others, which is not new
+// work (#3051). A different request or a new head is a new round.
+func sameRepairRound(previous, current string) bool {
+	if previous == current {
+		return true
+	}
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	return previousHead == currentHead && (previousTrigger == noRoundTrigger || currentTrigger == noRoundTrigger)
+}
+
+// specificRepairRound returns the round to remember after a relaunch: the
+// current one, unless it only lacks the review request the previous round on
+// the same head carried. Keeping that request lets a later different request
+// start a new round.
+func specificRepairRound(previous, current string) string {
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	if previousHead == currentHead && currentTrigger == noRoundTrigger && previousTrigger != noRoundTrigger {
+		return previous
+	}
+	return current
+}
+
+// noRoundTrigger is how repairRound renders a round without a review request.
+const noRoundTrigger = "<nil>"
+
+func splitRepairRound(round string) (head, trigger string) {
+	head, trigger, found := strings.Cut(round, "|")
+	if !found {
+		return round, noRoundTrigger
+	}
+	return head, trigger
 }
 
 // reviewFeedbackAllowance is shared by the active row's sequential executor
@@ -313,7 +352,51 @@ func containsSignature(list []string, signature string) bool {
 			return true
 		}
 	}
-	return false
+	return mergeConflictHoldMatches(list, signature)
+}
+
+// mergeConflictHoldMatches keeps a merge-conflict hold when the only
+// difference from its stalled evidence is a missing review request. The
+// observer drops the PR's review request at expiry boundaries and restores it
+// from the retained payload later, so the same request appearing or vanishing
+// on an unchanged head is not progress (#3051). A request is compared
+// strictly once one is recorded for the head: a different request or a new
+// response is progress, as is a new head. With no request recorded, the first
+// one seen cannot be told apart from the retained one returning, so the hold
+// keeps waiting (as an empty CI execution identity does).
+func mergeConflictHoldMatches(list []string, signature string) bool {
+	candidate, ok := parseMergeConflictSignature(signature)
+	if !ok {
+		return false
+	}
+	sameHead, identified := false, false
+	for _, existing := range list {
+		held, ok := parseMergeConflictSignature(existing)
+		if !ok || held.Reason != candidate.Reason || held.Head != candidate.Head {
+			continue
+		}
+		sameHead = true
+		identified = identified || held.Trigger != nil
+	}
+	if !sameHead {
+		return false
+	}
+	return candidate.Trigger == nil || !identified
+}
+
+type mergeConflictSignature struct {
+	Gate    string `json:"gate"`
+	Reason  string `json:"reason"`
+	Head    string `json:"head"`
+	Trigger any    `json:"trigger"`
+}
+
+func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool) {
+	var parsed mergeConflictSignature
+	if json.Unmarshal([]byte(signature), &parsed) != nil || parsed.Gate != "merge-conflict" {
+		return mergeConflictSignature{}, false
+	}
+	return parsed, true
 }
 
 // resumeSignaturesEquivalent preserves historical stalled signatures while
