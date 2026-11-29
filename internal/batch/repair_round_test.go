@@ -37,6 +37,7 @@ func TestRepairRound_RequestFlappingSharesOneAllowance(t *testing.T) {
 	for _, gate := range []struct{ gate, reason string }{
 		{"merge-conflict", "MERGE_CONFLICT"},
 		{"ci-failure", "CI_FAILURE"},
+		{gateReadyToMerge, "REVIEW_APPROVED"},
 	} {
 		t.Run(gate.gate, func(t *testing.T) {
 			got := relaunches(t, gate.gate, gate.reason, "", "T1", "", "T1", "")
@@ -53,6 +54,24 @@ func TestRepairRound_DifferentRequestStartsANewRound(t *testing.T) {
 	want := []bool{true, true, true, false, false, true}
 	if !equalBools(got, want) {
 		t.Fatalf("relaunches = %v, want %v: T1 then no request then T2 is a new round", got, want)
+	}
+}
+
+func TestRepairRound_NewHeadStartsANewRound(t *testing.T) {
+	s := &runSession{deps: runDeps{eventLog: &spyEventLog{}}, decisionPRHead: "head-1"}
+	evidence := triggerEvidence("merge-conflict", "MERGE_CONFLICT", "T1")
+	for i := 0; i < s.resumeCapFor(); i++ {
+		if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: evidence}); verdict.Action != lifecycleResume {
+			t.Fatalf("relaunch %d = %v, want a resume within the allowance", i+1, verdict.Action)
+		}
+		s.recordResume(evidence, false)
+	}
+	if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: evidence}); verdict.Action == lifecycleResume {
+		t.Fatal("the allowance on head-1 did not run out")
+	}
+	s.decisionPRHead = "head-2"
+	if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: evidence}); verdict.Action != lifecycleResume {
+		t.Fatalf("new head = %v/%v, want a fresh allowance", verdict.Action, verdict.Evidence)
 	}
 }
 

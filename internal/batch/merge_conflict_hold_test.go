@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/events"
@@ -89,23 +90,47 @@ func TestMergeConflictHold_FirstRequestAfterAStallWithoutOneWaits(t *testing.T) 
 	if verdict.Action != lifecycleAwait {
 		t.Fatalf("verdict = %v/%v, want the hold to keep waiting", verdict.Action, verdict.Evidence)
 	}
-	if stalled := stalledResumes(verdict.Evidence); !containsSignature(stalled, resumeSignature(mergeConflictEvidence("T2"), "head-1")) {
+	if stalled := stalledResumes(verdict.Evidence); !slices.Contains(stalled, resumeSignature(mergeConflictEvidence("T2"), "head-1")) {
 		t.Fatalf("stalled = %v, want the request recorded so a later different one is progress", stalled)
 	}
 }
 
 // The relaxed match belongs to merge-conflict holds only: review gates still
-// treat a request appearing as new evidence.
+// relaunch when a request appears after a stall without one.
 func TestMergeConflictHold_EquivalenceStaysConfined(t *testing.T) {
 	for _, gate := range []string{gateActionableFeedback, gateBlindReviewRequired} {
 		t.Run(gate, func(t *testing.T) {
 			without := map[string]any{"gate": gate, "reason": informalFeedbackReason, "head_sha": "head-1"}
 			with := cloneLifecycleExtras(without)
 			with["review_request"] = map[string]any{"trigger_id": "T1"}
-			stalled := []string{resumeSignature(without, "head-1")}
-			if containsSignature(stalled, resumeSignature(with, "head-1")) {
-				t.Fatalf("%s: a request appearing matched a stall without one", gate)
+			other := cloneLifecycleExtras(without)
+			other["review_request"] = map[string]any{"trigger_id": "T2"}
+			for _, pair := range [][2]map[string]any{{without, with}, {with, other}} {
+				s := stalledSession("head-1", pair[0])
+				verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: pair[1]})
+				if verdict.Action != lifecycleResume {
+					t.Fatalf("%s: verdict = %v/%v, want a relaunch on the new request", gate, verdict.Action, verdict.Evidence)
+				}
 			}
 		})
+	}
+}
+
+// The hold records the request it matched, so the next different request is
+// progress: stall without a request, T1 appears and waits, then T2 relaunches.
+func TestMergeConflictHold_RecordedRequestMakesTheNextOneProgress(t *testing.T) {
+	s := stalledSession("head-1", mergeConflictEvidence(""))
+	first := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T1", "R1")})
+	if first.Action != lifecycleAwait {
+		t.Fatalf("T1 = %v/%v, want a wait", first.Action, first.Evidence)
+	}
+	log := &spyEventLog{events: []events.Event{
+		{Type: "run.started", RunID: "run", Payload: map[string]any{"branch": "b"}},
+		{Type: "run.await", RunID: "run", Payload: first.Evidence},
+	}}
+	next := &runSession{deps: runDeps{eventLog: log}, decisionPRHead: "head-1"}
+	second := applyContinuityForTest(next, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T2")})
+	if second.Action != lifecycleResume {
+		t.Fatalf("T2 after T1 was recorded = %v/%v, want a relaunch", second.Action, second.Evidence)
 	}
 }

@@ -47,7 +47,9 @@ const (
 // relevant) the review request and identities of its responses. A failed CI
 // repair is scoped to its check execution instead: review delivery or approval
 // does not advance that work. CI rollup and merge state are excluded so a
-// flapping check cannot make the same evidence look new.
+// flapping check cannot make the same evidence look new. A merge-conflict
+// signature keeps its review identity; mergeConflictHoldMatches decides when
+// its absence on one side is the same evidence.
 func resumeSignature(extras map[string]any, liveHead string) string {
 	gate, _ := extras["gate"].(string)
 	reason, _ := extras["reason"].(string)
@@ -404,6 +406,8 @@ func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool
 // review trigger/response identities; those fields never advance CI repair.
 // If an older signature has no CI execution identity, retain its hold
 // conservatively because there is no baseline from which to prove progress.
+// It is pairwise; containsSignature adds the merge-conflict rule, which
+// depends on the whole stalled list (mergeConflictHoldMatches).
 func resumeSignaturesEquivalent(left, right string) bool {
 	if left == right {
 		return true
