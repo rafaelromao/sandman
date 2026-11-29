@@ -1484,3 +1484,87 @@ func TestCompactTask_ClosesARawBlockWithItsOwnTag(t *testing.T) {
 		}
 	}
 }
+
+// The list item that bounds the cut is the first one after what is dropped, not
+// the first kept one.
+func TestCompactTask_CapsAListAfterAnEarlierKeptList(t *testing.T) {
+	early, later := "- ## Plan early\n", "  - ## Plan later\n    Verify the rollback.\n"
+	task := strings.Replace(structuredTask(), "Implement the first slice.\n",
+		"Implement the first slice.\n\n"+early+"\n## Old log\n\n"+strings.Repeat("- old log row\n", 4000)+"-  bridge\n"+later, 1)
+
+	got := compactTo(task, 36_000, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, early) || !strings.Contains(got.Content, later) || strings.Count(got.Content, "old log row") > 400 {
+		t.Fatalf("compacted = %t (%s):\n%.6000s", got.Compacted, got.Reason, got.Content)
+	}
+	if headingDepth(t, got.Content, "Plan later") != headingDepth(t, task, "Plan later") {
+		t.Fatalf("the later plan moved:\n%s", got.Content)
+	}
+	if again := compactTo(got.Content, 36_000, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%s", again.Content)
+	}
+}
+
+// A cut never ends inside a tag of an HTML block, which the closer or what
+// follows would become part of.
+func TestCompactTask_NeverCutsInsideAnHTMLTag(t *testing.T) {
+	for name, block := range map[string]struct{ open, close string }{
+		"textarea": {"<textarea title=\"", "</textarea>\n"},
+		"pre":      {"<pre>\n<span title='", "</pre>\n"},
+		"div":      {"<div>\n<a data-x=1 title = \"", "</div>\n"},
+		"quoted":   {"> <textarea\n> title=\"", "> </textarea>\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			quote := ""
+			if name == "quoted" {
+				quote = "> "
+			}
+			end := ">" + strings.Repeat("v", 10) + "\">\n"
+			if name == "pre" {
+				end = ">" + strings.Repeat("v", 10) + "'>\n"
+			}
+			for _, n := range []int{3700, 3850, 3900, 3920, 3940, 3960, 3980, 4000, 4020, 4100, 5000} {
+				html := block.open + strings.Repeat("x", n) + end + quote + paragraph("log", 6000) + block.close
+				task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+html, 1)
+
+				got := compact(task, true)
+
+				from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+				if !got.Compacted || from < 0 || to-from > nextStepLimit+200 {
+					t.Fatalf("%d: compacted = %t (%s)", n, got.Compacted, got.Reason)
+				}
+				if kept := got.Content[from:to]; strings.Contains(kept, "title") && !strings.Contains(kept, strings.TrimRight(end, "\n")) {
+					t.Fatalf("%d: cut inside the tag: %q", n, kept[len(kept)-120:])
+				}
+			}
+		})
+	}
+}
+
+func TestEndsInTag(t *testing.T) {
+	for html, inside := range map[string]bool{
+		"<pre>\n":                      false,
+		"<pre>\n<a title=\"x>y\"> z":   false,
+		"<pre>\n<a title=\"x>y":        true,
+		"<pre>\n<a title='x\">":        true,
+		"<pre>\n<a title=x>y\"":        false,
+		"<pre>\n<a a'b>":               false,
+		"<pre>\na < b":                 false,
+		"<pre>\n</":                    true,
+		"<pre>\n<!-- x >":              true,
+		"<pre>\n<!-- x -->":            false,
+		"<textarea>\n<a title=\"":      false,
+		"<pre>\n<textarea>":            true,
+		"<pre>\n<TextArea></textarea>": false,
+		"<div>\n<script>a < b":         true,
+		"<pre":                         true,
+	} {
+		raw := ""
+		if strings.HasPrefix(html, "<textarea") {
+			raw = "textarea"
+		}
+		if got := endsInTag(html, raw); got != inside {
+			t.Errorf("endsInTag(%q) = %t", html, got)
+		}
+	}
+}

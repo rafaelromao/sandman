@@ -946,10 +946,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 func (d taskDocument) keptItemBound(sections []taskSection, kept []bool, from, room int) (int, int) {
 	size, offset, end := 0, from, -1
 	for i, section := range sections {
-		if kept[i] && section.listItem && size > 0 {
-			if end < 0 {
-				break
-			}
+		// The first after what is dropped: those before it follow what they
+		// did.
+		if kept[i] && section.listItem && end >= 0 {
 			return d.siblingCut(end, section), i
 		}
 		if !kept[i] {
@@ -1050,11 +1049,15 @@ func cutInside(section taskSection, limit int) (int, string, int) {
 	prefix := section.cutLine(limit)
 	closer, delimited, _ := section.closerAfter(prefix)
 	if closer == "" {
+		if section.cutsTag(len(prefix)) {
+			return len(cutOutsideBlocks(section, limit)), "", -1
+		}
 		return len(prefix), "", -1
 	}
 	short := section.cutLine(limit - len("\n"+closer))
-	if len(short) < delimited {
-		// The block's delimiter and its closer do not both fit.
+	if len(short) < delimited || section.cutsTag(len(short)) {
+		// The block's delimiter and its closer do not both fit, or the closer
+		// would be part of a tag cut short.
 		return len(cutOutsideBlocks(section, limit)), "", -1
 	}
 	again, _, opened := section.closerAfter(short)
@@ -1067,6 +1070,24 @@ func cutInside(section taskSection, limit int) (int, string, int) {
 		again = "\n" + again
 	}
 	return len(short), again, opened
+}
+
+// cutsTag reports whether a cut at offset at ends inside a tag of an HTML block
+// read as HTML.
+func (s taskSection) cutsTag(at int) bool {
+	for _, block := range s.blocks {
+		if block.start >= at {
+			break
+		}
+		if block.html && at < block.end {
+			var html strings.Builder
+			for line := range strings.Lines(s.text[block.start:at]) {
+				html.WriteString(unquoted(line, block.quotes))
+			}
+			return endsInTag(html.String(), block.raw)
+		}
+	}
+	return false
 }
 
 // cutLine returns at most limit bytes of the section, without a last line cut

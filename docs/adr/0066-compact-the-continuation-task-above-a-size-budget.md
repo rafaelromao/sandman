@@ -88,26 +88,27 @@ updates it.
   keeps its first 4 KiB, a prefix that never resumes past the cut. It is cut at
   a line break outside code and HTML blocks; when a long line or block would
   leave less than half the limit used that way, it is cut inside and an open
-  block closed, unless the block's delimiter and its closer do not both fit.
-  The rest of the structure, every `## Plan`, execution checklists, status
-  lines and Sandman's sections are kept byte for byte. Those headings are
-  recognised indented, with a tab or closing number signs, underlined, inside a
-  list item or block quote, in any capitalisation, and with a suffix after
-  `Plan` or `Execution Checklist`. An underline is easily written under a line
-  by accident, so an underlined one of those that starts a section keeps the
-  section above it too. So is a section that holds one of those where it is not
-  read as a heading, as in a code or HTML block that swallowed it, unless the
-  block is clearly a language-tagged code example that starts with that heading
-  while a real one exists. Any section with a line a continuation takes for a
-  Runtime Context heading, even inside a code block, is also kept, so
-  compaction never moves review settings. How a continuation picks the section
-  it writes them to is unchanged: that is composition, which reads lines, and
-  compaction does not depend on it. Composition and compaction do not read
-  every heading alike, so every section that span runs into, as composition
-  reads it, is kept, the pointer goes after it, and a compaction that would
-  still change the span is not applied. If an agent removes the Next Step
-  markers the step is kept whole; if it removes the closing marker and the
-  layout cannot be verified, the Task is left unchanged.
+  block closed, unless the block's delimiter and its closer do not both fit, or
+  the cut would end inside a tag of an HTML block read as HTML. The rest of the
+  structure, every `## Plan`, execution checklists, status lines and Sandman's
+  sections are kept byte for byte. Those headings are recognised indented, with
+  a tab or closing number signs, underlined, inside a list item or block quote,
+  in any capitalisation, and with a suffix after `Plan` or `Execution
+  Checklist`. An underline is easily written under a line by accident, so an
+  underlined one of those that starts a section keeps the section above it too.
+  So is a section that holds one of those where it is not read as a heading, as
+  in a code or HTML block that swallowed it, unless the block is clearly a
+  language-tagged code example that starts with that heading while a real one
+  exists. Any section with a line a continuation takes for a Runtime Context
+  heading, even inside a code block, is also kept, so compaction never moves
+  review settings. How a continuation picks the section it writes them to is
+  unchanged: that is composition, which reads lines, and compaction does not
+  depend on it. Composition and compaction do not read every heading alike, so
+  every section that span runs into, as composition reads it, is kept, the
+  pointer goes after it, and a compaction that would still change the span is
+  not applied. If an agent removes the Next Step markers the step is kept
+  whole; if it removes the closing marker and the layout cannot be verified,
+  the Task is left unchanged.
 - **Reading.** A CommonMark parser (goldmark, block parsing only) reads the
   Task for the byte offsets of its headings, lists and code and HTML blocks.
   Nothing is rendered: what is written is sliced from the original bytes, and

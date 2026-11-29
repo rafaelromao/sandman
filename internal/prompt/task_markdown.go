@@ -72,6 +72,8 @@ type markdownBlock struct {
 	info       bool   // a fenced block with an info string
 	htmlKind   int    // an HTML block's type, 1 to 5, when it needs a closer
 	quotes     int    // the block quote markers before an HTML block's lines
+	html       bool   // an HTML block a browser reads as HTML, not text
+	raw        string // the element a type 1 HTML block's closer closes
 	indented   bool   // an indented code block
 }
 
@@ -603,30 +605,99 @@ func (d *taskDocument) addHTML(node *ast.HTMLBlock) {
 	start := lineStart(d.content, at)
 	first := d.content[start:lineEnd(d.content, start)]
 	block := markdownBlock{start: start, end: lineEnd(d.content, node.Lines().At(node.Lines().Len()-1).Start), closed: true}
-	if kind := int(node.HTMLBlockType); kind < len(htmlEnds) {
+	kind := int(node.HTMLBlockType)
+	column := max(strings.IndexByte(first, '<'), 0)
+	block.quotes = strings.Count(first[:column], ">")
+	block.html = kind == 1 || kind >= len(htmlEnds)
+	if kind < len(htmlEnds) {
 		if node.HasClosure() {
 			block.end = lineEnd(d.content, node.ClosureLine.Start)
 		}
 		// The first line as the parser takes it, without what holds the block.
 		opening := node.Lines().At(0)
 		block.closed = node.HasClosure() || holdsHTMLEnd(d.content[opening.Start:opening.Stop], kind)
-		at := max(strings.IndexByte(first, '<'), 0)
 		end, opener := htmlEnds[kind], htmlOpeners[kind]
 		if kind == 1 {
 			// The tag that opens the block, not one its attributes name.
-			lower := strings.ToLower(first[at:])
+			lower := strings.ToLower(first[column:])
 			for _, tag := range rawTags {
 				if rest, ok := strings.CutPrefix(lower, "<"+tag); ok && (rest == "" || strings.ContainsRune(" \t\r\n>", rune(rest[0]))) {
-					end, opener = "</"+tag+">", len("<"+tag)
+					end, opener, block.raw = "</"+tag+">", len("<"+tag), tag
 					break
 				}
 			}
 		}
-		block.htmlKind, block.opening = kind, at+opener
-		block.quotes = strings.Count(first[:at], ">")
-		block.closer = closerPrefix(first[:at]) + end
+		block.htmlKind, block.opening = kind, column+opener
+		block.closer = closerPrefix(first[:column]) + end
 	}
 	d.blocks = append(d.blocks, block)
+}
+
+// rawTextElements hold text, not tags, up to their own end tag.
+var rawTextElements = map[string]bool{"script": true, "style": true, "textarea": true, "title": true, "xmp": true}
+
+// endsInTag reports whether html ends inside a tag or comment, or inside an
+// element holding only text other than closed, which what follows would then
+// be part of.
+func endsInTag(html, closed string) bool {
+	html = strings.ToLower(html)
+	for {
+		at := strings.IndexByte(html, '<')
+		if at < 0 {
+			return false
+		}
+		html = html[at+1:]
+		if comment, ok := strings.CutPrefix(html, "!--"); ok {
+			end := strings.Index(comment, "-->")
+			if end < 0 {
+				return true
+			}
+			html = comment[end+len("-->"):]
+			continue
+		}
+		if html == "" || (html[0] < 'a' || html[0] > 'z') && !strings.ContainsRune("/!?", rune(html[0])) {
+			continue // the "<" is text
+		}
+		end := tagEnd(html)
+		if end < 0 {
+			return true
+		}
+		name := html[:end]
+		if after := strings.IndexAny(name, " \t\r\n/>"); after >= 0 {
+			name = name[:after]
+		}
+		html = html[end:]
+		if rawTextElements[name] {
+			text := strings.Index(html, "</"+name)
+			if text < 0 {
+				return name != closed
+			}
+			html = html[text:]
+		}
+	}
+}
+
+// tagEnd returns the offset after the ">" ending the tag html begins in, past
+// quoted attribute values, or -1.
+func tagEnd(html string) int {
+	quote, equals := byte(0), false
+	for i := 0; i < len(html); i++ {
+		switch c := html[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '>':
+			return i + 1
+		case equals && (c == '"' || c == '\''):
+			quote, equals = c, false
+		case c == '=':
+			equals = true
+		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
+			equals = false
+		}
+	}
+	return -1
 }
 
 // closerPrefix is what a block's closing line starts with, given what precedes
