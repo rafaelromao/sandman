@@ -92,18 +92,18 @@ updates it.
   leave less than half the limit used that way, it is cut inside and an open
   block closed, unless the block's delimiter and its closer do not both fit. An
   underlined heading is such a block, closed with its underline: it is
-  otherwise moved whole, never parted from it. A step whose own heading does
-  not fit is left whole. So is one whose cut would stop at an underlined title
-  with less than half the limit used, since so long a title may well be the
-  instruction. The rest of the structure, every `## Plan`, execution
-  checklists, status lines and Sandman's sections are kept byte for byte. Those
-  headings are recognised indented, with a tab or closing number signs,
-  underlined, inside a list item or block quote, in any capitalisation, and
-  with a suffix after `Plan` or `Execution Checklist`. An underline is easily
-  written under a line by accident, so an underlined one of those that starts a
-  section keeps the section above it too. So is a section that holds one of
-  those where it is not read as a heading, as in a code or HTML block that
-  swallowed it, in a quote or list or not, unless the block is clearly a
+  otherwise moved whole, never parted from it. A cut that would still use less
+  than half the limit leaves the step whole, whatever stops it there (a block
+  or heading that cannot be cut inside, or a kept list item), so the step's
+  opening is never dropped. The rest of the structure, every `## Plan`,
+  execution checklists, status lines and Sandman's sections are kept byte for
+  byte. Those headings are recognised indented, with a tab or closing number
+  signs, underlined, inside a list item or block quote, in any capitalisation,
+  and with a suffix after `Plan` or `Execution Checklist`. An underline is
+  easily written under a line by accident, so an underlined one of those that
+  starts a section keeps the section above it too. So is a section that holds
+  one of those where it is not read as a heading, as in a code or HTML block
+  that swallowed it, in a quote or list or not, unless the block is clearly a
   language-tagged code example that starts with that heading while a real one
   exists. Any section with a line a continuation takes for a Runtime Context
   heading, even inside a code block, is also kept, so compaction never moves
@@ -158,15 +158,15 @@ updates it.
   gets a `***` rule above it, as does a list that would join a list other than
   its own; items following others of their own list get none. A cut before a
   kept list item backs up as far as needed, even to the start of its list, for
-  the item not to end up part of an item left above it. A compaction is not
-  applied unless its result reads as it was put together: sections starting,
-  inside a list or not and as deep, lists starting, H1 and underlined headings
-  at their levels, headings kept in lists and quotes, and code and HTML blocks
-  starting and ending, exactly where they were written, and no block left open
-  that was not. Before giving up it cuts Next Step only between blocks, then
-  leaves it whole. Titles the pointer lists are escaped, so they read as text
-  there: none can open a block or end one left open above it. A parser failure
-  leaves the Task unchanged.
+  the item not to end up part of an item left above it, within the half-limit
+  rule above. A compaction is not applied unless its result reads as it was put
+  together: sections starting, inside a list or not and as deep, lists
+  starting, H1 and underlined headings at their levels, headings kept in lists
+  and quotes, and code and HTML blocks starting and ending, exactly where they
+  were written, and no block left open that was not. Before giving up it cuts
+  Next Step only between blocks, then leaves it whole. Titles the pointer lists
+  are escaped, so they read as text there: none can open a block or end one
+  left open above it. A parser failure leaves the Task unchanged.
 - **Where.** Compaction happens once, where the composed Task is written before
   an implementation launch, so every continuation path shares it. Reviews,
   quota probes of the reviewer, health repairs and other prompt-only launches

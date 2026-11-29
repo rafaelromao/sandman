@@ -882,25 +882,15 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			break
 		}
 	}
-	// The step's own section is kept from its heading: one that does not fit
-	// leaves the step whole, as does a cut stopping at an underlined title with
-	// less than half the limit used, since so long a title may be the
-	// instruction.
+	// A cut using less than half the limit leaves the step whole, whatever stops
+	// it there: it could drop the step's opening.
 	uncut := *want
 	whole := func() (string, []string, bool) {
 		*want = uncut
 		want.copied(doc, from, end, from)
 		return structure, nil, false
 	}
-	for i, section := range sections {
-		if section.text == "" {
-			continue
-		}
-		if !kept[i] && section.headingLength > room {
-			return whole()
-		}
-		break
-	}
+	tooShort := func(keep int) bool { return nextStepLimit-room+keep < nextStepLimit/2 }
 	cut, dropped := false, false
 	// A kept list item must not end up part of an item left above it, which
 	// bounds where what precedes the first of them is cut.
@@ -941,7 +931,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		// heading is underlined, which is then cut inside as below.
 		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
 			keep, closer, opened := len(cutOutsideBlocks(section, available)), "", -1
-			if style == capInside && nextStepLimit-room+keep < nextStepLimit/2 {
+			if style == capInside && tooShort(keep) {
 				// A long line or code block would waste most of the limit.
 				keep, closer, opened = cutInside(section, available)
 			}
@@ -960,21 +950,21 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 					before = 0 // the section's own heading, definitions and all
 				}
 				keep, closer, opened = before, "", -1
-				if nextStepLimit-room+before < nextStepLimit/2 {
+				if tooShort(before) {
 					limit := min(available-len("\n"+h.closer), h.underline-start)
-					short := cutOutsideBlocks(section, limit)
+					title := cutOutsideBlocks(section, limit)
 					if style == capInside {
-						short = section.cutLine(limit)
+						title = section.cutLine(limit)
 					}
-					if len(short) > before {
-						keep, closer = len(short), h.closer
-						if !strings.HasSuffix(short, "\n") {
+					if len(title) > before {
+						keep, closer = len(title), h.closer
+						if !strings.HasSuffix(title, "\n") {
 							closer = "\n" + closer
 						}
 					}
 				}
 			}
-			if nextStepLimit-room+keep < nextStepLimit/2 && doc.titleAt(start+keep) {
+			if tooShort(keep) {
 				return whole()
 			}
 			if keep <= 0 {
@@ -991,30 +981,15 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			}
 			cut, dropped = true, true
 		default:
+			if !cut && tooShort(0) {
+				return whole()
+			}
 			cut, dropped = true, true
 			moved = append(moved, section.label())
 		}
 	}
 	want.copied(doc, to, end, from+b.Len())
 	return structure[:from] + b.String() + structure[to:], moved, true
-}
-
-// titleAt reports whether the text at offset, blank and marker lines aside, is
-// part of an underlined heading's title.
-func (d taskDocument) titleAt(offset int) bool {
-	for offset < len(d.content) {
-		line := d.content[offset:lineEnd(d.content, offset)]
-		if strings.TrimSpace(line) != "" && !isSandmanMarker(line) {
-			break
-		}
-		offset += len(line)
-	}
-	for _, h := range d.others {
-		if h.underline > 0 && h.start <= offset && offset < h.underline {
-			return true
-		}
-	}
-	return false
 }
 
 // keptItemBound returns the index of the first kept list item after text that

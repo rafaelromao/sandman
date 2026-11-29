@@ -851,10 +851,14 @@ func TestCompactTask_CutsAfterACommentClosedOnItsOwnLine(t *testing.T) {
 	}
 }
 
+// openingText opens a Next Step with more than half the limit, so that a cut
+// stopping right after it is still made.
+var openingText = "Implement the first slice.\n" + paragraph("now", nextStepLimit/2)
+
 // Closing a block cut inside can end a comment left open above it. The cut is
 // then made before the block rather than refused.
 func TestCompactTask_FallsBackToACarefulCut(t *testing.T) {
-	step := "<!--\n- <!--" + strings.Repeat("y", 4300) + "\n"
+	step := openingText + "<!--\n- <!--" + strings.Repeat("y", 4300) + "\n"
 	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n"+step, 1)
 
 	got := compact(task, true)
@@ -1426,8 +1430,12 @@ func TestCompactTask_KeepsAnItemsDepthAcrossMixedMarkers(t *testing.T) {
 		"quote":             {strings.Repeat(row, 600) + "-  bridge\n", "  > ## Plan\n  > Verify the rollback.\n", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			opening := "Implement the first slice.\n"
+			if step.keptRows == 0 {
+				opening = openingText
+			}
 			task := strings.Replace(structuredTask(), "Implement the first slice.\n",
-				"Implement the first slice.\n\n"+step.before+step.item, 1)
+				opening+"\n"+step.before+step.item, 1)
 			depth := headingDepth(t, task, "Plan")
 
 			got := compact(task, true)
@@ -1490,7 +1498,7 @@ func TestCompactTask_ClosesARawBlockWithItsOwnTag(t *testing.T) {
 func TestCompactTask_CapsAListAfterAnEarlierKeptList(t *testing.T) {
 	early, later := "- ## Plan early\n", "  - ## Plan later\n    Verify the rollback.\n"
 	task := strings.Replace(structuredTask(), "Implement the first slice.\n",
-		"Implement the first slice.\n\n"+early+"\n## Old log\n\n"+strings.Repeat("- old log row\n", 4000)+"-  bridge\n"+later, 1)
+		openingText+"\n"+early+"\n## Old log\n\n"+strings.Repeat("- old log row\n", 4000)+"-  bridge\n"+later, 1)
 
 	got := compactTo(task, 36_000, true)
 
@@ -1674,7 +1682,7 @@ func TestCompactTask_KeepsHeadingsAsTheyReadInNextStep(t *testing.T) {
 			t.Fatalf("compacted twice:\n%s", again.Content)
 		}
 	}
-	check(t, "Implement the first slice.\n"+strings.Repeat("=", 5000)+"x\n")
+	check(t, openingText+strings.Repeat("=", 5000)+"x\n")
 	for pad := 3900; pad < 4080; pad += 3 {
 		check(t, "Implement the first slice.\n\n"+strings.Repeat("x", pad)+"\n\nFindings\n========\n\n"+paragraph("after", 3000))
 		check(t, "Implement the first slice.\n\n"+strings.Repeat("x", pad)+"\n\n> Findings\n> ========\n\n"+paragraph("after", 3000))
@@ -1828,5 +1836,54 @@ func TestCompactTask_EndsADeclarationAtAMarkerLine(t *testing.T) {
 	}
 	if again := compact(got.Content, true); again.Compacted {
 		t.Fatalf("compacted twice:\n%s", again.Content)
+	}
+}
+
+// A cut that would use less than half the limit leaves the step whole, whatever
+// stops it there, and the history still moves.
+func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
+	const opening = "NOW: verify the rollback."
+	rows := strings.Repeat("- old log row\n", 600) + "-  bridge\n  - ## Plan\n    Verify the rollback.\n"
+	compacted := func(t *testing.T, body string) (step string) {
+		t.Helper()
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", body, 1)
+
+		got := compact(task, true)
+
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		if !got.Compacted || !strings.Contains(got.Content[from:to], opening) || strings.Contains(got.Content, "c1 c1") {
+			t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, to-from)
+		}
+		if again := compact(got.Content, true); again.Compacted {
+			t.Fatalf("compacted twice:\n%.600s", again.Content)
+		}
+		return got.Content[from:to]
+	}
+	for name, body := range map[string]string{
+		"a list backed up":               "- " + opening + "\n" + rows,
+		"a list backed up after a label": "Context:\n\n- " + opening + "\n" + rows,
+		"a heading too long to cut":      "Context:\n## " + opening + " " + strings.Repeat("#", 5000) + " x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if step := compacted(t, body); !strings.Contains(step, body) {
+				t.Fatalf("the step was cut: %d bytes", len(step))
+			}
+		})
+	}
+	// A line that is prose in full and opens an HTML block when cut after its
+	// tag.
+	for name, label := range map[string]string{"a line opening a tag when cut": "", "the same after a label": "Context:\n\n"} {
+		t.Run(name, func(t *testing.T) {
+			whole := 0
+			for padding := 3900; padding < 4100; padding++ {
+				body := label + `<note action="` + opening + " " + strings.Repeat("x", padding) + `"> trailing prose` + "\n"
+				if strings.Contains(compacted(t, body), body) {
+					whole++
+				}
+			}
+			if whole == 0 {
+				t.Fatal("no cut opened a tag")
+			}
+		})
 	}
 }
