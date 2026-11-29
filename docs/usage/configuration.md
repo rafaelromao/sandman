@@ -233,19 +233,27 @@ See [Sandbox Modes](sandbox-modes.md) for detailed scheduling behavior.
 
 Agents in a container cannot reach services that listen only on the host's
 loopback interface, such as a local llama.cpp or Ollama model server: inside
-the container, `127.0.0.1` is the container itself. List those ports to make
-`http://127.0.0.1:<port>` inside every container Sandman starts, for both
-`sandman run` and `sandman review`, reach the same port on the host:
+the container, `127.0.0.1` is the container itself. With native rootless
+podman, listing those ports makes `http://127.0.0.1:<port>` inside every
+container Sandman starts, for both `sandman run` and `sandman review`, reach
+the same port on the machine running Sandman:
 
 ```yaml
 sandbox_host_ports: [18080, 11435]
 ```
 
 - **podman** forwards the ports with its `pasta` network
-  (`--network=pasta:-T,<port>,...`). This replaces the container's default
-  network mode with `pasta`, which is already the default for rootless
-  podman 5 and later; it needs `passt` installed. Outbound network access is
+  (`--network=pasta:-T,<port>,...`). Forwarding reaches the machine running
+  Sandman only with native **rootless** podman and `passt` installed (pasta
+  is the default rootless network from podman 5). This replaces the
+  container's default network mode with `pasta`; outbound network access is
   otherwise unchanged.
+  - **Rootful podman** does not support the `pasta` network mode, so
+    containers fail to start with this setting.
+  - **Podman Machine** (macOS, Windows) runs pasta inside its virtual
+    machine, so the ports are forwarded to the VM's loopback, not your
+    computer's. A model server bound to your computer's `127.0.0.1` stays
+    unreachable; it must be reachable from the VM.
 - **docker** cannot forward host loopback ports. Ports with `sandbox: docker`
   fail config loading, and a run or review whose runtime resolves to docker (a
   `--sandbox docker` flag, or the podman default falling back to docker when

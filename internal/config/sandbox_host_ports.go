@@ -51,8 +51,10 @@ func parseSandboxHostPortsNode(node yaml.Node) ([]int, error) {
 		if item.Kind != yaml.ScalarNode || item.Tag != "!!int" {
 			return nil, errSandboxHostPortsShape
 		}
-		port, err := strconv.Atoi(item.Value)
-		if err != nil {
+		// Validate the value YAML decodes, not its spelling: 01234 is the
+		// octal 668 and 0x4650 is 18000.
+		var port int
+		if err := item.Decode(&port); err != nil {
 			return nil, errSandboxHostPortsShape
 		}
 		ports = append(ports, port)
