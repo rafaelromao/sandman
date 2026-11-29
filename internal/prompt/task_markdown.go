@@ -121,6 +121,7 @@ type taskDocument struct {
 	lists     []markdownList
 	nextSteps []int // the lines of every H2 named Next Step
 	tags      []htmlTag
+	rawEnders []htmlTag // the raw-text end tags emitted anywhere
 	pairs     []tagPair
 	unclosed  []int // where the elements nothing closes open
 	// unsplit are, in order, what reads as markup when cut apart.

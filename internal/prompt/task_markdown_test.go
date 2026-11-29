@@ -1914,3 +1914,61 @@ func TestCompactTask_MovesAnUnclosedRawTextElement(t *testing.T) {
 		}
 	}
 }
+
+// Inside a raw-text element, any closer the rendered Task emits ends it, even in
+// a comment or an attribute.
+func TestCompactTask_EndsRawTextAtAnyEmittedCloser(t *testing.T) {
+	rows := strings.Repeat("log line\n", 500)
+	for name, closer := range map[string]string{
+		"comment":          "<!-- literal </textarea> -->\n",
+		"inline comment":   "see <!-- </textarea> --> here\n",
+		"attribute":        "<b title='</textarea>'>x</b>\n",
+		"processing":       "<?x </textarea> ?>\n",
+		"declaration":      "<!X </textarea>\n",
+		"cdata":            "<![CDATA[ </textarea> ]]>\n",
+		"in a long block":  strings.Repeat("word ", 2000) + "<!-- </textarea> -->\n",
+		"bare":             "</textarea>\n",
+		"textarea in code": "`</textarea>` is code, </textarea> is not\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := "Log excerpt <textarea>\n\n" + rows + "\n" + closer
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if got.Compacted && strings.Contains(got.Content[from:to], "<textarea>") && !strings.Contains(got.Content[from:to], closer) {
+				t.Fatalf("left open: %.600q", got.Content[from:to])
+			}
+
+			history := structuredTask("\n## Plan\n\nLog excerpt <textarea>\n", "\n## Checkpoint 0\n\n"+closer+"\nnotes\n",
+				"\n## Status: live\n\nVerify rollback.\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+			got = compact(history, true)
+			if !got.Compacted || !strings.Contains(got.Content, closer+"\nnotes\n") || strings.Contains(got.Content, "c1 c1") {
+				t.Fatalf("compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+	// Outside raw text a comment closes nothing.
+	doc := readTask("<details>\n\n<!-- </details> -->\n\nx\n\n</details>\n")
+	if len(doc.pairs) != 1 || doc.tags[doc.pairs[0].close].at < 30 {
+		t.Errorf("pairs = %+v, tags = %+v", doc.pairs, doc.tags)
+	}
+}
+
+// A raw-text closer that is missing is looked for once, however many elements
+// open.
+func TestReadTask_LooksForAMissingCloserOnce(t *testing.T) {
+	elapsed := func(n int) time.Duration {
+		content := "<div>\n" + strings.Repeat("<textarea>\n", n)
+		start := time.Now()
+		readTask(content)
+		return time.Since(start)
+	}
+	if small, large := elapsed(8_000), elapsed(32_000); large > 10*small+500*time.Millisecond {
+		t.Fatalf("four times the openers took %s, over ten times %s", large, small)
+	}
+}

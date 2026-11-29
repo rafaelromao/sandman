@@ -72,9 +72,26 @@ func (d *taskDocument) addBlockTags(node *ast.HTMLBlock) {
 	}
 	source := d.sourceOf(lines)
 	block := len(d.blocks) - 1
+	d.addRawEnders(source, 0, len(source.text), block)
 	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
 		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, block})
 	})
+}
+
+// rawEnder matches an end tag of a raw-text element, which ends it wherever it
+// is emitted, even in a comment or an attribute.
+var rawEnder = regexp.MustCompile(`(?i)</(script|style|textarea|title|xmp|iframe|noembed|noframes)(?:[ \t\r\n/>]|$)`)
+
+// addRawEnders records the raw-text end tags of HTML emitted as written.
+func (d *taskDocument) addRawEnders(source sourceText, from, to, block int) {
+	html := source.text[from:to]
+	for _, match := range rawEnder.FindAllStringSubmatchIndex(html, -1) {
+		end := len(html)
+		if after := strings.IndexByte(html[match[0]:], '>'); after >= 0 {
+			end = match[0] + after + 1
+		}
+		d.rawEnders = append(d.rawEnders, htmlTag{source.at(from + match[0]), source.at(from+end-1) + 1, asciiLower(html[match[2]:match[3]]), true, block})
+	}
 }
 
 // addRawHTML records the tag of raw HTML in a block of text.
@@ -89,6 +106,7 @@ func (d *taskDocument) addRawHTML(node *ast.RawHTML) {
 		}
 	}
 	source := d.sourceOf(segments(node.Segments))
+	d.addRawEnders(source, 0, len(source.text), -1)
 	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
 		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
 	})
@@ -109,9 +127,14 @@ func (d *taskDocument) addText(node ast.Node) {
 	long := longerThan(node.Lines(), maxInlineBlock)
 	inlineTags(source.text, func(name string, closing bool, from, to int) {
 		if long {
+			d.addRawEnders(source, from, to, -1)
 			d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
 		}
 	}, func(from, to int) {
+		// A comment is emitted as written, a code span escaped.
+		if long && source.text[from] == '<' {
+			d.addRawEnders(source, from, to, -1)
+		}
 		if strings.IndexByte(source.text[from:to], '<') >= 0 {
 			d.unsplit = append(d.unsplit, byteRange{source.at(from), source.at(to-1) + 1})
 		}
@@ -143,33 +166,33 @@ func (d *taskDocument) findUnverified() {
 }
 
 // pairTags matches each end tag with the innermost open element of its name,
-// and records the elements no end tag of their own closes. Between a raw-text
-// element's tags, all is text; one nothing closes breaks the Task however it
-// is read, so it hides nothing.
+// and records the elements no end tag of their own closes. A raw-text element
+// ends at the first of its end tags emitted, with all up to there text; one
+// nothing closes breaks the Task however it is read, so it hides nothing.
 func (d *taskDocument) pairTags() {
+	slices.SortFunc(d.rawEnders, func(a, b htmlTag) int { return a.at - b.at })
 	// The raw-text end tags of each name, and the next not yet passed.
-	enders := map[string][]int{}
-	for i, tag := range d.tags {
-		if tag.closing && rawTextElements[tag.name] {
-			enders[tag.name] = append(enders[tag.name], i)
-		}
+	enders := map[string][]htmlTag{}
+	for _, tag := range d.rawEnders {
+		enders[tag.name] = append(enders[tag.name], tag)
 	}
 	next := map[string]int{}
 	open := map[string][]int{}
-	text := ""
+	text := -1 // where the raw text of the last raw-text element ends
 	for i, tag := range d.tags {
-		if text != "" {
-			if !tag.closing || tag.name != text {
-				continue
-			}
-			text = ""
-		} else if !tag.closing && rawTextElements[tag.name] {
+		if tag.at <= text {
+			continue
+		}
+		if !tag.closing && rawTextElements[tag.name] {
 			list, n := enders[tag.name], next[tag.name]
-			for n < len(list) && list[n] < i {
+			for n < len(list) && list[n].at < tag.end {
 				n++
 			}
 			if next[tag.name] = n; n < len(list) {
-				text = tag.name
+				d.tags = append(d.tags, list[n])
+				d.pairs = append(d.pairs, tagPair{i, len(d.tags) - 1})
+				text = list[n].at
+				continue
 			}
 		}
 		stack := open[tag.name]
@@ -292,8 +315,10 @@ func endsInTag(html, closed string) bool {
 func scanHTML(html, closed string, tag func(name string, closing bool, from, to int)) bool {
 	length := len(html)
 	html = asciiLower(html)
-	// unterminated marks a raw-text element html does not close.
+	// unterminated marks a raw-text element html does not close; its end tag
+	// is looked for once.
 	unterminated := false
+	missing := map[string]bool{}
 	for {
 		at := strings.IndexByte(html, '<')
 		if at < 0 {
@@ -325,17 +350,19 @@ func scanHTML(html, closed string, tag func(name string, closing bool, from, to 
 			tag(name, closing, start, length-len(html))
 		}
 		if !closing && rawTextElements[name] {
-			text := endTagAt(html, name)
-			if text < 0 {
-				// What closes it holds the rest as text. Otherwise the pairing
-				// decides what the tags after it are.
-				if name == closed {
-					return unterminated
+			if !missing[name] {
+				if text := endTagAt(html, name); text >= 0 {
+					html = html[text:]
+					continue
 				}
-				unterminated = true
-				continue
+				missing[name] = true
 			}
-			html = html[text:]
+			// What closes it holds the rest as text. Otherwise the pairing
+			// decides what the tags after it are.
+			if name == closed {
+				return unterminated
+			}
+			unterminated = true
 		}
 	}
 }
