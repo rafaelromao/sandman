@@ -287,8 +287,8 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch, gate string,
 	// A merge-conflict relaunch records the review identity it acted on, so a
 	// restarted observer resolves a request-less observation to this round
 	// rather than to an older hold (#3051).
-	if gate == "merge-conflict" && s.lastResumeSignature != "" {
-		event.Payload[mergeConflictSignatureKey] = s.lastResumeSignature
+	if s.latestMergeConflictSignature != "" {
+		event.Payload[mergeConflictSignatureKey] = s.latestMergeConflictSignature
 	}
 	_ = s.deps.eventLog.Log(event)
 }

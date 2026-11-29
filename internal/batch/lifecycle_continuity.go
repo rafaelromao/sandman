@@ -235,9 +235,12 @@ func latestStalledResumes(log events.EventLog, runID string) ([]string, error) {
 	return stalled, err
 }
 
-// latestContinuityEvidence also returns the merge-conflict signature of the
-// Run's newest relaunch when that relaunch is newer than its current wait.
-func latestContinuityEvidence(log events.EventLog, runID string) (stalled []string, resumed string, err error) {
+// latestContinuityEvidence also returns the newest merge-conflict review
+// identity the Run recorded. Waits and relaunches carry it; the newest event
+// in log order that carries it wins, so it survives later ordinary waits,
+// relaunches on other gates and entry resumes, and never depends on
+// timestamps (#3051).
+func latestContinuityEvidence(log events.EventLog, runID string) (stalled []string, known string, err error) {
 	if log == nil || strings.TrimSpace(runID) == "" {
 		return nil, "", nil
 	}
@@ -252,10 +255,19 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 	if state.AwaitEvent != nil {
 		stalled = stalledResumes(state.AwaitEvent.Payload)
 	}
-	if state.ResumedEvent != nil && (state.AwaitEvent == nil || !state.ResumedEvent.Timestamp.Before(state.AwaitEvent.Timestamp)) {
-		resumed, _ = state.ResumedEvent.Payload[mergeConflictSignatureKey].(string)
+	list, err := log.Read()
+	if err != nil {
+		return nil, "", err
 	}
-	return stalled, resumed, nil
+	for _, event := range list {
+		if event.RunID != runID {
+			continue
+		}
+		if signature, ok := event.Payload[mergeConflictSignatureKey].(string); ok && signature != "" {
+			known = signature
+		}
+	}
+	return stalled, known, nil
 }
 
 // repairRound identifies the relaunch allowance in use, independently of
@@ -403,11 +415,11 @@ func mergeConflictKey(parsed mergeConflictSignature) string {
 // resolveMergeConflictSignature returns the signature a merge-conflict
 // observation stands for, and whether its request is the first one ever known
 // for the head. A request-less observation takes the last known request: the
-// session's own, else (after a restart) the newest relaunch when it is newer
-// than the recorded hold, else the newest identified entry of that hold. With no request ever known, the first one seen cannot be told
+// session's own, else (after a restart) the newest identity the Run recorded,
+// else the newest identified entry of the recorded hold. With no request ever known, the first one seen cannot be told
 // apart from the retained request returning, so firstIdentity lets it match a
 // request-less hold once; it is then recorded and compared strictly.
-func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string, resumed string) (resolved string, firstIdentity bool) {
+func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string, recorded string) (resolved string, firstIdentity bool) {
 	parsed, ok := parseMergeConflictSignature(signature)
 	if !ok {
 		return signature, false
@@ -415,8 +427,8 @@ func (s *runSession) resolveMergeConflictSignature(signature string, stalled []s
 	key := mergeConflictKey(parsed)
 	known := s.knownMergeConflictRequests[key]
 	if known == "" {
-		if latest, ok := parseMergeConflictSignature(resumed); ok && latest.Trigger != nil && mergeConflictKey(latest) == key {
-			known = resumed
+		if latest, ok := parseMergeConflictSignature(recorded); ok && latest.Trigger != nil && mergeConflictKey(latest) == key {
+			known = recorded
 		}
 	}
 	if known == "" {
@@ -429,6 +441,7 @@ func (s *runSession) resolveMergeConflictSignature(signature string, stalled []s
 	}
 	if parsed.Trigger == nil {
 		if known != "" {
+			s.latestMergeConflictSignature = known
 			return known, false
 		}
 		return signature, false
@@ -437,6 +450,7 @@ func (s *runSession) resolveMergeConflictSignature(signature string, stalled []s
 		s.knownMergeConflictRequests = make(map[string]string)
 	}
 	s.knownMergeConflictRequests[key] = signature
+	s.latestMergeConflictSignature = signature
 	return signature, known == ""
 }
 

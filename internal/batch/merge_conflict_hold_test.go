@@ -286,9 +286,7 @@ func observeLogged(t *testing.T, s *runSession, log *spyEventLog, observations .
 			s.recordResume(verdict.Evidence, false)
 			s.emitResume(t.Context(), "run", "b", stringEvidence(verdict.Evidence, "gate"), verdict.Evidence)
 		case lifecycleAwait:
-			if err := log.Log(events.Event{Type: "run.await", RunID: "run", Timestamp: time.Now(), Payload: verdict.Evidence}); err != nil {
-				t.Fatal(err)
-			}
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, verdict.Evidence)
 		}
 		got = append(got, verdict.Action == lifecycleResume)
 	}
@@ -337,4 +335,67 @@ func TestMergeConflictHold_RestartResolvesToTheNewestRound(t *testing.T) {
 	if got := observeLogged(t, restarted, log, mergeConflictEvidence(""), mergeConflictEvidence("")); !equalBools(got, []bool{true, true}) {
 		t.Fatalf("after restart = %v, want the flaps to resolve to T2's round and relaunch", got)
 	}
+}
+
+// The identity of the newest merge-conflict round survives a restart however
+// the session continued: through a later ordinary wait, a relaunch on another
+// gate, or an entry resume that writes no run.resumed. Event order decides,
+// not timestamps.
+func TestMergeConflictHold_RestartKeepsTheNewestRoundAcrossLaterEvents(t *testing.T) {
+	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+	pending := map[string]any{"gate": "pending", "reason": "CI_PENDING", "head_sha": "head-1"}
+	ciFailure := triggerEvidence("ci-failure", "CI_FAILURE", "")
+	for _, tc := range []struct {
+		name  string
+		after func(t *testing.T, log *spyEventLog, s *runSession)
+	}{
+		{"ordinary wait after the relaunch", func(t *testing.T, log *spyEventLog, s *runSession) {
+			verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: pending})
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, verdict.Evidence)
+		}},
+		{"another gate relaunches next", func(t *testing.T, log *spyEventLog, s *runSession) {
+			observeLogged(t, s, log, ciFailure)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := startedLog()
+			s := loggedSession(log, "head-1")
+			observeLogged(t, s, log, t1, t1, t1, t1, t2)
+			tc.after(t, log, s)
+			if got := observeLogged(t, loggedSession(log, "head-1"), log, mergeConflictEvidence(""), mergeConflictEvidence("")); !equalBools(got, []bool{true, true}) {
+				t.Fatalf("after restart = %v, want the flaps to resolve to T2's round", got)
+			}
+		})
+	}
+	t.Run("entry resume then a wait", func(t *testing.T) {
+		log := startedLog()
+		observeLogged(t, loggedSession(log, "head-1"), log, t1, t1, t1, t1)
+		entry := loggedSession(log, "head-1")
+		verdict := applyContinuityForTest(entry, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t2})
+		if verdict.Action != lifecycleResume {
+			t.Fatalf("T2 entry = %v, want a resume", verdict.Action)
+		}
+		entry.recordResume(verdict.Evidence, true) // an entry resume emits no run.resumed
+		wait := applyContinuityForTest(entry, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: pending})
+		entry.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, wait.Evidence)
+		if got := observeLogged(t, loggedSession(log, "head-1"), log, mergeConflictEvidence("")); !equalBools(got, []bool{true}) {
+			t.Fatalf("after second restart = %v, want the flap to resolve to T2's round", got)
+		}
+	})
+	t.Run("equal timestamps follow log order", func(t *testing.T) {
+		at := time.Now()
+		resumed := resumeSignature(t2, "head-1")
+		newer := resumeSignature(mergeConflictEvidence("T2", "R2", "R3"), "head-1")
+		log := &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{"gate": "merge-conflict", mergeConflictSignatureKey: resumed}},
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"await": true, "resume_stalled": true, mergeConflictSignatureKey: newer,
+				stalledResumesKey: []any{resumeSignature(t1, "head-1"), newer},
+			}},
+		}}
+		if got := observeLogged(t, loggedSession(log, "head-1"), log, mergeConflictEvidence("")); !equalBools(got, []bool{false}) {
+			t.Fatalf("flap = %v, want it to resolve to the newer held round and wait", got)
+		}
+	})
 }

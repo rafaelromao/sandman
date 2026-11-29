@@ -3020,6 +3020,9 @@ type runSession struct {
 	// signature this session observed with a delegated review request, so an
 	// observation that omits the request resolves to it (#3051).
 	knownMergeConflictRequests map[string]string
+	// latestMergeConflictSignature is the newest merge-conflict review identity
+	// the session knows; every wait and relaunch it writes records it.
+	latestMergeConflictSignature string
 	// decisionPRHead is the pull-request head the latest lifecycle decision
 	// observed; it identifies progress in a resume signature.
 	decisionPRHead string
@@ -3438,6 +3441,12 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 	}
 	for k, v := range extras {
 		event.Payload[k] = v
+	}
+	// Every wait records the newest merge-conflict review identity the
+	// session knows, so a restart resolves a request-less observation to the
+	// newest round however the session continued (#3051).
+	if s.latestMergeConflictSignature != "" {
+		event.Payload[mergeConflictSignatureKey] = s.latestMergeConflictSignature
 	}
 	// The await reason mirrors the gate reason when the caller did not
 	// provide an explicit await_reason, so RunState.AwaitReason() and
