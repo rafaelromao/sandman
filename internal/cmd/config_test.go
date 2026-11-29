@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,6 +237,7 @@ container_capacity: 7
 max_containers: 2
 worktree_dir: /tmp/wt
 sandbox: worktree
+sandbox_host_ports: [18080, 11435]
 git:
   base_branch: trunk
 `
@@ -272,6 +274,7 @@ git:
 		"max_containers: 2",
 		"worktree_dir: /tmp/wt",
 		"sandbox: worktree",
+		"sandbox_host_ports: 18080,11435",
 		"cleanup_worktrees: true",
 		"task_compact_bytes: 49152",
 		"git.base_branch: trunk",
@@ -562,5 +565,60 @@ func TestConfigSet_ContainerCapacity_UpdatesFile(t *testing.T) {
 	}
 	if cfg.ContainerCapacity != 2 {
 		t.Errorf("container_capacity: got %d, want %d", cfg.ContainerCapacity, 2)
+	}
+}
+
+func TestConfigSet_SandboxHostPorts_UpdatesFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cmd := NewConfigSetCmd(&config.FileStore{Path: path})
+	cmd.SetArgs([]string{"sandbox_host_ports", "18080,11435"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !strings.Contains(string(raw), "sandbox_host_ports:\n    - 18080\n    - 11435\n") {
+		t.Errorf("ports were not saved as a YAML list:\n%s", raw)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if got := fmt.Sprint(cfg.SandboxHostPorts); got != "[18080 11435]" {
+		t.Errorf("reloaded ports = %s", got)
+	}
+}
+
+func TestConfigSet_SandboxHostPortsDockerConflict_LeavesFileUnchanged(t *testing.T) {
+	for _, tc := range []struct{ name, content, key, value string }{
+		{"docker sandbox with ports set", "agent: opencode\nsandbox_host_ports: [18080]\n", "sandbox", "docker"},
+		{"ports with docker sandbox", "agent: opencode\nsandbox: docker\n", "sandbox_host_ports", "18080"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tc.content), 0644); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+
+			cmd := NewConfigSetCmd(&config.FileStore{Path: path})
+			cmd.SetArgs([]string{tc.key, tc.value})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "sandbox_host_ports") {
+				t.Fatalf("error = %v, want a refusal naming sandbox_host_ports", err)
+			}
+			if raw, _ := os.ReadFile(path); string(raw) != tc.content {
+				t.Errorf("a refused set changed the file:\n%s", raw)
+			}
+		})
 	}
 }
