@@ -82,6 +82,12 @@ func (d *taskDocument) addRawHTML(node *ast.RawHTML) {
 	if node.Segments.Len() == 0 {
 		return
 	}
+	// An image's label is written as its text, without its HTML.
+	for parent := node.Parent(); parent != nil && parent.Type() == ast.TypeInline; parent = parent.Parent() {
+		if parent.Kind() == ast.KindImage {
+			return
+		}
+	}
 	source := d.sourceOf(segments(node.Segments))
 	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
 		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
@@ -90,8 +96,8 @@ func (d *taskDocument) addRawHTML(node *ast.RawHTML) {
 
 // addText records the code spans and comments of a block of text that hold a
 // "<", which cut apart could read as a tag, and the tags of a block too long
-// for the parser, as inlineTags reads them. That reads no link, so in a long
-// block holding one, an end tag may be part of it.
+// for the parser, as inlineTags reads them. That reads no link or image, so in
+// a long block that may hold one, an end tag may be part of it.
 func (d *taskDocument) addText(node ast.Node) {
 	lines := segments(node.Lines())
 	if !slices.ContainsFunc(lines, func(line text.Segment) bool {
@@ -110,18 +116,21 @@ func (d *taskDocument) addText(node ast.Node) {
 			d.unsplit = append(d.unsplit, byteRange{source.at(from), source.at(to-1) + 1})
 		}
 	})
-	if long && strings.Contains(source.text, "](") {
+	if long && linkStart.MatchString(source.text) {
 		for _, match := range endTagName.FindAllStringSubmatch(source.text, -1) {
 			d.longClosers = append(d.longClosers, asciiLower(match[1]))
 		}
 	}
 }
 
+// linkStart matches what a link or image, inline or by reference, needs.
+var linkStart = regexp.MustCompile(`\]\(|\]\[|!\[`)
+
 // endTagName matches what an end tag could be written as.
 var endTagName = regexp.MustCompile(`</([a-zA-Z][a-zA-Z0-9-]*)`)
 
-// findUnverified marks a Task where a link in a long block may hold the end tag
-// of an element it opens.
+// findUnverified marks a Task where a link or image in a long block may hold
+// the end tag of an element it opens.
 func (d *taskDocument) findUnverified() {
 	if len(d.longClosers) == 0 {
 		return
@@ -134,10 +143,35 @@ func (d *taskDocument) findUnverified() {
 }
 
 // pairTags matches each end tag with the innermost open element of its name,
-// and records the elements no end tag of their own closes.
+// and records the elements no end tag of their own closes. Between a raw-text
+// element's tags, all is text; one nothing closes breaks the Task however it
+// is read, so it hides nothing.
 func (d *taskDocument) pairTags() {
-	open := map[string][]int{}
+	// The raw-text end tags of each name, and the next not yet passed.
+	enders := map[string][]int{}
 	for i, tag := range d.tags {
+		if tag.closing && rawTextElements[tag.name] {
+			enders[tag.name] = append(enders[tag.name], i)
+		}
+	}
+	next := map[string]int{}
+	open := map[string][]int{}
+	text := ""
+	for i, tag := range d.tags {
+		if text != "" {
+			if !tag.closing || tag.name != text {
+				continue
+			}
+			text = ""
+		} else if !tag.closing && rawTextElements[tag.name] {
+			list, n := enders[tag.name], next[tag.name]
+			for n < len(list) && list[n] < i {
+				n++
+			}
+			if next[tag.name] = n; n < len(list) {
+				text = tag.name
+			}
+		}
 		stack := open[tag.name]
 		switch {
 		case !tag.closing:
@@ -258,10 +292,12 @@ func endsInTag(html, closed string) bool {
 func scanHTML(html, closed string, tag func(name string, closing bool, from, to int)) bool {
 	length := len(html)
 	html = asciiLower(html)
+	// unterminated marks a raw-text element html does not close.
+	unterminated := false
 	for {
 		at := strings.IndexByte(html, '<')
 		if at < 0 {
-			return false
+			return unterminated
 		}
 		html = html[at+1:]
 		start := length - len(html) - 1
@@ -289,12 +325,34 @@ func scanHTML(html, closed string, tag func(name string, closing bool, from, to 
 			tag(name, closing, start, length-len(html))
 		}
 		if !closing && rawTextElements[name] {
-			text := strings.Index(html, "</"+name)
+			text := endTagAt(html, name)
 			if text < 0 {
-				return name != closed
+				// What closes it holds the rest as text. Otherwise the pairing
+				// decides what the tags after it are.
+				if name == closed {
+					return unterminated
+				}
+				unterminated = true
+				continue
 			}
 			html = html[text:]
 		}
+	}
+}
+
+// endTagAt returns where html first holds the end tag of name, or -1: a longer
+// name is another's.
+func endTagAt(html, name string) int {
+	for from := 0; ; {
+		at := strings.Index(html[from:], "</"+name)
+		if at < 0 {
+			return -1
+		}
+		at += from
+		if after := at + len("</") + len(name); after == len(html) || strings.IndexByte(" \t\r\n/>", html[after]) >= 0 {
+			return at
+		}
+		from = at + 1
 	}
 }
 

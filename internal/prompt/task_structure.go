@@ -45,6 +45,13 @@ func structureMarker(name, nonce string) string {
 	return "<!-- " + name + " " + nonce + " -->"
 }
 
+// written reports whether composition finds the section by its heading, which
+// it looks for as written with number signs.
+func (s taskSection) written() bool {
+	first, _, _ := strings.Cut(s.text, "\n")
+	return !s.underlined && strings.Contains(first, s.heading)
+}
+
 // markTemplate writes the structure markers into a template before any
 // substitution, so they sit at the template's own headings whatever the
 // substituted values and the issue body hold. The structure ends after the
@@ -69,7 +76,7 @@ func markTemplate(template, nonce string) (marked string) {
 	// The structure ends before trailing sections Sandman composes again at
 	// every launch, unless the template substitutes something into one.
 	last := len(sections) - 1
-	for last > 0 && composedHeadings[sections[last].heading] && !keyPattern.MatchString(sections[last].text) {
+	for last > 0 && composedHeadings[sections[last].heading] && sections[last].written() && !keyPattern.MatchString(sections[last].text) {
 		last--
 	}
 	end := offsets[last+1]
@@ -83,7 +90,7 @@ func markTemplate(template, nonce string) (marked string) {
 	if step >= 0 {
 		groupEnd := end
 		for i := step + 1; i <= last && next < 0; i++ {
-			if !composedHeadings[sections[i].heading] {
+			if !composedHeadings[sections[i].heading] || !sections[i].written() {
 				next, groupEnd = i, offsets[i]
 			}
 		}
@@ -223,7 +230,7 @@ const (
 func lastTemplateSection(template string) string {
 	sections := splitTaskSections(template)
 	for i := len(sections) - 1; i >= 0; i-- {
-		if !runtimeHeadings[sections[i].heading] {
+		if !runtimeHeadings[sections[i].heading] || !sections[i].written() {
 			return trimTrailingNewlines(sections[i].text)
 		}
 	}

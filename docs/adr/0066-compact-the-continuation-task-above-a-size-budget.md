@@ -44,18 +44,19 @@ updates it.
   or requested: neither sandbox spawns a process for a cancelled caller, a
   compacted Task is restored and its archive removed, and a `--compact`
   request is not spent.
-- **Structure is marked, not inferred.** Telling template, issue and agent
-  text apart from headings alone is ambiguous: issue bodies, agent checkpoints
-  and edited sections can all reuse template titles. A fresh implementation
-  render therefore writes comment markers into the template before
-  substituting anything into it, carrying a per-render nonce recorded in
+- **Structure is marked, not inferred.** Telling template, issue and agent text
+  apart from headings alone is ambiguous: issue bodies, agent checkpoints and
+  edited sections can all reuse template titles. A fresh implementation render
+  therefore writes comment markers into the template before substituting
+  anything into it, carrying a per-render nonce recorded in
   `.sandman/task-anchors`: above and below the heading of the template's `##
   Next Step`, after the heading of the section that follows it (or with a
   distinct marker when it is last), and after the template and everything
   substituted into it. Only sections Sandman removes and rewrites at launches
-  may follow the end marker. The nonce is written and read inside the worktree
-  only, like the archive: a sidecar reached through a symlink leading out of
-  it is not written, and it or anything there other than a small regular file
+  may follow the end marker; it finds them by their `##` text, so an underlined
+  title is never one of them. The nonce is written and read inside the worktree
+  only, like the archive: a sidecar reached through a symlink leading out of it
+  is not written, and it or anything there other than a small regular file
   reads as no markers, without waiting on it. Issue text cannot forge the
   nonce. A Next Step with a placeholder anywhere from its heading to the next
   one is not marked: what it expands to is unknown, and it can be the issue
@@ -63,12 +64,12 @@ updates it.
   one whose own heading is underlined: where such a step ends is not
   established, and a marker would break an underlined heading apart. A marked
   step keeps its bounds whatever headings the agent adds to it. The marker is
-  written twice around the Next Step heading because launches rewrite
-  sections: rewriting the one above takes only the upper copy, and an agent
-  rewriting the step takes only the lower one. The lower marker names the
-  heading right above it; the upper one names the first such heading after it,
-  so neither reaches back into the issue. Composing a launch does not read the
-  markers, and a marker with another nonce is text.
+  written twice around the Next Step heading because launches rewrite sections:
+  rewriting the one above takes only the upper copy, and an agent rewriting the
+  step takes only the lower one. The lower marker names the heading right above
+  it; the upper one names the first such heading after it, so neither reaches
+  back into the issue. Composing a launch does not read the markers, and a
+  marker with another nonce is text.
 - **Unmarked Tasks.** A Task without markers, such as one rendered before this
   decision, is never compacted automatically; the run log says that `--continue
   --compact` can. On request it is located only for the built-in layout: the
@@ -93,16 +94,17 @@ updates it.
   the cut would end inside a tag of an HTML block read as HTML. Nor is it cut
   inside an HTML block no line closes, between an element's opening tag and its
   closing tag, or inside a code span, comment or link definition that would
-  read as HTML cut apart. Tags are those CommonMark passes through, in HTML
-  blocks and as raw HTML in text, never in code, escaped or in a link, and an
-  element counts as closed only by its own end tag. A section holding the
-  closing tag of an element that kept content opens is kept too. The rest of
-  the structure, every `## Plan`, execution checklists, status lines and
-  Sandman's sections are kept byte for byte. Those headings are recognised
-  indented, with a tab or closing number signs, underlined, inside a list item
-  or block quote, in any capitalisation, and with a suffix after `Plan` or
-  `Execution Checklist`. An underline is easily written under a line by
-  accident, so an underlined one of those that starts a section keeps the
+  read as HTML cut apart. Tags are those the rendered Task emits, in HTML
+  blocks and as raw HTML in text, never in code, escaped, in a link, in an
+  image's label or in the text of an element such as `textarea` that something
+  closes, and an element counts as closed only by its own end tag. A section
+  holding the closing tag of an element that kept content opens is kept too.
+  The rest of the structure, every `## Plan`, execution checklists, status
+  lines and Sandman's sections are kept byte for byte. Those headings are
+  recognised indented, with a tab or closing number signs, underlined, inside a
+  list item or block quote, in any capitalisation, and with a suffix after
+  `Plan` or `Execution Checklist`. An underline is easily written under a line
+  by accident, so an underlined one of those that starts a section keeps the
   section above it too. So is a section that holds one of those where it is not
   read as a heading, as in a code or HTML block that swallowed it, unless the
   block is clearly a language-tagged code example that starts with that heading
@@ -120,9 +122,9 @@ updates it.
   offsets of its headings, lists, code and HTML blocks and raw HTML; of inline
   syntax it reads only code spans, links and raw HTML, and only in blocks of at
   most 8 KiB, because those cost quadratic time. A longer block's tags are read
-  without its links, and compaction is declined when a link there could hold
-  the closing tag of an element the Task opens. Nothing is rendered: what is
-  written is sliced from the original bytes, and reading takes time in
+  without its links and images, and compaction is declined when one there could
+  hold the closing tag of an element the Task opens. Nothing is rendered: what
+  is written is sliced from the original bytes, and reading takes time in
   proportion to the Task's size. A section starts at every H2 written as `##`
   and indented by at most three spaces, inside a list item too, and at every
   underlined H2 outside lists and block quotes, however it is indented. An

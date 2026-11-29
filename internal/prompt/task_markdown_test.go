@@ -1545,21 +1545,22 @@ func TestCompactTask_NeverCutsInsideAnHTMLTag(t *testing.T) {
 
 func TestEndsInTag(t *testing.T) {
 	for html, inside := range map[string]bool{
-		"<pre>\n":                      false,
-		"<pre>\n<a title=\"x>y\"> z":   false,
-		"<pre>\n<a title=\"x>y":        true,
-		"<pre>\n<a title='x\">":        true,
-		"<pre>\n<a title=x>y\"":        false,
-		"<pre>\n<a a'b>":               false,
-		"<pre>\na < b":                 false,
-		"<pre>\n</":                    true,
-		"<pre>\n<!-- x >":              true,
-		"<pre>\n<!-- x -->":            false,
-		"<textarea>\n<a title=\"":      false,
-		"<pre>\n<textarea>":            true,
-		"<pre>\n<TextArea></textarea>": false,
-		"<div>\n<script>a < b":         true,
-		"<pre":                         true,
+		"<pre>\n":                       false,
+		"<pre>\n<a title=\"x>y\"> z":    false,
+		"<pre>\n<a title=\"x>y":         true,
+		"<pre>\n<a title='x\">":         true,
+		"<pre>\n<a title=x>y\"":         false,
+		"<pre>\n<a a'b>":                false,
+		"<pre>\na < b":                  false,
+		"<pre>\n</":                     true,
+		"<pre>\n<!-- x >":               true,
+		"<pre>\n<!-- x -->":             false,
+		"<textarea>\n<a title=\"":       false,
+		"<pre>\n<textarea>":             true,
+		"<pre>\n<TextArea></textarea>":  false,
+		"<div>\n<script>a < b":          true,
+		"<pre":                          true,
+		"<pre>\n<textarea></textareax>": true,
 	} {
 		raw := ""
 		if strings.HasPrefix(html, "<textarea") {
@@ -1833,6 +1834,83 @@ func TestCompactTask_DeclinesWhatItCannotReadInALongBlock(t *testing.T) {
 		readTask(content)
 		if elapsed := time.Since(start); elapsed > 20*time.Second {
 			t.Errorf("%s: %d bytes took %s", name, len(content), elapsed)
+		}
+	}
+}
+
+// Only a tag the rendered Task emits closes an element: not one in an image
+// label or in the text of a raw-text element.
+func TestCompactTask_ReadsOnlyEmittedTags(t *testing.T) {
+	rows := strings.Repeat("row of the log\n", 800)
+	long := strings.Repeat("a long line of the log\n", 400)
+	for name, literal := range map[string]string{
+		"image label":           "![</details>](/diagram)\n",
+		"nested image label":    "![[*x* </details>](/u)](/diagram)\n",
+		"reference image":       "![</details>][ref]\n\n[ref]: /diagram\n",
+		"long image label":      "![</details>](/diagram)\n" + long,
+		"long reference image":  "![</details>][ref]\n" + long + "\n[ref]: /diagram\n",
+		"textarea text":         "<textarea>\n</details>\n</textarea>\n",
+		"inline textarea":       "see <textarea>\ntext </details>\nand </textarea> here\n",
+		"textarea prefix":       "<textarea>\n</textareax></details>\n</textarea>\n",
+		"inline iframe, closer": "see <iframe> </iframex> </details> </iframe> here\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := "<details>\n<summary>Log</summary>\n\n" + literal + "\n" + rows + "\n</details>\n"
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if got.Compacted && strings.Contains(got.Content[from:to], "<details>") && !strings.Contains(got.Content[from:to], "\n</details>") {
+				t.Fatalf("left open: %.600q", got.Content[from:to])
+			}
+
+			history := structuredTask("\n## Plan\n\n<details>\n\nstep one\n", "\n## Checkpoint 0\n\n"+literal+"\n</details>\n\nnotes\n",
+				checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+			got = compact(history, true)
+			if got.Compacted && !strings.Contains(got.Content, "\n</details>\n\nnotes\n") {
+				t.Fatalf("closer moved:\n%.3000s", got.Content)
+			}
+		})
+	}
+	// Genuine closers close.
+	for name, closer := range map[string]string{"plain": "</details>\n", "after textarea": "<textarea>\nx\n</textarea>\n</details>\n", "in emphasis": "**done </details>**\n"} {
+		step := "<details>\n\nShort.\n\n" + closer + "\n" + rows
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+		if got := compact(task, true); !got.Compacted || !strings.Contains(got.Content, closer) {
+			t.Errorf("%s: compacted = %t (%s)", name, got.Compacted, got.Reason)
+		}
+	}
+}
+
+// An underlined title is never a section Sandman writes, so a template keeps it.
+func TestMarkTemplate_KeepsAnUnderlinedRuntimeLookalike(t *testing.T) {
+	lookalike := "Review Evidence\n---------------\n\nCustom instructions.\n"
+	template := "## Next Step\n\nStart.\n\n" + lookalike
+	marked := markTemplate(template, testNonce)
+	end := strings.Index(marked, structureMarker(taskEndMarker, testNonce))
+	if at := strings.Index(marked, "Custom instructions."); at < 0 || end < at {
+		t.Fatalf("the template's own section is outside the structure:\n%s", marked)
+	}
+	if !strings.Contains(markTemplate("## Next Step\n\nStart.\n\n## Review Evidence\n\nold\n", testNonce), structureMarker(nextStepLastMarker, testNonce)) {
+		t.Fatal("a section Sandman writes is part of the step")
+	}
+
+	custom := DefaultPrompt() + "\n" + lookalike
+	task := strings.Replace(custom, "{{ISSUE_BODY}}", testIssue, 1)
+	if bounds, ok := BuiltInTaskBounds(RenderConfig{PromptFlag: custom}, task, testIssue); ok {
+		t.Fatalf("located %+v", bounds)
+	}
+}
+
+// A raw-text element nothing closes hides nothing from reading: moving it
+// changes no other element.
+func TestCompactTask_MovesAnUnclosedRawTextElement(t *testing.T) {
+	for name, opener := range map[string]string{"iframe": "> <iframe>\n", "textarea": "<textarea>\n", "inline": "see <textarea> here\n"} {
+		task := structuredTask("\n## Checkpoint 0\n\n"+opener+"\nx\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000), "\n## Checkpoint X\n\n<details>\nx\n")
+
+		if got := compact(task, true); !got.Compacted {
+			t.Errorf("%s: not compacted: %s", name, got.Reason)
 		}
 	}
 }
