@@ -127,8 +127,8 @@ type taskDocument struct {
 	// unsplit are, in order, what reads as markup when cut apart.
 	unsplit []byteRange
 	// longClosers are the names of the end tags written in blocks too long to
-	// read as CommonMark does that hold a link; unverified marks one that may
-	// close an element.
+	// read as CommonMark does that hold a link; unverified marks a Task whose
+	// HTML cannot be read for sure, which compaction declines.
 	longClosers []string
 	unverified  bool
 }
@@ -725,7 +725,7 @@ func (d *taskDocument) addHTML(node *ast.HTMLBlock) bool {
 			// The tag that opens the block, not one its attributes name.
 			lower := strings.ToLower(first[column:])
 			for _, tag := range rawTags {
-				if rest, ok := strings.CutPrefix(lower, "<"+tag); ok && (rest == "" || strings.ContainsRune(" \t\r\n>", rune(rest[0]))) {
+				if rest, ok := strings.CutPrefix(lower, "<"+tag); ok && (rest == "" || strings.ContainsRune(htmlSpace+">", rune(rest[0]))) {
 					end, opener, block.raw = "</"+tag+">", len("<"+tag), tag
 					break
 				}

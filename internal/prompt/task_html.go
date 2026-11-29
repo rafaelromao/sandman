@@ -78,18 +78,27 @@ func (d *taskDocument) addBlockTags(node *ast.HTMLBlock) {
 	})
 }
 
+// htmlSpace is what HTML reads as blank space, which ends a tag name.
+const htmlSpace = " \t\r\n\f"
+
 // rawEnder matches an end tag of a raw-text element, which ends it wherever it
 // is emitted, even in a comment or an attribute.
-var rawEnder = regexp.MustCompile(`(?i)</(script|style|textarea|title|xmp|iframe|noembed|noframes)(?:[ \t\r\n/>]|$)`)
+var rawEnder = regexp.MustCompile(`(?i)</(script|style|textarea|title|xmp|iframe|noembed|noframes)(?:[ \t\r\n\f/>]|$)`)
 
 // addRawEnders records the raw-text end tags of HTML emitted as written.
 func (d *taskDocument) addRawEnders(source sourceText, from, to, block int) {
 	html := source.text[from:to]
+	// next is the first ">" from the last end tag looked at.
+	next := -1
 	for _, match := range rawEnder.FindAllStringSubmatchIndex(html, -1) {
-		end := len(html)
-		if after := strings.IndexByte(html[match[0]:], '>'); after >= 0 {
-			end = match[0] + after + 1
+		if next < match[0] {
+			if next = strings.IndexByte(html[match[0]:], '>'); next < 0 {
+				next = len(html)
+			} else {
+				next += match[0]
+			}
 		}
+		end := min(next+1, len(html))
 		d.rawEnders = append(d.rawEnders, htmlTag{source.at(from + match[0]), source.at(from+end-1) + 1, asciiLower(html[match[2]:match[3]]), true, block})
 	}
 }
@@ -162,7 +171,7 @@ func (d *taskDocument) findUnverified() {
 	for _, tag := range d.tags {
 		opened[tag.name] = opened[tag.name] || !tag.closing && !voidElements[tag.name]
 	}
-	d.unverified = slices.ContainsFunc(d.longClosers, func(name string) bool { return opened[name] })
+	d.unverified = d.unverified || slices.ContainsFunc(d.longClosers, func(name string) bool { return opened[name] })
 }
 
 // pairTags matches each end tag with the innermost open element of its name,
@@ -189,6 +198,11 @@ func (d *taskDocument) pairTags() {
 				n++
 			}
 			if next[tag.name] = n; n < len(list) {
+				// A comment in a script changes which end tag ends it, which
+				// is not read here.
+				if tag.name == "script" && strings.Contains(d.content[tag.end:list[n].at], "<!--") {
+					d.unverified = true
+				}
 				d.tags = append(d.tags, list[n])
 				d.pairs = append(d.pairs, tagPair{i, len(d.tags) - 1})
 				text = list[n].at
@@ -342,7 +356,7 @@ func scanHTML(html, closed string, tag func(name string, closing bool, from, to 
 			return true
 		}
 		name, closing := strings.CutPrefix(html[:end], "/")
-		if after := strings.IndexAny(name, " \t\r\n/>"); after >= 0 {
+		if after := strings.IndexAny(name, htmlSpace+"/>"); after >= 0 {
 			name = name[:after]
 		}
 		html = html[end:]
@@ -376,7 +390,7 @@ func endTagAt(html, name string) int {
 			return -1
 		}
 		at += from
-		if after := at + len("</") + len(name); after == len(html) || strings.IndexByte(" \t\r\n/>", html[after]) >= 0 {
+		if after := at + len("</") + len(name); after == len(html) || strings.IndexByte(htmlSpace+"/>", html[after]) >= 0 {
 			return at
 		}
 		from = at + 1
@@ -401,7 +415,7 @@ func tagEnd(html string) int {
 			quote, equals = c, false
 		case c == '=':
 			equals = true
-		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
+		case !strings.ContainsRune(htmlSpace, rune(c)):
 			equals = false
 		}
 	}
@@ -485,7 +499,7 @@ func rawTag(s string, unmatched map[byte]bool) (name string, closing bool, n int
 		i++
 	}
 	name = asciiLower(s[start:i])
-	if i >= len(s) || !strings.ContainsRune(" \t\r\n/>", rune(s[i])) {
+	if i >= len(s) || !strings.ContainsRune(htmlSpace+"/>", rune(s[i])) {
 		return "", false, 0
 	}
 	equals := false
@@ -493,7 +507,7 @@ func rawTag(s string, unmatched map[byte]bool) (name string, closing bool, n int
 		switch c := s[i]; {
 		case c == '>':
 			return name, closing, i + 1
-		case c == '<' || closing && !strings.ContainsRune(" \t\r\n", rune(c)):
+		case c == '<' || closing && !strings.ContainsRune(htmlSpace, rune(c)):
 			return "", false, 0
 		case equals && (c == '"' || c == '\''):
 			if unmatched[c] {
@@ -508,7 +522,7 @@ func rawTag(s string, unmatched map[byte]bool) (name string, closing bool, n int
 			equals = false
 		case c == '=':
 			equals = true
-		case !strings.ContainsRune(" \t\r\n", rune(c)):
+		case !strings.ContainsRune(htmlSpace, rune(c)):
 			equals = false
 		}
 	}

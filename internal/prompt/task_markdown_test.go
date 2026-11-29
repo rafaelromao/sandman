@@ -1972,3 +1972,62 @@ func TestReadTask_LooksForAMissingCloserOnce(t *testing.T) {
 		t.Fatalf("four times the openers took %s, over ten times %s", large, small)
 	}
 }
+
+// A form feed ends a tag name, as HTML reads it.
+func TestCompactTask_ReadsAFormFeedAfterATagName(t *testing.T) {
+	closer := "<!-- literal </textarea\f> -->\n"
+	step := "Log excerpt <textarea>\n\n" + strings.Repeat("log line\n", 500) + "\n" + closer
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+	got := compact(task, true)
+
+	from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+	if got.Compacted && strings.Contains(got.Content[from:to], "<textarea>") && !strings.Contains(got.Content[from:to], closer) {
+		t.Fatalf("left open: %.600q", got.Content[from:to])
+	}
+	history := structuredTask("\n## Plan\n\nLog excerpt <textarea>\n", "\n## Checkpoint 0\n\n"+closer+"\nnotes\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+	if got = compact(history, true); !got.Compacted || !strings.Contains(got.Content, closer+"\nnotes\n") {
+		t.Fatalf("compacted = %t (%s)", got.Compacted, got.Reason)
+	}
+}
+
+// A comment in a script changes what ends it, so compaction declines.
+func TestCompactTask_DeclinesAScriptHoldingAComment(t *testing.T) {
+	script := "<script>\nconst snippet = \"<!-- <script> </script> -->\";\n</script>\n"
+	for name, task := range map[string]string{
+		"next step": strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n",
+			"Implement the first slice.\n\n"+script+"\n"+strings.Repeat("log line\n", 500), 1),
+		"history": structuredTask("\n## Plan\n\n"+script, checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000)),
+		"inline":  structuredTask("\n## Plan\n\nsee <script> <!-- <script> </script> -->\n", "\n## Checkpoint 0\n\n</script>\n", checkpoint(1, 3000), checkpoint(2, 3000)),
+	} {
+		if got := compact(task, true); got.Compacted {
+			t.Errorf("%s: compacted:\n%.2000s", name, got.Content)
+		}
+	}
+	plain := structuredTask("\n## Plan\n\n<script>\nx = 1;\n</script>\n", "\n## Notes\n\n<!-- <script> -->\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+	if got := compact(plain, true); !got.Compacted {
+		t.Errorf("plain script: %s", got.Reason)
+	}
+}
+
+// Finding where raw-text end tags finish costs time in proportion to the Task's
+// length, however many share one distant ">".
+func TestReadTask_FindsRawEndersOnce(t *testing.T) {
+	elapsed := func(n int) time.Duration {
+		content := "<!-- log " + strings.Repeat("</textarea ", n) + "-->\n"
+		start := time.Now()
+		readTask(content)
+		return time.Since(start)
+	}
+	if small, large := elapsed(32_000), elapsed(128_000); large > 10*small+500*time.Millisecond {
+		t.Fatalf("four times the candidates took %s, over ten times %s", large, small)
+	}
+}
+
+func TestReadTask_KeepsAScriptDeclinedWithALongBlock(t *testing.T) {
+	content := "see <script> <!-- x --> y\n\n</script>\n\n<b>\n\n" + strings.Repeat("a line\n", 2000) + "[x](/u) </i>\n"
+
+	if !readTask(content).unverified {
+		t.Fatal("a later check cleared an earlier doubt")
+	}
+}
