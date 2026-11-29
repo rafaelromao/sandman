@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -11,8 +12,8 @@ import (
 )
 
 // Elements are read where CommonMark passes HTML through: in HTML blocks, and
-// as raw HTML in text, not in code or escaped. Compaction never leaves open
-// one that what it moves closes.
+// as the parser reads raw HTML in text. Compaction never leaves open one that
+// what it moves closes.
 
 // htmlTag is a start or end tag of the Task.
 type htmlTag struct {
@@ -76,8 +77,22 @@ func (d *taskDocument) addBlockTags(node *ast.HTMLBlock) {
 	})
 }
 
-// addTextTags records the raw HTML tags in a block of text.
-func (d *taskDocument) addTextTags(node ast.Node) {
+// addRawHTML records the tag of raw HTML in a block of text.
+func (d *taskDocument) addRawHTML(node *ast.RawHTML) {
+	if node.Segments.Len() == 0 {
+		return
+	}
+	source := d.sourceOf(segments(node.Segments))
+	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
+		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
+	})
+}
+
+// addText records the code spans and comments of a block of text that hold a
+// "<", which cut apart could read as a tag, and the tags of a block too long
+// for the parser, as inlineTags reads them. That reads no link, so in a long
+// block holding one, an end tag may be part of it.
+func (d *taskDocument) addText(node ast.Node) {
 	lines := segments(node.Lines())
 	if !slices.ContainsFunc(lines, func(line text.Segment) bool {
 		return strings.IndexByte(d.content[line.Start:line.Stop], '<') >= 0
@@ -85,14 +100,37 @@ func (d *taskDocument) addTextTags(node ast.Node) {
 		return
 	}
 	source := d.sourceOf(lines)
+	long := longerThan(node.Lines(), maxInlineBlock)
 	inlineTags(source.text, func(name string, closing bool, from, to int) {
-		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
+		if long {
+			d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
+		}
 	}, func(from, to int) {
-		// What holds a "<" would read as a tag cut apart.
 		if strings.IndexByte(source.text[from:to], '<') >= 0 {
 			d.unsplit = append(d.unsplit, byteRange{source.at(from), source.at(to-1) + 1})
 		}
 	})
+	if long && strings.Contains(source.text, "](") {
+		for _, match := range endTagName.FindAllStringSubmatch(source.text, -1) {
+			d.longClosers = append(d.longClosers, asciiLower(match[1]))
+		}
+	}
+}
+
+// endTagName matches what an end tag could be written as.
+var endTagName = regexp.MustCompile(`</([a-zA-Z][a-zA-Z0-9-]*)`)
+
+// findUnverified marks a Task where a link in a long block may hold the end tag
+// of an element it opens.
+func (d *taskDocument) findUnverified() {
+	if len(d.longClosers) == 0 {
+		return
+	}
+	opened := map[string]bool{}
+	for _, tag := range d.tags {
+		opened[tag.name] = opened[tag.name] || !tag.closing && !voidElements[tag.name]
+	}
+	d.unverified = slices.ContainsFunc(d.longClosers, func(name string) bool { return opened[name] })
 }
 
 // pairTags matches each end tag with the innermost open element of its name,

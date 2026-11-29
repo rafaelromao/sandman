@@ -94,48 +94,53 @@ updates it.
   inside an HTML block no line closes, between an element's opening tag and its
   closing tag, or inside a code span, comment or link definition that would
   read as HTML cut apart. Tags are those CommonMark passes through, in HTML
-  blocks and as raw HTML in text, never in code or escaped, and an element
-  counts as closed only by its own end tag. A section holding the closing tag
-  of an element that kept content opens is kept too. The rest of the structure,
-  every `## Plan`, execution checklists, status lines and Sandman's sections
-  are kept byte for byte. Those headings are recognised indented, with a tab or
-  closing number signs, underlined, inside a list item or block quote, in any
-  capitalisation, and with a suffix after `Plan` or `Execution Checklist`. An
-  underline is easily written under a line by accident, so an underlined one of
-  those that starts a section keeps the section above it too. So is a section
-  that holds one of those where it is not read as a heading, as in a code or
-  HTML block that swallowed it, unless the block is clearly a language-tagged
-  code example that starts with that heading while a real one exists. Any
-  section with a line a continuation takes for a Runtime Context heading, even
-  inside a code block, is also kept, so compaction never moves review settings.
-  How a continuation picks the section it writes them to is unchanged: that is
-  composition, which reads lines, and compaction does not depend on it.
-  Composition and compaction do not read every heading alike, so every section
-  that span runs into, as composition reads it, is kept, the pointer goes after
-  it, and a compaction that would still change the span is not applied. If an
-  agent removes the Next Step markers the step is kept whole; if it removes the
-  closing marker and the layout cannot be verified, the Task is left unchanged.
-- **Reading.** A CommonMark parser (goldmark, block parsing only) reads the
-  Task for the byte offsets of its headings, lists and code and HTML blocks.
-  Nothing is rendered: what is written is sliced from the original bytes, and
-  reading takes time in proportion to the Task's size. A section starts at
-  every H2 written as `##` and indented by at most three spaces, inside a list
-  item too, and at every underlined H2 outside lists and block quotes, however
-  it is indented. An underlined one following link definitions in their
-  paragraph starts at them, because its title may read as a heading only there.
-  A line inside a code block, HTML comment or HTML block starts none. A list
-  item holding sections counts from its first line, the outermost item's when
-  items nest: one that must be kept is kept from that line, and what precedes
-  it is moved or cut like any other text, while any other stays with the
-  section it begins in. A heading of a section compaction keeps also keeps what
-  holds it when it is inside a list item or block quote and starts no section,
-  such as an underlined or quoted one, in the same way. Nothing before the
-  first section heading of the history is parted, so the pointer never goes
-  inside a list there. A code block that crosses the end of the structure stays
-  whole, with the pointer after it, and a Next Step whose bounds fall inside a
-  code or HTML block is not capped. Next Step is cut by the block ranges of
-  that one reading, never by reading a section again, so text read as outside
-  any block gets no closing line.
+  blocks and as raw HTML in text, never in code, escaped or in a link, and an
+  element counts as closed only by its own end tag. A section holding the
+  closing tag of an element that kept content opens is kept too. The rest of
+  the structure, every `## Plan`, execution checklists, status lines and
+  Sandman's sections are kept byte for byte. Those headings are recognised
+  indented, with a tab or closing number signs, underlined, inside a list item
+  or block quote, in any capitalisation, and with a suffix after `Plan` or
+  `Execution Checklist`. An underline is easily written under a line by
+  accident, so an underlined one of those that starts a section keeps the
+  section above it too. So is a section that holds one of those where it is not
+  read as a heading, as in a code or HTML block that swallowed it, unless the
+  block is clearly a language-tagged code example that starts with that heading
+  while a real one exists. Any section with a line a continuation takes for a
+  Runtime Context heading, even inside a code block, is also kept, so
+  compaction never moves review settings. How a continuation picks the section
+  it writes them to is unchanged: that is composition, which reads lines, and
+  compaction does not depend on it. Composition and compaction do not read
+  every heading alike, so every section that span runs into, as composition
+  reads it, is kept, the pointer goes after it, and a compaction that would
+  still change the span is not applied. If an agent removes the Next Step
+  markers the step is kept whole; if it removes the closing marker and the
+  layout cannot be verified, the Task is left unchanged.
+- **Reading.** A CommonMark parser (goldmark) reads the Task for the byte
+  offsets of its headings, lists, code and HTML blocks and raw HTML; of inline
+  syntax it reads only code spans, links and raw HTML, and only in blocks of at
+  most 8 KiB, because those cost quadratic time. A longer block's tags are read
+  without its links, and compaction is declined when a link there could hold
+  the closing tag of an element the Task opens. Nothing is rendered: what is
+  written is sliced from the original bytes, and reading takes time in
+  proportion to the Task's size. A section starts at every H2 written as `##`
+  and indented by at most three spaces, inside a list item too, and at every
+  underlined H2 outside lists and block quotes, however it is indented. An
+  underlined one following link definitions in their paragraph starts at them,
+  because its title may read as a heading only there. A line inside a code
+  block, HTML comment or HTML block starts none. A list item holding sections
+  counts from its first line, the outermost item's when items nest: one that
+  must be kept is kept from that line, and what precedes it is moved or cut
+  like any other text, while any other stays with the section it begins in. A
+  heading of a section compaction keeps also keeps what holds it when it is
+  inside a list item or block quote and starts no section, such as an
+  underlined or quoted one, in the same way. Nothing before the first section
+  heading of the history is parted, so the pointer never goes inside a list
+  there. A code block that crosses the end of the structure stays whole, with
+  the pointer after it, and a Next Step whose bounds fall inside a code or HTML
+  block is not capped. Next Step is cut by the block ranges of that one
+  reading, never by reading a section again, so text read as outside any block
+  gets no closing line.
 - **Departures from CommonMark.** A top-level fenced code block, or HTML
   comment, raw-text, processing-instruction, declaration or CDATA block, that
   nothing closes is read as text, so a truncated log swallows nothing; a line

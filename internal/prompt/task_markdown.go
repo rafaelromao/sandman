@@ -13,8 +13,8 @@ import (
 )
 
 // A Task is read with a CommonMark parser, for the byte offsets of its
-// headings and blocks only: nothing is rendered, and what compaction writes is
-// sliced from the original bytes.
+// headings, blocks and raw HTML only: nothing is rendered, and what compaction
+// writes is sliced from the original bytes.
 
 const (
 	// maxContainerDepth bounds the block quotes and lists held one inside
@@ -24,6 +24,9 @@ const (
 	// maxReferenceParagraph bounds the paragraphs link reference definitions
 	// are read from, which costs the square of their lines.
 	maxReferenceParagraph = 64
+	// maxInlineBlock bounds the blocks whose code spans, links and raw HTML
+	// are read as CommonMark does, which can cost the square of their length.
+	maxInlineBlock = 8 * 1024
 )
 
 // markdownHeading is a heading that begins its line, indented by at most three
@@ -122,6 +125,11 @@ type taskDocument struct {
 	unclosed  []int // where the elements nothing closes open
 	// unsplit are, in order, what reads as markup when cut apart.
 	unsplit []byteRange
+	// longClosers are the names of the end tags written in blocks too long to
+	// read as CommonMark does that hold a link; unverified marks one that may
+	// close an element.
+	longClosers []string
+	unverified  bool
 }
 
 var markdownParser = parser.NewParser(
@@ -137,12 +145,63 @@ var markdownParser = parser.NewParser(
 		util.Prioritized(leafParser{parser.NewHTMLBlockParser()}, 900),
 		util.Prioritized(parser.NewParagraphParser(), 1000),
 	),
+	// Only what says whether a "<" is HTML: emphasis never does.
+	parser.WithInlineParsers(
+		util.Prioritized(boundedInline{parser.NewCodeSpanParser()}, 100),
+		util.Prioritized(boundedInline{parser.NewLinkParser()}, 200),
+		util.Prioritized(boundedInline{parser.NewRawHTMLParser()}, 400),
+	),
 	parser.WithParagraphTransformers(util.Prioritized(shortReferences{}, 100)),
 )
 
 // parseMarkdown is a variable so tests can make the parser fail.
 var parseMarkdown = func(source []byte, context parser.Context) ast.Node {
 	return markdownParser.Parse(text.NewReader(source), parser.WithContext(context))
+}
+
+// boundedInline leaves blocks over maxInlineBlock unread.
+type boundedInline struct{ parser.InlineParser }
+
+func (p boundedInline) Parse(parent ast.Node, block text.Reader, context parser.Context) ast.Node {
+	if tooLong(parent, context) {
+		return nil
+	}
+	return p.InlineParser.Parse(parent, block, context)
+}
+
+func (p boundedInline) CloseBlock(parent ast.Node, block text.Reader, context parser.Context) {
+	if closer, ok := p.InlineParser.(parser.CloseBlocker); ok && !tooLong(parent, context) {
+		closer.CloseBlock(parent, block, context)
+	}
+}
+
+var sizedKey = parser.NewContextKey()
+
+type sized struct {
+	node ast.Node
+	long bool
+}
+
+// tooLong reports whether a block's text is over maxInlineBlock, measuring
+// each block once.
+func tooLong(node ast.Node, context parser.Context) bool {
+	if s, ok := context.Get(sizedKey).(*sized); ok && s.node == node {
+		return s.long
+	}
+	s := &sized{node: node, long: longerThan(node.Lines(), maxInlineBlock)}
+	context.Set(sizedKey, s)
+	return s.long
+}
+
+func longerThan(lines *text.Segments, limit int) bool {
+	size := 0
+	for i := range lines.Len() {
+		segment := lines.At(i)
+		if size += segment.Len(); size > limit {
+			return true
+		}
+	}
+	return false
 }
 
 // containerParser stops block quotes and lists nesting past maxContainerDepth.
@@ -391,9 +450,11 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 		}
 		switch node := node.(type) {
 		case *ast.Paragraph, *ast.TextBlock:
-			doc.addTextTags(node)
+			doc.addText(node)
+		case *ast.RawHTML:
+			doc.addRawHTML(node)
 		case *ast.Heading:
-			doc.addTextTags(node)
+			doc.addText(node)
 			doc.noteNextStep(node)
 			if !doc.addHeading(node) && node.Level == 2 {
 				doc.addProtected(node)
@@ -416,6 +477,7 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 		return ast.WalkContinue, nil
 	})
 	doc.pairTags()
+	doc.findUnverified()
 	return doc
 }
 

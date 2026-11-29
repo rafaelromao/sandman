@@ -448,6 +448,10 @@ func CompactTask(content string, opts TaskCompaction) (result TaskCompactionResu
 		return result
 	}
 	doc := readTask(content)
+	if doc.unverified {
+		result.Reason = "compacting could leave an HTML element open"
+		return result
+	}
 	for style := capInside; ; style++ {
 		if result = compactRead(doc, opts, style); result.Reason != readsDifferently || style == capNothing {
 			return result

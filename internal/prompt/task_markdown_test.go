@@ -1271,11 +1271,12 @@ func TestCompactTask_ListsMovedTitlesAsText(t *testing.T) {
 			}
 			items := 0
 			_ = ast.Walk(parseMarkdown([]byte(pointer), parser.NewContext()), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-				if entering && node.Kind() != ast.KindDocument && node.Kind() != ast.KindList {
+				// Inline text is harmless but for raw HTML.
+				if entering && node.Kind() != ast.KindDocument && node.Kind() != ast.KindList && (node.Type() != ast.TypeInline || node.Kind() == ast.KindRawHTML) {
 					switch node.Kind() {
 					case ast.KindListItem:
 						items++
-					case ast.KindParagraph, ast.KindTextBlock, ast.KindText:
+					case ast.KindParagraph, ast.KindTextBlock:
 					case ast.KindHeading:
 						if node.Parent().Kind() != ast.KindDocument {
 							t.Errorf("a listed title is a heading:\n%s", pointer)
@@ -1769,6 +1770,69 @@ func TestCompactTask_NeverDropsATitleClosingAKeptElement(t *testing.T) {
 		kept := got.Content[from:to]
 		if !got.Compacted || to-from > nextStepLimit || strings.Contains(kept, "<details>") && !strings.Contains(kept, "</details>") {
 			t.Fatalf("%d: compacted = %t (%s): %d %q", pad, got.Compacted, got.Reason, to-from, kept[max(len(kept)-60, 0):])
+		}
+	}
+}
+
+// A closing tag in a link's title or destination closes nothing, in Next Step
+// or in history.
+func TestCompactTask_ReadsLinksAsCommonMarkDoes(t *testing.T) {
+	rows := strings.Repeat("row of the log\n", 800)
+	for name, link := range map[string]string{
+		"title":            "[example](/docs \"</details>\")\n",
+		"wrapped title":    "[example](/docs\n\"</details>\") shown\n",
+		"destination":      "[example](</details>)\n",
+		"reference":        "[example][ref]\n\n[ref]: /docs \"</details>\"\n",
+		"image":            "![example](/docs '</details>')\n",
+		"angle title":      "see [x](/u (</details>)) here\n",
+		"title in heading": "### [x](/u \"</details>\")\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := "<details>\n<summary>Log</summary>\n\n" + link + "\n" + rows + "\n</details>\n"
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if !got.Compacted || strings.Contains(got.Content[from:to], "<details>") {
+				t.Fatalf("compacted = %t (%s): %.400q", got.Compacted, got.Reason, got.Content[from:to])
+			}
+
+			history := structuredTask("\n## Plan\n\n<details>\n\nstep one\n", "\n## Checkpoint 0\n\n"+link+"\n</details>\n\nnotes\n",
+				checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+			got = compact(history, true)
+			if !got.Compacted || !strings.Contains(got.Content, "\n</details>\n\nnotes\n") || strings.Contains(got.Content, "c1 c1") {
+				t.Fatalf("compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+			}
+		})
+	}
+}
+
+// A link in a block of text too long to read as CommonMark does declines
+// compaction when it may hold the end tag of an element, and reading takes time
+// in proportion to the Task's length.
+func TestCompactTask_DeclinesWhatItCannotReadInALongBlock(t *testing.T) {
+	long := strings.Repeat("a long line of the log\n", 1000)
+	for name, tc := range map[string]struct {
+		history  string
+		declined bool
+	}{
+		"link may close":        {"<details>\n\n" + long + "see [x](/u) done </details>\n", true},
+		"closes without a link": {"<details>\n\n" + long + "done </details>\n", false},
+		"closes nothing":        {long + "see [x](/u) got </nil> value\n", false},
+		"holds no closer":       {"<details>\n\n</details>\n\n" + long + "see [x](/u) got <nil> value\n", false},
+	} {
+		task := structuredTask("\n## Checkpoint 0\n\n"+tc.history, checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+		if got := compact(task, true); got.Compacted == tc.declined {
+			t.Errorf("%s: compacted = %t (%s)", name, got.Compacted, got.Reason)
+		}
+	}
+	for name, unit := range map[string]string{"links": "[a](", "link destinations": "[a](<", "parentheses": "[a](((((", "emphasis": "*a_ "} {
+		content := strings.Repeat("x "+strings.Repeat(unit, 64_000/len(unit))+"\n\n", 24)
+		start := time.Now()
+		readTask(content)
+		if elapsed := time.Since(start); elapsed > 20*time.Second {
+			t.Errorf("%s: %d bytes took %s", name, len(content), elapsed)
 		}
 	}
 }
