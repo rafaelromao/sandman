@@ -532,11 +532,11 @@ func (d *taskDocument) noteText(node ast.Node) {
 		}
 		if int(html.HTMLBlockType) == htmlComment && len(lines) > 0 {
 			last := lines[len(lines)-1]
-			end := strings.LastIndex(d.content[last.Start:last.Stop], htmlEnds[htmlComment])
+			end := commentsEnd(d.content[last.Start:last.Stop])
 			if end < 0 {
 				return
 			}
-			last.Start += end + len(htmlEnds[htmlComment])
+			last.Start += end
 			lines = []text.Segment{last}
 		}
 	}
@@ -545,6 +545,26 @@ func (d *taskDocument) noteText(node ast.Node) {
 	}
 	for _, line := range lines {
 		d.text[lineStart(d.content, line.Start)] = line
+	}
+}
+
+// commentsEnd returns where, in the line ending a comment block, what follows
+// its comments begins, or -1 if the line ends none. A comment ends at its
+// first closer.
+func commentsEnd(line string) int {
+	closer := htmlEnds[htmlComment]
+	end := strings.Index(line, closer)
+	if end < 0 {
+		return -1
+	}
+	for {
+		end += len(closer)
+		rest := strings.TrimLeft(line[end:], " \t")
+		next := strings.Index(rest, closer)
+		if !strings.HasPrefix(rest, "<!--") || next < 0 {
+			return end
+		}
+		end = len(line) - len(rest) + next
 	}
 }
 

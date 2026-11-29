@@ -477,7 +477,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	}
 	// want follows how the result must read, as it is put together.
 	var want outline
-	head, moved, changed := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
+	head, moved, stepText, changed := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
 
 	// What follows the structure is history, except what is always kept. The
 	// text before the first heading stays with the structure, and the pointer
@@ -592,7 +592,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 		after = offsets[i] + len(kept[i])
 	}
 	compacted := b.String()
-	if !readsAs(compacted, want) {
+	if !readsAs(compacted, want) || changed && !keepsEnough(compacted, stepText) {
 		result.Reason = readsDifferently
 		return result
 	}
@@ -849,7 +849,7 @@ func blankLineAfter(text string) string {
 // from beyond the limit. Sections keeps reports, given their offset, stay and
 // do not count. It returns the structure, adding how it must read to want,
 // what moved and whether anything did.
-func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, bool) {
+func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, []span, bool) {
 	structure := doc.content[:end]
 	var sections []taskSection
 	var kept []bool
@@ -866,7 +866,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	}
 	if size <= nextStepLimit {
 		want.copied(doc, 0, end, 0)
-		return structure, nil, false
+		return structure, nil, nil, false
 	}
 	want.copied(doc, 0, from, 0)
 	var b strings.Builder
@@ -882,17 +882,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			break
 		}
 	}
-	// A cut keeping less than half the limit of text leaves the step whole,
-	// whatever stops it there: it could drop the step's opening.
-	uncut := *want
-	whole := func() (string, []string, bool) {
-		*want = uncut
-		want.copied(doc, from, end, from)
-		return structure, nil, false
-	}
 	tooShort := func(keep int) bool { return nextStepLimit-room+keep < nextStepLimit/2 }
-	// text is how much text of the step's own is kept so far.
-	text := 0
+	// stepText is where the step's own text is written.
+	var stepText []span
 	cut, dropped := false, false
 	// A kept list item must not end up part of an item left above it, which
 	// bounds where what precedes the first of them is cut.
@@ -927,21 +919,21 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		case kept[i]:
 			write(section, start, len(section.text), section.text)
 		case !cut && len(section.text) <= available:
-			write(section, start, len(section.text), section.text)
+			at := write(section, start, len(section.text), section.text)
+			stepText = append(stepText, span{at, at + len(section.text)})
 			room -= len(section.text)
-			text += doc.textSize(start, offset)
 		// A section is only cut after all of its heading's lines, unless the
 		// heading is underlined, which is then cut inside as below.
 		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
-			keep, closer, opened := len(cutOutsideBlocks(section, available)), "", -1
+			keep, closer := len(cutOutsideBlocks(section, available)), ""
 			if style == capInside && tooShort(keep) {
 				// A long line or code block would waste most of the limit.
-				keep, closer, opened = cutInside(section, available)
+				keep, closer = cutInside(section, available)
 			}
 			// A line break can leave out the item that made the cut safe.
 			if i < first {
 				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
-					keep, closer, opened = safe, "", -1
+					keep, closer = safe, ""
 				}
 			}
 			// Nor may a cut part a heading from its underline: one moving whole
@@ -952,7 +944,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 				if section.underlined && before < section.headingLength {
 					before = 0 // the section's own heading, definitions and all
 				}
-				keep, closer, opened = before, "", -1
+				keep, closer = before, ""
 				if tooShort(before) {
 					limit := min(available-len("\n"+h.closer), h.underline-start)
 					title := cutOutsideBlocks(section, limit)
@@ -967,32 +959,37 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 					}
 				}
 			}
-			if text+doc.textSize(start, start+keep) < nextStepLimit/2 {
-				return whole()
-			}
 			if keep <= 0 {
 				cut, dropped = true, true
 				moved = append(moved, section.label())
 				continue
 			}
 			moved = append(moved, fmt.Sprintf("%s (beyond the first %d KiB)", section.label(), nextStepLimit/1024))
-			at := write(section, start, keep, trimTrailingNewlines(section.text[:keep]+closer)+"\n\n")
-			if opened >= 0 {
-				// The line cut short is now a block of its own.
-				text := strings.TrimRight(section.text[:keep]+closer, blankSpace)
-				want.blocks = append(want.blocks, blockSpan{at + opened, at + len(text), true})
-			}
+			cutShort := trimTrailingNewlines(section.text[:keep]+closer) + "\n\n"
+			at := write(section, start, keep, cutShort)
+			stepText = append(stepText, span{at, at + len(cutShort)})
 			cut, dropped = true, true
 		default:
-			if !cut && text < nextStepLimit/2 {
-				return whole()
-			}
 			cut, dropped = true, true
 			moved = append(moved, section.label())
 		}
 	}
 	want.copied(doc, to, end, from+b.Len())
-	return structure[:from] + b.String() + structure[to:], moved, true
+	return structure[:from] + b.String() + structure[to:], moved, stepText, true
+}
+
+// span is a range of a Task.
+type span struct{ start, end int }
+
+// keepsEnough reports whether a cut step still holds at least half the limit of
+// text where its own was written. A shorter one could have dropped its opening,
+// whatever stopped the cut there, and leaves the step whole.
+func keepsEnough(compacted string, stepText []span) bool {
+	doc, size := readTask(compacted), 0
+	for _, s := range stepText {
+		size += doc.textSize(s.start, s.end)
+	}
+	return size >= nextStepLimit/2
 }
 
 // keptItemBound returns the index of the first kept list item after text that
@@ -1103,34 +1100,33 @@ func swallowsProtected(section taskSection, topLevel map[string]bool, contained 
 
 // cutInside returns how many bytes of the section to keep, at most limit with
 // what closes the block the cut leaves open, ending between characters. It
-// returns that closing text too, and where a line cut short became a fence of
-// its own, or -1.
-func cutInside(section taskSection, limit int) (int, string, int) {
+// returns that closing text too.
+func cutInside(section taskSection, limit int) (int, string) {
 	prefix := section.cutLine(limit)
-	closer, delimited, _ := section.closerAfter(prefix)
+	closer, delimited := section.closerAfter(prefix)
 	if closer == "" {
-		return len(prefix), "", -1
+		return len(prefix), ""
 	}
 	short := section.cutLine(limit - len("\n"+closer))
 	if len(short) < delimited {
 		// The block's delimiter and its closer do not both fit.
-		return len(cutOutsideBlocks(section, limit)), "", -1
+		return len(cutOutsideBlocks(section, limit)), ""
 	}
-	again, _, opened := section.closerAfter(short)
+	again, _ := section.closerAfter(short)
 	if again == "" {
-		return len(short), "", -1
+		return len(short), ""
 	}
 	// The closer is the very next line: a blank one would end a quote holding
 	// the block, and the closer would open another.
 	if !strings.HasSuffix(short, "\n") {
 		again = "\n" + again
 	}
-	return len(short), again, opened
+	return len(short), again
 }
 
 // cutLine returns at most limit bytes of the section, without a last line cut
 // short inside its quote or list markers, which would end an inner one, or one
-// that cut short would close the block holding it.
+// that cut short would close the block holding it or open a fence.
 func (s taskSection) cutLine(limit int) string {
 	prefix := runePrefix(s.text, limit)
 	start := lineStart(prefix, len(prefix))
@@ -1140,30 +1136,21 @@ func (s taskSection) cutLine(limit int) string {
 	}
 	_, _, closes := closingFence(strings.TrimLeft(prefix[start:], " \t>"))
 	_, _, did := closingFence(strings.TrimLeft(s.text[start:lineEnd(s.text, start)], " \t>"))
-	if closes && !did {
+	// A line with a backtick after its delimiter opens no fence until that is
+	// cut off.
+	if closes && !did || isFenceLine(short) && !isFenceLine(whole) {
 		return prefix[:start]
 	}
 	return prefix
 }
 
 // closerAfter returns the line a prefix of the section needs after it to leave
-// no block open, how long a prefix must be to hold the delimiter it closes,
-// and where a line cut short opened that block, or -1.
-func (s taskSection) closerAfter(prefix string) (closer string, delimited, opened int) {
+// no block open, and how long a prefix must be to hold the delimiter it closes.
+func (s taskSection) closerAfter(prefix string) (closer string, delimited int) {
 	if block, open := s.leftOpen(len(prefix)); open {
-		return block.closer, block.start + block.opening, -1
+		return block.closer, block.start + block.opening
 	}
-	// A line cut short can open a fence the whole line, with a backtick after
-	// its delimiter, does not.
-	start := lineStart(prefix, len(prefix))
-	line := prefix[start:]
-	if !isFenceLine(line) || isFenceLine(s.text[start:lineEnd(s.text, start)]) {
-		return "", 0, -1
-	}
-	trimmed := strings.TrimLeft(line, " ")
-	indent := len(line) - len(trimmed)
-	delimiter := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
-	return line[:indent] + delimiter, start + indent + len(delimiter), start
+	return "", 0
 }
 
 // leftOpen returns the block a cut at offset at leaves needing a closing line.

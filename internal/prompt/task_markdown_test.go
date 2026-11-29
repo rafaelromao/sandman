@@ -1913,6 +1913,9 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 		"a comment with text after it":     "<!--\n" + strings.Repeat("metadata line\n", 200) + "--> a\n\n[" + opening + "]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
 		"a comment longer than the limit":  "<!--\n" + strings.Repeat("metadata line\n", 400) + "-->\n\n" + opening + "\n",
 		"the same in a quote":              "> <!--\n" + strings.Repeat("> metadata line\n", 400) + "> -->\n\n" + opening + "\n",
+		// A backtick at its end keeps the line from opening a fence.
+		"a line opening a fence when cut": "``` " + strings.Repeat("metadata ", 550) + " `\n\n" + opening + "\n",
+		"two comments on a line":          "<!-- a --> <!-- " + strings.Repeat("metadata ", 300) + "-->\n\n- " + opening + "\n" + rows,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if step := compacted(t, body); !strings.Contains(step, body) {
@@ -1935,6 +1938,19 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 			}
 		})
 	}
+	t.Run("text before a line opening a fence is still cut", func(t *testing.T) {
+		body := "- " + opening + "\n\n" + openingText + "\n``` " + strings.Repeat("metadata ", 550) + " `\n"
+		if step := compacted(t, body); len(step) > nextStepLimit || len(step) < nextStepLimit/2 || strings.Contains(step, "\n```") {
+			t.Fatalf("kept %d bytes: %q", len(step), step[len(step)-80:])
+		}
+	})
+	// A comment ends at its first closer, and a later one is text.
+	t.Run("text between two closers counts", func(t *testing.T) {
+		body := "<!-- metadata --> " + opening + " " + strings.Repeat("log ", 650) + "-->\n\n" + strings.Repeat("another line\n", 2000)
+		if step := compacted(t, body); len(step) > nextStepLimit {
+			t.Fatalf("kept %d bytes", len(step))
+		}
+	})
 	// A line that is prose in full and opens an HTML block when cut after its
 	// tag.
 	for name, label := range map[string]string{"a line opening a tag when cut": "", "the same after a label": "Context:\n\n"} {
