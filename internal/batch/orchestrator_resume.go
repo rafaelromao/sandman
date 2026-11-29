@@ -284,5 +284,11 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch, gate string,
 	if ciWait, ok := evidence["ci_wait"]; ok {
 		event.Payload["ci_wait"] = ciWait
 	}
+	// A merge-conflict relaunch records the review identity it acted on, so a
+	// restarted observer resolves a request-less observation to this round
+	// rather than to an older hold (#3051).
+	if gate == "merge-conflict" && s.lastResumeSignature != "" {
+		event.Payload[mergeConflictSignatureKey] = s.lastResumeSignature
+	}
 	_ = s.deps.eventLog.Log(event)
 }

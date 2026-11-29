@@ -3,6 +3,7 @@ package batch
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
 )
@@ -269,5 +270,71 @@ func TestMergeConflictHold_OldRequestlessHoldDoesNotStallANewRound(t *testing.T)
 	t2 := mergeConflictEvidence("T2", "R2")
 	if got := observeAll(s, t2, mergeConflictEvidence(""), t2); !equalBools(got, []bool{true, true, true}) {
 		t.Fatalf("launches = %v, want T2, its flap and its return to use the allowance", got)
+	}
+}
+
+// observeLogged drives one session like the runtime does: each relaunch is
+// recorded and logged as run.resumed, each wait is logged as run.await, so a
+// session started later on the same log sees what a restart would.
+func observeLogged(t *testing.T, s *runSession, log *spyEventLog, observations ...map[string]any) []bool {
+	t.Helper()
+	got := make([]bool, 0, len(observations))
+	for _, evidence := range observations {
+		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: cloneLifecycleExtras(evidence)})
+		switch verdict.Action {
+		case lifecycleResume:
+			s.recordResume(verdict.Evidence, false)
+			s.emitResume(t.Context(), "run", "b", stringEvidence(verdict.Evidence, "gate"), verdict.Evidence)
+		case lifecycleAwait:
+			if err := log.Log(events.Event{Type: "run.await", RunID: "run", Timestamp: time.Now(), Payload: verdict.Evidence}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got = append(got, verdict.Action == lifecycleResume)
+	}
+	return got
+}
+
+func loggedSession(log *spyEventLog, head string) *runSession {
+	return &runSession{deps: runDeps{eventLog: log}, decisionPRHead: head}
+}
+
+func startedLog() *spyEventLog {
+	return &spyEventLog{events: []events.Event{{Type: "run.started", RunID: "run", Timestamp: time.Now(), Payload: map[string]any{"branch": "b"}}}}
+}
+
+// A round that began without a request takes the first request seen for the
+// head, so a different request after it is a new round with a fresh
+// allowance, even when the first one only waited.
+func TestMergeConflictHold_FirstSeenRequestBecomesTheRound(t *testing.T) {
+	// ci-failure is not listed: its signature ignores review requests by
+	// design, so its stall already holds on any request.
+	for _, gate := range []struct{ gate, reason string }{
+		{"merge-conflict", "MERGE_CONFLICT"},
+	} {
+		t.Run(gate.gate, func(t *testing.T) {
+			log := startedLog()
+			s := loggedSession(log, "head-1")
+			none := triggerEvidence(gate.gate, gate.reason, "")
+			got := observeLogged(t, s, log, none, none, none, none, triggerEvidence(gate.gate, gate.reason, "T1"), triggerEvidence(gate.gate, gate.reason, "T2"))
+			if want := []bool{true, true, true, false, false, true}; !equalBools(got, want) {
+				t.Fatalf("relaunches = %v, want %v: T2 differs from the first-seen T1", got, want)
+			}
+		})
+	}
+}
+
+// After a restart, a request-less observation resolves to the request of the
+// newest relaunch, not of an older hold, so an older hold cannot stall the
+// newer round.
+func TestMergeConflictHold_RestartResolvesToTheNewestRound(t *testing.T) {
+	log := startedLog()
+	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+	if got := observeLogged(t, loggedSession(log, "head-1"), log, t1, t1, t1, t1, t2); !equalBools(got, []bool{true, true, true, false, true}) {
+		t.Fatalf("before restart = %v, want T1's allowance, its hold, then T2", got)
+	}
+	restarted := loggedSession(log, "head-1")
+	if got := observeLogged(t, restarted, log, mergeConflictEvidence(""), mergeConflictEvidence("")); !equalBools(got, []bool{true, true}) {
+		t.Fatalf("after restart = %v, want the flaps to resolve to T2's round and relaunch", got)
 	}
 }

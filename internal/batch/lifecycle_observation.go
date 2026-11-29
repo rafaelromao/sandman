@@ -313,7 +313,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		return verdict
 	}
 	outcomes := o.continuityTable()
-	stalled, readErr := latestStalledResumes(o.deps.eventLog, runID)
+	stalled, resumedSignature, readErr := latestContinuityEvidence(o.deps.eventLog, runID)
 	if verdict.Action == lifecycleAwait {
 		if len(stalled) == 0 {
 			return verdict
@@ -337,10 +337,13 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 			delete(signatureEvidence, "ci_execution_id")
 		}
 	}
-	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled)
+	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, resumedSignature)
 	allowanceRound := repairRound(verdict.Evidence, o.decisionPRHead)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
+	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
+		o.lastResumeRound = adopted
+	}
 	if readErr != nil {
 		prior := stalledResumes(verdict.Evidence)
 		row := continuityRow{cause: causeUnreadable}

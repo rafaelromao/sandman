@@ -28,7 +28,10 @@ const (
 	resumeStalledReason     = "RESUME_STALLED"
 	resumeStalledNextAction = "the last implementation relaunch produced no new pull-request head or review request; waiting for a new head, a new review response or request, or a resolved gate"
 	stalledResumesKey       = "stalled_resumes"
-	maxStalledResumes       = 16
+	// mergeConflictSignatureKey carries, on run.resumed, the resolved
+	// merge-conflict signature the relaunch acted on.
+	mergeConflictSignatureKey = "merge_conflict_signature"
+	maxStalledResumes         = 16
 
 	// reviewFeedbackStalledReason ends a Run whose informal review feedback
 	// relaunch left the head, the review request and its responses unchanged
@@ -228,18 +231,31 @@ func stalledResumes(payload map[string]any) []string {
 // fails closed: it keeps waiting rather than relaunching on evidence that may
 // already have stalled.
 func latestStalledResumes(log events.EventLog, runID string) ([]string, error) {
+	stalled, _, err := latestContinuityEvidence(log, runID)
+	return stalled, err
+}
+
+// latestContinuityEvidence also returns the merge-conflict signature of the
+// Run's newest relaunch when that relaunch is newer than its current wait.
+func latestContinuityEvidence(log events.EventLog, runID string) (stalled []string, resumed string, err error) {
 	if log == nil || strings.TrimSpace(runID) == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	states, err := events.ReadRunStates(log)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	state, ok := states[runID]
-	if !ok || state.AwaitEvent == nil {
-		return nil, nil
+	if !ok {
+		return nil, "", nil
 	}
-	return stalledResumes(state.AwaitEvent.Payload), nil
+	if state.AwaitEvent != nil {
+		stalled = stalledResumes(state.AwaitEvent.Payload)
+	}
+	if state.ResumedEvent != nil && (state.AwaitEvent == nil || !state.ResumedEvent.Timestamp.Before(state.AwaitEvent.Timestamp)) {
+		resumed, _ = state.ResumedEvent.Payload[mergeConflictSignatureKey].(string)
+	}
+	return stalled, resumed, nil
 }
 
 // repairRound identifies the relaunch allowance in use, independently of
@@ -278,6 +294,19 @@ func sameRepairRound(previous, current string) bool {
 	previousHead, previousTrigger := splitRepairRound(previous)
 	currentHead, currentTrigger := splitRepairRound(current)
 	return previousHead == currentHead && (previousTrigger == noRoundTrigger || currentTrigger == noRoundTrigger)
+}
+
+// adoptedRepairRound returns the round to remember when an observation shows
+// the first request on a head whose round began without one: that request is
+// the round's request from now on, so a different one later is a new round.
+// It returns "" when nothing is adopted.
+func adoptedRepairRound(previous, current string) string {
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	if previous != "" && previousHead == currentHead && previousTrigger == noRoundTrigger && currentTrigger != noRoundTrigger {
+		return current
+	}
+	return ""
 }
 
 // specificRepairRound returns the round to remember after a relaunch: the
@@ -374,17 +403,22 @@ func mergeConflictKey(parsed mergeConflictSignature) string {
 // resolveMergeConflictSignature returns the signature a merge-conflict
 // observation stands for, and whether its request is the first one ever known
 // for the head. A request-less observation takes the last known request: the
-// session's own, else the newest identified entry of the recorded hold (after
-// a restart). With no request ever known, the first one seen cannot be told
+// session's own, else (after a restart) the newest relaunch when it is newer
+// than the recorded hold, else the newest identified entry of that hold. With no request ever known, the first one seen cannot be told
 // apart from the retained request returning, so firstIdentity lets it match a
 // request-less hold once; it is then recorded and compared strictly.
-func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string) (resolved string, firstIdentity bool) {
+func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string, resumed string) (resolved string, firstIdentity bool) {
 	parsed, ok := parseMergeConflictSignature(signature)
 	if !ok {
 		return signature, false
 	}
 	key := mergeConflictKey(parsed)
 	known := s.knownMergeConflictRequests[key]
+	if known == "" {
+		if latest, ok := parseMergeConflictSignature(resumed); ok && latest.Trigger != nil && mergeConflictKey(latest) == key {
+			known = resumed
+		}
+	}
 	if known == "" {
 		for _, existing := range stalled {
 			held, ok := parseMergeConflictSignature(existing)
