@@ -1650,3 +1650,96 @@ func TestCompactTask_ClosesEveryRawBlockOpener(t *testing.T) {
 		}
 	}
 }
+
+// A cut never turns text into a heading, nor parts a heading from its
+// underline.
+func TestCompactTask_KeepsHeadingsAsTheyReadInNextStep(t *testing.T) {
+	check := func(t *testing.T, step string) {
+		t.Helper()
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", step, 1)
+
+		got := compact(task, true)
+
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		if !got.Compacted || to-from > nextStepLimit || !strings.Contains(got.Content, "Implement the first slice.\n") {
+			t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, to-from)
+		}
+		kept := got.Content[from:to]
+		for _, title := range []string{"Implement the first slice.", "Findings"} {
+			if strings.Contains(kept, title) && headingLevel(kept, title) != headingLevel(task, title) {
+				t.Fatalf("%q reads as another heading level:\n%.300s ... %q", title, kept, kept[max(len(kept)-80, 0):])
+			}
+		}
+		if again := compact(got.Content, true); again.Compacted {
+			t.Fatalf("compacted twice:\n%s", again.Content)
+		}
+	}
+	check(t, "Implement the first slice.\n"+strings.Repeat("=", 5000)+"x\n")
+	for pad := 3900; pad < 4080; pad += 3 {
+		check(t, "Implement the first slice.\n\n"+strings.Repeat("x", pad)+"\n\nFindings\n========\n\n"+paragraph("after", 3000))
+		check(t, "Implement the first slice.\n\n"+strings.Repeat("x", pad)+"\n\n> Findings\n> ========\n\n"+paragraph("after", 3000))
+	}
+}
+
+// headingLevel returns the level of the heading titled title, or 0.
+func headingLevel(content, title string) int {
+	level := 0
+	_ = ast.Walk(parseMarkdown([]byte(content), parser.NewContext()), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if h, ok := node.(*ast.Heading); ok && entering && h.Lines().Len() > 0 {
+			segment := h.Lines().At(0)
+			if strings.TrimSpace(string(segment.Value([]byte(content)))) == title {
+				level = h.Level
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return level
+}
+
+// A Next Step whose own heading does not fit the limit is left whole, and
+// history moves as ever.
+func TestCompactTask_KeepsANextStepWhoseHeadingDoesNotFit(t *testing.T) {
+	heading := nextStepHeading + " " + strings.Repeat("#", 4200) + "\n"
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), nextStepHeading+"\n", heading, 1)
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, heading) || !strings.Contains(got.Content, "Implement the first slice.\n") || strings.Contains(got.Content, "c1 c1") {
+		t.Fatalf("compacted = %t (%s):\n%.600s", got.Compacted, got.Reason, got.Content)
+	}
+	if slices.ContainsFunc(got.Moved, func(moved string) bool { return strings.HasPrefix(moved, nextStepHeading) }) {
+		t.Fatalf("moved %q", got.Moved)
+	}
+}
+
+// A heading too long to move is cut inside and closed with its underline, so
+// the step keeps its beginning and reads as it did.
+func TestCompactTask_CutsInsideALongUnderlinedHeading(t *testing.T) {
+	log := strings.Repeat("old log line\n", 700)
+	quoted := strings.Repeat("> old log line\n", 700)
+	for name, step := range map[string]string{
+		"title":          "Implement the first slice.\n" + log + "====\n",
+		"long underline": "Implement the first slice.\n" + log + strings.Repeat("=", 5000) + "\n",
+		"quoted":         "> Implement the first slice.\n" + quoted + "> ====\n",
+		"listed":         "- Implement the first slice.\n" + strings.Repeat("  old log line\n", 700) + "  ===\n",
+		"one line":       "Implement the first slice.\n" + strings.Repeat("word ", 1500) + "\n===\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", step, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			kept := got.Content[from:to]
+			if !got.Compacted || to-from > nextStepLimit || to-from < nextStepLimit/2 || !strings.Contains(kept, "Implement the first slice.") {
+				t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, to-from)
+			}
+			if headingLevel(kept, "Implement the first slice.") != 1 {
+				t.Fatalf("no longer a heading: %q", kept[max(len(kept)-60, 0):])
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+}

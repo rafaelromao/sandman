@@ -49,6 +49,13 @@ type containedHeading struct {
 	item, depth int // as markdownHeading's
 }
 
+// headingLines are the lines of a heading, its underline included.
+type headingLines struct {
+	start, end int
+	underline  int    // where an underline's line begins, or 0
+	closer     string // an underline closing the heading cut short
+}
+
 // markdownList is a list outside any other block: its first line, the end of
 // its last line of text and where what follows it begins.
 type markdownList struct {
@@ -118,7 +125,7 @@ type taskDocument struct {
 	nextSteps []int // the lines of every H2 named Next Step
 	// others are the lines of every H1 and underlined heading, whatever
 	// holds it.
-	others []int
+	others []headingLines
 	// contained maps each line of a code or HTML block that quote or list
 	// markers precede to where the block's own text on it begins.
 	contained map[int]int
@@ -507,8 +514,19 @@ func (d *taskDocument) noteHeading(node *ast.Heading) {
 		return
 	}
 	// An underlined heading is placed where its title's first line is.
-	if node.Level == 1 || node.Level == 2 && node.Lines().Len() > 0 && node.Lines().At(0).Start == at {
-		d.others = append(d.others, lineStart(d.content, at))
+	underlined := node.Lines().Len() > 0 && node.Lines().At(0).Start == at
+	if node.Level == 1 || node.Level == 2 && underlined {
+		lines := headingLines{start: lineStart(d.content, at), end: lineEnd(d.content, at)}
+		if underlined {
+			last := node.Lines().At(node.Lines().Len() - 1)
+			lines.underline = lineEnd(d.content, last.Start)
+			lines.end = lineEnd(d.content, lines.underline)
+			line := strings.TrimRight(d.content[lines.underline:lines.end], "\r\n")
+			if mark := strings.IndexAny(line, "=-"); mark >= 0 {
+				lines.closer = line[:mark] + strings.Repeat(line[mark:mark+1], 3)
+			}
+		}
+		d.others = append(d.others, lines)
 	}
 	if node.Level != 2 {
 		return
@@ -734,8 +752,18 @@ func (d taskDocument) boundaries(from, to int) []markdownHeading {
 // holdsOtherHeading reports whether the range holds an H1 or underlined
 // heading, in a list or quote or not.
 func (d taskDocument) holdsOtherHeading(from, to int) bool {
-	i := sort.SearchInts(d.others, from)
-	return i < len(d.others) && d.others[i] < to
+	i := sort.Search(len(d.others), func(n int) bool { return d.others[n].start >= from })
+	return i < len(d.others) && d.others[i].start < to
+}
+
+// splitHeading returns the underlined heading a cut at offset at would part from
+// its underline, if any.
+func (d taskDocument) splitHeading(at int) (headingLines, bool) {
+	i := sort.Search(len(d.others), func(n int) bool { return d.others[n].end > at })
+	if i < len(d.others) && d.others[i].start < at && at <= d.others[i].underline {
+		return d.others[i], true
+	}
+	return headingLines{}, false
 }
 
 // nextATXSection returns where the next section an ATX heading starts after

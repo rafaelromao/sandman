@@ -717,9 +717,10 @@ type outline struct {
 	blocks    []blockSpan
 	protected []sectionStart
 	lists     []int
+	others    []int // H1 and underlined headings, in lists and quotes too
 	// What is copied is written in the order it is read, so each of these
 	// moves forward through what the Task holds once.
-	heading, block, contained, list int
+	heading, block, contained, list, other int
 	// listed counts the lists whose start in what is written is known.
 	listed int
 }
@@ -768,6 +769,11 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 			break // more of it may be written later
 		}
 	}
+	for ; o.other < len(d.others) && d.others[o.other].start < to; o.other++ {
+		if start := d.others[o.other].start; start >= from {
+			o.others = append(o.others, at+start-from)
+		}
+	}
 	for ; o.block < len(d.blocks) && d.blocks[o.block].start < to; o.block++ {
 		if b := d.blocks[o.block]; b.start >= from {
 			span := blockSpan{at + b.start - from, at + b.start - from + len(strings.TrimRight(d.content[b.start:b.end], blankSpace)), b.closed}
@@ -786,7 +792,8 @@ func readsAs(content string, want outline) bool {
 	var got outline
 	got.copied(readTask(content), 0, len(content), 0)
 	return slices.Equal(got.sections, want.sections) && slices.Equal(got.blocks, want.blocks) &&
-		slices.Equal(got.protected, want.protected) && slices.Equal(got.lists, want.lists)
+		slices.Equal(got.protected, want.protected) && slices.Equal(got.lists, want.lists) &&
+		slices.Equal(got.others, want.others)
 }
 
 // settingsSpan returns the byte range of the section a continuation writes the
@@ -869,6 +876,18 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			break
 		}
 	}
+	// The step's own section is kept from its heading: one that does not fit
+	// leaves the step whole.
+	for i, section := range sections {
+		if section.text == "" {
+			continue
+		}
+		if !kept[i] && section.headingLength > room {
+			want.copied(doc, from, end, from)
+			return structure, nil, false
+		}
+		break
+	}
 	cut, dropped := false, false
 	// A kept list item must not end up part of an item left above it, which
 	// bounds where what precedes the first of them is cut.
@@ -917,11 +936,27 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
 					keep, closer, opened = safe, "", -1
 				}
-				if keep <= 0 {
-					cut, dropped = true, true
-					moved = append(moved, section.label())
-					continue
+			}
+			// Nor may a cut part a heading from its underline: one moving whole
+			// that would waste most of the limit is cut inside and closed with
+			// it, as a block is.
+			if h, split := doc.splitHeading(start + keep); split {
+				before := h.start - start
+				keep, closer, opened = before, "", -1
+				if style == capInside && nextStepLimit-room+before < nextStepLimit/2 {
+					short := section.cutLine(min(available-len("\n"+h.closer), h.underline-start))
+					if len(short) > before {
+						keep, closer = len(short), h.closer
+						if !strings.HasSuffix(short, "\n") {
+							closer = "\n" + closer
+						}
+					}
 				}
+			}
+			if keep <= 0 {
+				cut, dropped = true, true
+				moved = append(moved, section.label())
+				continue
 			}
 			moved = append(moved, fmt.Sprintf("%s (beyond the first %d KiB)", section.label(), nextStepLimit/1024))
 			at := write(section, start, keep, trimTrailingNewlines(section.text[:keep]+closer)+"\n\n")
