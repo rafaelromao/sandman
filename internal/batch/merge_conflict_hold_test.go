@@ -440,3 +440,35 @@ func TestMergeConflictHold_BatchWaitPersistsTheFirstRequest(t *testing.T) {
 		t.Fatal("an unchanged wait was written again")
 	}
 }
+
+// The stall decision and the relaunch allowance use the same resolved request:
+// relaunches on request-less observations that resolve to T2 are charged to
+// T2's round, so an explicit T2 still waits while a replacement T3 starts a
+// fresh round.
+func TestMergeConflictHold_AllowanceUsesTheResolvedRequest(t *testing.T) {
+	log := startedLog()
+	t2 := mergeConflictEvidence("T2", "R2")
+	first := loggedSession(log, "head-1")
+	if got := observeLogged(t, first, log, t2); !equalBools(got, []bool{true}) {
+		t.Fatalf("T2 = %v, want a relaunch that records it", got)
+	}
+	spent := func(t *testing.T) *runSession {
+		t.Helper()
+		restarted := loggedSession(log, "head-1")
+		none := mergeConflictEvidence("")
+		if got := observeLogged(t, restarted, log, none, none, none); !equalBools(got, []bool{true, true, true}) {
+			t.Fatalf("request-less relaunches = %v, want the allowance spent on T2's round", got)
+		}
+		return restarted
+	}
+	t.Run("explicit T2 waits", func(t *testing.T) {
+		if verdict := applyContinuityForTest(spent(t), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t2}); verdict.Action != lifecycleAwait {
+			t.Fatalf("explicit T2 = %v/%v, want a wait: its round is spent", verdict.Action, verdict.Evidence)
+		}
+	})
+	t.Run("replacement T3 starts a fresh round", func(t *testing.T) {
+		if verdict := applyContinuityForTest(spent(t), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T3", "R3")}); verdict.Action != lifecycleResume {
+			t.Fatalf("explicit T3 = %v/%v, want a relaunch in a fresh round", verdict.Action, verdict.Evidence)
+		}
+	})
+}

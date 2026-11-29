@@ -296,6 +296,20 @@ func repairRound(evidence map[string]any, liveHead string) string {
 	return fmt.Sprintf("%s|%v", head, trigger)
 }
 
+// resolvedRepairRound keys a merge-conflict relaunch allowance by the same
+// resolved review request its stall decision uses, so relaunches on
+// request-less observations are charged to the request they stand for and a
+// replacement request starts a fresh round (#3051). Other rounds are returned
+// unchanged.
+func resolvedRepairRound(signature, round string) string {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return round
+	}
+	head, _ := splitRepairRound(round)
+	return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+}
+
 // sameRepairRound reports whether two repair rounds share one relaunch
 // allowance. A round without a review request on the same head is the same
 // round as one with a request: the observer attaches the PR's request to some

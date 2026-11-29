@@ -346,7 +346,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		}
 	}
 	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, knownSignature)
-	allowanceRound := repairRound(verdict.Evidence, o.decisionPRHead)
+	allowanceRound := resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead))
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
 	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
