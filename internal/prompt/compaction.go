@@ -401,10 +401,10 @@ func holdsRuntimeContext(text string) bool {
 // wherever it is: Sandman's sections, protected state, text a continuation may
 // write the review settings into, and text whose code or HTML block swallowed
 // one of those, including a note without a heading of its own.
-func isKeptSection(section taskSection, topLevel map[string]bool) bool {
+func isKeptSection(section taskSection, topLevel map[string]bool, contained map[int]int) bool {
 	return runtimeHeadings[section.heading] || isProtectedHeading(section.heading) ||
 		section.protected || section.protectedTitle() || section.holdsNextTitle ||
-		holdsRuntimeContext(section.text) || swallowsProtected(section, topLevel)
+		holdsRuntimeContext(section.text) || swallowsProtected(section, topLevel, contained)
 }
 
 // capStyle is how Next Step may be cut.
@@ -467,7 +467,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	// ends a section where it reads a heading, which compaction may not.
 	settingsFrom, settingsTo := settingsSpan(content)
 	keeps := func(offset int, section taskSection) bool {
-		return isKeptSection(section, topLevel) || offset < settingsTo && offset+len(section.text) > settingsFrom
+		return isKeptSection(section, topLevel, doc.contained) || offset < settingsTo && offset+len(section.text) > settingsFrom
 	}
 	// A Next Step whose bounds fall inside a code or HTML block is not capped:
 	// cutting there would split the block.
@@ -976,7 +976,7 @@ func historyBytes(sections []taskSection, indexes []int) int {
 // and something later ended it. Such a section is kept whole. Only a clearly
 // bounded example is not: a language-tagged code block whose first line is the
 // heading, which also heads a real section, closed with no fence inside.
-func swallowsProtected(section taskSection, topLevel map[string]bool) bool {
+func swallowsProtected(section taskSection, topLevel map[string]bool, contained map[int]int) bool {
 	var fences []markdownBlock
 	for _, block := range section.blocks {
 		if block.fence.char != 0 {
@@ -987,7 +987,12 @@ func swallowsProtected(section taskSection, topLevel map[string]bool) bool {
 	var paragraph []string
 	for start := section.headingLength; start < len(section.text); start = lineEnd(section.text, start) {
 		end := lineEnd(section.text, start)
-		line := strings.TrimRight(section.text[start:end], "\r\n")
+		// A line of a block in a quote or list is what the block holds.
+		from := start
+		if at, ok := contained[section.start+start]; ok {
+			from = min(at-section.start, end)
+		}
+		line := strings.TrimRight(section.text[from:end], "\r\n")
 		// A paragraph underlined with dashes names a title too.
 		switch text := strings.TrimSpace(line); {
 		case text != "" && strings.Trim(text, "-") == "" && len(paragraph) > 0:

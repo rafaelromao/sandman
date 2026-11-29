@@ -60,16 +60,16 @@ updates it.
   reads as no markers, without waiting on it. Issue text cannot forge the
   nonce. A Next Step with a placeholder anywhere from its heading to the next
   one is not marked: what it expands to is unknown, and it can be the issue
-  body. Neither is one holding or ending at an H1 or underlined heading, nor
-  one whose own heading is underlined: where such a step ends is not
-  established, and a marker would break an underlined heading apart. A marked
-  step keeps its bounds whatever headings the agent adds to it. The marker is
-  written twice around the Next Step heading because launches rewrite sections:
-  rewriting the one above takes only the upper copy, and an agent rewriting the
-  step takes only the lower one. The lower marker names the heading right above
-  it; the upper one names the first such heading after it, so neither reaches
-  back into the issue. Composing a launch does not read the markers, and a
-  marker with another nonce is text.
+  body. Neither is one holding or ending at an H1 or underlined heading, in a
+  list or quote or not, nor one whose own heading is underlined: where such a
+  step ends is not established, and a marker would break an underlined heading
+  apart. A marked step keeps its bounds whatever headings the agent adds to it.
+  The marker is written twice around the Next Step heading because launches
+  rewrite sections: rewriting the one above takes only the upper copy, and an
+  agent rewriting the step takes only the lower one. The lower marker names the
+  heading right above it; the upper one names the first such heading after it,
+  so neither reaches back into the issue. Composing a launch does not read the
+  markers, and a marker with another nonce is text.
 - **Unmarked Tasks.** A Task without markers, such as one rendered before this
   decision, is never compacted automatically; the run log says that `--continue
   --compact` can. On request it is located only for the built-in layout: the
@@ -98,18 +98,18 @@ updates it.
   `Plan` or `Execution Checklist`. An underline is easily written under a line
   by accident, so an underlined one of those that starts a section keeps the
   section above it too. So is a section that holds one of those where it is not
-  read as a heading, as in a code or HTML block that swallowed it, unless the
-  block is clearly a language-tagged code example that starts with that heading
-  while a real one exists. Any section with a line a continuation takes for a
-  Runtime Context heading, even inside a code block, is also kept, so
-  compaction never moves review settings. How a continuation picks the section
-  it writes them to is unchanged: that is composition, which reads lines, and
-  compaction does not depend on it. Composition and compaction do not read
-  every heading alike, so every section that span runs into, as composition
-  reads it, is kept, the pointer goes after it, and a compaction that would
-  still change the span is not applied. If an agent removes the Next Step
-  markers the step is kept whole; if it removes the closing marker and the
-  layout cannot be verified, the Task is left unchanged.
+  read as a heading, as in a code or HTML block that swallowed it, in a quote
+  or list or not, unless the block is clearly a language-tagged code example
+  that starts with that heading while a real one exists. Any section with a
+  line a continuation takes for a Runtime Context heading, even inside a code
+  block, is also kept, so compaction never moves review settings. How a
+  continuation picks the section it writes them to is unchanged: that is
+  composition, which reads lines, and compaction does not depend on it.
+  Composition and compaction do not read every heading alike, so every section
+  that span runs into, as composition reads it, is kept, the pointer goes after
+  it, and a compaction that would still change the span is not applied. If an
+  agent removes the Next Step markers the step is kept whole; if it removes the
+  closing marker and the layout cannot be verified, the Task is left unchanged.
 - **Reading.** A CommonMark parser (goldmark, block parsing only) reads the
   Task for the byte offsets of its headings, lists and code and HTML blocks.
   Nothing is rendered: what is written is sliced from the original bytes, and

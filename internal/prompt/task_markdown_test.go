@@ -1546,3 +1546,67 @@ func TestMarkTemplate_KeepsAnUnderlinedRuntimeLookalike(t *testing.T) {
 		t.Fatalf("located %+v", bounds)
 	}
 }
+
+// An H1 or underlined heading inside a list or quote leaves the bounds of a
+// step unestablished too.
+func TestNextStepWithANestedHeading_IsNotTrimmed(t *testing.T) {
+	rendered := strings.Replace(DefaultPrompt(), "{{ISSUE_BODY}}", testIssue, 1)
+	for name, nested := range map[string]string{
+		"listed underlined": "- Custom instructions\n  ---\n",
+		"quoted underlined": "> Custom instructions\n> ---\n",
+		"quoted H1":         "> # Custom instructions\n",
+		"listed H1":         "- # Custom instructions\n",
+		"nested":            "> - Custom instructions\n>   ===\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			template := "## Next Step\n\n" + nested + "\nDo not restart the production service.\n\n## Footer\n\nF.\n"
+			if marked := markTemplate(template, testNonce); strings.Contains(marked, nextStepStartMarker) {
+				t.Errorf("the step was marked:\n%s", marked)
+			}
+			custom := strings.Replace(DefaultPrompt(), nextStepHeading+"\n\n", nextStepHeading+"\n\n"+nested+"\n", 1)
+			for what, tc := range map[string][2]string{"template": {custom, rendered}, "task": {DefaultPrompt(), strings.Replace(rendered, nextStepHeading+"\n\n", nextStepHeading+"\n\n"+nested+"\n", 1)}} {
+				bounds, ok := BuiltInTaskBounds(RenderConfig{PromptFlag: tc[0]}, tc[1], testIssue)
+				if !ok || bounds.NextStepStart != bounds.NextStepEnd {
+					t.Errorf("%s: ok = %t, bounds = %+v", what, ok, bounds)
+				}
+			}
+		})
+	}
+}
+
+// A protected title swallowed by a code or HTML block inside a quote keeps its
+// section as one outside a quote does.
+func TestCompactTask_KeepsAPlanSwallowedInAQuote(t *testing.T) {
+	for name, block := range map[string]string{
+		"fence":          "> ```\n> ## Plan: rollback\n> Verify the rollback.\n> ```\n",
+		"comment":        "> <!--\n> ## Plan: rollback\n> Verify the rollback.\n> -->\n",
+		"nested quote":   "> > ```\n> > ## Plan: rollback\n> > Verify the rollback.\n> > ```\n",
+		"quote in list":  "- > ```\n  > ## Plan: rollback\n  > Verify the rollback.\n  > ```\n",
+		"indented code":  ">     ## Plan: rollback\n>     Verify the rollback.\n",
+		"underlined":     "> ```\n> Plan\n> ---\n> Verify the rollback.\n> ```\n",
+		"marker line":    "- ```\n  ## Plan: rollback\n  Verify the rollback.\n  ```\n",
+		"listed on mark": "-     ## Plan: rollback\n      Verify the rollback.\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			section := "\n## Old attempt\n\n" + block
+			history := structuredTask(checkpoint(1, 3000), section, checkpoint(2, 3000), checkpoint(3, 3000))
+			got := compact(history, true)
+			if !got.Compacted || !strings.Contains(got.Content, block) || strings.Contains(got.Content, "c1 c1") {
+				t.Fatalf("history: compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+			}
+
+			step := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n",
+				"Implement the first slice.\n\n"+strings.Repeat("log line\n", 450)+"\n"+block, 1)
+			got = compact(step, true)
+			if !strings.Contains(got.Content, block) {
+				t.Fatalf("next step: compacted = %t (%s)", got.Compacted, got.Reason)
+			}
+		})
+	}
+	// A tagged example of a real section is still only an example.
+	example := "\n## Notes\n\n> ```markdown\n> ## Plan\n> - one\n> ```\n\n" + paragraph("note", 3000)
+	task := structuredTask("\n## Plan\n\nReal plan.\n", example, checkpoint(1, 3000), checkpoint(2, 3000))
+	if got := compact(task, true); !got.Compacted || strings.Contains(got.Content, "note note") {
+		t.Fatalf("example: compacted = %t (%s)", got.Compacted, got.Reason)
+	}
+}

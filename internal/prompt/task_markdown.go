@@ -115,6 +115,12 @@ type taskDocument struct {
 	protected []containedHeading
 	lists     []markdownList
 	nextSteps []int // the lines of every H2 named Next Step
+	// others are the lines of every H1 and underlined heading, whatever
+	// holds it.
+	others []int
+	// contained maps each line of a code or HTML block that quote or list
+	// markers precede to where the block's own text on it begins.
+	contained map[int]int
 }
 
 var markdownParser = parser.NewParser(
@@ -384,7 +390,7 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 		}
 		switch node := node.(type) {
 		case *ast.Heading:
-			doc.noteNextStep(node)
+			doc.noteHeading(node)
 			if !doc.addHeading(node) && node.Level == 2 {
 				doc.addProtected(node)
 			}
@@ -393,10 +399,16 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 				doc.addList(node)
 			}
 		case *ast.CodeBlock:
+			doc.noteContained(segments(node.Lines())...)
 			doc.addIndentedCode(node)
 		case *ast.FencedCodeBlock:
+			doc.noteContained(segments(node.Lines())...)
 			doc.addFence(node)
 		case *ast.HTMLBlock:
+			doc.noteContained(segments(node.Lines())...)
+			if node.HasClosure() {
+				doc.noteContained(node.ClosureLine)
+			}
 			doc.addHTML(node)
 		}
 		return ast.WalkContinue, nil
@@ -486,15 +498,45 @@ func (d *taskDocument) containers(node ast.Node) (start, depth int) {
 	return start, depth
 }
 
-// noteNextStep records an H2 named Next Step, however it is written and
-// whatever holds it.
-func (d *taskDocument) noteNextStep(node *ast.Heading) {
+// noteHeading records, however it is written and whatever holds it, an H1 or
+// underlined heading and an H2 named Next Step.
+func (d *taskDocument) noteHeading(node *ast.Heading) {
 	at := node.Pos()
-	if node.Level != 2 || at < 0 || at >= len(d.content) {
+	if at < 0 || at >= len(d.content) {
+		return
+	}
+	// An underlined heading is placed where its title's first line is.
+	if node.Level == 1 || node.Level == 2 && node.Lines().Len() > 0 && node.Lines().At(0).Start == at {
+		d.others = append(d.others, lineStart(d.content, at))
+	}
+	if node.Level != 2 {
 		return
 	}
 	if name, _ := h2Heading("## " + strings.Join(d.title(node), " ")); name == nextStepHeading {
 		d.nextSteps = append(d.nextSteps, lineStart(d.content, at))
+	}
+}
+
+func segments(lines *text.Segments) []text.Segment {
+	out := make([]text.Segment, lines.Len())
+	for i := range out {
+		out[i] = lines.At(i)
+	}
+	return out
+}
+
+// noteContained records where a code or HTML block's text begins on the lines
+// that quote or list markers precede.
+func (d *taskDocument) noteContained(lines ...text.Segment) {
+	for _, line := range lines {
+		start := lineStart(d.content, line.Start)
+		if strings.TrimLeft(d.content[start:line.Start], " \t") == "" {
+			continue
+		}
+		if d.contained == nil {
+			d.contained = map[int]int{}
+		}
+		d.contained[start] = line.Start
 	}
 }
 
@@ -689,19 +731,11 @@ func (d taskDocument) boundaries(from, to int) []markdownHeading {
 	return out
 }
 
-// holdsOtherHeading reports whether a heading in the range ends a section
-// without being an ATX H2: an H1 or an underlined one.
+// holdsOtherHeading reports whether the range holds an H1 or underlined
+// heading, in a list or quote or not.
 func (d taskDocument) holdsOtherHeading(from, to int) bool {
-	i := sort.Search(len(d.headings), func(n int) bool { return d.headings[n].start >= from })
-	for _, h := range d.headings[i:] {
-		if h.start >= to {
-			break
-		}
-		if h.level == 1 || h.underlined {
-			return true
-		}
-	}
-	return false
+	i := sort.SearchInts(d.others, from)
+	return i < len(d.others) && d.others[i] < to
 }
 
 // nextATXSection returns where the next section an ATX heading starts after
