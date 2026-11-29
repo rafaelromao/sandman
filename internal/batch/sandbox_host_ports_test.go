@@ -85,10 +85,17 @@ func TestRunBatch_RefusesSandboxHostPortsOnDocker(t *testing.T) {
 func TestRunBatch_WorktreeSandboxIgnoresSandboxHostPorts(t *testing.T) {
 	fakeRuntimePath(t)
 
-	starter, err := runHostPortsBatch(t, "worktree", "", &fakeSandboxFactory{sandbox: &fakeSandbox{}})
+	worktree := &fakeSandbox{}
+	starter, err := runHostPortsBatch(t, "worktree", "", &fakeSandboxFactory{sandbox: worktree})
 
 	if err != nil && strings.Contains(err.Error(), "sandbox_host_ports") {
 		t.Fatalf("worktree sandbox refused host ports: %v", err)
+	}
+	worktree.mu.Lock()
+	started := worktree.startCalled
+	worktree.mu.Unlock()
+	if !started {
+		t.Fatalf("the worktree sandbox never started (err %v); host ports must not stop a worktree batch", err)
 	}
 	if starter.buildImageCount != 0 || starter.startCalled {
 		t.Fatal("worktree sandbox must not use the container runtime")
