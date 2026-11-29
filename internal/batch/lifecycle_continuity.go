@@ -244,20 +244,22 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 	if log == nil || strings.TrimSpace(runID) == "" {
 		return nil, "", nil
 	}
-	states, err := events.ReadRunStates(log)
-	if err != nil {
-		return nil, "", err
-	}
-	state, ok := states[runID]
-	if !ok {
-		return nil, "", nil
-	}
-	if state.AwaitEvent != nil {
-		stalled = stalledResumes(state.AwaitEvent.Payload)
-	}
 	list, err := log.Read()
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("read run lifecycle: %w", err)
+	}
+	found := false
+	for _, state := range events.ProjectRunStates(list) {
+		if state.RunID != runID {
+			continue
+		}
+		found = true
+		if state.AwaitEvent != nil {
+			stalled = stalledResumes(state.AwaitEvent.Payload)
+		}
+	}
+	if !found {
+		return nil, "", nil
 	}
 	for _, event := range list {
 		if event.RunID != runID {
