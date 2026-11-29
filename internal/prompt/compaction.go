@@ -870,9 +870,26 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	cut, dropped := false, false
-	// A kept list item must not end up part of an item left above it, which
-	// bounds where what precedes the first of them is cut.
-	bound, first := doc.keptItemBound(sections, kept, from, room)
+	// The cut ends outside the HTML elements what is dropped closes, and
+	// where the first kept list item after it is no part of an item above.
+	spans := doc.htmlSpans(from, to)
+	dropAt, item := dropPoint(sections, kept, from, room)
+	safe := func(at int) int {
+		for {
+			next := spanStart(spans, at)
+			if item > 0 && next <= sections[item].start {
+				next = doc.siblingCut(next, sections[item])
+			}
+			if next >= at {
+				return at
+			}
+			at = next
+		}
+	}
+	bound := len(doc.content)
+	if dropAt >= 0 {
+		bound = safe(dropAt)
+	}
 	// after is where what was last written ends in the Task.
 	after := from
 	// write adds text, which holds the first keep bytes of the section at
@@ -894,10 +911,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		section, start := sections[i], offset
 		offset += len(section.text)
 		// available is how much of the section may be kept.
-		available := room
-		if i < first {
-			available = min(room, bound-start)
-		}
+		available := min(room, bound-start)
 		switch {
 		case section.text == "":
 		case kept[i]:
@@ -912,11 +926,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 				// A long line or code block would waste most of the limit.
 				keep, closer, opened = cutInside(section, available)
 			}
-			// A line break can leave out the item that made the cut safe.
-			if i < first {
-				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
-					keep, closer, opened = safe, "", -1
-				}
+			// A line break can end where the cut may not.
+			if at := safe(start+keep) - start; at < keep {
+				keep, closer, opened = at, "", -1
 				if keep <= 0 {
 					cut, dropped = true, true
 					moved = append(moved, section.label())
@@ -940,16 +952,14 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	return structure[:from] + b.String() + structure[to:], moved, true
 }
 
-// keptItemBound returns the index of the first kept list item after text that
-// is not kept, and the offset that text may be kept up to, when more of it than
-// room is dropped. The index is zero when nothing bounds the cut.
-func (d taskDocument) keptItemBound(sections []taskSection, kept []bool, from, room int) (int, int) {
+// dropPoint returns the offset where what is not kept of the sections, which
+// begin at from, first passes room, or -1, and the index of the first kept list
+// item after it, or 0: those before it follow what they did.
+func dropPoint(sections []taskSection, kept []bool, from, room int) (int, int) {
 	size, offset, end := 0, from, -1
 	for i, section := range sections {
-		// The first after what is dropped: those before it follow what they
-		// did.
 		if kept[i] && section.listItem && end >= 0 {
-			return d.siblingCut(end, section), i
+			return end, i
 		}
 		if !kept[i] {
 			if end < 0 && size+len(section.text) > room {
@@ -959,7 +969,7 @@ func (d taskDocument) keptItemBound(sections []taskSection, kept []bool, from, r
 		}
 		offset += len(section.text)
 	}
-	return 0, 0
+	return end, 0
 }
 
 func historyBytes(sections []taskSection, indexes []int) int {
@@ -1080,11 +1090,7 @@ func (s taskSection) cutsTag(at int) bool {
 			break
 		}
 		if block.html && at < block.end {
-			var html strings.Builder
-			for line := range strings.Lines(s.text[block.start:at]) {
-				html.WriteString(unquoted(line, block.quotes))
-			}
-			return endsInTag(html.String(), block.raw)
+			return endsInTag(unquotedLines(s.text[block.start:at], block.quotes), block.raw)
 		}
 	}
 	return false

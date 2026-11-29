@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -270,15 +271,14 @@ func BuiltInTaskBounds(cfg RenderConfig, content, issueBody string) (bounds Task
 	}
 
 	doc := readTask(content)
-	offset, steps := start, 0
+	offset := start
 	for _, section := range doc.sections(start, len(content)) {
 		switch {
 		case section.heading == nextStepHeading && !section.underlined:
-			steps++
 			bounds.NextStepStart, bounds.NextStepEnd = offset, offset+len(section.text)
 		case section.heading == completionHeading && strings.HasPrefix(section.text+"\n", requirements+"\n"):
 			bounds.StructureEnd = offset + min(len(requirements)+1, len(section.text))
-			if steps != 1 || unverifiableNextStep(template) ||
+			if doc.countNextSteps(start, offset) != 1 || unverifiableNextStep(template) ||
 				doc.holdsOtherHeading(bounds.NextStepStart, doc.nextATXSection(bounds.NextStepStart)) {
 				bounds.NextStepStart, bounds.NextStepEnd = 0, 0
 			}
@@ -289,19 +289,24 @@ func BuiltInTaskBounds(cfg RenderConfig, content, issueBody string) (bounds Task
 	return TaskBounds{}, false
 }
 
-// unverifiableNextStep reports whether a template's Next Step section holds a
-// placeholder, or holds or ends at an H1 or underlined heading.
+// countNextSteps counts the H2s named Next Step between two offsets.
+func (d taskDocument) countNextSteps(from, to int) int {
+	return sort.SearchInts(d.nextSteps, to) - sort.SearchInts(d.nextSteps, from)
+}
+
+// unverifiableNextStep reports whether a template has a Next Step not written
+// as ##, or one whose section holds a placeholder, or holds or ends at an H1 or
+// underlined heading.
 func unverifiableNextStep(template string) bool {
 	doc := readTask(template)
-	offset := 0
-	for _, section := range doc.sections(0, len(template)) {
-		if section.heading == nextStepHeading && !section.underlined {
-			end := doc.nextATXSection(offset)
-			if keyPattern.MatchString(template[offset:end]) || doc.holdsOtherHeading(offset, end) {
-				return true
-			}
+	for _, at := range doc.nextSteps {
+		if !doc.atxSectionAt(at, nextStepHeading) {
+			return true
 		}
-		offset += len(section.text)
+		end := doc.nextATXSection(at)
+		if keyPattern.MatchString(template[at:end]) || doc.holdsOtherHeading(at, end) {
+			return true
+		}
 	}
 	return false
 }

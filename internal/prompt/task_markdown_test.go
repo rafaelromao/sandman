@@ -1568,3 +1568,74 @@ func TestEndsInTag(t *testing.T) {
 		}
 	}
 }
+
+// Every H2 named Next Step counts against the one an unmarked Task may have,
+// and only one written as ## can be trimmed.
+func TestBuiltInTaskBounds_CountsEveryNextStep(t *testing.T) {
+	rendered := strings.Replace(DefaultPrompt(), "{{ISSUE_BODY}}", testIssue, 1)
+	for name, tc := range map[string]struct {
+		template, task string
+	}{
+		"underlined duplicate": {DefaultPrompt(), strings.Replace(rendered, nextStepHeading+"\n", "Next Step\n---------\n\nOld.\n\n## Old checkpoint\n\nx\n\n"+nextStepHeading+"\n", 1)},
+		"listed duplicate":     {DefaultPrompt(), strings.Replace(rendered, nextStepHeading+"\n", "- Next Step\n  ---\n\n"+nextStepHeading+"\n", 1)},
+		"quoted duplicate":     {DefaultPrompt(), strings.Replace(rendered, nextStepHeading+"\n", "> ## Next Step\n\n"+nextStepHeading+"\n", 1)},
+		"underlined template":  {strings.Replace(DefaultPrompt(), nextStepHeading+"\n", "Next Step\n---------\n\n{{BRANCH}}\n", 1), rendered},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bounds, ok := BuiltInTaskBounds(RenderConfig{PromptFlag: tc.template}, tc.task, testIssue)
+
+			if !ok || bounds.NextStepStart != bounds.NextStepEnd {
+				t.Fatalf("ok = %t, bounds = %+v, step = %.80q", ok, bounds, tc.task[bounds.NextStepStart:])
+			}
+		})
+	}
+}
+
+// A cut never leaves open an HTML element that what is dropped closes.
+func TestCompactTask_KeepsHTMLElementsClosed(t *testing.T) {
+	log := strings.Repeat("old log line\n", 700)
+	long := strings.Repeat("log ", 2300) + "\n"
+	for name, html := range map[string]string{
+		"iframe":         "<iframe>\n" + long + "</iframe>\n",
+		"details":        "<details>\n" + long + "</details>\n",
+		"title":          "<title>\n" + long + "</title>\n",
+		"apart":          "<details>\n<summary>Log</summary>\n\n" + log + "\n</details>\n",
+		"nested apart":   "<div>\n<details>\n\n" + log + "\n</details>\n\n</div>\n",
+		"closed in pre":  "<pre>x</pre><details>\n\n" + log + "\n</details>\n",
+		"quoted apart":   "> <details>\n\n" + log + "\n> </details>\n",
+		"after a line":   "text\n\n<details>\n\n" + log + "\n</details>\n",
+		"never closed":   "<details>\n\n" + log,
+		"closed in step": "<br>\n<p>\n</p>\n\n" + log,
+		"closed inline":  "<details>\n<summary>Log</summary>\n\n" + log + "\nEnd </details>\n",
+		"block unclosed": "<div>\n" + log,
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+html, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if !got.Compacted || from < 0 || to-from > nextStepLimit+200 {
+				t.Fatalf("compacted = %t (%s)", got.Compacted, got.Reason)
+			}
+			kept := got.Content[from:to]
+			for _, element := range []string{"iframe", "details", "title", "div"} {
+				if name != "never closed" && name != "block unclosed" && strings.Count(kept, "<"+element+">") != strings.Count(kept, "</"+element+">") {
+					t.Fatalf("<%s> left open: %.300q ... %q", element, kept, kept[max(len(kept)-100, 0):])
+				}
+			}
+			// A block no line closes is cut before.
+			if name == "block unclosed" && strings.Contains(kept, "<div>") {
+				t.Fatalf("cut inside the block: %.300q", kept)
+			}
+			if strings.HasPrefix(name, "never") || strings.HasPrefix(name, "closed in step") {
+				if len(kept) < nextStepLimit/2 {
+					t.Fatalf("cut short for nothing: %d bytes", len(kept))
+				}
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+}
