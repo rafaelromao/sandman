@@ -477,7 +477,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	}
 	// want follows how the result must read, as it is put together.
 	var want outline
-	head, moved, changed := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
+	head, moved, changed, written := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
 
 	// What follows the structure is history, except what is always kept. The
 	// text before the first heading stays with the structure, and the pointer
@@ -509,11 +509,23 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	kept := make([]string, len(tail))
 	var history []int
 	fixed := len(head)
+	stays := make([]bool, len(tail))
+	for i, section := range tail {
+		stays[i] = section.heading == "" && !section.afterPointer || keeps(offsets[i], section)
+	}
+	// The structure's openers count where they are written.
+	doc.keepClosers(stays, offsets, bounds.StructureEnd, len(content), func(at int) bool {
+		if !changed || at < from || at >= to {
+			return true
+		}
+		i := sort.Search(len(written), func(n int) bool { return written[n].end > at })
+		return i < len(written) && written[i].start <= at
+	})
 	for i, section := range tail {
 		switch {
 		case section.generatedPointer:
 			continue
-		case section.heading == "" && !section.afterPointer, keeps(offsets[i], section):
+		case stays[i]:
 			fixed += len(section.text)
 		default:
 			history = append(history, i)
@@ -710,13 +722,16 @@ func (g *gapCount) drop(i int) {
 }
 
 // outline is how a Task reads where compaction cares: where its sections
-// and lists start, where the headings it keeps inside lists and quotes are, and
-// where its code and HTML blocks start and end and whether each is closed.
+// and lists start, where the headings it keeps inside lists and quotes are,
+// where its code and HTML blocks start and end and whether each is closed, and
+// where elements nothing closes open.
 type outline struct {
 	sections  []sectionStart
 	blocks    []blockSpan
 	protected []sectionStart
 	lists     []int
+	unclosed  []int
+	element   int
 	// What is copied is written in the order it is read, so each of these
 	// moves forward through what the Task holds once.
 	heading, block, contained, list int
@@ -768,6 +783,11 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 			break // more of it may be written later
 		}
 	}
+	for ; o.element < len(d.unclosed) && d.unclosed[o.element] < to; o.element++ {
+		if u := d.unclosed[o.element]; u >= from {
+			o.unclosed = append(o.unclosed, at+u-from)
+		}
+	}
 	for ; o.block < len(d.blocks) && d.blocks[o.block].start < to; o.block++ {
 		if b := d.blocks[o.block]; b.start >= from {
 			span := blockSpan{at + b.start - from, at + b.start - from + len(strings.TrimRight(d.content[b.start:b.end], blankSpace)), b.closed}
@@ -780,11 +800,16 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 }
 
 // readsAs reports whether content reads as want says: no section or block lost,
-// none made out of what was text, no list joined or parted, and no block left
-// open that was not.
+// none made out of what was text, no list joined or parted, and no block or
+// element left open that was not.
 func readsAs(content string, want outline) bool {
 	var got outline
 	got.copied(readTask(content), 0, len(content), 0)
+	for _, open := range got.unclosed {
+		if _, ok := slices.BinarySearch(want.unclosed, open); !ok {
+			return false
+		}
+	}
 	return slices.Equal(got.sections, want.sections) && slices.Equal(got.blocks, want.blocks) &&
 		slices.Equal(got.protected, want.protected) && slices.Equal(got.lists, want.lists)
 }
@@ -835,25 +860,32 @@ func blankLineAfter(text string) string {
 // follows in the group moves too: the group keeps a prefix, never fragments
 // from beyond the limit. Sections keeps reports, given their offset, stay and
 // do not count. It returns the structure, adding how it must read to want,
-// what moved and whether anything did.
-func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, bool) {
+// what moved, whether anything did and the ranges of the group written.
+func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, bool, []byteRange) {
 	structure := doc.content[:end]
 	var sections []taskSection
 	var kept []bool
+	var offsets []int
 	size := 0
 	if from < to {
 		sections = groupListItems(doc.splitContained(doc.sections(from, to)), from, keeps)
 		kept = make([]bool, len(sections))
+		offsets = make([]int, len(sections))
 		for i, offset := 0, from; i < len(sections); i++ {
-			if kept[i] = keeps(offset, sections[i]); !kept[i] {
-				size += len(sections[i].text)
-			}
+			offsets[i], kept[i] = offset, keeps(offset, sections[i])
 			offset += len(sections[i].text)
+		}
+		// Content that stays whole needs the closers of what it opens.
+		doc.keepClosers(kept, offsets, from, to, func(int) bool { return true })
+		for i, section := range sections {
+			if !kept[i] {
+				size += len(section.text)
+			}
 		}
 	}
 	if size <= nextStepLimit {
 		want.copied(doc, 0, end, 0)
-		return structure, nil, false
+		return structure, nil, false, nil
 	}
 	want.copied(doc, 0, from, 0)
 	var b strings.Builder
@@ -877,6 +909,10 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	safe := func(at int) int {
 		for {
 			next := spanStart(spans, at)
+			// A section is cut only after all of its heading's lines.
+			if i := sort.SearchInts(offsets, next+1) - 1; i >= 0 && !kept[i] && next-offsets[i] < sections[i].headingLength {
+				next = offsets[i]
+			}
 			if item > 0 && next <= sections[item].start {
 				next = doc.siblingCut(next, sections[item])
 			}
@@ -892,6 +928,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	}
 	// after is where what was last written ends in the Task.
 	after := from
+	var written []byteRange
 	// write adds text, which holds the first keep bytes of the section at
 	// offset, and returns where it lands.
 	write := func(section taskSection, offset, keep int, text string) int {
@@ -900,6 +937,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 		if keep > 0 {
 			after = offset + keep
+			written = append(written, byteRange{offset, after})
 		}
 		at := from + b.Len()
 		want.cut(doc, offset, offset+keep, at, at+len(strings.TrimRight(text, blankSpace)))
@@ -949,7 +987,27 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	want.copied(doc, to, end, from+b.Len())
-	return structure[:from] + b.String() + structure[to:], moved, true
+	return structure[:from] + b.String() + structure[to:], moved, true, written
+}
+
+// keepClosers marks each section, which begin at offsets from end to limit,
+// that closes an element kept content opens: before end where written says it
+// is, or in a section that stays.
+func (d taskDocument) keepClosers(stays []bool, offsets []int, end, limit int, written func(int) bool) {
+	section := func(at int) int { return sort.SearchInts(offsets, at+1) - 1 }
+	pairs := slices.Clone(d.pairs)
+	slices.SortFunc(pairs, func(a, b tagPair) int { return a.open - b.open })
+	for _, pair := range pairs {
+		o, c := d.tags[pair.open], d.tags[pair.close]
+		if c.at < end || c.at >= limit {
+			continue
+		}
+		if i := section(o.at); o.at < end && written(o.at) || o.at >= end && i >= 0 && stays[i] {
+			if j := section(c.at); j >= 0 {
+				stays[j] = true
+			}
+		}
+	}
 }
 
 // dropPoint returns the offset where what is not kept of the sections, which

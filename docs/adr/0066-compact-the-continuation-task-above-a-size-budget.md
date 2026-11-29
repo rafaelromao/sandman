@@ -91,11 +91,15 @@ updates it.
   leave less than half the limit used that way, it is cut inside and an open
   block closed, unless the block's delimiter and its closer do not both fit, or
   the cut would end inside a tag of an HTML block read as HTML. Nor is it cut
-  inside an HTML block no line closes, or between an HTML block opening an
-  element and the block or line closing it. The rest of the structure, every
-  `## Plan`, execution checklists, status lines and Sandman's sections are kept
-  byte for byte. Those headings are recognised indented, with a tab or closing
-  number signs, underlined, inside a list item or block quote, in any
+  inside an HTML block no line closes, between an element's opening tag and its
+  closing tag, or inside a code span, comment or link definition that would
+  read as HTML cut apart. Tags are those CommonMark passes through, in HTML
+  blocks and as raw HTML in text, never in code or escaped, and an element
+  counts as closed only by its own end tag. A section holding the closing tag
+  of an element that kept content opens is kept too. The rest of the structure,
+  every `## Plan`, execution checklists, status lines and Sandman's sections
+  are kept byte for byte. Those headings are recognised indented, with a tab or
+  closing number signs, underlined, inside a list item or block quote, in any
   capitalisation, and with a suffix after `Plan` or `Execution Checklist`. An
   underline is easily written under a line by accident, so an underlined one of
   those that starts a section keeps the section above it too. So is a section
@@ -151,10 +155,10 @@ updates it.
   applied unless its result reads as it was put together: sections starting,
   inside a list or not and as deep, lists starting, headings kept in lists and
   quotes, and code and HTML blocks starting and ending, exactly where they were
-  written, and no block left open that was not. Before giving up it cuts Next
-  Step only between blocks, then leaves it whole. Titles the pointer lists are
-  escaped, so they read as text there: none can open a block or end one left
-  open above it. A parser failure leaves the Task unchanged.
+  written, and no block or HTML element left open that was not. Before giving
+  up it cuts Next Step only between blocks, then leaves it whole. Titles the
+  pointer lists are escaped, so they read as text there: none can open a block
+  or end one left open above it. A parser failure leaves the Task unchanged.
 - **Where.** Compaction happens once, where the composed Task is written before
   an implementation launch, so every continuation path shares it. Reviews,
   quota probes of the reviewer, health repairs and other prompt-only launches

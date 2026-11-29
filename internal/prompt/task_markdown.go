@@ -3,7 +3,6 @@ package prompt
 import (
 	"bytes"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -118,6 +117,11 @@ type taskDocument struct {
 	protected []containedHeading
 	lists     []markdownList
 	nextSteps []int // the lines of every H2 named Next Step
+	tags      []htmlTag
+	pairs     []tagPair
+	unclosed  []int // where the elements nothing closes open
+	// unsplit are, in order, what reads as markup when cut apart.
+	unsplit []byteRange
 }
 
 var markdownParser = parser.NewParser(
@@ -386,7 +390,10 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 			return ast.WalkContinue, nil
 		}
 		switch node := node.(type) {
+		case *ast.Paragraph, *ast.TextBlock:
+			doc.addTextTags(node)
 		case *ast.Heading:
+			doc.addTextTags(node)
 			doc.noteNextStep(node)
 			if !doc.addHeading(node) && node.Level == 2 {
 				doc.addProtected(node)
@@ -399,11 +406,16 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 			doc.addIndentedCode(node)
 		case *ast.FencedCodeBlock:
 			doc.addFence(node)
+		case *ast.LinkReferenceDefinition:
+			doc.addDefinition(node)
 		case *ast.HTMLBlock:
-			doc.addHTML(node)
+			if doc.addHTML(node) {
+				doc.addBlockTags(node)
+			}
 		}
 		return ast.WalkContinue, nil
 	})
+	doc.pairTags()
 	return doc
 }
 
@@ -450,6 +462,14 @@ func (d *taskDocument) addHeading(node *ast.Heading) bool {
 	}
 	d.headings = append(d.headings, heading)
 	return heading.startsSection()
+}
+
+func (d *taskDocument) addDefinition(node *ast.LinkReferenceDefinition) {
+	n := node.Lines().Len()
+	if n < 2 {
+		return
+	}
+	d.unsplit = append(d.unsplit, byteRange{lineStart(d.content, node.Lines().At(0).Start), lineEnd(d.content, node.Lines().At(n-1).Start)})
 }
 
 // definitionsStart returns where the link definitions of node's paragraph, which
@@ -617,10 +637,11 @@ func (d *taskDocument) addIndentedCode(node *ast.CodeBlock) {
 	})
 }
 
-func (d *taskDocument) addHTML(node *ast.HTMLBlock) {
+// addHTML records an HTML block, and reports whether it could.
+func (d *taskDocument) addHTML(node *ast.HTMLBlock) bool {
 	at := node.Pos()
 	if at < 0 || at >= len(d.content) || node.Lines().Len() == 0 {
-		return
+		return false
 	}
 	start := lineStart(d.content, at)
 	first := d.content[start:lineEnd(d.content, start)]
@@ -651,190 +672,7 @@ func (d *taskDocument) addHTML(node *ast.HTMLBlock) {
 		block.closer = closerPrefix(first[:column]) + end
 	}
 	d.blocks = append(d.blocks, block)
-}
-
-// rawTextElements hold text, not tags, up to their own end tag.
-var rawTextElements = map[string]bool{"script": true, "style": true, "textarea": true, "title": true, "xmp": true, "iframe": true, "noembed": true, "noframes": true}
-
-// voidElements have no end tag.
-var voidElements = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true, "input": true, "keygen": true, "link": true, "meta": true, "param": true, "source": true, "track": true, "wbr": true}
-
-// inlineEndTag matches an end tag as one is written within a line of text.
-var inlineEndTag = regexp.MustCompile(`</([a-zA-Z][a-zA-Z0-9-]*)[ \t]*>`)
-
-// byteRange is a part of the Task.
-type byteRange struct{ start, end int }
-
-// htmlSpans returns, in order, the ranges from from on that a cut must not end
-// inside: each HTML block no line closes, and from a block before to that
-// opens an element through the block or line that closes it.
-func (d taskDocument) htmlSpans(from, to int) []byteRange {
-	type element struct {
-		name string
-		at   int
-	}
-	var spans []byteRange
-	var open []element
-	named := map[string]int{}
-	// closes ends the innermost element named, and those within it, adding
-	// the range from it to end unless own says the block does not need one.
-	closes := func(name string, end, own int) {
-		if named[name] == 0 {
-			return
-		}
-		for k := len(open) - 1; k >= 0; k-- {
-			named[open[k].name]--
-			if open[k].name != name {
-				continue
-			}
-			if open[k].at != own {
-				spans = append(spans, byteRange{open[k].at, end})
-			}
-			open = open[:k]
-			return
-		}
-	}
-	// text looks for end tags written in the text between two blocks.
-	text := func(start, end int) {
-		if len(open) == 0 || start >= end {
-			return
-		}
-		for _, match := range inlineEndTag.FindAllStringSubmatchIndex(d.content[start:end], -1) {
-			closes(strings.ToLower(d.content[start+match[2]:start+match[3]]), lineEnd(d.content, start+match[0]), -1)
-		}
-	}
-	after := from
-	i := sort.Search(len(d.blocks), func(n int) bool { return d.blocks[n].start >= from })
-	for _, block := range d.blocks[i:] {
-		text(after, block.start)
-		after = block.end
-		if block.start >= to && len(open) == 0 {
-			break
-		}
-		if !block.html {
-			continue
-		}
-		if block.raw == "" && block.start < to {
-			spans = append(spans, byteRange{block.start, block.end})
-		}
-		// A block closed by its own element is closed by the line a cut
-		// inside it adds.
-		own := -1
-		if block.raw != "" {
-			own = block.start
-		}
-		scanHTML(unquotedLines(d.content[block.start:block.end], block.quotes), "", func(name string, end bool) {
-			switch {
-			case end:
-				closes(name, block.end, own)
-			case !voidElements[name] && block.start < to:
-				open, named[name] = append(open, element{name, block.start}), named[name]+1
-			}
-		})
-	}
-	text(after, len(d.content))
-	slices.SortFunc(spans, func(a, b byteRange) int { return a.start - b.start })
-	var merged []byteRange
-	for _, span := range spans {
-		if n := len(merged); n > 0 && span.start < merged[n-1].end {
-			merged[n-1].end = max(merged[n-1].end, span.end)
-			continue
-		}
-		merged = append(merged, span)
-	}
-	return merged
-}
-
-// spanStart returns at, or the start of the range of spans it is inside.
-func spanStart(spans []byteRange, at int) int {
-	i := sort.Search(len(spans), func(n int) bool { return spans[n].end > at })
-	if i < len(spans) && spans[i].start < at {
-		return spans[i].start
-	}
-	return at
-}
-
-// unquotedLines returns the lines of text without their first quotes block
-// quote markers.
-func unquotedLines(text string, quotes int) string {
-	var b strings.Builder
-	for line := range strings.Lines(text) {
-		b.WriteString(unquoted(line, quotes))
-	}
-	return b.String()
-}
-
-// endsInTag reports whether html ends inside a tag or comment, or inside an
-// element holding only text other than closed, which what follows would then
-// be part of.
-func endsInTag(html, closed string) bool {
-	return scanHTML(html, closed, func(string, bool) {})
-}
-
-// scanHTML calls tag for each start and end tag of html, and reports what
-// endsInTag does.
-func scanHTML(html, closed string, tag func(name string, end bool)) bool {
-	html = strings.ToLower(html)
-	for {
-		at := strings.IndexByte(html, '<')
-		if at < 0 {
-			return false
-		}
-		html = html[at+1:]
-		if comment, ok := strings.CutPrefix(html, "!--"); ok {
-			end := strings.Index(comment, "-->")
-			if end < 0 {
-				return true
-			}
-			html = comment[end+len("-->"):]
-			continue
-		}
-		if html == "" || (html[0] < 'a' || html[0] > 'z') && !strings.ContainsRune("/!?", rune(html[0])) {
-			continue // the "<" is text
-		}
-		end := tagEnd(html)
-		if end < 0 {
-			return true
-		}
-		name, ending := strings.CutPrefix(html[:end], "/")
-		if after := strings.IndexAny(name, " \t\r\n/>"); after >= 0 {
-			name = name[:after]
-		}
-		html = html[end:]
-		if name != "" && name[0] >= 'a' && name[0] <= 'z' {
-			tag(name, ending)
-		}
-		if !ending && rawTextElements[name] {
-			text := strings.Index(html, "</"+name)
-			if text < 0 {
-				return name != closed
-			}
-			html = html[text:]
-		}
-	}
-}
-
-// tagEnd returns the offset after the ">" ending the tag html begins in, past
-// quoted attribute values, or -1.
-func tagEnd(html string) int {
-	quote, equals := byte(0), false
-	for i := 0; i < len(html); i++ {
-		switch c := html[i]; {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '>':
-			return i + 1
-		case equals && (c == '"' || c == '\''):
-			quote, equals = c, false
-		case c == '=':
-			equals = true
-		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
-			equals = false
-		}
-	}
-	return -1
+	return true
 }
 
 // closerPrefix is what a block's closing line starts with, given what precedes

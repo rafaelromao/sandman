@@ -1021,6 +1021,7 @@ func TestCompactTask_AllocatesInProportionToTheTask(t *testing.T) {
 		"mixed list headings": "- x\n  ## H\n- y\n  ## Plan\n",
 		"marker plans":        "- ## Plan\n\n  ```\n  a\n  ```\n",
 		"quoted plans":        "> ## Plan\n\n```\na\n```\n\n",
+		"inline tags":         "a <b> `</b>` \\<c> </b> <!-- d\n",
 		"underlined titles":   "a\n---\n\n",
 		"protected sections":  "## Plan\n\nx\n",
 	} {
@@ -1637,5 +1638,137 @@ func TestCompactTask_KeepsHTMLElementsClosed(t *testing.T) {
 				t.Fatalf("compacted twice:\n%s", again.Content)
 			}
 		})
+	}
+}
+
+// A closing tag written as code or escaped text closes nothing.
+func TestCompactTask_ReadsClosingTagsAsCommonMarkDoes(t *testing.T) {
+	rows := strings.Repeat("row of the log\n", 800)
+	for name, literal := range map[string]string{
+		"code span":         "`</details>` shows the closing tag.\n",
+		"double backticks":  "``a ` </details>`` shows it.\n",
+		"escaped":           "\\</details> shows the closing tag.\n",
+		"unfinished tag":    "</details is written like this.\n",
+		"code span wrapped": "`shown: </details>\nand` done.\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := "<details>\n<summary>Log</summary>\n\n" + literal + rows + "\n</details>\n"
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if !got.Compacted || strings.Contains(got.Content[from:to], "<details>") {
+				t.Fatalf("compacted = %t (%s): %.400q", got.Compacted, got.Reason, got.Content[from:to])
+			}
+		})
+	}
+	// A real inline closer ends the element.
+	step := "<details>\n<summary>Log</summary>\n\nShort. Done </details>\n\n" + rows
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+	if got := compact(task, true); !got.Compacted || !strings.Contains(got.Content, "Done </details>\n") {
+		t.Fatalf("compacted = %t (%s)", got.Compacted, got.Reason)
+	}
+}
+
+// A history section closing an element kept content opens stays.
+func TestCompactTask_KeepsTheCloserOfAKeptElement(t *testing.T) {
+	task := structuredTask("\n## Plan\n\n<details>\n\nstep one\n",
+		"\n## Checkpoint 0\n\n</details>\n\nnotes\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+
+	got := compact(task, true)
+
+	if !got.Compacted || !strings.Contains(got.Content, "</details>\n") || strings.Contains(got.Content, "c1 c1") {
+		t.Fatalf("compacted = %t (%s):\n%.3000s", got.Compacted, got.Reason, got.Content)
+	}
+	if again := compact(got.Content, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%s", again.Content)
+	}
+}
+
+// An element left open by what is written reads differently.
+func TestReadsAs_ComparesOpenElements(t *testing.T) {
+	content := "<details>\n\nx </details>\n"
+	var want outline
+	want.copied(readTask(content), 0, len(content), 0)
+
+	if !readsAs(content, want) || readsAs("<details>\n\nx           \n", want) {
+		t.Fatalf("outline = %+v", want)
+	}
+}
+
+// Reading elements costs time in proportion to the Task's length, however many
+// tags one line holds.
+func TestCompactTask_ReadsManyTagsOnALineQuickly(t *testing.T) {
+	elapsed := func(n int) time.Duration {
+		step := "<details>\n\n" + strings.Repeat("row has </span> ", n) + "\n\n</details>\n"
+		task := strings.Replace(structuredTask(), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+		start := time.Now()
+		compact(task, true)
+		return time.Since(start)
+	}
+	if small, large := elapsed(32_000), elapsed(128_000); large > 10*small+500*time.Millisecond {
+		t.Fatalf("four times the tags took %s, over ten times %s", large, small)
+	}
+}
+
+// A link definition holding a tag in its title is never cut apart, which would
+// make the tag one.
+func TestCompactTask_NeverCutsALinkDefinitionApart(t *testing.T) {
+	definition := "[b]: /u \"t\nVec<u8>\nmore\"\n"
+	for pad := 3900; pad < 4060; pad += 4 {
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n",
+			"Implement the first slice.\n\n"+strings.Repeat("x", pad-40)+"\n\n"+definition, 1)
+
+		got := compact(task, true)
+
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		kept := got.Content[from:to]
+		if !got.Compacted || to-from > nextStepLimit || strings.Contains(kept, "Vec") && !strings.Contains(kept, definition) {
+			t.Fatalf("%d: compacted = %t (%s): %q", pad, got.Compacted, got.Reason, kept[max(len(kept)-80, 0):])
+		}
+	}
+}
+
+// A tag in a comment or code span stays there: a cut never ends inside one.
+func TestCompactTask_NeverCutsAnInlineCommentOrCodeSpanApart(t *testing.T) {
+	for name, construct := range map[string]struct{ open, close string }{
+		"comment":   {"see <!--\n<textarea>\n", "end -->\n"},
+		"code span": {"``\n<textarea>\n", "end ``\n"},
+		"one line":  {"`<textarea> " + strings.Repeat("y", 200), " `\n"},
+	} {
+		for pad := 3600; pad < 4100; pad += 17 {
+			text := construct.open + strings.Repeat("z", 200) + "\n" + construct.close
+			if name == "one line" {
+				text = construct.open + construct.close
+			}
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n",
+				"Implement the first slice.\n"+strings.Repeat("x", pad)+"\n"+text, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			kept := got.Content[from:to]
+			if !got.Compacted || to-from > nextStepLimit || strings.Contains(kept, "<textarea>") && !strings.Contains(kept, strings.TrimSpace(construct.close)) {
+				t.Fatalf("%s %d: compacted = %t (%s): %d %q", name, pad, got.Compacted, got.Reason, to-from, kept[max(len(kept)-30, 0):])
+			}
+		}
+	}
+}
+
+// A cut that cannot keep a whole title ends before it, so an element that
+// title closes is not left open.
+func TestCompactTask_NeverDropsATitleClosingAKeptElement(t *testing.T) {
+	for pad := 3900; pad < 4060; pad += 7 {
+		step := "<details>\n\n" + strings.Repeat("x", pad) + "\n\nAll of it done, as the log above says </details>\n---\n\n" + paragraph("after", 3000)
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+
+		got := compact(task, true)
+
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		kept := got.Content[from:to]
+		if !got.Compacted || to-from > nextStepLimit || strings.Contains(kept, "<details>") && !strings.Contains(kept, "</details>") {
+			t.Fatalf("%d: compacted = %t (%s): %d %q", pad, got.Compacted, got.Reason, to-from, kept[max(len(kept)-60, 0):])
+		}
 	}
 }
