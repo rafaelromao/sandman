@@ -303,6 +303,7 @@ sandman config set <key> <value>
 | `max_containers` | int | `0` |
 | `worktree_dir` | string | `.sandman/worktrees` |
 | `sandbox` | string | `podman` |
+| `sandbox_host_ports` | comma-separated ints | `18080,11435` (podman only) |
 | `cleanup_worktrees` | bool | `true` |
 | `git.base_branch` | string | `main` |
 
