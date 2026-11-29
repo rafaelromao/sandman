@@ -1723,6 +1723,12 @@ func TestCompactTask_CutsInsideALongUnderlinedHeading(t *testing.T) {
 		"quoted":         "> Implement the first slice.\n" + quoted + "> ====\n",
 		"listed":         "- Implement the first slice.\n" + strings.Repeat("  old log line\n", 700) + "  ===\n",
 		"one line":       "Implement the first slice.\n" + strings.Repeat("word ", 1500) + "\n===\n",
+		// A level-2 one outside any block starts a section of its own.
+		"dashes":            "Implement the first slice.\n" + log + "---\n",
+		"dashes one line":   "Implement the first slice.\n" + strings.Repeat("word ", 1500) + "\n---\n",
+		"dashes quoted":     "> Implement the first slice.\n" + quoted + "> ---\n",
+		"dashes listed":     "- Implement the first slice.\n" + strings.Repeat("  old log line\n", 700) + "  ---\n",
+		"after definitions": "\n[a]: /u\nImplement the first slice.\n" + log + "---\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", step, 1)
@@ -1734,12 +1740,28 @@ func TestCompactTask_CutsInsideALongUnderlinedHeading(t *testing.T) {
 			if !got.Compacted || to-from > nextStepLimit || to-from < nextStepLimit/2 || !strings.Contains(kept, "Implement the first slice.") {
 				t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, to-from)
 			}
-			if headingLevel(kept, "Implement the first slice.") != 1 {
+			if headingLevel(kept, "Implement the first slice.") != headingLevel(task, "Implement the first slice.") {
 				t.Fatalf("no longer a heading: %q", kept[max(len(kept)-60, 0):])
 			}
 			if again := compact(got.Content, true); again.Compacted {
 				t.Fatalf("compacted twice:\n%s", again.Content)
 			}
 		})
+	}
+}
+
+// A line cut short that would start a block of its own leaves the heading cut
+// between lines and closed with its underline.
+func TestCompactTask_CutsAHeadingBetweenLinesWhenACutLineWouldBeABlock(t *testing.T) {
+	step := "Implement the first slice.\n" + strings.Repeat("x", 3998) + "\n</pre>\n  Title\n  ---\n  ## Status: z\n"
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", step, 1)
+
+	got := compact(task, true)
+
+	from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+	kept := got.Content[from:to]
+	// The protected status line does not count against the limit.
+	if status := "\n***\n\n  ## Status: z\n"; !got.Compacted || to-from > nextStepLimit+len(status) || headingLevel(kept, "Implement the first slice.") != 2 || !strings.Contains(kept, "  ## Status: z\n") {
+		t.Fatalf("compacted = %t (%s): %d %q", got.Compacted, got.Reason, to-from, kept)
 	}
 }

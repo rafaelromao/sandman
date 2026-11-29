@@ -924,8 +924,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		case !cut && len(section.text) <= available:
 			write(section, start, len(section.text), section.text)
 			room -= len(section.text)
-		// A section is only cut after all of its heading's lines.
-		case !cut && available > 0 && available >= section.headingLength:
+		// A section is only cut after all of its heading's lines, unless the
+		// heading is underlined, which is then cut inside as below.
+		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
 			keep, closer, opened := len(cutOutsideBlocks(section, available)), "", -1
 			if style == capInside && nextStepLimit-room+keep < nextStepLimit/2 {
 				// A long line or code block would waste most of the limit.
@@ -942,9 +943,16 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			// it, as a block is.
 			if h, split := doc.splitHeading(start + keep); split {
 				before := h.start - start
+				if section.underlined && before < section.headingLength {
+					before = 0 // the section's own heading, definitions and all
+				}
 				keep, closer, opened = before, "", -1
-				if style == capInside && nextStepLimit-room+before < nextStepLimit/2 {
-					short := section.cutLine(min(available-len("\n"+h.closer), h.underline-start))
+				if nextStepLimit-room+before < nextStepLimit/2 {
+					limit := min(available-len("\n"+h.closer), h.underline-start)
+					short := cutOutsideBlocks(section, limit)
+					if style == capInside {
+						short = section.cutLine(limit)
+					}
 					if len(short) > before {
 						keep, closer = len(short), h.closer
 						if !strings.HasSuffix(short, "\n") {
