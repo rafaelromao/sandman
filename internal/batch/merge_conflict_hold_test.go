@@ -134,3 +134,75 @@ func TestMergeConflictHold_RecordedRequestMakesTheNextOneProgress(t *testing.T) 
 		t.Fatalf("T2 after T1 was recorded = %v/%v, want a relaunch", second.Action, second.Evidence)
 	}
 }
+
+func withBlind(evidence map[string]any, comment, verdict string) map[string]any {
+	evidence = cloneLifecycleExtras(evidence)
+	evidence[blindReviewKey] = map[string]any{"comment_id": comment, "verdict": verdict}
+	return evidence
+}
+
+// Blind publications are strict evidence: the relaxed match covers only a
+// missing delegated request, so a first or replacement blind report on a
+// still-conflicted head wakes the hold.
+func TestMergeConflictHold_BlindPublicationIsProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		stalled, latest map[string]any
+	}{
+		{"first blind report", mergeConflictEvidence(""), withBlind(mergeConflictEvidence(""), "B1", "changes_requested")},
+		{"replacement blind report", withBlind(mergeConflictEvidence(""), "B1", "changes_requested"), withBlind(mergeConflictEvidence(""), "B2", "approved")},
+		{"changed blind verdict", withBlind(mergeConflictEvidence(""), "B1", "changes_requested"), withBlind(mergeConflictEvidence(""), "B1", "approved")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := stalledSession("head-1", tc.stalled)
+			verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest})
+			if verdict.Action != lifecycleResume {
+				t.Fatalf("verdict = %v/%v, want a relaunch on the new blind publication", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+	t.Run("same blind report with a flapping request", func(t *testing.T) {
+		s := stalledSession("head-1", withBlind(mergeConflictEvidence(""), "B1", "changes_requested"))
+		latest := withBlind(mergeConflictEvidence("T1", "R1"), "B1", "changes_requested")
+		if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: latest}); verdict.Action != lifecycleAwait {
+			t.Fatalf("verdict = %v/%v, want the hold to keep waiting", verdict.Action, verdict.Evidence)
+		}
+	})
+}
+
+// When the allowance runs out on an observation without the request, the
+// hold keeps the request the session last acted on, so a rehydrated observer
+// can still tell a flap (T1 returns: wait) from a replacement (T2: relaunch).
+func TestMergeConflictHold_ExhaustedHoldKeepsTheKnownRequest(t *testing.T) {
+	acted := mergeConflictEvidence("T1", "R1")
+	s := &runSession{deps: runDeps{eventLog: &spyEventLog{}}, decisionPRHead: "head-1"}
+	for i := 0; i < s.resumeCapFor(); i++ {
+		if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: acted}); verdict.Action != lifecycleResume {
+			t.Fatalf("relaunch %d = %v, want a resume within the allowance", i+1, verdict.Action)
+		}
+		s.recordResume(acted, false)
+	}
+	hold := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("")})
+	if hold.Action != lifecycleAwait {
+		t.Fatalf("exhausted = %v/%v, want a hold", hold.Action, hold.Evidence)
+	}
+	for _, tc := range []struct {
+		name   string
+		latest map[string]any
+		want   lifecycleAction
+	}{
+		{"T1 returns", mergeConflictEvidence("T1", "R1"), lifecycleAwait},
+		{"T2 replaces it", mergeConflictEvidence("T2", "R2"), lifecycleResume},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: "run", Payload: map[string]any{"branch": "b"}},
+				{Type: "run.await", RunID: "run", Payload: hold.Evidence},
+			}}
+			rehydrated := &runSession{deps: runDeps{eventLog: log}, decisionPRHead: "head-1"}
+			if verdict := applyContinuityForTest(rehydrated, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+			}
+		})
+	}
+}

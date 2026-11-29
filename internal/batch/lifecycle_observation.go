@@ -402,7 +402,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		switch outcomes.outcome(row) {
 		case outcomeHold:
 			verdict.Action = lifecycleAwait
-			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
+			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, withKnownMergeConflictRequest(stalled, signature, o.lastResumeSignature))
 		case outcomeTerminal:
 			verdict.Action = lifecycleFailure
 			verdict.Evidence = stalledTerminalEvidence(row, verdict.Evidence, signature)
@@ -456,7 +456,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		verdict.ImplementorWork = false
 	case outcomeHold:
 		verdict.Action = lifecycleAwait
-		verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
+		verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, withKnownMergeConflictRequest(stalled, signature, o.lastResumeSignature))
 	}
 	return verdict
 }

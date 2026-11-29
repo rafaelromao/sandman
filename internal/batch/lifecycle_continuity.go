@@ -3,6 +3,7 @@ package batch
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -358,7 +359,9 @@ func containsSignature(list []string, signature string) bool {
 }
 
 // mergeConflictHoldMatches keeps a merge-conflict hold when the only
-// difference from its stalled evidence is a missing review request. The
+// difference from its stalled evidence is a missing delegated review request.
+// Blind publication identity is never relaxed: a first or replacement blind
+// report is new evidence. The
 // observer drops the PR's review request at expiry boundaries and restores it
 // from the retained payload later, so the same request appearing or vanishing
 // on an unchanged head is not progress (#3051). A request is compared
@@ -374,7 +377,7 @@ func mergeConflictHoldMatches(list []string, signature string) bool {
 	sameHead, identified := false, false
 	for _, existing := range list {
 		held, ok := parseMergeConflictSignature(existing)
-		if !ok || held.Reason != candidate.Reason || held.Head != candidate.Head {
+		if !ok || held.Reason != candidate.Reason || held.Head != candidate.Head || !sameBlindPublication(held, candidate) {
 			continue
 		}
 		sameHead = true
@@ -387,10 +390,36 @@ func mergeConflictHoldMatches(list []string, signature string) bool {
 }
 
 type mergeConflictSignature struct {
-	Gate    string `json:"gate"`
-	Reason  string `json:"reason"`
-	Head    string `json:"head"`
-	Trigger any    `json:"trigger"`
+	Gate          string `json:"gate"`
+	Reason        string `json:"reason"`
+	Head          string `json:"head"`
+	Trigger       any    `json:"trigger"`
+	BlindResponse any    `json:"blind_response"`
+	BlindVerdict  any    `json:"blind_verdict"`
+}
+
+func sameBlindPublication(a, b mergeConflictSignature) bool {
+	return fmt.Sprint(a.BlindResponse) == fmt.Sprint(b.BlindResponse) && fmt.Sprint(a.BlindVerdict) == fmt.Sprint(b.BlindVerdict)
+}
+
+// withKnownMergeConflictRequest returns the stalled signatures a merge-conflict
+// hold records. When the hold is written from an observation that lacks the
+// delegated request, it also keeps the signature of the request the session
+// last acted on for the same head, so a later observer can tell that request
+// returning (a flap) from a different one (new evidence).
+func withKnownMergeConflictRequest(stalled []string, signature, acted string) []string {
+	current, ok := parseMergeConflictSignature(signature)
+	if !ok || current.Trigger != nil {
+		return stalled
+	}
+	known, ok := parseMergeConflictSignature(acted)
+	if !ok || known.Trigger == nil || known.Reason != current.Reason || known.Head != current.Head || !sameBlindPublication(known, current) {
+		return stalled
+	}
+	if slices.Contains(stalled, acted) {
+		return stalled
+	}
+	return append(slices.Clone(stalled), acted)
 }
 
 func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool) {
