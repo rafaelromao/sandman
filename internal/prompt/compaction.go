@@ -882,8 +882,8 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			break
 		}
 	}
-	// A cut using less than half the limit leaves the step whole, whatever stops
-	// it there: it could drop the step's opening.
+	// A cut keeping less than half the limit of text leaves the step whole,
+	// whatever stops it there: it could drop the step's opening.
 	uncut := *want
 	whole := func() (string, []string, bool) {
 		*want = uncut
@@ -891,6 +891,8 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		return structure, nil, false
 	}
 	tooShort := func(keep int) bool { return nextStepLimit-room+keep < nextStepLimit/2 }
+	// text is how much text of the step's own is kept so far.
+	text := 0
 	cut, dropped := false, false
 	// A kept list item must not end up part of an item left above it, which
 	// bounds where what precedes the first of them is cut.
@@ -927,6 +929,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		case !cut && len(section.text) <= available:
 			write(section, start, len(section.text), section.text)
 			room -= len(section.text)
+			text += doc.textSize(start, offset)
 		// A section is only cut after all of its heading's lines, unless the
 		// heading is underlined, which is then cut inside as below.
 		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
@@ -964,7 +967,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 					}
 				}
 			}
-			if tooShort(keep) {
+			if text+doc.textSize(start, start+keep) < nextStepLimit/2 {
 				return whole()
 			}
 			if keep <= 0 {
@@ -981,7 +984,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			}
 			cut, dropped = true, true
 		default:
-			if !cut && tooShort(0) {
+			if !cut && text < nextStepLimit/2 {
 				return whole()
 			}
 			cut, dropped = true, true

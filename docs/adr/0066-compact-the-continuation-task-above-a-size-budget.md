@@ -92,10 +92,12 @@ updates it.
   leave less than half the limit used that way, it is cut inside and an open
   block closed, unless the block's delimiter and its closer do not both fit. An
   underlined heading is such a block, closed with its underline: it is
-  otherwise moved whole, never parted from it. A cut that would still use less
-  than half the limit leaves the step whole, whatever stops it there (a block
-  or heading that cannot be cut inside, or a kept list item), so the step's
-  opening is never dropped. The rest of the structure, every `## Plan`,
+  otherwise moved whole, never parted from it. A cut that would keep less than
+  half the limit of text leaves the step whole, whatever stops it there (a
+  block or heading that cannot be cut inside, or a kept list item), so a short
+  lead-in is never all that stays of it. Blank lines, rules, link definitions
+  and comments kept whole are not text. A cut may still stop short of the limit
+  once half of it holds text. The rest of the structure, every `## Plan`,
   execution checklists, status lines and Sandman's sections are kept byte for
   byte. Those headings are recognised indented, with a tab or closing number
   signs, underlined, inside a list item or block quote, in any capitalisation,

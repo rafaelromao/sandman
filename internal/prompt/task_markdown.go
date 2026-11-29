@@ -127,6 +127,9 @@ type taskDocument struct {
 	// others are the lines of every H1 and underlined heading, whatever
 	// holds it.
 	others []headingLines
+	// textless maps the start of every line of a thematic break, comment or
+	// link reference definition, whatever holds it, to where its last begins.
+	textless map[int]int
 	// contained maps each line of a code or HTML block that quote or list
 	// markers precede to where the block's own text on it begins.
 	contained map[int]int
@@ -410,6 +413,12 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 			if !doc.addHeading(node) && node.Level == 2 {
 				doc.addProtected(node)
 			}
+		case *ast.LinkReferenceDefinition:
+			if n := node.Lines().Len(); n > 0 {
+				doc.noteTextless(node.Lines().At(0).Start, node.Lines().At(n-1).Start)
+			}
+		case *ast.ThematicBreak:
+			doc.noteTextless(node.Pos(), node.Pos())
 		case *ast.List:
 			if node.Parent().Kind() == ast.KindDocument {
 				doc.addList(node)
@@ -426,6 +435,7 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 				doc.noteContained(node.ClosureLine)
 			}
 			doc.addHTML(node)
+			doc.noteComment(node)
 		}
 		return ast.WalkContinue, nil
 	})
@@ -512,6 +522,52 @@ func (d *taskDocument) containers(node ast.Node) (start, depth int) {
 		}
 	}
 	return start, depth
+}
+
+// noteTextless records the lines from the one holding from through the one
+// holding last as holding no text.
+func (d *taskDocument) noteTextless(from, last int) {
+	if from < 0 || last >= len(d.content) {
+		return
+	}
+	if d.textless == nil {
+		d.textless = map[int]int{}
+	}
+	end := lineStart(d.content, last)
+	for start := lineStart(d.content, from); start <= end; start = lineEnd(d.content, start) {
+		d.textless[start] = end
+	}
+}
+
+// noteComment records a comment block with nothing after its end as holding no
+// text.
+func (d *taskDocument) noteComment(node *ast.HTMLBlock) {
+	if int(node.HTMLBlockType) != htmlComment || node.Lines().Len() == 0 {
+		return
+	}
+	last := node.Lines().At(node.Lines().Len() - 1)
+	if node.HasClosure() {
+		last = node.ClosureLine
+	}
+	line := d.content[last.Start:last.Stop]
+	end := strings.LastIndex(line, htmlEnds[htmlComment])
+	if end >= 0 && strings.TrimSpace(line[end+len(htmlEnds[htmlComment]):]) == "" {
+		d.noteTextless(node.Lines().At(0).Start, last.Start)
+	}
+}
+
+// textSize returns how many bytes from from to to are on lines holding text:
+// not blank, a Sandman marker or textless. A block to cuts through is text: what
+// it holds is then what is cut.
+func (d taskDocument) textSize(from, to int) (size int) {
+	for start := from; start < to; start = lineEnd(d.content, start) {
+		line := d.content[start:min(lineEnd(d.content, start), to)]
+		last, textless := d.textless[start]
+		if strings.TrimSpace(line) != "" && !isSandmanMarker(line) && (!textless || last >= to) {
+			size += len(line)
+		}
+	}
+	return size
 }
 
 // noteHeading records, however it is written and whatever holds it, an H1 or
