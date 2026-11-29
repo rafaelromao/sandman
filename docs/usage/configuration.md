@@ -92,6 +92,10 @@ worktree_dir: .sandman/worktrees
 # Sandbox mode: podman (default), docker, or worktree.
 sandbox: podman
 
+# Host loopback TCP ports forwarded into podman containers, for example
+# local model servers. Unset by default: nothing is forwarded.
+# sandbox_host_ports: [18080, 11435]
+
 # Remove successful implementation worktrees after terminal cleanup.
 # Review worktrees and unsuccessful runs are always preserved.
 # Default: true.
@@ -221,6 +225,51 @@ When `max_containers=0` (no cap, unbounded pool growth — Sandman creates as ma
 
 See [Sandbox Modes](sandbox-modes.md) for detailed scheduling behavior.
 
+## Host ports
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `sandbox_host_ports` | unset | Host loopback TCP ports forwarded into agent containers, each from 1 to 65535 and listed once |
+
+Agents in a container cannot reach services that listen only on the host's
+loopback interface, such as a local llama.cpp or Ollama model server: inside
+the container, `127.0.0.1` is the container itself. With native rootless
+podman, listing those ports makes `http://127.0.0.1:<port>` inside every
+container Sandman starts, for both `sandman run` and `sandman review`, reach
+the same port on the machine running Sandman:
+
+```yaml
+sandbox_host_ports: [18080, 11435]
+```
+
+- **podman** forwards the ports with its `pasta` network
+  (`--network=pasta:-T,<port>,...`). Forwarding reaches the machine running
+  Sandman only with native **rootless** podman and `passt` installed (pasta
+  is the default rootless network from podman 5). This replaces the
+  container's default network mode with `pasta`; outbound network access is
+  otherwise unchanged.
+  - **Rootful podman** does not support the `pasta` network mode, so
+    containers fail to start with this setting.
+  - **Podman Machine** (macOS, Windows) runs pasta inside its virtual
+    machine, so the ports are forwarded to the VM's loopback, not your
+    computer's. A model server bound to your computer's `127.0.0.1` stays
+    unreachable; it must be reachable from the VM.
+- **docker** cannot forward host loopback ports. Ports with `sandbox: docker`
+  fail config loading, and a run or review whose runtime resolves to docker (a
+  `--sandbox docker` flag, or the podman default falling back to docker when
+  podman is missing) fails before any image build or container start. A
+  review daemon started that way fails every review until you remove the
+  setting or switch to podman.
+- **worktree** runs agents on the host, where the ports are already
+  reachable, so the setting is accepted and forwards nothing.
+
+The setting applies to containers started after the change. Forwarded ports
+are reachable by everything that runs in the container, including the
+repository's own code and tests; list only services you are willing to expose
+to agents. Forwarding only Sandman's containers is narrower than setting
+`pasta_options` in a global `containers.conf`, which opens the ports to every
+rootless container on the machine.
+
 ## Batch pacing
 
 | Key | Default | Description |
@@ -339,7 +388,12 @@ sandman config set review_command ""
 sandman config set model opencode/BigPickle
 sandman config set review_variant "provider/foo bar"
 sandman config set git.base_branch main
+sandman config set sandbox_host_ports 18080,11435
+sandman config set sandbox_host_ports ""
 ```
+
+`sandbox_host_ports` is read and written as comma-separated ports; an empty
+value clears it.
 
 Use `sandman config get` and `sandman config set` for top-level config keys.
 

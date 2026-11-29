@@ -69,6 +69,7 @@ type Config struct {
 	MaxContainers         int      `yaml:"max_containers"`
 	WorktreeDir           string   `yaml:"worktree_dir"`
 	Sandbox               string   `yaml:"sandbox"`
+	SandboxHostPorts      []int    `yaml:"sandbox_host_ports,omitempty"`
 	CleanupWorktrees      *bool    `yaml:"cleanup_worktrees,omitempty"`
 	// TaskCompactBytes is the continuation Task size above which a launch
 	// compacts it; nil means the default and 0 disables compaction.
@@ -349,6 +350,7 @@ func SupportedKeys() []string {
 		"max_containers",
 		"worktree_dir",
 		"sandbox",
+		"sandbox_host_ports",
 		"cleanup_worktrees",
 		"task_compact_bytes",
 		"git.base_branch",
@@ -382,6 +384,7 @@ func Load(path string) (*Config, error) {
 		MaxContainers         *int             `yaml:"max_containers"`
 		WorktreeDir           string           `yaml:"worktree_dir"`
 		Sandbox               string           `yaml:"sandbox"`
+		SandboxHostPorts      yaml.Node        `yaml:"sandbox_host_ports"`
 		CleanupWorktrees      *bool            `yaml:"cleanup_worktrees"`
 		TaskCompactBytes      yaml.Node        `yaml:"task_compact_bytes"`
 		Agents                map[string]Agent `yaml:"agents"`
@@ -498,6 +501,12 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Sandbox == "" {
 		cfg.Sandbox = DefaultSandbox
+	}
+	if cfg.SandboxHostPorts, err = parseSandboxHostPortsNode(raw.SandboxHostPorts); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
+	if err := validateSandboxHostPortsSandbox(cfg.Sandbox, cfg.SandboxHostPorts); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	if cfg.Git.BaseBranch == "" {
 		cfg.Git.BaseBranch = "main"
@@ -787,6 +796,8 @@ func (c *Config) GetValue(key string) (string, error) {
 		return c.WorktreeDir, nil
 	case "sandbox":
 		return c.Sandbox, nil
+	case "sandbox_host_ports":
+		return formatSandboxHostPorts(c.SandboxHostPorts), nil
 	case "cleanup_worktrees":
 		return strconv.FormatBool(c.EffectiveCleanupWorktrees()), nil
 	case "task_compact_bytes":
@@ -855,7 +866,19 @@ func (c *Config) SetValue(key, value string) error {
 	case "worktree_dir":
 		c.WorktreeDir = value
 	case "sandbox":
+		if err := validateSandboxHostPortsSandbox(value, c.SandboxHostPorts); err != nil {
+			return err
+		}
 		c.Sandbox = value
+	case "sandbox_host_ports":
+		ports, err := parseSandboxHostPortsValue(value)
+		if err != nil {
+			return err
+		}
+		if err := validateSandboxHostPortsSandbox(c.Sandbox, ports); err != nil {
+			return err
+		}
+		c.SandboxHostPorts = ports
 	case "cleanup_worktrees":
 		cleanup, err := strconv.ParseBool(value)
 		if err != nil {
