@@ -429,8 +429,10 @@ func mergeConflictKey(parsed mergeConflictSignature) string {
 	return fmt.Sprintf("%s|%v|%v", parsed.Head, parsed.BlindResponse, parsed.BlindVerdict)
 }
 
-// learnReviewRequest records the delegated review request an observation on
-// any other gate carries as the request known for its head, so a later
+// learnReviewRequest records the delegated review request a relaunch decision
+// on any other gate carries as the request known for its head. Only
+// relaunches define it: a wait acts on nothing, and may still carry a request
+// a newer one replaced. It is the request known for the head, so a later
 // merge-conflict observation that omits it, and the relaunch allowance that
 // gates share on the head, resolve to the same request (#3051). Merge-conflict
 // observations learn inside resolveMergeConflictSignature instead, after the

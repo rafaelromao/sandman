@@ -512,3 +512,41 @@ func TestMergeConflictHold_RequestSeenByAnotherGateIsKnown(t *testing.T) {
 		})
 	}
 }
+
+// Only relaunches define the known request: a wait on another gate acts on
+// nothing, so it neither switches off the first-request exception nor
+// replaces a newer known request with an older one it still carries.
+func TestMergeConflictHold_WaitsOnOtherGatesDoNotDefineTheKnownRequest(t *testing.T) {
+	pendingWith := func(trigger string) map[string]any {
+		evidence := map[string]any{"gate": "pending", "reason": "CI_PENDING", "head_sha": "head-1"}
+		evidence["review_request"] = map[string]any{"trigger_id": trigger, "responses": []any{map[string]any{"id": "R" + trigger[1:]}}}
+		return evidence
+	}
+	wait := func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+		t.Helper()
+		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence})
+		s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, verdict.Evidence)
+	}
+	t.Run("first-request exception survives a pending wait", func(t *testing.T) {
+		log := startedLog()
+		none := mergeConflictEvidence("")
+		observeLogged(t, loggedSession(log, "head-1"), log, none, none, none, none)
+		restarted := loggedSession(log, "head-1")
+		wait(t, log, restarted, pendingWith("T1"))
+		t1 := mergeConflictEvidence("T1", "R1")
+		if got := observeLogged(t, restarted, log, t1, none, t1, none); !equalBools(got, []bool{false, false, false, false}) {
+			t.Fatalf("flapping T1 after a pending wait = %v, want every observation to wait", got)
+		}
+	})
+	t.Run("an older request on a later wait does not replace the newer one", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+		observeLogged(t, s, log, t1, t1, t1, t1, t2)
+		wait(t, log, s, pendingWith("T1"))
+		none := mergeConflictEvidence("")
+		if got := observeLogged(t, s, log, none, none); !equalBools(got, []bool{true, true}) {
+			t.Fatalf("flaps after the stale wait = %v, want them to stand for T2 and relaunch", got)
+		}
+	})
+}
