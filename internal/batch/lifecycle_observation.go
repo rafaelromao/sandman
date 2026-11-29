@@ -311,6 +311,7 @@ func isImplementorOwnedGateFailure(evidence map[string]any) bool {
 func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) (decided lifecycleVerdict) {
 	// Every wait carries the newest merge-conflict review identity the
 	// session knows, whichever writer persists it (#3051).
+	o.learnReviewRequest(verdict.Evidence)
 	defer func() {
 		if decided.Action == lifecycleAwait && o.latestMergeConflictSignature != "" {
 			decided.Evidence = cloneLifecycleExtras(decided.Evidence)

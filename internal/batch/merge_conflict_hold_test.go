@@ -472,3 +472,43 @@ func TestMergeConflictHold_AllowanceUsesTheResolvedRequest(t *testing.T) {
 		}
 	})
 }
+
+// The known review request belongs to the head, not to the merge-conflict
+// gate: a request CI repair saw is the request a later conflict hold stands
+// for, so the same request waits and a replacement relaunches, in-session and
+// after rehydration.
+func TestMergeConflictHold_RequestSeenByAnotherGateIsKnown(t *testing.T) {
+	ciWithT1 := triggerEvidence("ci-failure", "CI_FAILURE", "")
+	ciWithT1["review_request"] = map[string]any{"trigger_id": "T1", "responses": []any{map[string]any{"id": "R1"}}}
+	none := mergeConflictEvidence("")
+	setup := func(t *testing.T) (*spyEventLog, *runSession) {
+		t.Helper()
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		if got := observeLogged(t, s, log, ciWithT1, none, none, none); !equalBools(got, []bool{true, true, true, false}) {
+			t.Fatalf("CI repair then conflict = %v, want the shared allowance spent and a hold", got)
+		}
+		return log, s
+	}
+	for _, tc := range []struct {
+		name   string
+		latest map[string]any
+		want   lifecycleAction
+	}{
+		{"same request waits", mergeConflictEvidence("T1", "R1"), lifecycleAwait},
+		{"replacement relaunches", mergeConflictEvidence("T2", "R2"), lifecycleResume},
+	} {
+		t.Run(tc.name+" in session", func(t *testing.T) {
+			_, s := setup(t)
+			if verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+			}
+		})
+		t.Run(tc.name+" after rehydration", func(t *testing.T) {
+			log, _ := setup(t)
+			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+			}
+		})
+	}
+}

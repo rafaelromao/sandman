@@ -423,9 +423,38 @@ func containsSignature(list []string, signature string) bool {
 // Blind publication identity is never filled in or relaxed.
 
 // mergeConflictKey groups merge-conflict signatures that differ only by their
-// delegated review request.
+// delegated review request. The known request belongs to the pull-request
+// head (and blind publication), not to a gate.
 func mergeConflictKey(parsed mergeConflictSignature) string {
-	return fmt.Sprintf("%s|%s|%v|%v", parsed.Head, parsed.Reason, parsed.BlindResponse, parsed.BlindVerdict)
+	return fmt.Sprintf("%s|%v|%v", parsed.Head, parsed.BlindResponse, parsed.BlindVerdict)
+}
+
+// learnReviewRequest records the delegated review request an observation on
+// any other gate carries as the request known for its head, so a later
+// merge-conflict observation that omits it, and the relaunch allowance that
+// gates share on the head, resolve to the same request (#3051). Merge-conflict
+// observations learn inside resolveMergeConflictSignature instead, after the
+// first-request check.
+func (s *runSession) learnReviewRequest(evidence map[string]any) {
+	if stringEvidence(evidence, "gate") == "merge-conflict" {
+		return
+	}
+	if _, ok := evidence["review_request"]; !ok {
+		return
+	}
+	asConflict := cloneLifecycleExtras(evidence)
+	asConflict["gate"] = "merge-conflict"
+	asConflict["reason"] = "MERGE_CONFLICT"
+	signature := resumeSignature(asConflict, s.decisionPRHead)
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return
+	}
+	if s.knownMergeConflictRequests == nil {
+		s.knownMergeConflictRequests = make(map[string]string)
+	}
+	s.knownMergeConflictRequests[mergeConflictKey(parsed)] = signature
+	s.latestMergeConflictSignature = signature
 }
 
 // resolveMergeConflictSignature returns the signature a merge-conflict
