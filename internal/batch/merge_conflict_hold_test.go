@@ -399,3 +399,44 @@ func TestMergeConflictHold_RestartKeepsTheNewestRoundAcrossLaterEvents(t *testin
 		}
 	})
 }
+
+// A batch-observed wait whose operation is unchanged still persists a change
+// in its continuity ledger (stalled signatures or the resolved review
+// identity), so the first request a hold saw is remembered and a replacement
+// after it is new evidence for a fresh observer.
+func TestMergeConflictHold_BatchWaitPersistsTheFirstRequest(t *testing.T) {
+	log := startedLog()
+	held := loggedSession(log, "head-1")
+	held.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, stalledAwaitExtras(mergeConflictEvidence(""), resumeSignature(mergeConflictEvidence(""), "head-1"), nil))
+
+	observer := loggedSession(log, "head-1")
+	first := applyContinuityForTest(observer, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T1", "R1")})
+	if first.Action != lifecycleAwait {
+		t.Fatalf("first request = %v/%v, want the one-time wait", first.Action, first.Evidence)
+	}
+	if first.Evidence[mergeConflictSignatureKey] != resumeSignature(mergeConflictEvidence("T1", "R1"), "head-1") {
+		t.Fatalf("wait evidence = %v, want it to carry the resolved identity", first.Evidence)
+	}
+	e := &runExecutor{deps: runDeps{eventLog: log}}
+	row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+	before := len(log.events)
+	if err := e.persistObservedAwait(t.Context(), row, first.Evidence); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.events) == before {
+		t.Fatal("the batch writer dropped a wait whose only change was its continuity ledger")
+	}
+
+	fresh := loggedSession(log, "head-1")
+	if verdict := applyContinuityForTest(fresh, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T2", "R2")}); verdict.Action != lifecycleResume {
+		t.Fatalf("replacement after the first request = %v/%v, want a relaunch", verdict.Action, verdict.Evidence)
+	}
+	// Re-persisting the same ledger writes nothing new.
+	before = len(log.events)
+	if err := e.persistObservedAwait(t.Context(), row, first.Evidence); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.events) != before {
+		t.Fatal("an unchanged wait was written again")
+	}
+}

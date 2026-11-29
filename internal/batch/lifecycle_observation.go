@@ -308,7 +308,15 @@ func isImplementorOwnedGateFailure(evidence map[string]any) bool {
 	return reason == idleGateReason || reason == missingPRReason || reason == "REVIEW_REQUEST_REQUIRED"
 }
 
-func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) lifecycleVerdict {
+func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) (decided lifecycleVerdict) {
+	// Every wait carries the newest merge-conflict review identity the
+	// session knows, whichever writer persists it (#3051).
+	defer func() {
+		if decided.Action == lifecycleAwait && o.latestMergeConflictSignature != "" {
+			decided.Evidence = cloneLifecycleExtras(decided.Evidence)
+			decided.Evidence[mergeConflictSignatureKey] = o.latestMergeConflictSignature
+		}
+	}()
 	if verdict.Action != lifecycleResume && verdict.Action != lifecycleAwait {
 		return verdict
 	}
