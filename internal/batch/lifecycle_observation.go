@@ -337,7 +337,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 			delete(signatureEvidence, "ci_execution_id")
 		}
 	}
-	signature := resumeSignature(signatureEvidence, o.decisionPRHead)
+	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled)
 	allowanceRound := repairRound(verdict.Evidence, o.decisionPRHead)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
@@ -390,7 +390,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		}
 		return verdict
 	}
-	if containsSignature(stalled, signature) {
+	if containsSignature(stalled, signature) || (firstIdentity && firstIdentityMatchesHold(stalled, signature)) {
 		row := continuityRow{
 			gate:   stringEvidence(verdict.Evidence, "gate"),
 			reason: continuityOutcomeReason(verdict.Evidence, causeStall),
@@ -402,7 +402,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		switch outcomes.outcome(row) {
 		case outcomeHold:
 			verdict.Action = lifecycleAwait
-			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, withKnownMergeConflictRequest(stalled, signature, o.lastResumeSignature))
+			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
 		case outcomeTerminal:
 			verdict.Action = lifecycleFailure
 			verdict.Evidence = stalledTerminalEvidence(row, verdict.Evidence, signature)
@@ -456,7 +456,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		verdict.ImplementorWork = false
 	case outcomeHold:
 		verdict.Action = lifecycleAwait
-		verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, withKnownMergeConflictRequest(stalled, signature, o.lastResumeSignature))
+		verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
 	}
 	return verdict
 }

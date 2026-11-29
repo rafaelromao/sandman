@@ -206,3 +206,68 @@ func TestMergeConflictHold_ExhaustedHoldKeepsTheKnownRequest(t *testing.T) {
 		})
 	}
 }
+
+// observeAll feeds observations to one session in order, recording each
+// relaunch, and returns which ones relaunched.
+func observeAll(s *runSession, observations ...map[string]any) []bool {
+	got := make([]bool, 0, len(observations))
+	for _, evidence := range observations {
+		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: evidence})
+		if verdict.Action == lifecycleResume {
+			s.recordResume(evidence, false)
+		}
+		got = append(got, verdict.Action == lifecycleResume)
+	}
+	return got
+}
+
+// A relaunch on an observation that omitted the request still acted on the
+// known request, so the hold it leads to compares later requests strictly,
+// in the same session and after rehydration.
+func TestMergeConflictHold_LaunchWithoutTheRequestKeepsItsIdentity(t *testing.T) {
+	newSession := func() *runSession {
+		return &runSession{deps: runDeps{eventLog: &spyEventLog{}}, decisionPRHead: "head-1"}
+	}
+	t1 := mergeConflictEvidence("T1", "R1")
+	s := newSession()
+	if got := observeAll(s, t1, t1, mergeConflictEvidence("")); !equalBools(got, []bool{true, true, true}) {
+		t.Fatalf("launches = %v, want the full allowance", got)
+	}
+	hold := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("")})
+	if hold.Action != lifecycleAwait {
+		t.Fatalf("exhausted = %v/%v, want a hold", hold.Action, hold.Evidence)
+	}
+	if !slices.Contains(stalledResumes(hold.Evidence), resumeSignature(t1, "head-1")) {
+		t.Fatalf("hold = %v, want it to record the known request T1/R1", stalledResumes(hold.Evidence))
+	}
+	for _, tc := range []struct {
+		name   string
+		latest map[string]any
+		want   lifecycleAction
+	}{
+		{"same request returns", t1, lifecycleAwait},
+		{"replacement request", mergeConflictEvidence("T2", "R2"), lifecycleResume},
+		{"new response on the same request", mergeConflictEvidence("T1", "R1", "R2"), lifecycleResume},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: "run", Payload: map[string]any{"branch": "b"}},
+				{Type: "run.await", RunID: "run", Payload: hold.Evidence},
+			}}
+			rehydrated := &runSession{deps: runDeps{eventLog: log}, decisionPRHead: "head-1"}
+			if verdict := applyContinuityForTest(rehydrated, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+			}
+		})
+	}
+}
+
+// An older request-less hold must not stall a newer round: once T2 is
+// relaunched, a request-less flap and T2's return keep using the allowance.
+func TestMergeConflictHold_OldRequestlessHoldDoesNotStallANewRound(t *testing.T) {
+	s := stalledSession("head-1", mergeConflictEvidence(""), mergeConflictEvidence("T1", "R1"))
+	t2 := mergeConflictEvidence("T2", "R2")
+	if got := observeAll(s, t2, mergeConflictEvidence(""), t2); !equalBools(got, []bool{true, true, true}) {
+		t.Fatalf("launches = %v, want T2, its flap and its return to use the allowance", got)
+	}
+}

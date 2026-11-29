@@ -3,7 +3,6 @@ package batch
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -49,8 +48,8 @@ const (
 // repair is scoped to its check execution instead: review delivery or approval
 // does not advance that work. CI rollup and merge state are excluded so a
 // flapping check cannot make the same evidence look new. A merge-conflict
-// signature keeps its review identity; mergeConflictHoldMatches decides when
-// its absence on one side is the same evidence.
+// observation without its review request is resolved to the last known
+// request by resolveMergeConflictSignature before it is compared.
 func resumeSignature(extras map[string]any, liveHead string) string {
 	gate, _ := extras["gate"].(string)
 	reason, _ := extras["reason"].(string)
@@ -355,38 +354,73 @@ func containsSignature(list []string, signature string) bool {
 			return true
 		}
 	}
-	return mergeConflictHoldMatches(list, signature)
+	return false
 }
 
-// mergeConflictHoldMatches keeps a merge-conflict hold when the only
-// difference from its stalled evidence is a missing delegated review request.
-// Blind publication identity is never relaxed: a first or replacement blind
-// report is new evidence. The
-// observer drops the PR's review request at expiry boundaries and restores it
-// from the retained payload later, so the same request appearing or vanishing
-// on an unchanged head is not progress (#3051). A request is compared
-// strictly once one is recorded for the head: a different request or a new
-// response is progress, as is a new head. With no request recorded, the first
-// one seen cannot be told apart from the retained one returning, so the hold
-// keeps waiting (as an empty CI execution identity does).
-func mergeConflictHoldMatches(list []string, signature string) bool {
-	candidate, ok := parseMergeConflictSignature(signature)
+// The observer attaches the PR's review request to some merge-conflict
+// observations and drops it at expiry boundaries on others (#3051). On an
+// unchanged head an observation without the request therefore means the last
+// request known for that head, not "no request": resolveMergeConflictSignature
+// fills it in before any stall, round or hold decision, so every recorded
+// signature carries the identity its round acted on and is compared strictly.
+// Blind publication identity is never filled in or relaxed.
+
+// mergeConflictKey groups merge-conflict signatures that differ only by their
+// delegated review request.
+func mergeConflictKey(parsed mergeConflictSignature) string {
+	return fmt.Sprintf("%s|%s|%v|%v", parsed.Head, parsed.Reason, parsed.BlindResponse, parsed.BlindVerdict)
+}
+
+// resolveMergeConflictSignature returns the signature a merge-conflict
+// observation stands for, and whether its request is the first one ever known
+// for the head. A request-less observation takes the last known request: the
+// session's own, else the newest identified entry of the recorded hold (after
+// a restart). With no request ever known, the first one seen cannot be told
+// apart from the retained request returning, so firstIdentity lets it match a
+// request-less hold once; it is then recorded and compared strictly.
+func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string) (resolved string, firstIdentity bool) {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok {
+		return signature, false
+	}
+	key := mergeConflictKey(parsed)
+	known := s.knownMergeConflictRequests[key]
+	if known == "" {
+		for _, existing := range stalled {
+			held, ok := parseMergeConflictSignature(existing)
+			if ok && held.Trigger != nil && mergeConflictKey(held) == key {
+				known = existing
+			}
+		}
+	}
+	if parsed.Trigger == nil {
+		if known != "" {
+			return known, false
+		}
+		return signature, false
+	}
+	if s.knownMergeConflictRequests == nil {
+		s.knownMergeConflictRequests = make(map[string]string)
+	}
+	s.knownMergeConflictRequests[key] = signature
+	return signature, known == ""
+}
+
+// firstIdentityMatchesHold reports whether a request-less hold exists for the
+// same merge-conflict evidence, which the first request ever known for the
+// head stands for.
+func firstIdentityMatchesHold(stalled []string, signature string) bool {
+	parsed, ok := parseMergeConflictSignature(signature)
 	if !ok {
 		return false
 	}
-	sameHead, identified := false, false
-	for _, existing := range list {
+	for _, existing := range stalled {
 		held, ok := parseMergeConflictSignature(existing)
-		if !ok || held.Reason != candidate.Reason || held.Head != candidate.Head || !sameBlindPublication(held, candidate) {
-			continue
+		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
+			return true
 		}
-		sameHead = true
-		identified = identified || held.Trigger != nil
 	}
-	if !sameHead {
-		return false
-	}
-	return candidate.Trigger == nil || !identified
+	return false
 }
 
 type mergeConflictSignature struct {
@@ -396,30 +430,6 @@ type mergeConflictSignature struct {
 	Trigger       any    `json:"trigger"`
 	BlindResponse any    `json:"blind_response"`
 	BlindVerdict  any    `json:"blind_verdict"`
-}
-
-func sameBlindPublication(a, b mergeConflictSignature) bool {
-	return fmt.Sprint(a.BlindResponse) == fmt.Sprint(b.BlindResponse) && fmt.Sprint(a.BlindVerdict) == fmt.Sprint(b.BlindVerdict)
-}
-
-// withKnownMergeConflictRequest returns the stalled signatures a merge-conflict
-// hold records. When the hold is written from an observation that lacks the
-// delegated request, it also keeps the signature of the request the session
-// last acted on for the same head, so a later observer can tell that request
-// returning (a flap) from a different one (new evidence).
-func withKnownMergeConflictRequest(stalled []string, signature, acted string) []string {
-	current, ok := parseMergeConflictSignature(signature)
-	if !ok || current.Trigger != nil {
-		return stalled
-	}
-	known, ok := parseMergeConflictSignature(acted)
-	if !ok || known.Trigger == nil || known.Reason != current.Reason || known.Head != current.Head || !sameBlindPublication(known, current) {
-		return stalled
-	}
-	if slices.Contains(stalled, acted) {
-		return stalled
-	}
-	return append(slices.Clone(stalled), acted)
 }
 
 func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool) {
@@ -435,8 +445,8 @@ func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool
 // review trigger/response identities; those fields never advance CI repair.
 // If an older signature has no CI execution identity, retain its hold
 // conservatively because there is no baseline from which to prove progress.
-// It is pairwise; containsSignature adds the merge-conflict rule, which
-// depends on the whole stalled list (mergeConflictHoldMatches).
+// It is pairwise and strict for merge-conflict signatures, which are resolved
+// to their known review request first (resolveMergeConflictSignature).
 func resumeSignaturesEquivalent(left, right string) bool {
 	if left == right {
 		return true
