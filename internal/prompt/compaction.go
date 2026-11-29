@@ -448,10 +448,6 @@ func CompactTask(content string, opts TaskCompaction) (result TaskCompactionResu
 		return result
 	}
 	doc := readTask(content)
-	if doc.unverified {
-		result.Reason = "compacting could leave an HTML element open"
-		return result
-	}
 	for style := capInside; ; style++ {
 		if result = compactRead(doc, opts, style); result.Reason != readsDifferently || style == capNothing {
 			return result
@@ -481,7 +477,7 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	}
 	// want follows how the result must read, as it is put together.
 	var want outline
-	head, moved, changed, written := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
+	head, moved, changed := capNextStep(doc, &want, bounds.StructureEnd, from, to, style, keeps)
 
 	// What follows the structure is history, except what is always kept. The
 	// text before the first heading stays with the structure, and the pointer
@@ -513,23 +509,11 @@ func compactRead(doc taskDocument, opts TaskCompaction, style capStyle) TaskComp
 	kept := make([]string, len(tail))
 	var history []int
 	fixed := len(head)
-	stays := make([]bool, len(tail))
-	for i, section := range tail {
-		stays[i] = section.heading == "" && !section.afterPointer || keeps(offsets[i], section)
-	}
-	// The structure's openers count where they are written.
-	doc.keepClosers(stays, offsets, bounds.StructureEnd, len(content), func(at int) bool {
-		if !changed || at < from || at >= to {
-			return true
-		}
-		i := sort.Search(len(written), func(n int) bool { return written[n].end > at })
-		return i < len(written) && written[i].start <= at
-	})
 	for i, section := range tail {
 		switch {
 		case section.generatedPointer:
 			continue
-		case stays[i]:
+		case section.heading == "" && !section.afterPointer, keeps(offsets[i], section):
 			fixed += len(section.text)
 		default:
 			history = append(history, i)
@@ -726,16 +710,13 @@ func (g *gapCount) drop(i int) {
 }
 
 // outline is how a Task reads where compaction cares: where its sections
-// and lists start, where the headings it keeps inside lists and quotes are,
-// where its code and HTML blocks start and end and whether each is closed, and
-// where elements nothing closes open.
+// and lists start, where the headings it keeps inside lists and quotes are, and
+// where its code and HTML blocks start and end and whether each is closed.
 type outline struct {
 	sections  []sectionStart
 	blocks    []blockSpan
 	protected []sectionStart
 	lists     []int
-	unclosed  []int
-	element   int
 	// What is copied is written in the order it is read, so each of these
 	// moves forward through what the Task holds once.
 	heading, block, contained, list int
@@ -787,11 +768,6 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 			break // more of it may be written later
 		}
 	}
-	for ; o.element < len(d.unclosed) && d.unclosed[o.element] < to; o.element++ {
-		if u := d.unclosed[o.element]; u >= from {
-			o.unclosed = append(o.unclosed, at+u-from)
-		}
-	}
 	for ; o.block < len(d.blocks) && d.blocks[o.block].start < to; o.block++ {
 		if b := d.blocks[o.block]; b.start >= from {
 			span := blockSpan{at + b.start - from, at + b.start - from + len(strings.TrimRight(d.content[b.start:b.end], blankSpace)), b.closed}
@@ -804,16 +780,11 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 }
 
 // readsAs reports whether content reads as want says: no section or block lost,
-// none made out of what was text, no list joined or parted, and no block or
-// element left open that was not.
+// none made out of what was text, no list joined or parted, and no block left
+// open that was not.
 func readsAs(content string, want outline) bool {
 	var got outline
 	got.copied(readTask(content), 0, len(content), 0)
-	for _, open := range got.unclosed {
-		if _, ok := slices.BinarySearch(want.unclosed, open); !ok {
-			return false
-		}
-	}
 	return slices.Equal(got.sections, want.sections) && slices.Equal(got.blocks, want.blocks) &&
 		slices.Equal(got.protected, want.protected) && slices.Equal(got.lists, want.lists)
 }
@@ -864,32 +835,25 @@ func blankLineAfter(text string) string {
 // follows in the group moves too: the group keeps a prefix, never fragments
 // from beyond the limit. Sections keeps reports, given their offset, stay and
 // do not count. It returns the structure, adding how it must read to want,
-// what moved, whether anything did and the ranges of the group written.
-func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, bool, []byteRange) {
+// what moved and whether anything did.
+func capNextStep(doc taskDocument, want *outline, end, from, to int, style capStyle, keeps func(int, taskSection) bool) (string, []string, bool) {
 	structure := doc.content[:end]
 	var sections []taskSection
 	var kept []bool
-	var offsets []int
 	size := 0
 	if from < to {
 		sections = groupListItems(doc.splitContained(doc.sections(from, to)), from, keeps)
 		kept = make([]bool, len(sections))
-		offsets = make([]int, len(sections))
 		for i, offset := 0, from; i < len(sections); i++ {
-			offsets[i], kept[i] = offset, keeps(offset, sections[i])
-			offset += len(sections[i].text)
-		}
-		// Content that stays whole needs the closers of what it opens.
-		doc.keepClosers(kept, offsets, from, to, func(int) bool { return true })
-		for i, section := range sections {
-			if !kept[i] {
-				size += len(section.text)
+			if kept[i] = keeps(offset, sections[i]); !kept[i] {
+				size += len(sections[i].text)
 			}
+			offset += len(sections[i].text)
 		}
 	}
 	if size <= nextStepLimit {
 		want.copied(doc, 0, end, 0)
-		return structure, nil, false, nil
+		return structure, nil, false
 	}
 	want.copied(doc, 0, from, 0)
 	var b strings.Builder
@@ -906,33 +870,11 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	cut, dropped := false, false
-	// The cut ends outside the HTML elements what is dropped closes, and
-	// where the first kept list item after it is no part of an item above.
-	spans := doc.htmlSpans(from, to)
-	dropAt, item := dropPoint(sections, kept, from, room)
-	safe := func(at int) int {
-		for {
-			next := spanStart(spans, at)
-			// A section is cut only after all of its heading's lines.
-			if i := sort.SearchInts(offsets, next+1) - 1; i >= 0 && !kept[i] && next-offsets[i] < sections[i].headingLength {
-				next = offsets[i]
-			}
-			if item > 0 && next <= sections[item].start {
-				next = doc.siblingCut(next, sections[item])
-			}
-			if next >= at {
-				return at
-			}
-			at = next
-		}
-	}
-	bound := len(doc.content)
-	if dropAt >= 0 {
-		bound = safe(dropAt)
-	}
+	// A kept list item must not end up part of an item left above it, which
+	// bounds where what precedes the first of them is cut.
+	bound, first := doc.keptItemBound(sections, kept, from, room)
 	// after is where what was last written ends in the Task.
 	after := from
-	var written []byteRange
 	// write adds text, which holds the first keep bytes of the section at
 	// offset, and returns where it lands.
 	write := func(section taskSection, offset, keep int, text string) int {
@@ -941,7 +883,6 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 		if keep > 0 {
 			after = offset + keep
-			written = append(written, byteRange{offset, after})
 		}
 		at := from + b.Len()
 		want.cut(doc, offset, offset+keep, at, at+len(strings.TrimRight(text, blankSpace)))
@@ -953,7 +894,10 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		section, start := sections[i], offset
 		offset += len(section.text)
 		// available is how much of the section may be kept.
-		available := min(room, bound-start)
+		available := room
+		if i < first {
+			available = min(room, bound-start)
+		}
 		switch {
 		case section.text == "":
 		case kept[i]:
@@ -968,9 +912,11 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 				// A long line or code block would waste most of the limit.
 				keep, closer, opened = cutInside(section, available)
 			}
-			// A line break can end where the cut may not.
-			if at := safe(start+keep) - start; at < keep {
-				keep, closer, opened = at, "", -1
+			// A line break can leave out the item that made the cut safe.
+			if i < first {
+				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
+					keep, closer, opened = safe, "", -1
+				}
 				if keep <= 0 {
 					cut, dropped = true, true
 					moved = append(moved, section.label())
@@ -991,37 +937,19 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	want.copied(doc, to, end, from+b.Len())
-	return structure[:from] + b.String() + structure[to:], moved, true, written
+	return structure[:from] + b.String() + structure[to:], moved, true
 }
 
-// keepClosers marks each section, which begin at offsets from end to limit,
-// that closes an element kept content opens: before end where written says it
-// is, or in a section that stays.
-func (d taskDocument) keepClosers(stays []bool, offsets []int, end, limit int, written func(int) bool) {
-	section := func(at int) int { return sort.SearchInts(offsets, at+1) - 1 }
-	pairs := slices.Clone(d.pairs)
-	slices.SortFunc(pairs, func(a, b tagPair) int { return a.open - b.open })
-	for _, pair := range pairs {
-		o, c := d.tags[pair.open], d.tags[pair.close]
-		if c.at < end || c.at >= limit {
-			continue
-		}
-		if i := section(o.at); o.at < end && written(o.at) || o.at >= end && i >= 0 && stays[i] {
-			if j := section(c.at); j >= 0 {
-				stays[j] = true
-			}
-		}
-	}
-}
-
-// dropPoint returns the offset where what is not kept of the sections, which
-// begin at from, first passes room, or -1, and the index of the first kept list
-// item after it, or 0: those before it follow what they did.
-func dropPoint(sections []taskSection, kept []bool, from, room int) (int, int) {
+// keptItemBound returns the index of the first kept list item after text that
+// is not kept, and the offset that text may be kept up to, when more of it than
+// room is dropped. The index is zero when nothing bounds the cut.
+func (d taskDocument) keptItemBound(sections []taskSection, kept []bool, from, room int) (int, int) {
 	size, offset, end := 0, from, -1
 	for i, section := range sections {
+		// The first after what is dropped: those before it follow what they
+		// did.
 		if kept[i] && section.listItem && end >= 0 {
-			return end, i
+			return d.siblingCut(end, section), i
 		}
 		if !kept[i] {
 			if end < 0 && size+len(section.text) > room {
@@ -1031,7 +959,7 @@ func dropPoint(sections []taskSection, kept []bool, from, room int) (int, int) {
 		}
 		offset += len(section.text)
 	}
-	return end, 0
+	return 0, 0
 }
 
 func historyBytes(sections []taskSection, indexes []int) int {
@@ -1121,15 +1049,11 @@ func cutInside(section taskSection, limit int) (int, string, int) {
 	prefix := section.cutLine(limit)
 	closer, delimited, _ := section.closerAfter(prefix)
 	if closer == "" {
-		if section.cutsTag(len(prefix)) {
-			return len(cutOutsideBlocks(section, limit)), "", -1
-		}
 		return len(prefix), "", -1
 	}
 	short := section.cutLine(limit - len("\n"+closer))
-	if len(short) < delimited || section.cutsTag(len(short)) {
-		// The block's delimiter and its closer do not both fit, or the closer
-		// would be part of a tag cut short.
+	if len(short) < delimited {
+		// The block's delimiter and its closer do not both fit.
 		return len(cutOutsideBlocks(section, limit)), "", -1
 	}
 	again, _, opened := section.closerAfter(short)
@@ -1142,20 +1066,6 @@ func cutInside(section taskSection, limit int) (int, string, int) {
 		again = "\n" + again
 	}
 	return len(short), again, opened
-}
-
-// cutsTag reports whether a cut at offset at ends inside a tag of an HTML block
-// read as HTML.
-func (s taskSection) cutsTag(at int) bool {
-	for _, block := range s.blocks {
-		if block.start >= at {
-			break
-		}
-		if block.html && at < block.end {
-			return endsInTag(unquotedLines(s.text[block.start:at], block.quotes), block.raw)
-		}
-	}
-	return false
 }
 
 // cutLine returns at most limit bytes of the section, without a last line cut
