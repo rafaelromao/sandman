@@ -142,9 +142,11 @@ updates it.
   predecessor moved or was cut, so it cannot continue the paragraph, list or
   quote now above it. An indented one, which a list would still take in, also
   gets a `***` rule above it, as does a list that would join a list other than
-  its own; items following others of their own list get none. A compaction is
-  not applied unless its result reads as it was put together: sections
-  starting, inside a list or not, lists starting, headings kept in lists and
+  its own; items following others of their own list get none. A cut before a
+  kept list item backs up as far as needed, even to the start of its list, for
+  the item not to end up part of an item left above it. A compaction is not
+  applied unless its result reads as it was put together: sections starting,
+  inside a list or not and as deep, lists starting, headings kept in lists and
   quotes, and code and HTML blocks starting and ending, exactly where they were
   written, and no block left open that was not. Before giving up it cuts Next
   Step only between blocks, then leaves it whole. Titles the pointer lists are

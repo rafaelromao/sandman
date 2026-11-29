@@ -1386,3 +1386,101 @@ func TestCompactTask_KeepsALinkDefinitionOverSeveralLines(t *testing.T) {
 		}
 	}
 }
+
+// headingDepth counts the list items and quotes holding the heading named in
+// content.
+func headingDepth(t *testing.T, content, heading string) int {
+	t.Helper()
+	depth, found := 0, false
+	_ = ast.Walk(parseMarkdown([]byte(content), parser.NewContext()), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if h, ok := node.(*ast.Heading); ok && entering && h.Lines().Len() > 0 {
+			segment := h.Lines().At(0)
+			if string(segment.Value([]byte(content))) == heading {
+				found = true
+				for p := h.Parent(); p != nil; p = p.Parent() {
+					if p.Kind() == ast.KindListItem || p.Kind() == ast.KindBlockquote {
+						depth++
+					}
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if !found {
+		t.Fatalf("no heading %q:\n%s", heading, content)
+	}
+	return depth
+}
+
+// A kept item wider markers kept a sibling never ends up nested under an item
+// left above it: the cut backs up to where it stays one.
+func TestCompactTask_KeepsAnItemsDepthAcrossMixedMarkers(t *testing.T) {
+	row := "- old log row\n"
+	for name, step := range map[string]struct {
+		before, item string
+		keptRows     int
+	}{
+		"marker heading":    {strings.Repeat(row, 600) + "-  bridge\n", "  - ## Plan\n    Verify the rollback.\n", 0},
+		"heading inside":    {strings.Repeat(row, 600) + "-  bridge\n", "  - Review\n    ## Plan\n\n    Verify the rollback.\n", 0},
+		"compatible before": {strings.Repeat(row, 200) + "-  bridge\n" + strings.Repeat(row, 400) + "-  bridge\n", "  - ## Plan\n    Verify the rollback.\n", 200},
+		"quote":             {strings.Repeat(row, 600) + "-  bridge\n", "  > ## Plan\n  > Verify the rollback.\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := strings.Replace(structuredTask(), "Implement the first slice.\n",
+				"Implement the first slice.\n\n"+step.before+step.item, 1)
+			depth := headingDepth(t, task, "Plan")
+
+			got := compact(task, true)
+
+			kept := strings.Count(got.Content, "old log row")
+			if !got.Compacted || !strings.Contains(got.Content, step.item) || kept >= 600 || kept < step.keptRows {
+				t.Fatalf("compacted = %t (%s), kept %d:\n%s", got.Compacted, got.Reason, kept, got.Content)
+			}
+			if now := headingDepth(t, got.Content, "Plan"); now != depth {
+				t.Fatalf("depth %d became %d:\n%s", depth, now, got.Content)
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+}
+
+// A heading that moves under another item reads differently.
+func TestReadsAs_ComparesHeadingDepth(t *testing.T) {
+	content := "-  a\n  - ## Plan\n"
+	var want outline
+	want.copied(readTask(content), 0, len(content), 0)
+
+	if !readsAs(content, want) || readsAs("- a\n\n  - ## Plan\n", want) {
+		t.Fatalf("outline = %+v", want)
+	}
+}
+
+// A raw block is closed with the tag that opens it, not one its attributes
+// name.
+func TestCompactTask_ClosesARawBlockWithItsOwnTag(t *testing.T) {
+	for opener, closer := range map[string]string{
+		`<textarea data-example="<script>">`: "</textarea>",
+		`<pre class="<style>">`:              "</pre>",
+		`<SCRIPT type="<pre>">`:              "</script>",
+		`<style>`:                            "</style>",
+		`> <textarea title="<pre>">`:         "> </textarea>",
+	} {
+		quote, _, quoted := strings.Cut(opener, " <")
+		line := strings.Repeat("log ", 2300)
+		block := opener + "\n" + line + "\n" + closer + "\n"
+		if quoted && quote == ">" {
+			block = opener + "\n> " + line + "\n" + closer + "\n"
+		}
+		if blocks := readTask(block).blocks; len(blocks) != 1 || blocks[0].closer != closer {
+			t.Errorf("%s: blocks = %+v", opener, blocks)
+		}
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+block, 1)
+		got := compact(task, true)
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		if !got.Compacted || from < 0 || to < from || !strings.HasSuffix(strings.TrimRight(got.Content[from:to], "\n"), "\n"+closer) {
+			t.Errorf("%s: compacted = %t (%s): %q", opener, got.Compacted, got.Reason, got.Content[max(from, 0):max(to, 0)])
+		}
+	}
+}

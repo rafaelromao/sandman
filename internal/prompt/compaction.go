@@ -715,7 +715,7 @@ func (g *gapCount) drop(i int) {
 type outline struct {
 	sections  []sectionStart
 	blocks    []blockSpan
-	protected []int
+	protected []sectionStart
 	lists     []int
 	// What is copied is written in the order it is read, so each of these
 	// moves forward through what the Task holds once.
@@ -724,10 +724,12 @@ type outline struct {
 	listed int
 }
 
-// sectionStart is a section's place; nested says its heading is inside a list.
+// sectionStart is a section's place; nested says its heading is inside a list,
+// and depth how many lists and quotes hold it.
 type sectionStart struct {
 	offset int
 	nested bool
+	depth  int
 }
 
 // blockSpan is a block's place; end leaves out its trailing blank space, which
@@ -749,12 +751,12 @@ func (o *outline) copied(d taskDocument, from, to, at int) {
 func (o *outline) cut(d taskDocument, from, to, at, end int) {
 	for ; o.heading < len(d.headings) && d.headings[o.heading].start < to; o.heading++ {
 		if h := d.headings[o.heading]; h.start >= from && h.startsSection() {
-			o.sections = append(o.sections, sectionStart{at + h.start - from, !h.underlined && !h.topLevel})
+			o.sections = append(o.sections, sectionStart{at + h.start - from, !h.underlined && !h.topLevel, h.depth})
 		}
 	}
 	for ; o.contained < len(d.protected) && d.protected[o.contained].start < to; o.contained++ {
 		if h := d.protected[o.contained]; h.start >= from {
-			o.protected = append(o.protected, at+h.start-from)
+			o.protected = append(o.protected, sectionStart{offset: at + h.start - from, depth: h.depth})
 		}
 	}
 	for ; o.list < len(d.lists) && d.lists[o.list].start < to; o.list++ {
@@ -868,6 +870,9 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	cut, dropped := false, false
+	// A kept list item must not end up part of an item left above it, which
+	// bounds where what precedes the first of them is cut.
+	bound, first := doc.keptItemBound(sections, kept, from, room)
 	// after is where what was last written ends in the Task.
 	after := from
 	// write adds text, which holds the first keep bytes of the section at
@@ -888,19 +893,35 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	for i, offset := 0, from; i < len(sections); i++ {
 		section, start := sections[i], offset
 		offset += len(section.text)
+		// available is how much of the section may be kept.
+		available := room
+		if i < first {
+			available = min(room, bound-start)
+		}
 		switch {
 		case section.text == "":
 		case kept[i]:
 			write(section, start, len(section.text), section.text)
-		case !cut && len(section.text) <= room:
+		case !cut && len(section.text) <= available:
 			write(section, start, len(section.text), section.text)
 			room -= len(section.text)
 		// A section is only cut after all of its heading's lines.
-		case !cut && room >= section.headingLength:
-			keep, closer, opened := len(cutOutsideBlocks(section, room)), "", -1
+		case !cut && available > 0 && available >= section.headingLength:
+			keep, closer, opened := len(cutOutsideBlocks(section, available)), "", -1
 			if style == capInside && nextStepLimit-room+keep < nextStepLimit/2 {
 				// A long line or code block would waste most of the limit.
-				keep, closer, opened = cutInside(section, room)
+				keep, closer, opened = cutInside(section, available)
+			}
+			// A line break can leave out the item that made the cut safe.
+			if i < first {
+				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
+					keep, closer, opened = safe, "", -1
+				}
+				if keep <= 0 {
+					cut, dropped = true, true
+					moved = append(moved, section.label())
+					continue
+				}
 			}
 			moved = append(moved, fmt.Sprintf("%s (beyond the first %d KiB)", section.label(), nextStepLimit/1024))
 			at := write(section, start, keep, trimTrailingNewlines(section.text[:keep]+closer)+"\n\n")
@@ -917,6 +938,29 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 	}
 	want.copied(doc, to, end, from+b.Len())
 	return structure[:from] + b.String() + structure[to:], moved, true
+}
+
+// keptItemBound returns the index of the first kept list item after text that
+// is not kept, and the offset that text may be kept up to, when more of it than
+// room is dropped. The index is zero when nothing bounds the cut.
+func (d taskDocument) keptItemBound(sections []taskSection, kept []bool, from, room int) (int, int) {
+	size, offset, end := 0, from, -1
+	for i, section := range sections {
+		if kept[i] && section.listItem && size > 0 {
+			if end < 0 {
+				break
+			}
+			return d.siblingCut(end, section), i
+		}
+		if !kept[i] {
+			if end < 0 && size+len(section.text) > room {
+				end = offset + room - size
+			}
+			size += len(section.text)
+		}
+		offset += len(section.text)
+	}
+	return 0, 0
 }
 
 func historyBytes(sections []taskSection, indexes []int) int {
