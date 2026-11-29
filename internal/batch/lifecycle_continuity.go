@@ -3,6 +3,7 @@ package batch
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -261,15 +262,48 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 	if !found {
 		return nil, "", nil
 	}
+	heldWith := ""
 	for _, event := range list {
 		if event.RunID != runID {
 			continue
 		}
 		if signature, ok := event.Payload[mergeConflictSignatureKey].(string); ok && signature != "" {
 			known = signature
+		} else if signature := legacyResumedRequestSignature(event); signature != "" {
+			known = signature
+		}
+		if event.Type == "run.await" {
+			// Only a hold an earlier binary wrote (no recorded identity)
+			// needs identifying: this binary resolves a hold's entries when
+			// it writes them, and a later wait may carry an old request-less
+			// entry forward next to a newer identity.
+			heldWith = ""
+			if _, stamped := event.Payload[mergeConflictSignatureKey]; !stamped {
+				heldWith = known
+			}
 		}
 	}
-	return stalled, known, nil
+	return identifyRequestlessHold(stalled, heldWith), known, nil
+}
+
+// identifyRequestlessHold gives a request-less merge-conflict hold entry the
+// request known when the hold was written, as a hold recorded by an earlier
+// binary (or before any request was resolved) may lack it. Log order decides,
+// so a request learned after the hold never attaches to it. The original
+// entry is kept.
+func identifyRequestlessHold(stalled []string, heldWith string) []string {
+	known, ok := parseMergeConflictSignature(heldWith)
+	if !ok || known.Trigger == nil {
+		return stalled
+	}
+	out := stalled
+	for _, existing := range stalled {
+		held, ok := parseMergeConflictSignature(existing)
+		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(known) && !slices.Contains(out, heldWith) {
+			out = append(slices.Clone(out), heldWith)
+		}
+	}
+	return out
 }
 
 // repairRound identifies the relaunch allowance in use, independently of
@@ -294,6 +328,51 @@ func repairRound(evidence map[string]any, liveHead string) string {
 		}
 	}
 	return fmt.Sprintf("%s|%v", head, trigger)
+}
+
+// legacyResumedRequestSignature identifies the delegated review request a
+// run.resumed written before merge_conflict_signature existed acted on, from
+// its review_request and that request's head, in merge-conflict form. It
+// returns "" when the event carries no such request.
+func legacyResumedRequestSignature(event events.Event) string {
+	if event.Type != "run.resumed" {
+		return ""
+	}
+	request, ok := event.Payload["review_request"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	head, _ := request["head_sha"].(string)
+	if strings.TrimSpace(head) == "" {
+		return ""
+	}
+	signature := resumeSignature(map[string]any{"gate": "merge-conflict", "reason": "MERGE_CONFLICT", "review_request": request}, head)
+	if parsed, ok := parseMergeConflictSignature(signature); !ok || parsed.Trigger == nil {
+		return ""
+	}
+	return signature
+}
+
+// knownRoundRequest resolves a request-less repair round to the request known
+// for its head (from this session, or the Run's recorded identity), so a
+// round charged while the request was omitted is that request's round and
+// only a round with no known identity adopts the first request seen.
+func (s *runSession) knownRoundRequest(round, recorded string) string {
+	head, trigger := splitRepairRound(round)
+	if round == "" || trigger != noRoundTrigger {
+		return round
+	}
+	for _, candidate := range []string{s.latestMergeConflictSignature, recorded} {
+		if parsed, ok := parseMergeConflictSignature(candidate); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	for _, known := range s.knownMergeConflictRequests {
+		if parsed, ok := parseMergeConflictSignature(known); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	return round
 }
 
 // resolvedRepairRound keys a merge-conflict relaunch allowance by the same

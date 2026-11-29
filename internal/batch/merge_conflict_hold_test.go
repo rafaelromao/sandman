@@ -550,3 +550,90 @@ func TestMergeConflictHold_WaitsOnOtherGatesDoNotDefineTheKnownRequest(t *testin
 		}
 	})
 }
+
+// A known request takes priority wherever a record lacks one: a run.resumed
+// written before merge_conflict_signature existed still identifies its
+// request, and a request-less round on a head with a known request is that
+// request's round. The first-request fallback stays for histories that never
+// identified one.
+func TestMergeConflictHold_KnownRequestTakesPriority(t *testing.T) {
+	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+	none := mergeConflictEvidence("")
+	t.Run("pre-upgrade relaunch record", func(t *testing.T) {
+		at := time.Now()
+		log := &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"gate": "merge-conflict", "review_request": map[string]any{"trigger_id": "T1", "head_sha": "head-1", "responses": []any{map[string]any{"id": "R1"}}},
+			}},
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"await": true, "resume_stalled": true, stalledResumesKey: []any{resumeSignature(none, "head-1")},
+			}},
+		}}
+		for _, tc := range []struct {
+			name   string
+			latest map[string]any
+			want   lifecycleAction
+		}{
+			{"omitted T1 waits", none, lifecycleAwait},
+			{"explicit T1 waits", t1, lifecycleAwait},
+			{"explicit T2 relaunches", t2, lifecycleResume},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+					t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+				}
+			})
+		}
+	})
+	t.Run("feedback identified T1 before request-less CI repairs", func(t *testing.T) {
+		feedback := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+			"review_request": map[string]any{"trigger_id": "T1", "responses": []any{map[string]any{"id": "R1"}}}}
+		ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
+		setup := func(t *testing.T) *runSession {
+			t.Helper()
+			log := startedLog()
+			s := loggedSession(log, "head-1")
+			if got := observeLogged(t, s, log, feedback, ci, ci, ci); !equalBools(got, []bool{true, true, true, true}) {
+				t.Fatalf("feedback then CI repairs = %v, want each to relaunch", got)
+			}
+			return s
+		}
+		for _, tc := range []struct {
+			name   string
+			latest map[string]any
+			want   lifecycleAction
+		}{
+			{"omitted T1 waits", none, lifecycleAwait},
+			{"explicit T1 waits", t1, lifecycleAwait},
+			{"explicit T2 relaunches", t2, lifecycleResume},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if verdict := applyContinuityForTest(setup(t), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+					t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+				}
+			})
+		}
+	})
+}
+
+// An old request-less hold entry carried forward by a later wait must not be
+// attached to a request learned after it.
+func TestMergeConflictHold_CarriedRequestlessEntryDoesNotStallANewerRound(t *testing.T) {
+	log := startedLog()
+	none := mergeConflictEvidence("")
+	observeLogged(t, loggedSession(log, "head-1"), log, none, none, none, none)
+	s := loggedSession(log, "head-1")
+	first := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: mergeConflictEvidence("T1", "R1")})
+	s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, first.Evidence)
+	t2 := mergeConflictEvidence("T2", "R2")
+	if got := observeLogged(t, s, log, t2); !equalBools(got, []bool{true}) {
+		t.Fatalf("T2 = %v, want a relaunch", got)
+	}
+	pending := map[string]any{"gate": "pending", "reason": "CI_PENDING", "head_sha": "head-1"}
+	wait := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: pending})
+	s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, wait.Evidence)
+	if got := observeLogged(t, loggedSession(log, "head-1"), log, t2); !equalBools(got, []bool{true}) {
+		t.Fatalf("T2 after a carrying wait and restart = %v, want T2's round to continue", got)
+	}
+}

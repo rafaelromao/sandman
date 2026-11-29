@@ -352,6 +352,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	allowanceRound := resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead))
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
+	o.lastResumeRound = o.knownRoundRequest(o.lastResumeRound, knownSignature)
 	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
 		o.lastResumeRound = adopted
 	}
