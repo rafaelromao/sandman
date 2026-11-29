@@ -1765,3 +1765,45 @@ func TestCompactTask_CutsAHeadingBetweenLinesWhenACutLineWouldBeABlock(t *testin
 		t.Fatalf("compacted = %t (%s): %d %q", got.Compacted, got.Reason, to-from, kept)
 	}
 }
+
+// A cut that would leave none of the step's own text leaves the step whole, and
+// a heading keeps its level.
+func TestCompactTask_NeverDropsTheOpeningOfNextStep(t *testing.T) {
+	long := strings.Repeat("=", 6000) + "x"
+	for name, body := range map[string]string{
+		"link definition on a cut line": "[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"heading too long to cut":       "### NOW: verify rollback " + strings.Repeat("#", 5000) + "\n\nmore\n",
+		"quoted heading":                "> NOW: verify rollback\n> " + long + "\n> more log text\n> ---\n",
+		"listed heading":                "- NOW: verify rollback\n  " + long + "\n  more log text\n  ---\n",
+		"with a status after":           "[NOW: verify rollback]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n## Status: z\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", body, 1)
+
+			got := compact(task, true)
+
+			from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+			if !got.Compacted || strings.Contains(got.Content, "c1 c1") || !strings.Contains(got.Content[from:to], "NOW: verify rollback") {
+				t.Fatalf("compacted = %t (%s): %q", got.Compacted, got.Reason, got.Content[from:min(to, from+300)])
+			}
+			kept := got.Content[from:to]
+			if level := headingLevel(task, "NOW: verify rollback"); level != 0 && headingLevel(kept, "NOW: verify rollback") != level {
+				t.Fatalf("the heading changed level: %.300q", kept)
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%.600s", again.Content)
+			}
+		})
+	}
+}
+
+// A heading that changes level reads differently.
+func TestReadsAs_ComparesHeadingLevels(t *testing.T) {
+	content := "> a\n> ---\n"
+	var want outline
+	want.copied(readTask(content), 0, len(content), 0)
+
+	if !readsAs(content, want) || readsAs("> a\n> ===\n", want) {
+		t.Fatalf("outline = %+v", want)
+	}
+}

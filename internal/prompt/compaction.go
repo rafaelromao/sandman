@@ -717,12 +717,18 @@ type outline struct {
 	blocks    []blockSpan
 	protected []sectionStart
 	lists     []int
-	others    []int // H1 and underlined headings, in lists and quotes too
+	others    []headingShape // H1 and underlined headings, in lists and quotes too
 	// What is copied is written in the order it is read, so each of these
 	// moves forward through what the Task holds once.
 	heading, block, contained, list, other int
 	// listed counts the lists whose start in what is written is known.
 	listed int
+}
+
+// headingShape is a heading's place, level and form.
+type headingShape struct {
+	offset, level int
+	underlined    bool
 }
 
 // sectionStart is a section's place; nested says its heading is inside a list,
@@ -770,8 +776,8 @@ func (o *outline) cut(d taskDocument, from, to, at, end int) {
 		}
 	}
 	for ; o.other < len(d.others) && d.others[o.other].start < to; o.other++ {
-		if start := d.others[o.other].start; start >= from {
-			o.others = append(o.others, at+start-from)
+		if h := d.others[o.other]; h.start >= from {
+			o.others = append(o.others, headingShape{at + h.start - from, h.level, h.underline > 0})
 		}
 	}
 	for ; o.block < len(d.blocks) && d.blocks[o.block].start < to; o.block++ {
@@ -877,14 +883,25 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		}
 	}
 	// The step's own section is kept from its heading: one that does not fit
-	// leaves the step whole.
+	// leaves the step whole, as does a cut keeping none of the step's body.
+	uncut := *want
+	whole := func() (string, []string, bool) {
+		*want = uncut
+		want.copied(doc, from, end, from)
+		return structure, nil, false
+	}
+	// opening is where the first line of the body begins, or -1.
+	opening, held := -1, false
 	for i, section := range sections {
 		if section.text == "" {
 			continue
 		}
 		if !kept[i] && section.headingLength > room {
-			want.copied(doc, from, end, from)
-			return structure, nil, false
+			return whole()
+		}
+		opening = firstLineAfter(doc.content[from:to], section.headingLength)
+		if opening >= 0 {
+			opening += from
 		}
 		break
 	}
@@ -903,6 +920,7 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		if keep > 0 {
 			after = offset + keep
 		}
+		held = held || offset <= opening && opening < offset+keep
 		at := from + b.Len()
 		want.cut(doc, offset, offset+keep, at, at+len(strings.TrimRight(text, blankSpace)))
 		b.WriteString(text)
@@ -979,8 +997,22 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			moved = append(moved, section.label())
 		}
 	}
+	if opening >= 0 && !held {
+		return whole()
+	}
 	want.copied(doc, to, end, from+b.Len())
 	return structure[:from] + b.String() + structure[to:], moved, true
+}
+
+// firstLineAfter returns where the first line of text after offset begins that
+// is neither blank nor a Sandman marker, or -1.
+func firstLineAfter(text string, offset int) int {
+	for start := offset; start < len(text); start = lineEnd(text, start) {
+		if line := text[start:lineEnd(text, start)]; strings.TrimSpace(line) != "" && !isSandmanMarker(line) {
+			return start
+		}
+	}
+	return -1
 }
 
 // keptItemBound returns the index of the first kept list item after text that

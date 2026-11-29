@@ -52,6 +52,7 @@ type containedHeading struct {
 // headingLines are the lines of a heading, its underline included.
 type headingLines struct {
 	start, end int
+	level      int
 	underline  int    // where an underline's line begins, or 0
 	closer     string // an underline closing the heading cut short
 }
@@ -516,7 +517,7 @@ func (d *taskDocument) noteHeading(node *ast.Heading) {
 	// An underlined heading is placed where its title's first line is.
 	underlined := node.Lines().Len() > 0 && node.Lines().At(0).Start == at
 	if node.Level == 1 || node.Level == 2 && underlined {
-		lines := headingLines{start: lineStart(d.content, at), end: lineEnd(d.content, at)}
+		lines := headingLines{start: lineStart(d.content, at), end: lineEnd(d.content, at), level: node.Level}
 		if underlined {
 			last := node.Lines().At(node.Lines().Len() - 1)
 			lines.underline = lineEnd(d.content, last.Start)
