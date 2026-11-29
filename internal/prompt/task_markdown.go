@@ -57,6 +57,14 @@ type headingLines struct {
 	closer     string // an underline closing the heading cut short
 }
 
+// textLine is the part of a line a block holds as its content.
+type textLine struct {
+	from, to int
+	// comment is past where the last line of the comment holding it begins,
+	// or 0.
+	comment int
+}
+
 // markdownList is a list outside any other block: its first line, the end of
 // its last line of text and where what follows it begins.
 type markdownList struct {
@@ -127,9 +135,9 @@ type taskDocument struct {
 	// others are the lines of every H1 and underlined heading, whatever
 	// holds it.
 	others []headingLines
-	// textless maps the start of every line of a thematic break, comment or
-	// link reference definition, whatever holds it, to where its last begins.
-	textless map[int]int
+	// text maps the start of every line a block holds content on, whatever
+	// holds the block, to that content.
+	text map[int]textLine
 	// contained maps each line of a code or HTML block that quote or list
 	// markers precede to where the block's own text on it begins.
 	contained map[int]int
@@ -407,18 +415,13 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
+		doc.noteText(node)
 		switch node := node.(type) {
 		case *ast.Heading:
 			doc.noteHeading(node)
 			if !doc.addHeading(node) && node.Level == 2 {
 				doc.addProtected(node)
 			}
-		case *ast.LinkReferenceDefinition:
-			if n := node.Lines().Len(); n > 0 {
-				doc.noteTextless(node.Lines().At(0).Start, node.Lines().At(n-1).Start)
-			}
-		case *ast.ThematicBreak:
-			doc.noteTextless(node.Pos(), node.Pos())
 		case *ast.List:
 			if node.Parent().Kind() == ast.KindDocument {
 				doc.addList(node)
@@ -435,7 +438,6 @@ func readMarkdown(content string, context parser.Context) taskDocument {
 				doc.noteContained(node.ClosureLine)
 			}
 			doc.addHTML(node)
-			doc.noteComment(node)
 		}
 		return ast.WalkContinue, nil
 	})
@@ -524,47 +526,47 @@ func (d *taskDocument) containers(node ast.Node) (start, depth int) {
 	return start, depth
 }
 
-// noteTextless records the lines from the one holding from through the one
-// holding last as holding no text.
-func (d *taskDocument) noteTextless(from, last int) {
-	if from < 0 || last >= len(d.content) {
+// noteText records the content of node, which only a leaf block has. A link
+// reference definition holds no text.
+func (d *taskDocument) noteText(node ast.Node) {
+	if node.Type() != ast.TypeBlock || node.Kind() == ast.KindLinkReferenceDefinition {
 		return
 	}
-	if d.textless == nil {
-		d.textless = map[int]int{}
+	lines := segments(node.Lines())
+	comment := 0
+	if html, ok := node.(*ast.HTMLBlock); ok {
+		if html.HasClosure() {
+			lines = append(lines, html.ClosureLine)
+		}
+		if int(html.HTMLBlockType) == htmlComment && len(lines) > 0 {
+			last := lines[len(lines)-1]
+			line := d.content[last.Start:last.Stop]
+			end := strings.LastIndex(line, htmlEnds[htmlComment])
+			if end >= 0 && strings.TrimSpace(line[end+len(htmlEnds[htmlComment]):]) == "" {
+				comment = lineStart(d.content, last.Start) + 1
+			}
+		}
 	}
-	end := lineStart(d.content, last)
-	for start := lineStart(d.content, from); start <= end; start = lineEnd(d.content, start) {
-		d.textless[start] = end
+	if d.text == nil && len(lines) > 0 {
+		d.text = map[int]textLine{}
+	}
+	for _, line := range lines {
+		d.text[lineStart(d.content, line.Start)] = textLine{line.Start, line.Stop, comment}
 	}
 }
 
-// noteComment records a comment block with nothing after its end as holding no
-// text.
-func (d *taskDocument) noteComment(node *ast.HTMLBlock) {
-	if int(node.HTMLBlockType) != htmlComment || node.Lines().Len() == 0 {
-		return
-	}
-	last := node.Lines().At(node.Lines().Len() - 1)
-	if node.HasClosure() {
-		last = node.ClosureLine
-	}
-	line := d.content[last.Start:last.Stop]
-	end := strings.LastIndex(line, htmlEnds[htmlComment])
-	if end >= 0 && strings.TrimSpace(line[end+len(htmlEnds[htmlComment]):]) == "" {
-		d.noteTextless(node.Lines().At(0).Start, last.Start)
-	}
-}
-
-// textSize returns how many bytes from from to to are on lines holding text:
-// not blank, a Sandman marker or textless. A block to cuts through is text: what
-// it holds is then what is cut.
+// textSize returns how many bytes of block content the lines from from to to
+// hold. Markers, blank lines, rules, empty items and link reference definitions
+// are none of it, nor is a comment kept whole: one to cuts through is content,
+// since it is then what is cut.
 func (d taskDocument) textSize(from, to int) (size int) {
 	for start := from; start < to; start = lineEnd(d.content, start) {
-		line := d.content[start:min(lineEnd(d.content, start), to)]
-		last, textless := d.textless[start]
-		if strings.TrimSpace(line) != "" && !isSandmanMarker(line) && (!textless || last >= to) {
-			size += len(line)
+		line, ok := d.text[start]
+		if !ok || line.comment > 0 && line.comment <= to || line.from >= to {
+			continue
+		}
+		if part := d.content[line.from:min(line.to, to)]; strings.TrimSpace(part) != "" {
+			size += len(part)
 		}
 	}
 	return size

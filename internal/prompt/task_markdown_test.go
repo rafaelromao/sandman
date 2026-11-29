@@ -1869,6 +1869,12 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 		"link definitions before the list": strings.Repeat(strings.Repeat("[ref]: /somewhere/else\n", 50)+"\n", 3) + "- " + opening + "\n" + rows,
 		"rules before the list":            strings.Repeat("***\n\n", 600) + "- " + opening + "\n" + rows,
 		"quoted comments before the list":  strings.Repeat("> <!-- metadata -->\n", 150) + "\n- " + opening + "\n" + rows,
+		"blank quote lines before a list":  strings.Repeat(">\n", 1250) + "\n- " + opening + "\n" + rows,
+		"empty items before the opening":   strings.Repeat("-\n", 1250) + "- " + opening + "\n" + rows,
+		"empty quoted items":               strings.Repeat("> -\n", 650) + "\n- " + opening + "\n" + rows,
+		"empty code blocks before a list":  strings.Repeat("```\n```\n", 320) + "\n- " + opening + "\n" + rows,
+		"quote lines before a long title":  strings.Repeat(">\n", 1250) + "\n[" + opening + "]: /run/" + strings.Repeat("x", 6000) + " extra words\n---\n",
+		"a blank code block before a list": "```\n" + strings.Repeat("\n", 2500) + "```\n\n- " + opening + "\n" + rows,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if step := compacted(t, body); !strings.Contains(step, body) {
@@ -1876,12 +1882,20 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a long log is still cut", func(t *testing.T) {
-		body := "- " + opening + "\n\n" + strings.Repeat("old log line\n\n", 600)
-		if step := compacted(t, body); len(step) > nextStepLimit || len(step) < nextStepLimit/2 {
-			t.Fatalf("kept %d bytes", len(step))
-		}
-	})
+	// What a quote, list or code block holds counts.
+	for name, row := range map[string]string{
+		"a long log is still cut":   "old log line\n\n",
+		"a quoted log is still cut": "> old log line\n",
+		"a listed log is still cut": "- old log line\n",
+		"a fenced log is still cut": "```\nold log line\n```\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "- " + opening + "\n\n" + strings.Repeat(row, 600)
+			if step := compacted(t, body); len(step) > nextStepLimit || len(step) < nextStepLimit/2 {
+				t.Fatalf("kept %d bytes", len(step))
+			}
+		})
+	}
 	// A line that is prose in full and opens an HTML block when cut after its
 	// tag.
 	for name, label := range map[string]string{"a line opening a tag when cut": "", "the same after a label": "Context:\n\n"} {
