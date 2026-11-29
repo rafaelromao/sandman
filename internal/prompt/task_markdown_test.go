@@ -1610,3 +1610,43 @@ func TestCompactTask_KeepsAPlanSwallowedInAQuote(t *testing.T) {
 		t.Fatalf("example: compacted = %t (%s)", got.Compacted, got.Reason)
 	}
 }
+
+// A step before an underlined heading is not marked, wherever its section
+// starts: no marker goes into the link definitions the heading follows.
+func TestMarkTemplate_NeverSplitsTheDefinitionsBeforeAHeading(t *testing.T) {
+	for name, next := range map[string]string{
+		"over two lines": "[link]: /url \"first\nsecond\"\nCustom instructions\n---\n",
+		"one line":       "[link]: /url\nCustom instructions\n---\n",
+		"indented title": "[link]: /url\n    Custom instructions\n---\n",
+		"plain":          "Custom instructions\n---\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			template := "## Next Step\n\nStart.\n\n" + next + "\nF.\n"
+
+			marked := markTemplate(template, testNonce)
+
+			if !strings.Contains(marked, next) || strings.Contains(marked, nextStepStartMarker) || strings.Contains(marked, nextStepEndMarker) {
+				t.Fatalf("marked:\n%s", marked)
+			}
+		})
+	}
+}
+
+// Every opener the parser takes for a raw HTML block gets its closing line.
+func TestCompactTask_ClosesEveryRawBlockOpener(t *testing.T) {
+	for opener, closer := range map[string]string{
+		"<pre>": "</pre>", "<pre/>": "</pre>", "<pre />": "</pre>", "<PRE\f>": "</pre>", "<pre": "</pre>",
+		"<script/>": "</script>", "<style/>": "</style>", "<textarea/>": "</textarea>",
+	} {
+		block := opener + "\nNOW: verify the restore operation.\n" + strings.Repeat("log line\n", 700) + closer + "\n"
+		task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+block, 1)
+
+		got := compact(task, true)
+
+		from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+		kept := got.Content[max(from, 0):max(to, 0)]
+		if !got.Compacted || !strings.Contains(kept, "NOW: verify the restore operation.") || !strings.HasSuffix(strings.TrimRight(kept, "\n"), "\n"+closer) {
+			t.Errorf("%q: compacted = %t (%s): %.300q", opener, got.Compacted, got.Reason, kept)
+		}
+	}
+}

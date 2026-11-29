@@ -3,6 +3,7 @@ package prompt
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -676,13 +677,12 @@ func (d *taskDocument) addHTML(node *ast.HTMLBlock) {
 		block.closed = node.HasClosure() || holdsHTMLEnd(d.content[opening.Start:opening.Stop], kind)
 		end, opener := htmlEnds[kind], htmlOpeners[kind]
 		if kind == 1 {
-			// The tag that opens the block, not one its attributes name.
-			lower := strings.ToLower(first[column:])
-			for _, tag := range rawTags {
-				if rest, ok := strings.CutPrefix(lower, "<"+tag); ok && (rest == "" || strings.ContainsRune(" \t\r\n>", rune(rest[0]))) {
-					end, opener = "</"+tag+">", len("<"+tag)
-					break
-				}
+			// The parser found one of the raw tags here, which the letters
+			// after "<" name, whatever follows them.
+			name := strings.TrimPrefix(strings.ToLower(first[column:]), "<")
+			name = name[:len(name)-len(strings.TrimLeft(name, "abcdefghijklmnopqrstuvwxyz"))]
+			if slices.Contains(rawTags, name) {
+				end, opener = "</"+name+">", len("<"+name)
 			}
 		}
 		block.htmlKind, block.opening = kind, column+opener

@@ -94,11 +94,14 @@ func markTemplate(template, nonce string) (marked string) {
 				next, groupEnd = i, offsets[i]
 			}
 		}
+		// An underlined section can begin at the link definitions its title
+		// follows, which no marker may part.
+		underlined := next >= 0 && sections[next].underlined
 		if next >= 0 {
 			heading, _, _ := strings.Cut(sections[next].text, "\n")
 			groupEnd += len(heading)
 		}
-		if keyPattern.MatchString(template[offsets[step]:groupEnd]) || doc.holdsOtherHeading(offsets[step], groupEnd) {
+		if underlined || keyPattern.MatchString(template[offsets[step]:groupEnd]) || doc.holdsOtherHeading(offsets[step], groupEnd) {
 			step, next = -1, -1
 		}
 	}
