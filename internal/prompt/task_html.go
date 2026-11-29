@@ -72,7 +72,7 @@ func (d *taskDocument) addBlockTags(node *ast.HTMLBlock) {
 	}
 	source := d.sourceOf(lines)
 	block := len(d.blocks) - 1
-	d.addRawEnders(source, 0, len(source.text), block)
+	d.addEmitted(source, 0, len(source.text), block)
 	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
 		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, block})
 	})
@@ -85,9 +85,20 @@ const htmlSpace = " \t\r\n\f"
 // is emitted, even in a comment or an attribute.
 var rawEnder = regexp.MustCompile(`(?i)</(script|style|textarea|title|xmp|iframe|noembed|noframes)(?:[ \t\r\n\f/>]|$)`)
 
-// addRawEnders records the raw-text end tags of HTML emitted as written.
-func (d *taskDocument) addRawEnders(source sourceText, from, to, block int) {
+// unreadable names the elements where HTML closes by rules not read here:
+// foreign content, whose CDATA and text elements differ, and those that stop
+// an end tag closing elements around them.
+var unreadable = map[string]bool{"applet": true, "caption": true, "frameset": true, "marquee": true, "math": true, "object": true, "plaintext": true, "select": true, "svg": true, "table": true, "tbody": true, "td": true, "template": true, "tfoot": true, "th": true, "thead": true, "tr": true}
+
+// quotedEndTag matches an end tag with a quoted attribute value, which can
+// hold what looks like its end.
+var quotedEndTag = regexp.MustCompile(`</[a-zA-Z][^ \t\r\n\f/>]*[ \t\r\n\f/][^>]*=[ \t\r\n\f]*["']`)
+
+// addEmitted records, from HTML emitted as written, the raw-text end tags, and
+// whether any of it ends where it is not read to.
+func (d *taskDocument) addEmitted(source sourceText, from, to, block int) {
 	html := source.text[from:to]
+	d.unverified = d.unverified || quotedEndTag.MatchString(html)
 	// next is the first ">" from the last end tag looked at.
 	next := -1
 	for _, match := range rawEnder.FindAllStringSubmatchIndex(html, -1) {
@@ -115,7 +126,7 @@ func (d *taskDocument) addRawHTML(node *ast.RawHTML) {
 		}
 	}
 	source := d.sourceOf(segments(node.Segments))
-	d.addRawEnders(source, 0, len(source.text), -1)
+	d.addEmitted(source, 0, len(source.text), -1)
 	scanHTML(source.text, "", func(name string, closing bool, from, to int) {
 		d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
 	})
@@ -136,13 +147,13 @@ func (d *taskDocument) addText(node ast.Node) {
 	long := longerThan(node.Lines(), maxInlineBlock)
 	inlineTags(source.text, func(name string, closing bool, from, to int) {
 		if long {
-			d.addRawEnders(source, from, to, -1)
+			d.addEmitted(source, from, to, -1)
 			d.tags = append(d.tags, htmlTag{source.at(from), source.at(to-1) + 1, name, closing, -1})
 		}
 	}, func(from, to int) {
 		// A comment is emitted as written, a code span escaped.
 		if long && source.text[from] == '<' {
-			d.addRawEnders(source, from, to, -1)
+			d.addEmitted(source, from, to, -1)
 		}
 		if strings.IndexByte(source.text[from:to], '<') >= 0 {
 			d.unsplit = append(d.unsplit, byteRange{source.at(from), source.at(to-1) + 1})
@@ -161,9 +172,11 @@ var linkStart = regexp.MustCompile(`\]\(|\]\[|!\[`)
 // endTagName matches what an end tag could be written as.
 var endTagName = regexp.MustCompile(`</([a-zA-Z][a-zA-Z0-9-]*)`)
 
-// findUnverified marks a Task where a link or image in a long block may hold
-// the end tag of an element it opens.
+// findUnverified marks a Task where HTML closes by rules not read here, or
+// where a link or image in a long block may hold the end tag of an element it
+// opens.
 func (d *taskDocument) findUnverified() {
+	d.unverified = d.unverified || slices.ContainsFunc(d.tags, func(tag htmlTag) bool { return unreadable[tag.name] })
 	if len(d.longClosers) == 0 {
 		return
 	}

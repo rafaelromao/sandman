@@ -2031,3 +2031,38 @@ func TestReadTask_KeepsAScriptDeclinedWithALongBlock(t *testing.T) {
 		t.Fatal("a later check cleared an earlier doubt")
 	}
 }
+
+// Where HTML parsing rules could change what closes an element, compaction
+// declines rather than guess.
+func TestCompactTask_DeclinesHTMLItCannotRead(t *testing.T) {
+	rows := strings.Repeat("log row\n", 800)
+	for name, split := range map[string]struct{ open, close string }{
+		"attribute on an end tag": {"Log excerpt <textarea>\n\n<!-- literal </textarea data-note=\"> -->\n", "<!-- end of value \"> -->\n"},
+		"svg cdata":               {"<details>\n\nCopy: <svg><text><![CDATA[example > </details>]]></text></svg>\n", "</details>\n"},
+		"svg style":               {"<details>\n\n<svg><style>\n\n", "</details></style></svg>\n"},
+		"template":                {"<details>\n\n<template></details></template>\n", "</details>\n"},
+		"table cell":              {"<details>\n\n<table><tr><td></details></td></tr></table>\n", "</details>\n"},
+		"select":                  {"<details>\n\n<select></details></select>\n", "</details>\n"},
+		"math":                    {"<details>\n\n<math></details></math>\n", "</details>\n"},
+		"object":                  {"<details>\n\n<object></details></object>\n", "</details>\n"},
+		"plaintext":               {"<details>\n\n<plaintext>\n</details>\n", "</details>\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := split.open + "\n" + rows + "\n" + split.close
+			next := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", "Implement the first slice.\n\n"+step, 1)
+			history := structuredTask("\n## Plan\n\n"+split.open, "\n## Checkpoint 0\n\n"+split.close+"\nnotes\n", checkpoint(1, 3000), checkpoint(2, 3000), checkpoint(3, 3000))
+			for where, task := range map[string]string{"next step": next, "history": history} {
+				if got := compact(task, true); got.Compacted || got.Reason != "compacting could leave an HTML element open" {
+					t.Errorf("%s: compacted = %t (%s)", where, got.Compacted, got.Reason)
+				}
+			}
+		})
+	}
+	// Plain end tags and CDATA read alike close as ever.
+	for name, fragment := range map[string]string{"spaced end tag": "<b>x</b >\n", "plain cdata": "<![CDATA[x]]>\n", "self-closed": "<b>x</b/>\n"} {
+		task := structuredTask("\n## Checkpoint 0\n\n"+fragment+"\n"+paragraph("old", 9000), checkpoint(2, 3000))
+		if got := compact(task, true); !got.Compacted {
+			t.Errorf("%s: %s", name, got.Reason)
+		}
+	}
+}
