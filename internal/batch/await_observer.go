@@ -126,11 +126,11 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 	} else if state, ok := states[row.RunID]; ok && state.IsAwaiting() && !state.IsCapacityQueued() && state.AwaitEvent != nil {
 		previous = state.AwaitEvent.Payload
 		if partial, _ := extras[partialLedgerKey].(bool); partial {
-			resolved, _, err := latestContinuityEvidence(e.deps.eventLog, row.RunID)
+			resolved, known, err := latestContinuityEvidence(e.deps.eventLog, row.RunID)
 			if err != nil {
 				return err
 			}
-			extras = mergePartialLedger(resolved, extras)
+			extras = mergePartialLedger(resolved, known, extras)
 		}
 		if !awaitOperationChanged(state.AwaitEvent.Payload, extras) && !continuityLedgerChanged(state.AwaitEvent.Payload, extras) {
 			return nil

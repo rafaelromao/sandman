@@ -639,7 +639,7 @@ func (s *runSession) commitMergeConflictRequest() {
 // where a legacy entry and its bound request are one stall), keeping its
 // order and bounds, and removes the partial marker. A ledger without the
 // marker is returned unchanged.
-func mergePartialLedger(resolved []string, observed map[string]any) map[string]any {
+func mergePartialLedger(resolved []string, known string, observed map[string]any) map[string]any {
 	if partial, _ := observed[partialLedgerKey].(bool); !partial {
 		return observed
 	}
@@ -647,6 +647,7 @@ func mergePartialLedger(resolved []string, observed map[string]any) map[string]a
 	delete(merged, partialLedgerKey)
 	ledger := slices.Clone(resolved)
 	for _, entry := range stalledResumes(observed) {
+		entry = resolveRequestlessEntry(entry, known, ledger)
 		if !slices.Contains(ledger, entry) {
 			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})
 		}
@@ -657,6 +658,28 @@ func mergePartialLedger(resolved []string, observed map[string]any) map[string]a
 	}
 	merged[stalledResumesKey] = list
 	return merged
+}
+
+// resolveRequestlessEntry gives a request-less merge-conflict entry the
+// request it stands for, so it is compared with the stall it aliases rather
+// than taking a second slot: the Run's known request for the same key, else
+// the ledger's newest identified entry for that key. An explicit request, or
+// an entry with no known request, is returned unchanged.
+func resolveRequestlessEntry(entry, known string, ledger []string) string {
+	parsed, ok := parseMergeConflictSignature(entry)
+	if !ok || parsed.Trigger != nil {
+		return entry
+	}
+	key := mergeConflictKey(parsed)
+	if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == key {
+		return known
+	}
+	for i := len(ledger) - 1; i >= 0; i-- {
+		if held, ok := parseMergeConflictSignature(ledger[i]); ok && held.Trigger != nil && mergeConflictKey(held) == key {
+			return ledger[i]
+		}
+	}
+	return entry
 }
 
 // replaceRequestlessEntries returns the ledger with the request-less
