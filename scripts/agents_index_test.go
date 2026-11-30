@@ -39,8 +39,8 @@ func TestAgentsIndexLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Rendering resolves Markdown reference links and retains literal HTML links.
-	// Skip comments and consume entire quoted attributes before matching href.
-	tags := regexp.MustCompile(`(?is)<!--.*?-->|<a\s+((?:[^"'<>]|"[^"]*"|'[^']*')*)>`)
+	// Consume entire quoted attributes before matching href.
+	tags := regexp.MustCompile(`(?is)<a\s+((?:[^"'<>]|"[^"]*"|'[^']*')*)>`)
 	attributes := regexp.MustCompile(`([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?`)
 	for _, tag := range tags.FindAllStringSubmatch(rendered, -1) {
 		for _, attribute := range attributes.FindAllStringSubmatch(tag[1], -1) {
@@ -59,7 +59,8 @@ func renderAgentsMarkdown(source []byte) (string, error) {
 	var rendered bytes.Buffer
 	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
 	err := markdown.Convert(source, &rendered)
-	return rendered.String(), err
+	comments := regexp.MustCompile(`(?s)<!--.*?-->`)
+	return comments.ReplaceAllString(rendered.String(), ""), err
 }
 
 func checkAgentsIndexLink(index, link string) error {
@@ -95,7 +96,7 @@ func checkAgentsIndexLink(index, link string) error {
 func hasHeadingAnchor(rendered, fragment string) bool {
 	used := make(map[string]bool)
 	headings := regexp.MustCompile(`(?is)<h[1-6](?:\s[^>]*)?>(.*?)</h[1-6]>`)
-	tags := regexp.MustCompile(`(?s)<!--.*?-->|<(?:[^"'<>]|"[^"]*"|'[^']*')+>`)
+	tags := regexp.MustCompile(`(?s)<(?:[^"'<>]|"[^"]*"|'[^']*')+>`)
 	for _, heading := range headings.FindAllStringSubmatch(rendered, -1) {
 		label := html.UnescapeString(tags.ReplaceAllString(heading[1], ""))
 		base := strings.Map(func(r rune) rune {
@@ -123,7 +124,8 @@ func hasHeadingAnchor(rendered, fragment string) bool {
 func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
 	root := t.TempDir()
 	index := filepath.Join(root, "AGENTS.md")
-	if err := os.WriteFile(filepath.Join(root, "copyright.md"), []byte("## Copyright &copy Notice\n\n## A &amp; B\n"), 0600); err != nil {
+	source := "<!-- <h2>Hidden</h2><h2>Build</h2> -->\n\n## Build\n\n## Copyright &copy Notice\n\n## A &amp; B\n"
+	if err := os.WriteFile(filepath.Join(root, "copyright.md"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -133,6 +135,9 @@ func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
 		{"/copyright.md#copyright-copy-notice", true},
 		{"/copyright.md#copyright--notice", false},
 		{"/copyright.md#a--b", true},
+		{"/copyright.md#build", true},
+		{"/copyright.md#build-1", false},
+		{"/copyright.md#hidden", false},
 		{"/missing.md#heading", false},
 	} {
 		t.Run(test.link, func(t *testing.T) {

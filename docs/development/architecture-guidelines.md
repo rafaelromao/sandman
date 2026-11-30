@@ -68,6 +68,9 @@ The per-run executor holds `runDeps`: `github.Client`, `prompt.IssueRenderer`,
 githubstatus.com checker into `runDeps.githubStatus` (nil = attempt).
 `batch.Request` carries the public batch inputs, not factories. Fake the
 row-driver, executor, and gate interfaces or the documented factory interfaces.
+`RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
+the per-Run `Sandbox`. New implementations plug in by satisfying those
+interfaces without changing the orchestrator.
 
 ## Keep agent-specific behaviour behind the agent strategy
 

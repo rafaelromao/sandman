@@ -39,12 +39,7 @@ In tests, fakes are injected at the interface boundary (`Runner`, `Sandbox`, `St
 
 ## Two factory seams
 
-`batch.Request` is the public batch input (issues, config, flags) and does not carry factories. Factories are orchestrator dependencies held in `runDeps` / `OrchestratorOpt`:
-
-- `RunnableFactory` — produces the per-row `Runnable` (one per AgentRun).
-- `SandboxFactory` — produces the `Sandbox` for each AgentRun (`WorktreeSandbox` or `ContainerSandbox`).
-
-See `internal/batch/row_spec.go:RunExecutor` / `runDeps` and `internal/cmd/root.go:Dependencies`. New `Runnable` or `Sandbox` implementations plug in by satisfying the interface; nothing else in the orchestrator changes.
+See [Preserve dependency-injection seams](../development/architecture-guidelines.md#preserve-dependency-injection-seams) for the per-Run factories and where they are injected.
 
 ## The `Sandbox.Exec` Setpgid invariant
 
