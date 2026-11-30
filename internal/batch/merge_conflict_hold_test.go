@@ -699,3 +699,34 @@ func TestMergeConflictHold_CarriedEntryKeepsItsFirstBinding(t *testing.T) {
 		check(t, log)
 	})
 }
+
+// The previous round is resolved against what was known before the incoming
+// observation, so a replacement request never claims relaunches spent before
+// it appeared, while the returning known request gets no extra allowance.
+func TestMergeConflictHold_ReplacementDoesNotClaimEarlierRelaunches(t *testing.T) {
+	feedback := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+		"review_request": map[string]any{"trigger_id": "T1", "responses": []any{map[string]any{"id": "R1"}}}}
+	ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
+	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+	t.Run("spent request-less round, then a replacement", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		if got := observeLogged(t, s, log, ci, ci, ci, feedback, t2, t2, t2); !equalBools(got, []bool{true, true, true, true, true, true, true}) {
+			t.Fatalf("relaunches = %v, want T2 to get its own full allowance", got)
+		}
+	})
+	t.Run("partly used request-less round after T1 was known", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		if got := observeLogged(t, s, log, feedback, ci, t2, t2, t2, t2); !equalBools(got, []bool{true, true, true, true, true, false}) {
+			t.Fatalf("relaunches = %v, want T2 to get exactly three relaunches", got)
+		}
+	})
+	t.Run("returning T1 adds no allowance", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		if got := observeLogged(t, s, log, feedback, ci, ci, ci, t1); !equalBools(got, []bool{true, true, true, true, false}) {
+			t.Fatalf("relaunches = %v, want T1's spent round to hold", got)
+		}
+	})
+}
