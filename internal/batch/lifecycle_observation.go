@@ -373,6 +373,16 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		o.lastResumeRound = adopted
 	}
 	if readErr != nil {
+		// Unreadable history is not an empty ledger: never adopt or record
+		// a request from it, and mark the fail-closed wait's ledger as
+		// partial so writers merge it into the retained one (#3051).
+		firstIdentity = false
+		o.pendingMergeConflictRequest = ""
+		defer func() {
+			if decided.Action == lifecycleAwait {
+				decided.Evidence[partialLedgerKey] = true
+			}
+		}()
 		prior := stalledResumes(verdict.Evidence)
 		row := continuityRow{cause: causeUnreadable}
 		if verdict.ImplementorWork {

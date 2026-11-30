@@ -32,7 +32,11 @@ const (
 	// mergeConflictSignatureKey carries, on run.resumed, the resolved
 	// merge-conflict signature the relaunch acted on.
 	mergeConflictSignatureKey = "merge_conflict_signature"
-	maxStalledResumes         = 16
+	// partialLedgerKey marks a wait whose stalled ledger was built without
+	// reading the Run's history; writers merge it into the retained ledger
+	// instead of replacing it, and never persist the marker.
+	partialLedgerKey  = "stalled_resumes_partial"
+	maxStalledResumes = 16
 
 	// reviewFeedbackStalledReason ends a Run whose informal review feedback
 	// relaunch left the head, the review request and its responses unchanged
@@ -628,6 +632,29 @@ func (s *runSession) commitMergeConflictRequest() {
 	}
 	s.knownMergeConflictRequests[mergeConflictKey(parsed)] = signature
 	s.latestMergeConflictSignature = signature
+}
+
+// mergePartialLedger applies the entries of a ledger built without the Run's
+// history to the retained ledger, keeping its order and bounds, and removes
+// the partial marker. A ledger without the marker is returned unchanged.
+func mergePartialLedger(retained, observed map[string]any) map[string]any {
+	if partial, _ := observed[partialLedgerKey].(bool); !partial {
+		return observed
+	}
+	merged := cloneLifecycleExtras(observed)
+	delete(merged, partialLedgerKey)
+	ledger := stalledResumes(retained)
+	for _, entry := range stalledResumes(observed) {
+		if !slices.Contains(ledger, entry) {
+			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})
+		}
+	}
+	list := make([]any, len(ledger))
+	for i, entry := range ledger {
+		list[i] = entry
+	}
+	merged[stalledResumesKey] = list
+	return merged
 }
 
 // replaceRequestlessEntries returns the ledger with the request-less

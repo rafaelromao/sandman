@@ -125,10 +125,12 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 		return err
 	} else if state, ok := states[row.RunID]; ok && state.IsAwaiting() && !state.IsCapacityQueued() && state.AwaitEvent != nil {
 		previous = state.AwaitEvent.Payload
+		extras = mergePartialLedger(previous, extras)
 		if !awaitOperationChanged(state.AwaitEvent.Payload, extras) && !continuityLedgerChanged(state.AwaitEvent.Payload, extras) {
 			return nil
 		}
 	}
+	delete(extras, partialLedgerKey)
 	payload := mergeRetainedAwaitEvidence(previous, extras)
 	payload["await"], payload["branch"], payload["base_branch"], payload["batch_id"] = true, row.Branches[row.IssueNumber], row.BaseBranch, row.BatchID
 	return e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload})

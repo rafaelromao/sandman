@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -964,6 +965,77 @@ func TestMergeConflictHold_EvictedLegacyEntryRebindsOnReentry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != lifecycleAwait {
 				t.Fatalf("verdict = %v/%v, want a wait", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+}
+
+// failingReadLog fails its next Read once, then reads the underlying log.
+type failingReadLog struct {
+	*spyEventLog
+	fail bool
+}
+
+func (l *failingReadLog) Read() ([]events.Event, error) {
+	if l.fail {
+		l.fail = false
+		return nil, errors.New("transient read failure")
+	}
+	return l.spyEventLog.Read()
+}
+
+// A transient read failure keeps the fail-closed wait but neither adopts a
+// first request nor lets its partial ledger replace the retained one.
+func TestMergeConflictHold_ReadFailureKeepsVerifiedEvidence(t *testing.T) {
+	ciE0 := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": "E0"}
+	t1, t2, none := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2"), mergeConflictEvidence("")
+	row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+	t.Run("held E0 keeps its outcome", func(t *testing.T) {
+		at := time.Now()
+		base := &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true,
+				stalledResumesKey: []any{resumeSignature(ciE0, "head-1"), resumeSignature(none, "head-1")}}},
+		}}
+		flaky := &failingReadLog{spyEventLog: base, fail: true}
+		s := &runSession{deps: runDeps{eventLog: flaky}, decisionPRHead: "head-1"}
+		wait := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+		if wait.Action != lifecycleAwait {
+			t.Fatalf("unreadable log = %v, want the fail-closed wait", wait.Action)
+		}
+		e := &runExecutor{deps: runDeps{eventLog: base}}
+		if err := e.persistObservedAwait(t.Context(), row, wait.Evidence); err != nil {
+			t.Fatal(err)
+		}
+		if verdict := applyContinuityForTest(loggedSession(base, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: ciE0}); verdict.Action == lifecycleResume {
+			t.Fatalf("unchanged E0 after the failed read = %v/%v, want its stall outcome kept", verdict.Action, verdict.Evidence)
+		}
+	})
+	for name, write := range map[string]func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any){
+		"session writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			if err := e.persistObservedAwait(t.Context(), row, evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run("T2 stays the known request through the "+name, func(t *testing.T) {
+			log := startedLog()
+			s := loggedSession(log, "head-1")
+			observeLogged(t, s, log, t1, t1, t1, t1, t2)
+			flaky := &failingReadLog{spyEventLog: log, fail: true}
+			reader := &runSession{deps: runDeps{eventLog: flaky}, decisionPRHead: "head-1"}
+			wait := applyContinuityForTest(reader, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+			if wait.Action != lifecycleAwait {
+				t.Fatalf("unreadable log = %v, want the fail-closed wait", wait.Action)
+			}
+			reader.deps.eventLog = log
+			write(t, log, reader, wait.Evidence)
+			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: none}); verdict.Action != lifecycleResume {
+				t.Fatalf("omitted T2 after the failed read = %v/%v, want T2's round to relaunch", verdict.Action, verdict.Evidence)
 			}
 		})
 	}

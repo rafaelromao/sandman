@@ -3443,9 +3443,21 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 	if s.portalHidden {
 		event.Payload["portal_hidden"] = true
 	}
+	if partial, _ := extras[partialLedgerKey].(bool); partial {
+		// A ledger built without the Run's history is merged into the
+		// retained one; if history is still unreadable it is kept as is.
+		retained := map[string]any{}
+		if states, err := events.ReadRunStates(s.deps.eventLog); err == nil {
+			if state, ok := states[runID]; ok && state.AwaitEvent != nil {
+				retained = state.AwaitEvent.Payload
+			}
+		}
+		extras = mergePartialLedger(retained, extras)
+	}
 	for k, v := range extras {
 		event.Payload[k] = v
 	}
+	delete(event.Payload, partialLedgerKey)
 	// Every wait records the newest merge-conflict review identity the
 	// session knows, so a restart resolves a request-less observation to the
 	// newest round however the session continued (#3051).
