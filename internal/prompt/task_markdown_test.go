@@ -1968,3 +1968,47 @@ func TestCompactTask_NeverCutsNextStepShort(t *testing.T) {
 		})
 	}
 }
+
+// A section above an underlined plan is kept whole, however the headings its
+// quotes and lists hold split it.
+func TestCompactTask_KeepsTheWholeSectionAboveAnUnderlinedPlan(t *testing.T) {
+	for name, held := range map[string]string{
+		"a quoted status":       "> ## Status: ready\n> body\n",
+		"a listed status":       "- ## Status: ready\n  body\n",
+		"two statuses":          "> ## Status: ready\n> body\n\ntext\n\n- ## Status: later\n  body\n",
+		"an ordinary quote":     "> ## ordinary note\n> body\n",
+		"a plan in a list item": "- ## Plan\n  body\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			section := "## Previous checkpoint\n\nKeep this checkpoint with the plan.\n\n" + held + "\nPlan\n---\n\nCheck the new rollout.\n"
+			// It is the oldest history, so it would move first.
+			task := structuredTask("\n"+section) + "\n" + strings.Join(checkpoints(10, 1000), "")
+
+			got := compact(task, true)
+
+			if !got.Compacted || !strings.Contains(got.Content, section) || strings.Contains(got.Content, "c1 c1") {
+				t.Fatalf("compacted = %t (%s):\n%s", got.Compacted, got.Reason, got.Content)
+			}
+			if again := compact(got.Content, true); again.Compacted {
+				t.Fatalf("compacted twice:\n%s", again.Content)
+			}
+		})
+	}
+}
+
+// A cut between blocks holding too little text is made inside one instead.
+func TestCompactTask_CutsInsideWhenTheOutsideCutHoldsTooLittleText(t *testing.T) {
+	body := "NOW: verify the rollback.\n" + strings.Repeat("> log\n", 375) + "\nLogs: " + strings.Repeat("recent output ", 600) + "\n"
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", body, 1)
+
+	got := compact(task, true)
+
+	from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+	step := got.Content[from:to]
+	if !got.Compacted || !strings.Contains(step, "NOW: verify the rollback.") || len(step) > nextStepLimit || !strings.Contains(step, "Logs: recent output") {
+		t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, len(step))
+	}
+	if again := compact(got.Content, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%.600s", again.Content)
+	}
+}

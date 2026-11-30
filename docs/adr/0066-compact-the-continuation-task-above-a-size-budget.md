@@ -89,7 +89,7 @@ updates it.
   a result that would not be smaller is not written. The located Next Step
   keeps its first 4 KiB, a prefix that never resumes past the cut. It is cut at
   a line break outside code and HTML blocks; when a long line or block would
-  leave less than half the limit used that way, it is cut inside and an open
+  leave less than half the limit of text that way, it is cut inside and an open
   block closed, unless the block's delimiter and its closer do not both fit. No
   line is cut so that it opens a fence the whole line did not. An underlined
   heading is such a block, closed with its underline: it is otherwise moved

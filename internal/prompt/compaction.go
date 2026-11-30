@@ -193,9 +193,11 @@ func (d taskDocument) splitContained(sections []taskSection) []taskSection {
 	for _, section := range sections {
 		end := section.start + len(section.text)
 		piece, from, block := section, 0, 0
-		// next adds the piece up to at.
+		// next adds the piece up to at. A section above an underlined title
+		// holds it in every piece.
 		next := func(at int) {
 			piece.text, piece.start = section.text[from:at], section.start+from
+			piece.holdsNextTitle = section.holdsNextTitle
 			piece.blocks = nil
 			for ; block < len(section.blocks) && section.blocks[block].start < at; block++ {
 				b := section.blocks[block]
@@ -206,12 +208,9 @@ func (d taskDocument) splitContained(sections []taskSection) []taskSection {
 		}
 		for ; i < len(d.protected) && d.protected[i].start < end; i++ {
 			h := d.protected[i]
-			// Only the last piece comes before the next section's title.
-			piece.holdsNextTitle = false
 			next(h.start - section.start)
 			piece = taskSection{nested: true, protected: true, itemBefore: h.start - h.item}
 		}
-		piece.holdsNextTitle = section.holdsNextTitle
 		next(len(section.text))
 	}
 	return out
@@ -269,7 +268,7 @@ func groupListItems(sections []taskSection, offset int, keeps func(int, taskSect
 
 // until returns what precedes offset in the section.
 func (s taskSection) until(offset int) taskSection {
-	s.text, s.holdsNextTitle = s.text[:offset], false
+	s.text = s.text[:offset]
 	var blocks []markdownBlock
 	for _, block := range s.blocks {
 		if block.start < offset {
@@ -882,7 +881,8 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			break
 		}
 	}
-	tooShort := func(keep int) bool { return nextStepLimit-room+keep < nextStepLimit/2 }
+	// text is how much of the step's own text is kept so far.
+	text := 0
 	// stepText is where the step's own text is written.
 	var stepText []span
 	cut, dropped := false, false
@@ -922,10 +922,12 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 			at := write(section, start, len(section.text), section.text)
 			stepText = append(stepText, span{at, at + len(section.text)})
 			room -= len(section.text)
+			text += doc.textSize(start, offset)
 		// A section is only cut after all of its heading's lines, unless the
 		// heading is underlined, which is then cut inside as below.
 		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
 			keep, closer := len(cutOutsideBlocks(section, available)), ""
+			tooShort := func(keep int) bool { return text+doc.textSize(start, start+keep) < nextStepLimit/2 }
 			if style == capInside && tooShort(keep) {
 				// A long line or code block would waste most of the limit.
 				keep, closer = cutInside(section, available)
