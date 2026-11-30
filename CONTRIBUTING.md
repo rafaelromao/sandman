@@ -34,7 +34,7 @@ For suggestions related to agent behavior, prompts, or domain vocabulary, use th
 - Development is trunk-based on `main`; there is no `develop` branch. Branch from `main` unless working on a [feature-branch initiative](#feature-branches). Every change lands by pull request; direct pushes to `main` are blocked by the GitHub Ruleset.
 - Ensure the change-request description clearly describes the problem and solution.
 - Reference the issue this change request addresses in the body (`Closes #<n>`, `Fixes #<n>`, or `Resolves #<n>`), not in the title.
-- Run `make check` locally before pushing. Ensure all checks in the [main ruleset](.github/rulesets/main.json) pass. Verify active enforcement using [Testing](docs/development/testing.md#quality-gate-and-protection-migration).
+- Run `make check` locally before pushing and ensure all CI checks pass. See the [main ruleset](.github/rulesets/main.json) for required checks and [Testing](docs/development/testing.md#quality-gate-and-protection-migration) for verifying active enforcement.
 - CI runs on pull requests to any branch, not only on pull requests targeting `main`, so stacked and feature-branch change requests receive the same checks before they reach `main`. Push CI runs only on `main`; pushing directly to a feature branch does not start a duplicate run.
 - For the post-merge release procedure and versioning policy, see the [Releasing guide](docs/development/releasing.md).
 

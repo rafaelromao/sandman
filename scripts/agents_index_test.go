@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"html"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -31,34 +35,44 @@ func TestAgentsIndexLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parser := goldmark.DefaultParser()
-	err = ast.Walk(parser.Parse(text.NewReader(content)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		link, ok := node.(*ast.Link)
-		if !entering || !ok {
-			return ast.WalkContinue, nil
-		}
-		destination, err := url.Parse(string(link.Destination))
-		if err != nil {
-			t.Errorf("invalid link %q: %v", link.Destination, err)
-			return ast.WalkContinue, nil
-		}
-		if destination.IsAbs() || destination.Host != "" || strings.HasPrefix(destination.Path, "/") {
-			return ast.WalkContinue, nil
-		}
-		target := index
-		if destination.Path != "" {
-			target = filepath.Join(filepath.Dir(index), filepath.FromSlash(destination.Path))
-		}
-		source, err := os.ReadFile(target)
-		if err != nil {
-			t.Errorf("link %q: %v", link.Destination, err)
-		} else if destination.Fragment != "" && !hasHeadingAnchor(source, destination.Fragment) {
-			t.Errorf("link %q: no matching heading in %s", link.Destination, target)
-		}
-		return ast.WalkContinue, nil
-	})
-	if err != nil {
+	var rendered bytes.Buffer
+	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
+	if err := markdown.Convert(content, &rendered); err != nil {
 		t.Fatal(err)
+	}
+	// Rendering resolves Markdown reference links and retains literal HTML links.
+	// Skip comments and consume entire quoted attributes before matching href.
+	tags := regexp.MustCompile(`(?is)<!--.*?-->|<a\s+((?:[^"'<>]|"[^"]*"|'[^']*')*)>`)
+	attributes := regexp.MustCompile(`([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?`)
+	for _, tag := range tags.FindAllStringSubmatch(rendered.String(), -1) {
+		for _, attribute := range attributes.FindAllStringSubmatch(tag[1], -1) {
+			if strings.EqualFold(attribute[1], "href") {
+				checkAgentsIndexLink(t, index, html.UnescapeString(attribute[2]+attribute[3]+attribute[4]))
+				break
+			}
+		}
+	}
+}
+
+func checkAgentsIndexLink(t *testing.T, index, link string) {
+	t.Helper()
+	destination, err := url.Parse(link)
+	if err != nil {
+		t.Errorf("invalid link %q: %v", link, err)
+		return
+	}
+	if destination.IsAbs() || destination.Host != "" || strings.HasPrefix(destination.Path, "/") {
+		return
+	}
+	target := index
+	if destination.Path != "" {
+		target = filepath.Join(filepath.Dir(index), filepath.FromSlash(destination.Path))
+	}
+	source, err := os.ReadFile(target)
+	if err != nil {
+		t.Errorf("link %q: %v", link, err)
+	} else if destination.Fragment != "" && !hasHeadingAnchor(source, destination.Fragment) {
+		t.Errorf("link %q: no matching heading in %s", link, target)
 	}
 }
 
@@ -74,7 +88,11 @@ func hasHeadingAnchor(source []byte, fragment string) bool {
 			if entering {
 				switch value := inline.(type) {
 				case *ast.Text:
-					label.Write(value.Segment.Value(source))
+					raw := string(value.Segment.Value(source))
+					if _, code := value.Parent().(*ast.CodeSpan); !code {
+						raw = html.UnescapeString(raw)
+					}
+					label.WriteString(raw)
 				case *ast.String:
 					label.Write(value.Value)
 				}
