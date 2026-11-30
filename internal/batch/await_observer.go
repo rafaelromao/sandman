@@ -148,11 +148,10 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 // unchanged, so a later observer does not treat known evidence as new
 // (#3051). An unchanged ledger writes nothing.
 func continuityLedgerChanged(previous, observed map[string]any) bool {
-	if fmt.Sprint(previous[mergeConflictSignatureKey]) != fmt.Sprint(observed[mergeConflictSignatureKey]) {
-		_, has := observed[mergeConflictSignatureKey]
-		return has
-	}
-	return !slices.Equal(stalledResumes(previous), stalledResumes(observed)) && len(stalledResumes(observed)) > 0
+	_, stamped := observed[mergeConflictSignatureKey]
+	identityChanged := stamped && fmt.Sprint(previous[mergeConflictSignatureKey]) != fmt.Sprint(observed[mergeConflictSignatureKey])
+	ledgerChanged := len(stalledResumes(observed)) > 0 && !slices.Equal(stalledResumes(previous), stalledResumes(observed))
+	return identityChanged || ledgerChanged
 }
 
 func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]any {

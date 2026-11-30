@@ -1124,3 +1124,72 @@ func TestMergeConflictHold_PartialMergeUsesTheResolvedLedger(t *testing.T) {
 		}
 	}
 }
+
+// The partial merge uses the decision's own equivalence: a legacy CI stall
+// without an execution identity already covers current CI evidence on the
+// head, so it keeps its slot; a different identified execution stays a
+// distinct stall.
+func TestMergeConflictHold_PartialMergeUsesSignatureEquivalence(t *testing.T) {
+	conflict := mergeConflictEvidence("T1", "R1")
+	legacyCI := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1"}
+	ciWith := func(id string) map[string]any {
+		return map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": id}
+	}
+	row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+	writers := map[string]func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any){
+		"session writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			if err := e.persistObservedAwait(t.Context(), row, evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	full := func(newest map[string]any) []any {
+		ledger := []any{resumeSignature(conflict, "head-1")}
+		for i := 0; len(ledger) < maxStalledResumes-1; i++ {
+			ledger = append(ledger, resumeSignature(mergeConflictEvidence(fmt.Sprintf("X%d", i), "R"), fmt.Sprintf("head-x%d", i)))
+		}
+		return append(ledger, resumeSignature(newest, "head-1"))
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				newest      map[string]any
+				observed    map[string]any
+				conflictHas bool
+			}{
+				{"equivalent legacy CI keeps its slot", legacyCI, ciWith("E1"), true},
+				{"a different execution is a distinct stall", ciWith("E5"), ciWith("E6"), false},
+			} {
+				at := time.Now()
+				log := &spyEventLog{events: []events.Event{
+					{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+					{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true,
+						mergeConflictSignatureKey: resumeSignature(conflict, "head-1"), stalledResumesKey: full(tc.newest)}},
+				}}
+				flaky := &failingReadLog{spyEventLog: log, fail: true}
+				reader := &runSession{deps: runDeps{eventLog: flaky}, decisionPRHead: "head-1"}
+				wait := applyContinuityForTest(reader, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.observed})
+				if wait.Action != lifecycleAwait {
+					t.Fatalf("%s: unreadable log = %v, want the fail-closed wait", tc.name, wait.Action)
+				}
+				reader.deps.eventLog = log
+				write(t, log, reader, wait.Evidence)
+				stalled, _, err := latestContinuityEvidence(log, "run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := slices.Contains(stalled, resumeSignature(conflict, "head-1")); got != tc.conflictHas {
+					t.Fatalf("%s: conflict stall kept = %v, want %v (ledger %d entries)", tc.name, got, tc.conflictHas, len(stalled))
+				}
+				if !tc.conflictHas && !slices.Contains(stalled, resumeSignature(tc.observed, "head-1")) {
+					t.Fatalf("%s: the distinct execution was not recorded", tc.name)
+				}
+			}
+		})
+	}
+}

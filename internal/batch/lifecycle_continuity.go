@@ -653,7 +653,9 @@ func mergePartialLedger(resolved []string, known string, observed map[string]any
 			ledger = stalledResumes(map[string]any{stalledResumesKey: replaceRequestlessEntries(ledger, entry)})
 			continue
 		}
-		if !slices.Contains(ledger, entry) {
+		// The decision's own equivalence: evidence it already treats as
+		// stalled keeps its existing slot (#3051).
+		if !containsSignature(ledger, entry) {
 			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})
 		}
 	}
