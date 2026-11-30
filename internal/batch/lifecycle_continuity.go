@@ -287,7 +287,15 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 // request-less entries had no known request and stay unbound.
 func bindRequestlessEntries(bindings map[string]string, payload map[string]any, known string) {
 	_, stamped := payload[mergeConflictSignatureKey]
-	for _, entry := range stalledResumes(payload) {
+	entries := stalledResumes(payload)
+	// A binding lasts only while its entry stays in consecutive ledger
+	// snapshots: an evicted entry that returns is bound at re-entry.
+	for entry := range bindings {
+		if !slices.Contains(entries, entry) {
+			delete(bindings, entry)
+		}
+	}
+	for _, entry := range entries {
 		if _, seen := bindings[entry]; seen {
 			continue
 		}
@@ -622,21 +630,24 @@ func (s *runSession) commitMergeConflictRequest() {
 	s.latestMergeConflictSignature = signature
 }
 
-// withoutRequestlessEntries drops the request-less merge-conflict entries a
-// first request stands for, so recording that request replaces them instead
-// of taking another slot in the bounded ledger.
-func withoutRequestlessEntries(stalled []string, signature string) []string {
+// replaceRequestlessEntries returns the ledger with the request-less
+// merge-conflict entries a first request stands for replaced, in place, by
+// that request's signature. The ledger keeps its length and order.
+func replaceRequestlessEntries(stalled []string, signature string) []any {
 	parsed, ok := parseMergeConflictSignature(signature)
-	if !ok {
-		return stalled
-	}
-	out := make([]string, 0, len(stalled))
+	out := make([]any, 0, len(stalled))
+	replaced := false
 	for _, existing := range stalled {
-		held, ok := parseMergeConflictSignature(existing)
-		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
-			continue
+		if held, isConflict := parseMergeConflictSignature(existing); ok && isConflict && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
+			if replaced {
+				continue
+			}
+			existing, replaced = signature, true
 		}
 		out = append(out, existing)
+	}
+	if !replaced {
+		return appendStalledResume(stalled, signature)
 	}
 	return out
 }

@@ -876,3 +876,95 @@ func TestMergeConflictHold_FirstRequestAdoptionKeepsTheLedgerBounded(t *testing.
 		})
 	}
 }
+
+// Adoption keeps the adopted entry's position, so the next distinct stall
+// evicts the oldest entry it would have evicted anyway, not an older-but-
+// still-live stall (E0).
+func TestMergeConflictHold_AdoptionKeepsTheEntryPosition(t *testing.T) {
+	ciE0 := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": "E0"}
+	none, t1 := mergeConflictEvidence(""), mergeConflictEvidence("T1", "R1")
+	ledger := []any{resumeSignature(none, "head-1"), resumeSignature(ciE0, "head-1")}
+	for i := 0; len(ledger) < maxStalledResumes; i++ {
+		ledger = append(ledger, resumeSignature(map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": fmt.Sprintf("old-%d", i)}, "head-1"))
+	}
+	writers := map[string]func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any){
+		"session writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+			if err := e.persistObservedAwait(t.Context(), row, evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			at := time.Now()
+			log := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+				{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: ledger}},
+			}}
+			s := loggedSession(log, "head-1")
+			adopted := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+			if adopted.Action != lifecycleAwait {
+				t.Fatalf("adoption = %v, want a wait", adopted.Action)
+			}
+			write(t, log, s, adopted.Evidence)
+			// The next distinct stall: an exhausted round on another request.
+			next := loggedSession(log, "head-1")
+			t9 := mergeConflictEvidence("T9", "R9")
+			next.lastResumeRound = "head-1|T9"
+			next.resumeCount = next.resumeCapFor()
+			held := applyContinuityForTest(next, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t9})
+			if held.Action != lifecycleAwait {
+				t.Fatalf("exhausted T9 = %v, want a hold", held.Action)
+			}
+			write(t, log, next, held.Evidence)
+			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: ciE0}); verdict.Action == lifecycleResume {
+				t.Fatalf("unchanged E0 = %v/%v, want its stall outcome kept", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+}
+
+// A legacy binding lasts only while its entry stays in the ledger: an entry
+// evicted and recorded again is bound to the evidence at re-entry.
+func TestMergeConflictHold_EvictedLegacyEntryRebindsOnReentry(t *testing.T) {
+	none := mergeConflictEvidence("")
+	at := time.Now()
+	legacyResumed := func(trigger string) events.Event {
+		return events.Event{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{
+			"gate": "merge-conflict", "review_request": map[string]any{"trigger_id": trigger, "head_sha": "head-1", "responses": []any{map[string]any{"id": "R" + trigger[1:]}}},
+		}}
+	}
+	others := []any{}
+	for i := 0; len(others) < maxStalledResumes; i++ {
+		others = append(others, resumeSignature(map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": fmt.Sprintf("x-%d", i)}, "head-1"))
+	}
+	await := func(ledger []any) events.Event {
+		return events.Event{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: ledger}}
+	}
+	log := &spyEventLog{events: []events.Event{
+		{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+		legacyResumed("T1"),
+		await([]any{resumeSignature(none, "head-1")}),
+		await(others), // the request-less entry is evicted
+		legacyResumed("T2"),
+		await(append(slices.Clone(others[1:]), resumeSignature(none, "head-1"))), // and recorded again, under T2
+	}}
+	for _, tc := range []struct {
+		name   string
+		latest map[string]any
+	}{
+		{"omitted T2 waits", none},
+		{"explicit T2 waits", mergeConflictEvidence("T2", "R2")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != lifecycleAwait {
+				t.Fatalf("verdict = %v/%v, want a wait", verdict.Action, verdict.Evidence)
+			}
+		})
+	}
+}
