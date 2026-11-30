@@ -1,6 +1,11 @@
 package batch
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/rafaelromao/sandman/internal/events"
+)
 
 // The in-session relaunch allowance is per repair round (head and review
 // request). A request appearing or vanishing on the same head is the same
@@ -117,4 +122,42 @@ func TestRepairRound_IncomingRequestlessRoundUsesTheKnownRequest(t *testing.T) {
 			t.Fatalf("relaunches = %v, want %v: T1's round is shared", got, want)
 		}
 	})
+}
+
+// The allowance uses the same ordered sources of the known request as the
+// hold decision, including an identified hold as the fallback: with only an
+// identified T1 hold on record, request-less CI repairs spend T1's round,
+// explicit T1 still waits and explicit T2 gets a fresh round.
+func TestRepairRound_IdentifiedHoldIsAKnownRequestSource(t *testing.T) {
+	t1 := mergeConflictEvidence("T1", "R1")
+	setup := func(t *testing.T) *runSession {
+		t.Helper()
+		at := time.Now()
+		log := &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"await": true, "resume_stalled": true, stalledResumesKey: []any{resumeSignature(t1, "head-1")},
+			}},
+		}}
+		s := loggedSession(log, "head-1")
+		ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
+		if got := observeLogged(t, s, log, ci, ci, ci); !equalBools(got, []bool{true, true, true}) {
+			t.Fatalf("CI repairs = %v, want T1's round spent", got)
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		name   string
+		latest map[string]any
+		want   lifecycleAction
+	}{
+		{"explicit T1 waits", t1, lifecycleAwait},
+		{"explicit T2 gets a fresh round", mergeConflictEvidence("T2", "R2"), lifecycleResume},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if verdict := applyContinuityForTest(setup(t), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("verdict = %v/%v, want %v", verdict.Action, verdict.Evidence, tc.want)
+			}
+		})
+	}
 }

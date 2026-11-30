@@ -361,10 +361,11 @@ func legacyResumedRequestSignature(event events.Event) string {
 }
 
 // knownRoundRequest resolves a request-less repair round to the request known
-// for its head (from this session, or the Run's recorded identity), so a
+// for its head, from the same ordered sources as the hold decision (this
+// session, the Run's recorded identity, then the recorded hold), so a
 // round charged while the request was omitted is that request's round and
 // only a round with no known identity adopts the first request seen.
-func (s *runSession) knownRoundRequest(round, recorded string) string {
+func (s *runSession) knownRoundRequest(round, recorded string, stalled []string) string {
 	// A head-only round is the feedback allowance, one per head whatever the
 	// request; it is never resolved to a request.
 	if !strings.Contains(round, "|") {
@@ -381,6 +382,13 @@ func (s *runSession) knownRoundRequest(round, recorded string) string {
 	}
 	for _, known := range s.knownMergeConflictRequests {
 		if parsed, ok := parseMergeConflictSignature(known); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	// Fallback, as for the hold decision: the newest identified entry of the
+	// recorded hold.
+	for i := len(stalled) - 1; i >= 0; i-- {
+		if parsed, ok := parseMergeConflictSignature(stalled[i]); ok && parsed.Trigger != nil && parsed.Head == head {
 			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
 		}
 	}
