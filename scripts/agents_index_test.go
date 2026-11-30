@@ -3,11 +3,9 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"html"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +13,8 @@ import (
 
 	"github.com/yuin/goldmark"
 	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 func TestAgentsIndexSize(t *testing.T) {
@@ -39,28 +39,62 @@ func TestAgentsIndexLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Rendering resolves Markdown reference links and retains literal HTML links.
-	// Consume entire quoted attributes before matching href.
-	tags := regexp.MustCompile(`(?is)<a\s+((?:[^"'<>]|"[^"]*"|'[^']*')*)>`)
-	attributes := regexp.MustCompile(`([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?`)
-	for _, tag := range tags.FindAllStringSubmatch(rendered, -1) {
-		for _, attribute := range attributes.FindAllStringSubmatch(tag[1], -1) {
-			if strings.EqualFold(attribute[1], "href") {
-				link := html.UnescapeString(attribute[2] + attribute[3] + attribute[4])
-				if err := checkAgentsIndexLink(index, link); err != nil {
-					t.Errorf("link %q: %v", link, err)
-				}
-				break
-			}
+	for _, link := range renderedLinks(rendered) {
+		if err := checkAgentsIndexLink(index, link); err != nil {
+			t.Errorf("link %q: %v", link, err)
 		}
 	}
 }
 
-func renderAgentsMarkdown(source []byte) (string, error) {
+func renderAgentsMarkdown(source []byte) (*html.Node, error) {
 	var rendered bytes.Buffer
 	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
-	err := markdown.Convert(source, &rendered)
-	comments := regexp.MustCompile(`(?s)<!--.*?-->`)
-	return comments.ReplaceAllString(rendered.String(), ""), err
+	if err := markdown.Convert(source, &rendered); err != nil {
+		return nil, err
+	}
+	// A structured parse keeps attribute values and comments out of the
+	// link and heading passes.
+	return html.Parse(&rendered)
+}
+
+func walkElements(node *html.Node, visit func(*html.Node)) {
+	if node.Type == html.ElementNode {
+		visit(node)
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		walkElements(child, visit)
+	}
+}
+
+func renderedLinks(document *html.Node) []string {
+	var links []string
+	walkElements(document, func(node *html.Node) {
+		if node.DataAtom != atom.A {
+			return
+		}
+		for _, attribute := range node.Attr {
+			if attribute.Namespace == "" && strings.EqualFold(attribute.Key, "href") {
+				links = append(links, attribute.Val)
+				return
+			}
+		}
+	})
+	return links
+}
+
+func nodeText(node *html.Node) string {
+	var text strings.Builder
+	var collect func(*html.Node)
+	collect = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			text.WriteString(n.Data)
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			collect(child)
+		}
+	}
+	collect(node)
+	return text.String()
 }
 
 func checkAgentsIndexLink(index, link string) error {
@@ -93,12 +127,20 @@ func checkAgentsIndexLink(index, link string) error {
 	return nil
 }
 
-func hasHeadingAnchor(rendered, fragment string) bool {
+func headingLabels(document *html.Node) []string {
+	var labels []string
+	walkElements(document, func(node *html.Node) {
+		switch node.DataAtom {
+		case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+			labels = append(labels, nodeText(node))
+		}
+	})
+	return labels
+}
+
+func hasHeadingAnchor(rendered *html.Node, fragment string) bool {
 	used := make(map[string]bool)
-	headings := regexp.MustCompile(`(?is)<h[1-6](?:\s[^>]*)?>(.*?)</h[1-6]>`)
-	tags := regexp.MustCompile(`(?s)<(?:[^"'<>]|"[^"]*"|'[^']*')+>`)
-	for _, heading := range headings.FindAllStringSubmatch(rendered, -1) {
-		label := html.UnescapeString(tags.ReplaceAllString(heading[1], ""))
+	for _, label := range headingLabels(rendered) {
 		base := strings.Map(func(r rune) rune {
 			switch {
 			case r == ' ':
@@ -124,7 +166,7 @@ func hasHeadingAnchor(rendered, fragment string) bool {
 func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
 	root := t.TempDir()
 	index := filepath.Join(root, "AGENTS.md")
-	source := "<!-- <h2>Hidden</h2><h2>Build</h2> -->\n\n## Build\n\n## Copyright &copy Notice\n\n## A &amp; B\n"
+	source := "<!-- <h2>Hidden</h2><h2>Build</h2> -->\n\n<div title=\"<h2>Retired</h2>\">Example</div>\n\n## Build\n\n## Copyright &copy Notice\n\n## A &amp; B\n"
 	if err := os.WriteFile(filepath.Join(root, "copyright.md"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +180,7 @@ func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
 		{"/copyright.md#build", true},
 		{"/copyright.md#build-1", false},
 		{"/copyright.md#hidden", false},
+		{"/copyright.md#retired", false},
 		{"/missing.md#heading", false},
 	} {
 		t.Run(test.link, func(t *testing.T) {
@@ -145,5 +188,17 @@ func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
 				t.Fatalf("valid = %v, got %v", test.valid, err)
 			}
 		})
+	}
+}
+
+func TestAgentsIndexLinksIgnoreAttributeText(t *testing.T) {
+	source := "<div title='<a href=\"missing.md\">'>Example</div>\n\n<a href=\"real.md\">Real</a>\n\n[Doc](doc.md#part)\n"
+	document, err := renderAgentsMarkdown([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(renderedLinks(document), ",")
+	if got != "real.md,doc.md#part" {
+		t.Fatalf("links = %q, want real.md,doc.md#part", got)
 	}
 }
