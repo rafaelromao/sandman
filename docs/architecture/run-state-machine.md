@@ -247,8 +247,9 @@ window and its next attempt from the event fold; the scheduler treats the
 is a new RunID: it attempts observation immediately and opens a fresh 24-hour
 window. Explicit abort ends the wait at once. The window, its hourly cadence,
 the 24-hour bound, the health gate and the restart rehydration are a reusable
-recovery window; GitHub recovery is its first user and judges health by the
-pull-request lookup components above. A non-success agent attempt with
+recovery window (`recovery_window.go`); each recovery supplies its spec,
+health-gate components and verdicts. GitHub recovery is its first user and
+judges health by the pull-request lookup components above. A non-success agent attempt with
 no established operation also waits when the PR lookup or refresh fails; it
 consumes no ordinary retry while GitHub is unavailable. The failed attempt and
 its remaining configured retry allowance survive scheduler re-entry; a retry
@@ -313,6 +314,12 @@ publishes the report on the pull request. The publication carries the shared
 verdict trailer and a fixed `blind-review` identity bound to the reviewed head;
 the newest current-head publication is the evidence. A configured review command
 ignores blind publications entirely.
+
+A managed sandbox host may append exactly one recognised host footer block
+(a separator and a known footer line) without invalidating the publication.
+Every other mutation stays unconfirmed and never triggers a replacement post.
+When GraphQL is unavailable, the helpers use REST equivalents selected by
+probing the capability, never by host.
 
 An `approved` blind verdict is current-head approval that selects `ready-to-merge`
 only when CI is green and the head is mergeable; `changes_requested` is
@@ -380,7 +387,8 @@ merge. Request-scoped informal approval is sufficient without a formal GitHub
 approval or a nonempty aggregate `reviewDecision`. A `COMMENTED` review without
 commit identity is eligible as an informal response inside the confirmed
 current-head request window; an explicitly stale `COMMENTED` review is not.
-An approving response's scope paths, metrics, or resolved history are not
+An approving response's scope paths, metrics, resolved history, scope tables,
+quality tags, no-change next steps and informational review prose are not
 actionable feedback. Eligible approval is checked before informal feedback from
 the same request, matching the standalone review loop; formal requested changes,
 current-head CI failures and merge conflicts remain blocking. Explicitly disabled
@@ -547,8 +555,9 @@ support recovery. A live owner renews the lease every 30 seconds; a transient
 renewal I/O failure is retried while the next renewal still falls within the
 last successful renewal's uncapped recovery grace (the held claim, not the
 lease, protects the live row), and invalid ownership aborts immediately.
-`sandman clean` reclaims claim files of event-terminal Runs while holding the
-claim; claimants revalidate the locked inode. Unclean exit releases the claim,
+`sandman clean --stale` and `sandman clean --all` reclaim claim files of
+event-terminal Runs while holding the claim; claimants revalidate the locked
+inode. Unclean exit releases the claim,
 but valid intent remains recoverable for five minutes, capped by its existing
 operation deadline. Repeated discovery does not extend grace.
 Quota diagnostic estimates do not cap grace. Legacy quota schedules normalize

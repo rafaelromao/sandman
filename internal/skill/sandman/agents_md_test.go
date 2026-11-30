@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-func readAGENTSMD(t *testing.T) string {
+func readDocumentationMD(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
 	}
-	path := filepath.Join(wd, "..", "..", "..", "AGENTS.md")
+	path := filepath.Join(wd, "..", "..", "..", "docs", "development", "documentation.md")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
@@ -26,7 +26,7 @@ func skillContentConstraintsSection(t *testing.T, text string) string {
 	const heading = "## Skill content constraints"
 	start := strings.Index(text, heading)
 	if start < 0 {
-		t.Fatalf("AGENTS.md must contain heading %q (issue #1761); full text:\n%s", heading, text)
+		t.Fatalf("documentation.md must contain heading %q (issue #1761); full text:\n%s", heading, text)
 	}
 	rest := text[start+len(heading):]
 	const nextHeading = "\n## "
@@ -36,19 +36,19 @@ func skillContentConstraintsSection(t *testing.T, text string) string {
 	return rest
 }
 
-func TestAGENTS_SkillContentConstraintsSectionExists(t *testing.T) {
-	text := readAGENTSMD(t)
+func TestDocumentation_SkillContentConstraintsSectionExists(t *testing.T) {
+	text := readDocumentationMD(t)
 	if !strings.Contains(text, "## Skill content constraints") {
-		t.Fatalf("AGENTS.md must contain the top-level heading %q (issue #1761); full text:\n%s", "## Skill content constraints", text)
+		t.Fatalf("documentation.md must contain the top-level heading %q (issue #1761); full text:\n%s", "## Skill content constraints", text)
 	}
 }
 
-func TestAGENTS_SkillContentConstraintsIsTopLevel(t *testing.T) {
-	text := readAGENTSMD(t)
+func TestDocumentation_SkillContentConstraintsIsTopLevel(t *testing.T) {
+	text := readDocumentationMD(t)
 	const heading = "## Skill content constraints"
 	start := strings.Index(text, heading)
 	if start < 0 {
-		t.Fatalf("AGENTS.md must contain heading %q (issue #1761); full text:\n%s", heading, text)
+		t.Fatalf("documentation.md must contain heading %q (issue #1761); full text:\n%s", heading, text)
 	}
 
 	prefix := text[:start]
@@ -80,8 +80,8 @@ func TestAGENTS_SkillContentConstraintsIsTopLevel(t *testing.T) {
 	}
 }
 
-func TestAGENTS_SkillContentConstraintsSectionHasExpectedClauses(t *testing.T) {
-	text := readAGENTSMD(t)
+func TestDocumentation_SkillContentConstraintsSectionHasExpectedClauses(t *testing.T) {
+	text := readDocumentationMD(t)
 	section := skillContentConstraintsSection(t, text)
 
 	required := []struct {

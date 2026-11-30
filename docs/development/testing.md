@@ -12,13 +12,10 @@ Run the standard local gate before submitting a change:
 make check
 ```
 
-That runs:
+That runs the following Make targets without editing source:
 
 ```bash
-gofmt -w .
-go vet ./...
-GOTOOLCHAIN=go1.26.0 go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
-go test -race -v ./...
+make fmt-check build-check vet staticcheck contracts test
 ```
 
 Real OpenCode smoke and preset-matrix fixtures copy credentials into a test-owned
@@ -177,6 +174,28 @@ The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks 
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
 
+When asked to “run full regression suite”, “run all tests”, “run the full
+suite”, or “run regression tests”, run every tier rather than `make check`:
+
+```bash
+# Unit + race (matches make test)
+SANDMAN_FULL_REGRESSION=1 go test -race -v ./...
+
+# Smoke — every provider and buildTools preset
+SANDMAN_FULL_REGRESSION=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_RUN_SMOKE_E2E=1 \
+  go test -tags smoke -timeout 60m ./internal/cmd -run Smoke
+
+# E2E — every scenario gate, including scripted OpenCode coverage
+SANDMAN_FULL_REGRESSION=1 SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
+  go test -tags e2e -timeout 90m ./...
+```
+
+Report PASS/FAIL/SKIP counts per tier and a final summary; never hide a failure.
+Do not lower the timeouts: under-budgeted subprocesses can falsely report
+`batch aborted by operator`. Live providers remain local opt-in even with
+`all` selected. The release manifest and `scripts/release_report.py` define
+required coverage; unexpected skips make release validation incomplete.
+
 Tests that are tagged for a container runtime or a real provider typically skip
 themselves when the generic `CI` env var is set (`os.Getenv("CI") != ""`), so
 the ordinary PR-time `CI` workflow stays fast and never spends API quota on
@@ -243,8 +262,8 @@ GITHUB_SHA=$(git rev-parse HEAD) python3 scripts/release_report.py \
 ```
 
 Run `python3 scripts/release_report_test.py` for hermetic accounting tests.
-Hosted live runs and native runners remain necessary to establish actual release
-evidence; local contract tests alone cannot certify a release. The main ruleset
+Hosted regression jobs and native runners remain necessary to establish actual
+release evidence; local contract tests alone cannot certify a release. The main ruleset
 keeps ordinary PR contexts because release-only contexts do not exist on other
 PRs; maintainers must inspect both release workflows at the exact release head
 before merging. Do not alter runtime check-rollup selection for these jobs.
@@ -539,9 +558,9 @@ An authorized maintainer must perform the following migration:
    names from GitHub, both matrix entries, packaging, and the aggregate result;
    confirm title edits rerun validation and invalid titles block the gate.
 3. Add the observed `quality-gate` context to the existing active policy in the
-   UI, preserving every currently required context and restriction. The checked-in
-   JSON retains the previous four contexts plus `CI / quality-gate`; use the
-   actual emitted check context (and Actions integration) shown by GitHub.
+   UI, preserving every currently required context and restriction. Consult
+   the [checked-in ruleset](../../.github/rulesets/main.json) for required checks;
+   use the actual emitted check context (and Actions integration) shown by GitHub.
    Do not overwrite existing protection by blindly importing this JSON. If no
    policy exists, create an active ruleset for `refs/heads/main` using this file
    as the baseline and preserve any applicable organization requirements.
@@ -625,6 +644,7 @@ changed-line result, head/base SHA, and policy decision in JSON and Markdown.
 Profiles are never summed across platforms; duplicate blocks within a profile
 are counted once. These measurements do not measure Portal JavaScript or
 browser coverage. The dedicated browser gate and Node tests retain ownership.
+Preserve behavioral tests.
 
 `python3 scripts/coverage_report.py --platform linux` reproduces the report after
 `make test-ci`. Locally it compares HEAD with its parent; in PR CI it compares
@@ -734,5 +754,5 @@ subsequent layers, runtime environment, and image history.
 
 Maintainers can add the `release-validation` label to a same-repository PR to
 run the full Linux release regression tiers before merging a release repair.
-New commits rerun that opt-in validation. Fork PRs receive no provider secrets;
-Claude remains excluded and requires the existing manual workflow input.
+New commits rerun that opt-in validation. No test tier needs or receives
+provider credentials.
