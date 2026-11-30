@@ -818,3 +818,61 @@ func TestMergeConflictHold_IdentifiedLegacyEntryKeepsItsSlot(t *testing.T) {
 		})
 	}
 }
+
+// Adopting the first request replaces the matched request-less entry in the
+// ledger instead of adding a second slot, so a full ledger keeps its oldest
+// stall (E0) through both wait writers and rehydration.
+func TestMergeConflictHold_FirstRequestAdoptionKeepsTheLedgerBounded(t *testing.T) {
+	ciE0 := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": "E0"}
+	none, t1 := mergeConflictEvidence(""), mergeConflictEvidence("T1", "R1")
+	ledger := []any{resumeSignature(ciE0, "head-1")}
+	for i := 0; len(ledger) < maxStalledResumes-1; i++ {
+		ledger = append(ledger, resumeSignature(map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": fmt.Sprintf("old-%d", i)}, "head-1"))
+	}
+	ledger = append(ledger, resumeSignature(none, "head-1"))
+	writers := map[string]func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any){
+		"session writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+			if err := e.persistObservedAwait(t.Context(), row, evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name     string
+				latest   map[string]any
+				relaunch bool
+			}{
+				{"unchanged E0 keeps its stall outcome", ciE0, false},
+				{"omitted T1 waits", none, false},
+				{"explicit T1 waits", t1, false},
+				{"replacement T2 resumes", mergeConflictEvidence("T2", "R2"), true},
+			} {
+				at := time.Now()
+				log := &spyEventLog{events: []events.Event{
+					{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+					{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: ledger}},
+				}}
+				s := loggedSession(log, "head-1")
+				adopted := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+				if adopted.Action != lifecycleAwait {
+					t.Fatalf("first request = %v, want the one-time wait", adopted.Action)
+				}
+				if n := len(stalledResumes(adopted.Evidence)); n > maxStalledResumes {
+					t.Fatalf("ledger has %d entries, want at most %d", n, maxStalledResumes)
+				}
+				write(t, log, s, adopted.Evidence)
+				verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest})
+				if got := verdict.Action == lifecycleResume; got != tc.relaunch {
+					t.Fatalf("%s after adoption: verdict = %v/%v, want relaunch=%v", tc.name, verdict.Action, verdict.Evidence, tc.relaunch)
+				}
+			}
+		})
+	}
+}

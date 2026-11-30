@@ -433,7 +433,13 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		switch outcomes.outcome(row) {
 		case outcomeHold:
 			verdict.Action = lifecycleAwait
-			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
+			prior := stalled
+			if firstIdentity {
+				// The first request is the identity of the request-less
+				// entry it matched: it takes that entry's slot (#3051).
+				prior = withoutRequestlessEntries(stalled, signature)
+			}
+			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, prior)
 		case outcomeTerminal:
 			verdict.Action = lifecycleFailure
 			verdict.Evidence = stalledTerminalEvidence(row, verdict.Evidence, signature)

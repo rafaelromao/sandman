@@ -622,6 +622,25 @@ func (s *runSession) commitMergeConflictRequest() {
 	s.latestMergeConflictSignature = signature
 }
 
+// withoutRequestlessEntries drops the request-less merge-conflict entries a
+// first request stands for, so recording that request replaces them instead
+// of taking another slot in the bounded ledger.
+func withoutRequestlessEntries(stalled []string, signature string) []string {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok {
+		return stalled
+	}
+	out := make([]string, 0, len(stalled))
+	for _, existing := range stalled {
+		held, ok := parseMergeConflictSignature(existing)
+		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
+			continue
+		}
+		out = append(out, existing)
+	}
+	return out
+}
+
 // firstIdentityMatchesHold reports whether a request-less hold exists for the
 // same merge-conflict evidence, which the first request ever known for the
 // head stands for.
