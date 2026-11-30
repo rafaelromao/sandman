@@ -515,8 +515,9 @@ For hermetic `gh` shims, fast-mode blocking shims, short Unix-socket paths, cano
 
 ## Quality gate and protection migration
 
-`CI / quality-gate` runs with `always()` after `static-analysis`, `contracts`, `build-linux`, `build-macos`,
-`portal-continuity-browser`, `goreleaser`, and `semantic-pull-request`.
+`CI / quality-gate` runs with `always()` after `opencode-canary`, `security`,
+`workflow-validation`, `static-analysis`, `contracts`, `build-linux`,
+`build-macos`, `portal-continuity-browser`, `goreleaser`, and `semantic-pull-request`.
 Only success is accepted, except the intentional skipped title check on a main
 push. The independent `build-linux` and `build-macos` jobs preserve the existing
 `build (ubuntu-latest)` and `build (macos-latest)` check names. Each is a direct

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"html"
 	"net/url"
 	"os"
@@ -13,9 +14,7 @@ import (
 	"unicode"
 
 	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
 	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
-	"github.com/yuin/goldmark/text"
 )
 
 func TestAgentsIndexSize(t *testing.T) {
@@ -35,70 +34,70 @@ func TestAgentsIndexLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rendered bytes.Buffer
-	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
-	if err := markdown.Convert(content, &rendered); err != nil {
+	rendered, err := renderAgentsMarkdown(content)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// Rendering resolves Markdown reference links and retains literal HTML links.
 	// Skip comments and consume entire quoted attributes before matching href.
 	tags := regexp.MustCompile(`(?is)<!--.*?-->|<a\s+((?:[^"'<>]|"[^"]*"|'[^']*')*)>`)
 	attributes := regexp.MustCompile(`([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?`)
-	for _, tag := range tags.FindAllStringSubmatch(rendered.String(), -1) {
+	for _, tag := range tags.FindAllStringSubmatch(rendered, -1) {
 		for _, attribute := range attributes.FindAllStringSubmatch(tag[1], -1) {
 			if strings.EqualFold(attribute[1], "href") {
-				checkAgentsIndexLink(t, index, html.UnescapeString(attribute[2]+attribute[3]+attribute[4]))
+				link := html.UnescapeString(attribute[2] + attribute[3] + attribute[4])
+				if err := checkAgentsIndexLink(index, link); err != nil {
+					t.Errorf("link %q: %v", link, err)
+				}
 				break
 			}
 		}
 	}
 }
 
-func checkAgentsIndexLink(t *testing.T, index, link string) {
-	t.Helper()
+func renderAgentsMarkdown(source []byte) (string, error) {
+	var rendered bytes.Buffer
+	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
+	err := markdown.Convert(source, &rendered)
+	return rendered.String(), err
+}
+
+func checkAgentsIndexLink(index, link string) error {
 	destination, err := url.Parse(link)
 	if err != nil {
-		t.Errorf("invalid link %q: %v", link, err)
-		return
+		return err
 	}
-	if destination.IsAbs() || destination.Host != "" || strings.HasPrefix(destination.Path, "/") {
-		return
+	if destination.IsAbs() || destination.Host != "" {
+		return nil
 	}
 	target := index
 	if destination.Path != "" {
-		target = filepath.Join(filepath.Dir(index), filepath.FromSlash(destination.Path))
+		// The index is at the repository root, including for leading-slash links.
+		target = filepath.Join(filepath.Dir(index), filepath.FromSlash(strings.TrimPrefix(destination.Path, "/")))
 	}
 	source, err := os.ReadFile(target)
 	if err != nil {
-		t.Errorf("link %q: %v", link, err)
-	} else if destination.Fragment != "" && !hasHeadingAnchor(source, destination.Fragment) {
-		t.Errorf("link %q: no matching heading in %s", link, target)
+		return err
 	}
+	if destination.Fragment == "" {
+		return nil
+	}
+	rendered, err := renderAgentsMarkdown(source)
+	if err != nil {
+		return err
+	}
+	if !hasHeadingAnchor(rendered, destination.Fragment) {
+		return fmt.Errorf("no matching heading in %s", target)
+	}
+	return nil
 }
 
-func hasHeadingAnchor(source []byte, fragment string) bool {
+func hasHeadingAnchor(rendered, fragment string) bool {
 	used := make(map[string]bool)
-	_ = ast.Walk(goldmark.DefaultParser().Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		heading, ok := node.(*ast.Heading)
-		if !entering || !ok {
-			return ast.WalkContinue, nil
-		}
-		var label strings.Builder
-		_ = ast.Walk(heading, func(inline ast.Node, entering bool) (ast.WalkStatus, error) {
-			if entering {
-				switch value := inline.(type) {
-				case *ast.Text:
-					raw := string(value.Segment.Value(source))
-					if _, code := value.Parent().(*ast.CodeSpan); !code {
-						raw = html.UnescapeString(raw)
-					}
-					label.WriteString(raw)
-				case *ast.String:
-					label.Write(value.Value)
-				}
-			}
-			return ast.WalkContinue, nil
-		})
+	headings := regexp.MustCompile(`(?is)<h[1-6](?:\s[^>]*)?>(.*?)</h[1-6]>`)
+	tags := regexp.MustCompile(`(?s)<!--.*?-->|<(?:[^"'<>]|"[^"]*"|'[^']*')+>`)
+	for _, heading := range headings.FindAllStringSubmatch(rendered, -1) {
+		label := html.UnescapeString(tags.ReplaceAllString(heading[1], ""))
 		base := strings.Map(func(r rune) rune {
 			switch {
 			case r == ' ':
@@ -108,16 +107,38 @@ func hasHeadingAnchor(source []byte, fragment string) bool {
 			default:
 				return -1
 			}
-		}, label.String())
+		}, label)
 		anchor := base
 		for suffix := 1; used[anchor]; suffix++ {
 			anchor = base + "-" + strconv.Itoa(suffix)
 		}
 		used[anchor] = true
 		if anchor == fragment {
-			return ast.WalkStop, nil
+			return true
 		}
-		return ast.WalkContinue, nil
-	})
-	return used[fragment]
+	}
+	return false
+}
+
+func TestAgentsIndexRootLinksAndHeadingEntities(t *testing.T) {
+	root := t.TempDir()
+	index := filepath.Join(root, "AGENTS.md")
+	if err := os.WriteFile(filepath.Join(root, "copyright.md"), []byte("## Copyright &copy Notice\n\n## A &amp; B\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		link  string
+		valid bool
+	}{
+		{"/copyright.md#copyright-copy-notice", true},
+		{"/copyright.md#copyright--notice", false},
+		{"/copyright.md#a--b", true},
+		{"/missing.md#heading", false},
+	} {
+		t.Run(test.link, func(t *testing.T) {
+			if err := checkAgentsIndexLink(index, test.link); (err == nil) != test.valid {
+				t.Fatalf("valid = %v, got %v", test.valid, err)
+			}
+		})
+	}
 }
