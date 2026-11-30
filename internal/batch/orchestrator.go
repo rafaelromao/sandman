@@ -3446,13 +3446,9 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 	if partial, _ := extras[partialLedgerKey].(bool); partial {
 		// A ledger built without the Run's history is merged into the
 		// retained one; if history is still unreadable it is kept as is.
-		retained := map[string]any{}
-		if states, err := events.ReadRunStates(s.deps.eventLog); err == nil {
-			if state, ok := states[runID]; ok && state.AwaitEvent != nil {
-				retained = state.AwaitEvent.Payload
-			}
+		if resolved, _, err := latestContinuityEvidence(s.deps.eventLog, runID); err == nil {
+			extras = mergePartialLedger(resolved, extras)
 		}
-		extras = mergePartialLedger(retained, extras)
 	}
 	for k, v := range extras {
 		event.Payload[k] = v

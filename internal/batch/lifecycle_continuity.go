@@ -635,15 +635,17 @@ func (s *runSession) commitMergeConflictRequest() {
 }
 
 // mergePartialLedger applies the entries of a ledger built without the Run's
-// history to the retained ledger, keeping its order and bounds, and removes
-// the partial marker. A ledger without the marker is returned unchanged.
-func mergePartialLedger(retained, observed map[string]any) map[string]any {
+// history to the resolved retained ledger (the one continuity decisions use,
+// where a legacy entry and its bound request are one stall), keeping its
+// order and bounds, and removes the partial marker. A ledger without the
+// marker is returned unchanged.
+func mergePartialLedger(resolved []string, observed map[string]any) map[string]any {
 	if partial, _ := observed[partialLedgerKey].(bool); !partial {
 		return observed
 	}
 	merged := cloneLifecycleExtras(observed)
 	delete(merged, partialLedgerKey)
-	ledger := stalledResumes(retained)
+	ledger := slices.Clone(resolved)
 	for _, entry := range stalledResumes(observed) {
 		if !slices.Contains(ledger, entry) {
 			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})

@@ -1040,3 +1040,63 @@ func TestMergeConflictHold_ReadFailureKeepsVerifiedEvidence(t *testing.T) {
 		})
 	}
 }
+
+// A partial ledger is merged against the resolved ledger, where a legacy
+// request-less entry and its bound request are one stall: at the bound, a
+// fail-closed wait on unchanged T1 evicts nothing.
+func TestMergeConflictHold_PartialMergeUsesTheResolvedLedger(t *testing.T) {
+	ciE0 := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": "E0"}
+	t1, none := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("")
+	ledger := []any{resumeSignature(ciE0, "head-1")}
+	for i := 0; len(ledger) < maxStalledResumes-1; i++ {
+		ledger = append(ledger, resumeSignature(map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": fmt.Sprintf("old-%d", i)}, "head-1"))
+	}
+	ledger = append(ledger, resumeSignature(none, "head-1"))
+	row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+	writers := map[string]func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any){
+		"session writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog, s *runSession, evidence map[string]any) {
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			if err := e.persistObservedAwait(t.Context(), row, evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name     string
+				latest   map[string]any
+				relaunch bool
+			}{
+				{"unchanged E0 keeps its outcome", ciE0, false},
+				{"explicit T1 waits", t1, false},
+				{"omitted T1 waits", none, false},
+				{"replacement T2 resumes", mergeConflictEvidence("T2", "R2"), true},
+			} {
+				at := time.Now()
+				log := &spyEventLog{events: []events.Event{
+					{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+					{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{
+						"gate": "merge-conflict", "review_request": map[string]any{"trigger_id": "T1", "head_sha": "head-1", "responses": []any{map[string]any{"id": "R1"}}},
+					}},
+					{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: ledger}},
+				}}
+				flaky := &failingReadLog{spyEventLog: log, fail: true}
+				reader := &runSession{deps: runDeps{eventLog: flaky}, decisionPRHead: "head-1"}
+				wait := applyContinuityForTest(reader, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+				if wait.Action != lifecycleAwait {
+					t.Fatalf("unreadable log = %v, want the fail-closed wait", wait.Action)
+				}
+				reader.deps.eventLog = log
+				write(t, log, reader, wait.Evidence)
+				verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest})
+				if got := verdict.Action == lifecycleResume; got != tc.relaunch {
+					t.Fatalf("%s: verdict = %v/%v, want relaunch=%v", tc.name, verdict.Action, verdict.Evidence, tc.relaunch)
+				}
+			}
+		})
+	}
+}
