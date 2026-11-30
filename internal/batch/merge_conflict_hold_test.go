@@ -637,3 +637,65 @@ func TestMergeConflictHold_CarriedRequestlessEntryDoesNotStallANewerRound(t *tes
 		t.Fatalf("T2 after a carrying wait and restart = %v, want T2's round to continue", got)
 	}
 }
+
+// A request-less hold entry is bound to the request known when it first
+// entered the stalled ledger; a later wait that merely copies the ledger,
+// whether written by a fresh batch observer or by an earlier binary, never
+// rebinds it to a newer request.
+func TestMergeConflictHold_CarriedEntryKeepsItsFirstBinding(t *testing.T) {
+	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")
+	none := mergeConflictEvidence("")
+	check := func(t *testing.T, log *spyEventLog) {
+		t.Helper()
+		for _, tc := range []struct {
+			name   string
+			latest map[string]any
+			want   lifecycleAction
+		}{
+			{"T2 continues its round", t2, lifecycleResume},
+		} {
+			if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+				t.Fatalf("%s: verdict = %v/%v, want %v", tc.name, verdict.Action, verdict.Evidence, tc.want)
+			}
+		}
+	}
+	t.Run("fresh batch observer persists a later wait", func(t *testing.T) {
+		log := startedLog()
+		observeLogged(t, loggedSession(log, "head-1"), log, none, none, none, none)
+		s := loggedSession(log, "head-1")
+		first := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1})
+		s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, first.Evidence)
+		if got := observeLogged(t, s, log, t2); !equalBools(got, []bool{true}) {
+			t.Fatalf("T2 = %v, want a relaunch", got)
+		}
+		fresh := loggedSession(log, "head-1")
+		ci := map[string]any{"gate": "pending", "reason": "CI_PENDING", "head_sha": "head-1", "ci_wait": map[string]any{"execution": "changed"}}
+		wait := applyContinuityForTest(fresh, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: ci})
+		e := &runExecutor{deps: runDeps{eventLog: log}}
+		row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+		if err := e.persistObservedAwait(t.Context(), row, wait.Evidence); err != nil {
+			t.Fatal(err)
+		}
+		check(t, log)
+	})
+	t.Run("earlier binary's wait carries the old hold", func(t *testing.T) {
+		at := time.Now()
+		legacyResumed := func(trigger, response string) events.Event {
+			return events.Event{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"gate": "merge-conflict", "review_request": map[string]any{"trigger_id": trigger, "head_sha": "head-1", "responses": []any{map[string]any{"id": response}}},
+			}}
+		}
+		hold := map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: []any{resumeSignature(none, "head-1")}}
+		log := &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			legacyResumed("T1", "R1"),
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: hold},
+			legacyResumed("T2", "R2"),
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: cloneLifecycleExtras(hold)},
+		}}
+		if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: t1}); verdict.Action != lifecycleAwait {
+			t.Fatalf("T1 = %v/%v, want the old hold to keep waiting", verdict.Action, verdict.Evidence)
+		}
+		check(t, log)
+	})
+}

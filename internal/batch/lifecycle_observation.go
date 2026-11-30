@@ -325,6 +325,11 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	}
 	outcomes := o.continuityTable()
 	stalled, knownSignature, readErr := latestContinuityEvidence(o.deps.eventLog, runID)
+	if o.latestMergeConflictSignature == "" {
+		// A fresh observer (a restart or a batch re-observation) starts from
+		// the identity the Run recorded, so the waits it writes record it too.
+		o.latestMergeConflictSignature = knownSignature
+	}
 	if verdict.Action == lifecycleAwait {
 		if len(stalled) == 0 {
 			return verdict

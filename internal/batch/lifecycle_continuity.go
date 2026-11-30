@@ -262,7 +262,7 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 	if !found {
 		return nil, "", nil
 	}
-	heldWith := ""
+	bindings := map[string]string{}
 	for _, event := range list {
 		if event.RunID != runID {
 			continue
@@ -273,34 +273,41 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 			known = signature
 		}
 		if event.Type == "run.await" {
-			// Only a hold an earlier binary wrote (no recorded identity)
-			// needs identifying: this binary resolves a hold's entries when
-			// it writes them, and a later wait may carry an old request-less
-			// entry forward next to a newer identity.
-			heldWith = ""
-			if _, stamped := event.Payload[mergeConflictSignatureKey]; !stamped {
-				heldWith = known
+			bindRequestlessEntries(bindings, event.Payload, known)
+		}
+	}
+	return identifyRequestlessHold(stalled, bindings), known, nil
+}
+
+// bindRequestlessEntries records, for each request-less merge-conflict entry
+// a wait introduces into the stalled ledger, the request known at that point.
+// An entry is bound once, when it first enters the ledger: a later wait that
+// copies the ledger never rebinds it. A wait this binary wrote (it records
+// its identity) resolves its entries when it writes them, so its new
+// request-less entries had no known request and stay unbound.
+func bindRequestlessEntries(bindings map[string]string, payload map[string]any, known string) {
+	_, stamped := payload[mergeConflictSignatureKey]
+	for _, entry := range stalledResumes(payload) {
+		if _, seen := bindings[entry]; seen {
+			continue
+		}
+		bindings[entry] = ""
+		if held, ok := parseMergeConflictSignature(entry); ok && held.Trigger == nil && !stamped {
+			if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == mergeConflictKey(held) {
+				bindings[entry] = known
 			}
 		}
 	}
-	return identifyRequestlessHold(stalled, heldWith), known, nil
 }
 
-// identifyRequestlessHold gives a request-less merge-conflict hold entry the
-// request known when the hold was written, as a hold recorded by an earlier
-// binary (or before any request was resolved) may lack it. Log order decides,
-// so a request learned after the hold never attaches to it. The original
-// entry is kept.
-func identifyRequestlessHold(stalled []string, heldWith string) []string {
-	known, ok := parseMergeConflictSignature(heldWith)
-	if !ok || known.Trigger == nil {
-		return stalled
-	}
+// identifyRequestlessHold gives each request-less merge-conflict entry of the
+// current hold the request it was bound to when it entered the ledger, as a
+// hold an earlier binary wrote may lack it. The original entry is kept.
+func identifyRequestlessHold(stalled []string, bindings map[string]string) []string {
 	out := stalled
-	for _, existing := range stalled {
-		held, ok := parseMergeConflictSignature(existing)
-		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(known) && !slices.Contains(out, heldWith) {
-			out = append(slices.Clone(out), heldWith)
+	for _, entry := range stalled {
+		if bound := bindings[entry]; bound != "" && !slices.Contains(out, bound) {
+			out = append(slices.Clone(out), bound)
 		}
 	}
 	return out
