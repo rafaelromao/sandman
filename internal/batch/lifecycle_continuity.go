@@ -648,6 +648,11 @@ func mergePartialLedger(resolved []string, known string, observed map[string]any
 	ledger := slices.Clone(resolved)
 	for _, entry := range stalledResumes(observed) {
 		entry = resolveRequestlessEntry(entry, known, ledger)
+		if isFirstRequestAlias(entry, known, ledger) {
+			// The same in-place adoption as a readable decision (#3051).
+			ledger = stalledResumes(map[string]any{stalledResumesKey: replaceRequestlessEntries(ledger, entry)})
+			continue
+		}
 		if !slices.Contains(ledger, entry) {
 			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})
 		}
@@ -658,6 +663,32 @@ func mergePartialLedger(resolved []string, known string, observed map[string]any
 	}
 	merged[stalledResumesKey] = list
 	return merged
+}
+
+// isFirstRequestAlias reports whether an explicit merge-conflict entry is the
+// first request ever known for its key while the ledger still holds that
+// key's request-less entry: it is that entry's identity, not a new stall.
+func isFirstRequestAlias(entry, known string, ledger []string) bool {
+	parsed, ok := parseMergeConflictSignature(entry)
+	if !ok || parsed.Trigger == nil || slices.Contains(ledger, entry) {
+		return false
+	}
+	key := mergeConflictKey(parsed)
+	if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == key {
+		return false
+	}
+	requestless := false
+	for _, existing := range ledger {
+		held, ok := parseMergeConflictSignature(existing)
+		if !ok || mergeConflictKey(held) != key {
+			continue
+		}
+		if held.Trigger != nil {
+			return false
+		}
+		requestless = true
+	}
+	return requestless
 }
 
 // resolveRequestlessEntry gives a request-less merge-conflict entry the

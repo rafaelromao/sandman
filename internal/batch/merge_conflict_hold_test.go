@@ -1063,6 +1063,11 @@ func TestMergeConflictHold_PartialMergeUsesTheResolvedLedger(t *testing.T) {
 				{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: full(none)}},
 			}
 		},
+		"never-identified hold": func(at time.Time) []events.Event {
+			return []events.Event{
+				{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: full(none)}},
+			}
+		},
 		"current-format T1 hold": func(at time.Time) []events.Event {
 			return []events.Event{
 				{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true,
@@ -1085,6 +1090,9 @@ func TestMergeConflictHold_PartialMergeUsesTheResolvedLedger(t *testing.T) {
 	for holdName, hold := range holds {
 		for writerName, write := range writers {
 			for inputName, input := range map[string]map[string]any{"explicit T1": t1, "omitted T1": none} {
+				if holdName == "never-identified hold" && inputName == "omitted T1" {
+					continue // no request is known at all: nothing identifies T1
+				}
 				t.Run(holdName+"/"+writerName+"/"+inputName, func(t *testing.T) {
 					for _, tc := range []struct {
 						name     string
