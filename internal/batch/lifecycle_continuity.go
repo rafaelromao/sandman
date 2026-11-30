@@ -365,8 +365,13 @@ func legacyResumedRequestSignature(event events.Event) string {
 // round charged while the request was omitted is that request's round and
 // only a round with no known identity adopts the first request seen.
 func (s *runSession) knownRoundRequest(round, recorded string) string {
+	// A head-only round is the feedback allowance, one per head whatever the
+	// request; it is never resolved to a request.
+	if !strings.Contains(round, "|") {
+		return round
+	}
 	head, trigger := splitRepairRound(round)
-	if round == "" || trigger != noRoundTrigger {
+	if trigger != noRoundTrigger {
 		return round
 	}
 	for _, candidate := range []string{s.latestMergeConflictSignature, recorded} {

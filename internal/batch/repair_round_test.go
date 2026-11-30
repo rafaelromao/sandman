@@ -86,3 +86,35 @@ func equalBools(a, b []bool) bool {
 	}
 	return true
 }
+
+// An incoming request-less round stands for the request known before the
+// observation, like the previous round: after feedback established T2, CI
+// repair that omits it gets T2's own bounded round, while T1 merely
+// disappearing and returning shares T1's.
+func TestRepairRound_IncomingRequestlessRoundUsesTheKnownRequest(t *testing.T) {
+	ciWith := func(trigger string) map[string]any {
+		evidence := triggerEvidence("ci-failure", "CI_FAILURE", "")
+		if trigger != "" {
+			evidence["review_request"] = map[string]any{"trigger_id": trigger, "responses": []any{map[string]any{"id": "R" + trigger[1:]}}}
+		}
+		return evidence
+	}
+	feedbackT2 := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+		"review_request": map[string]any{"trigger_id": "T2", "responses": []any{map[string]any{"id": "R2"}}}}
+	t.Run("feedback established a replacement", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		got := observeLogged(t, s, log, ciWith("T1"), ciWith("T1"), ciWith("T1"), feedbackT2, ciWith(""))
+		if want := []bool{true, true, true, true, true}; !equalBools(got, want) {
+			t.Fatalf("relaunches = %v, want %v: CI repair after T2 feedback gets T2's round", got, want)
+		}
+	})
+	t.Run("same request disappears and returns", func(t *testing.T) {
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		got := observeLogged(t, s, log, ciWith("T1"), ciWith(""), ciWith("T1"), ciWith(""))
+		if want := []bool{true, true, true, false}; !equalBools(got, want) {
+			t.Fatalf("relaunches = %v, want %v: T1's round is shared", got, want)
+		}
+	})
+}

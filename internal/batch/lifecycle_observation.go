@@ -358,7 +358,9 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	// relaunches spent before it appeared (#3051).
 	o.lastResumeRound = o.knownRoundRequest(o.lastResumeRound, knownSignature)
 	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, knownSignature)
-	allowanceRound := resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead))
+	// The incoming round, like the previous one, stands for the request
+	// known for its head when its observation omits it (#3051).
+	allowanceRound := o.knownRoundRequest(resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead)), knownSignature)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
 	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
