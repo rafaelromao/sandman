@@ -730,3 +730,32 @@ func TestMergeConflictHold_ReplacementDoesNotClaimEarlierRelaunches(t *testing.T
 		}
 	})
 }
+
+// A merge-conflict observation that only matches a hold acts on nothing, so
+// it does not replace the request the newest round acted on.
+func TestMergeConflictHold_HeldObservationDoesNotReplaceTheKnownRequest(t *testing.T) {
+	t1, t2, none := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2"), mergeConflictEvidence("")
+	setup := func(t *testing.T) (*spyEventLog, *runSession) {
+		t.Helper()
+		log := startedLog()
+		s := loggedSession(log, "head-1")
+		if got := observeLogged(t, s, log, t1, t1, t1, none, t2, t1); !equalBools(got, []bool{true, true, true, false, true, false}) {
+			t.Fatalf("setup = %v, want T1's round, its hold, T2, then T1 held", got)
+		}
+		return log, s
+	}
+	t.Run("flaps stay in T2's round", func(t *testing.T) {
+		log, s := setup(t)
+		if got := observeLogged(t, s, log, none, none); !equalBools(got, []bool{true, true}) {
+			t.Fatalf("flaps = %v, want T2's remaining relaunches", got)
+		}
+	})
+	t.Run("request-less CI repair stays in T2's round", func(t *testing.T) {
+		log, s := setup(t)
+		ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
+		ci["ci_execution_id"] = "e9"
+		if got := observeLogged(t, s, log, ci, ci, ci); !equalBools(got, []bool{true, true, false}) {
+			t.Fatalf("CI repair = %v, want T2's remaining two relaunches", got)
+		}
+	})
+}

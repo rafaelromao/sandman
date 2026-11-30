@@ -311,7 +311,12 @@ func isImplementorOwnedGateFailure(evidence map[string]any) bool {
 func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) (decided lifecycleVerdict) {
 	// Every wait carries the newest merge-conflict review identity the
 	// session knows, whichever writer persists it (#3051).
+	firstIdentity := false
 	defer func() {
+		if decided.Action == lifecycleResume || firstIdentity {
+			o.commitMergeConflictRequest()
+		}
+		o.pendingMergeConflictRequest = ""
 		if decided.Action == lifecycleResume {
 			o.learnReviewRequest(decided.Evidence)
 		}
@@ -357,9 +362,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	// observation: resolving the incoming request first would let it claim
 	// relaunches spent before it appeared (#3051).
 	o.lastResumeRound = o.knownRoundRequest(o.lastResumeRound, knownSignature)
-	signature, firstIdentity := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, knownSignature)
+	signature, first := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, knownSignature)
 	// The incoming round, like the previous one, stands for the request
 	// known for its head when its observation omits it (#3051).
+	firstIdentity = first
 	allowanceRound := o.knownRoundRequest(resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead)), knownSignature)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound

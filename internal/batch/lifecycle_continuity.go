@@ -584,12 +584,29 @@ func (s *runSession) resolveMergeConflictSignature(signature string, stalled []s
 		}
 		return signature, false
 	}
+	// The request is recorded as known only once the decision acts on it
+	// (commitMergeConflictRequest): an observation that merely matches a
+	// hold may carry a request a newer one replaced.
+	s.pendingMergeConflictRequest = signature
+	return signature, known == ""
+}
+
+// commitMergeConflictRequest records the merge-conflict request the decision
+// resolved as the request known for its head. It runs when the decision
+// relaunches on it, or when it is the first request ever known for the head,
+// which waits once but is recorded so a different one later is progress.
+func (s *runSession) commitMergeConflictRequest() {
+	signature := s.pendingMergeConflictRequest
+	s.pendingMergeConflictRequest = ""
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return
+	}
 	if s.knownMergeConflictRequests == nil {
 		s.knownMergeConflictRequests = make(map[string]string)
 	}
-	s.knownMergeConflictRequests[key] = signature
+	s.knownMergeConflictRequests[mergeConflictKey(parsed)] = signature
 	s.latestMergeConflictSignature = signature
-	return signature, known == ""
 }
 
 // firstIdentityMatchesHold reports whether a request-less hold exists for the

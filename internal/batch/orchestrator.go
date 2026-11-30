@@ -3016,6 +3016,10 @@ type runSession struct {
 	pendingResumeSignature string
 	// pendingResumeRound becomes lastResumeRound when the selected resume launches.
 	pendingResumeRound string
+	// pendingMergeConflictRequest is the merge-conflict request the current
+	// continuity decision resolved; it becomes known only if the decision
+	// acts on it.
+	pendingMergeConflictRequest string
 	// knownMergeConflictRequests holds, per merge-conflict head, the last
 	// signature this session observed with a delegated review request, so an
 	// observation that omits the request resolves to it (#3051).
