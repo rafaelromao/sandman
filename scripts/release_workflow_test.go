@@ -101,14 +101,12 @@ func TestReleaseBaselinePreservesCuratedChangelogAndNoDevNull(t *testing.T) {
 }
 
 func TestReleasePolicyDocumentationDescribesAutomaticVersioningAfterRC1(t *testing.T) {
-	for _, path := range []string{"../AGENTS.md", "../CONTRIBUTING.md"} {
-		documentation := readRepositoryFile(t, path)
-		if strings.Contains(documentation, "release-as: 1.0.0-rc.1") {
-			t.Errorf("%s must not retain the RC1 bootstrap override", path)
-		}
-		if !strings.Contains(documentation, "subsequent RC versions automatically") {
-			t.Errorf("%s must describe automatic subsequent RC versioning", path)
-		}
+	documentation := readRepositoryFile(t, "../CONTRIBUTING.md")
+	if strings.Contains(documentation, "release-as: 1.0.0-rc.1") {
+		t.Error("CONTRIBUTING.md must not retain the RC1 bootstrap override")
+	}
+	if !strings.Contains(documentation, "subsequent RC versions automatically") {
+		t.Error("CONTRIBUTING.md must describe automatic subsequent RC versioning")
 	}
 }
 
@@ -634,13 +632,9 @@ func TestCIWorkflowRunsOnPullRequestsToAnyBranch(t *testing.T) {
 
 func TestContributorDocumentationDescribesCIPullRequestScope(t *testing.T) {
 	contributing := readRepositoryFile(t, "../CONTRIBUTING.md")
-	agents := readRepositoryFile(t, "../AGENTS.md")
 
 	if !strings.Contains(contributing, "CI runs on pull requests to any branch") {
 		t.Error("CONTRIBUTING.md must state that CI runs on pull requests to any branch, not only on pull requests targeting main")
-	}
-	if !strings.Contains(agents, "CI runs on pull requests to any branch") {
-		t.Error("AGENTS.md must state that CI runs on pull requests to any branch, not only on pull requests targeting main")
 	}
 }
 

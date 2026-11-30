@@ -46,10 +46,20 @@ Sandman is a Go CLI with most application code under `internal/`, public documen
 
 ## Where to start
 
-For command behavior, start in `internal/cmd/`, then follow the injected dependencies into the relevant package.
+For command wiring or test substitution, start at `cmd.Dependencies` in
+`internal/cmd/root.go`, then follow the relevant command constructor.
 
-For run lifecycle or batch behavior, start in `internal/batch/` and trace how sandboxes and run events are produced.
+For batch execution or sandbox lifecycle, start at the row driver and
+`RunExecutor` in `internal/batch/row_driver.go` and `internal/batch/row_spec.go`.
+Trace `runDeps` and `OrchestratorOpt` for injection.
+
+For agent flags, launch environment, session reuse, output, quota or context
+handling, start at `strategyFor` in `internal/batch/agent_strategy.go` and the
+selected strategy; Claude Code's is in `internal/batch/claude_strategy.go`.
 
 For status or history behavior, start with the event log and run-state projection rather than looking for a mutable status record.
 
 For filesystem layout questions, use [Disk Layout](../architecture/disk-layout.md) first, then inspect the package that owns the specific file.
+
+For process coordination, start with the Unix domain socket paths and trace
+ownership through creation and cleanup.
