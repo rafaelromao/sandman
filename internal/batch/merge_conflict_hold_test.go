@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -758,4 +759,62 @@ func TestMergeConflictHold_HeldObservationDoesNotReplaceTheKnownRequest(t *testi
 			t.Fatalf("CI repair = %v, want T2's remaining two relaunches", got)
 		}
 	})
+}
+
+// Identifying a legacy request-less entry replaces it in its own ledger slot:
+// with a full ledger, an ordinary wait carries every existing stall without
+// evicting one, so unchanged T0 and T1 still wait and a new request resumes.
+func TestMergeConflictHold_IdentifiedLegacyEntryKeepsItsSlot(t *testing.T) {
+	t0, t1 := mergeConflictEvidence("T0", "R0"), mergeConflictEvidence("T1", "R1")
+	none := mergeConflictEvidence("")
+	ledger := []any{resumeSignature(t0, "head-1")}
+	for i := 0; len(ledger) < maxStalledResumes-1; i++ {
+		ledger = append(ledger, resumeSignature(map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "head_sha": "head-1", "ci_execution_id": fmt.Sprintf("old-%d", i)}, "head-1"))
+	}
+	ledger = append(ledger, resumeSignature(none, "head-1"))
+	at := time.Now()
+	newLog := func() *spyEventLog {
+		return &spyEventLog{events: []events.Event{
+			{Type: "run.started", RunID: "run", Timestamp: at, Payload: map[string]any{"branch": "b"}},
+			{Type: "run.resumed", RunID: "run", Timestamp: at, Payload: map[string]any{
+				"gate": "merge-conflict", "review_request": map[string]any{"trigger_id": "T1", "head_sha": "head-1", "responses": []any{map[string]any{"id": "R1"}}},
+			}},
+			{Type: "run.await", RunID: "run", Timestamp: at, Payload: map[string]any{"await": true, "resume_stalled": true, stalledResumesKey: ledger}},
+		}}
+	}
+	pending := map[string]any{"gate": "pending", "reason": "CI_PENDING", "head_sha": "head-1", "ci_wait": map[string]any{"execution": "changed"}}
+	writers := map[string]func(t *testing.T, log *spyEventLog){
+		"session writer": func(t *testing.T, log *spyEventLog) {
+			s := loggedSession(log, "head-1")
+			wait := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: pending})
+			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, wait.Evidence)
+		},
+		"batch writer": func(t *testing.T, log *spyEventLog) {
+			wait := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleAwait, Evidence: pending})
+			e := &runExecutor{deps: runDeps{eventLog: log}}
+			row := RowSpec{IssueNumber: 42, RunID: "run", Branches: map[int]string{42: "b"}, BaseBranch: "main", BatchID: "batch"}
+			if err := e.persistObservedAwait(t.Context(), row, wait.Evidence); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name   string
+				latest map[string]any
+				want   lifecycleAction
+			}{
+				{"unchanged T0 waits", t0, lifecycleAwait},
+				{"unchanged T1 waits", t1, lifecycleAwait},
+				{"new request resumes", mergeConflictEvidence("T2", "R2"), lifecycleResume},
+			} {
+				log := newLog()
+				write(t, log)
+				if verdict := applyContinuityForTest(loggedSession(log, "head-1"), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: tc.latest}); verdict.Action != tc.want {
+					t.Fatalf("%s after an ordinary wait: verdict = %v/%v, want %v", tc.name, verdict.Action, verdict.Evidence, tc.want)
+				}
+			}
+		})
+	}
 }

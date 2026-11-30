@@ -300,14 +300,19 @@ func bindRequestlessEntries(bindings map[string]string, payload map[string]any, 
 	}
 }
 
-// identifyRequestlessHold gives each request-less merge-conflict entry of the
-// current hold the request it was bound to when it entered the ledger, as a
-// hold an earlier binary wrote may lack it. The original entry is kept.
+// identifyRequestlessHold replaces each request-less merge-conflict entry of
+// the current hold with the request it was bound to when it entered the
+// ledger, as a hold an earlier binary wrote may lack it. The identified entry
+// takes the original's slot, so the bounded ledger never grows and carrying
+// it forward evicts no other stall.
 func identifyRequestlessHold(stalled []string, bindings map[string]string) []string {
-	out := stalled
+	out := make([]string, 0, len(stalled))
 	for _, entry := range stalled {
-		if bound := bindings[entry]; bound != "" && !slices.Contains(out, bound) {
-			out = append(slices.Clone(out), bound)
+		if bound := bindings[entry]; bound != "" {
+			entry = bound
+		}
+		if !slices.Contains(out, entry) {
+			out = append(out, entry)
 		}
 	}
 	return out
