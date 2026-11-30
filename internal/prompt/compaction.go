@@ -928,15 +928,19 @@ func capNextStep(doc taskDocument, want *outline, end, from, to int, style capSt
 		case !cut && available > 0 && (available >= section.headingLength || section.underlined):
 			keep, closer := len(cutOutsideBlocks(section, available)), ""
 			tooShort := func(keep int) bool { return text+doc.textSize(start, start+keep) < nextStepLimit/2 }
+			// A cut can leave out the item that made it safe, and backs up.
+			backUp := func() {
+				if i < first {
+					if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
+						keep, closer = safe, ""
+					}
+				}
+			}
+			backUp()
 			if style == capInside && tooShort(keep) {
 				// A long line or code block would waste most of the limit.
 				keep, closer = cutInside(section, available)
-			}
-			// A line break can leave out the item that made the cut safe.
-			if i < first {
-				if safe := doc.siblingCut(start+keep, sections[first]) - start; safe < keep {
-					keep, closer = safe, ""
-				}
+				backUp()
 			}
 			// Nor may a cut part a heading from its underline: one moving whole
 			// that would waste most of the limit is cut inside and closed with

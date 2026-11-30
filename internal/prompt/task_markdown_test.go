@@ -2012,3 +2012,26 @@ func TestCompactTask_CutsInsideWhenTheOutsideCutHoldsTooLittleText(t *testing.T)
 		t.Fatalf("compacted twice:\n%.600s", again.Content)
 	}
 }
+
+// A cut backed up for a kept list item is measured where it was backed up to,
+// so a longer one inside a line is still tried.
+func TestCompactTask_CutsInsideAfterBackingUpForAKeptItem(t *testing.T) {
+	const opening, plan = "- NOW: verify rollback.\n", "  - ## Plan\n    Keep the rollout plan.\n"
+	body := opening + strings.Repeat("- old log row\n", 200) + "-  bridge " + strings.Repeat("trace ", 1000) + "\n" + plan
+	task := strings.Replace(structuredTask(checkpoints(10, 1000)...), "Implement the first slice.\n", body, 1)
+	depth := headingDepth(t, task, "Plan")
+
+	got := compact(task, true)
+
+	from, to := strings.Index(got.Content, nextStepHeading), strings.Index(got.Content, "## Required Order")
+	step := got.Content[from:to]
+	if !got.Compacted || !strings.Contains(step, opening) || !strings.Contains(step, plan) || len(step) > nextStepLimit+len(plan)+len("\n\n***\n\n") || !strings.Contains(step, "-  bridge trace") || strings.Contains(got.Content, "c1 c1") {
+		t.Fatalf("compacted = %t (%s): %d bytes", got.Compacted, got.Reason, len(step))
+	}
+	if now := headingDepth(t, got.Content, "Plan"); now != depth {
+		t.Fatalf("depth %d became %d", depth, now)
+	}
+	if again := compact(got.Content, true); again.Compacted {
+		t.Fatalf("compacted twice:\n%.600s", again.Content)
+	}
+}
