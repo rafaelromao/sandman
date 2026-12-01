@@ -522,9 +522,13 @@ func (c *CLIClient) observeManagedCIReplacement(
 	}
 	observation.Replacement = replacement
 	if replacement != nil && managedCISourceHasIndependentFailures(observation.Failures) {
-		if jobs, jobsErr := c.listManagedWorkflowJobs(ctx, scope.owner, scope.repo, replacement.RunID); jobsErr == nil {
-			observation.ReplacementJobs = managedCIJobsForAttempt(jobs, replacement.Attempt)
+		jobs, jobsErr := c.listManagedWorkflowJobs(ctx, scope.owner, scope.repo, replacement.RunID)
+		if jobsErr != nil {
+			// Without the replacement's job inventory, the source failures
+			// cannot be shown to be current or superseded.
+			return observation, fmt.Errorf("managed CI observation: list replacement jobs: %w", jobsErr)
 		}
+		observation.ReplacementJobs = managedCIJobsForAttempt(jobs, replacement.Attempt)
 	}
 	if replacement != nil && replacement.Status == "completed" && replacement.Conclusion != "success" {
 		failures, err := c.diagnoseManagedCIExecutionFailure(ctx, scope.owner, scope.repo, request, *replacement)

@@ -139,101 +139,15 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				}
 			}
 			if retainedExecution != nil {
-				if result.Failure.Repository == "" {
-					name, repoErr := s.deps.githubClient.RepoName(ctx)
-					if repoErr != nil || strings.TrimSpace(name) == "" {
-						result.Failure.Unknown = true
-					} else {
-						result.Failure.Repository = strings.TrimSpace(name)
-					}
-				}
-				if strings.EqualFold(retainedExecution.Repository, result.Failure.Repository) {
-					if checks := managedCIVisibleActiveChecksForRun(result.PR, retainedExecution); len(checks) > 0 {
-						activeExecution, activeErr := s.observeManagedCIActiveExecution(
-							ctx, *retainedExecution, checks,
-						)
-						if activeErr == nil {
-							result.Failure.Repository = activeExecution.Repository
-							result.Failure.Replacement = activeExecution
-							retainedExecutionRefreshed = true
-						} else if refresher, ok := s.deps.githubClient.(github.ManagedCIExecutionRefresher); ok {
-							refreshed, refreshErr := refresher.RefreshManagedCIExecution(ctx, *retainedExecution)
-							if refreshErr != nil ||
-								!managedCIRefreshedExecutionMatches(*retainedExecution, refreshed) {
-								result.Failure.Unknown = true
-							} else {
-								result.Failure.Repository = refreshed.Repository
-								result.Failure.Replacement = &refreshed
-								retainedExecutionRefreshed = true
-								if strings.EqualFold(strings.TrimSpace(refreshed.Status), "completed") &&
-									!strings.EqualFold(strings.TrimSpace(refreshed.Conclusion), "success") {
-									diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, refreshed)
-									if diagnosis.Unknown {
-										result.Failure.Unknown = true
-										retainedExecutionRefreshed = false
-									} else if diagnosis.Replacement != nil {
-										result.Failure.Replacement = diagnosis.Replacement
-										result.Failure.ReplacementFailures = diagnosis.ReplacementFailures
-										result.Failure.IndependentFailure = result.Failure.IndependentFailure || diagnosis.IndependentFailure
-										if diagnosis.IndependentFailure {
-											result.PR, result.ReplacementFailure = managedCIReplacementFailurePR(
-												result.PR, diagnosis.Replacement, diagnosis.ReplacementFailures,
-											)
-										}
-									}
-								}
-							}
-						} else {
-							result.Failure.Unknown = true
-						}
-					} else if refresher, ok := s.deps.githubClient.(github.ManagedCIExecutionRefresher); ok {
-						refreshed, refreshErr := refresher.RefreshManagedCIExecution(ctx, *retainedExecution)
-						if refreshErr != nil ||
-							!managedCIRefreshedExecutionMatches(*retainedExecution, refreshed) {
-							result.Failure.Unknown = true
-						} else {
-							result.Failure.Repository = refreshed.Repository
-							result.Failure.Replacement = &refreshed
-							retainedExecutionRefreshed = true
-							if strings.EqualFold(strings.TrimSpace(refreshed.Status), "completed") &&
-								!strings.EqualFold(strings.TrimSpace(refreshed.Conclusion), "success") {
-								diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, refreshed)
-								if diagnosis.Unknown {
-									result.Failure.Unknown = true
-									retainedExecutionRefreshed = false
-								} else if diagnosis.Replacement != nil {
-									result.Failure.Replacement = diagnosis.Replacement
-									result.Failure.ReplacementFailures = diagnosis.ReplacementFailures
-									result.Failure.IndependentFailure = result.Failure.IndependentFailure || diagnosis.IndependentFailure
-									if diagnosis.IndependentFailure {
-										result.PR, result.ReplacementFailure = managedCIReplacementFailurePR(
-											result.PR, diagnosis.Replacement, diagnosis.ReplacementFailures,
-										)
-									}
-								}
-							}
-						}
-					} else if strings.EqualFold(strings.TrimSpace(retainedExecution.Status), "completed") &&
-						!strings.EqualFold(strings.TrimSpace(retainedExecution.Conclusion), "success") {
-						diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, *retainedExecution)
-						if diagnosis.Unknown {
-							result.Failure.Unknown = true
-						} else if diagnosis.Replacement != nil {
-							result.Failure.Repository = diagnosis.Repository
-							result.Failure.Replacement = diagnosis.Replacement
-							result.Failure.ReplacementFailures = diagnosis.ReplacementFailures
-							result.Failure.IndependentFailure = result.Failure.IndependentFailure || diagnosis.IndependentFailure
-							if diagnosis.IndependentFailure {
-								result.PR, result.ReplacementFailure = managedCIReplacementFailurePR(
-									result.PR, diagnosis.Replacement, diagnosis.ReplacementFailures,
-								)
-							}
-						}
-					} else {
-						result.Failure.Unknown = true
-					}
-				} else if !result.Failure.Unknown {
-					result.Failure.Unknown = true
+				var retainedReadFailed bool
+				retainedExecutionRefreshed, retainedReadFailed = s.reconcileRetainedManagedCIExecution(ctx, &result, *retainedExecution)
+				if retainedReadFailed &&
+					managedCIRetainedExecutionMaySupersedeSource(result.Failure.Source, *retainedExecution) {
+					// The retained replacement may already be rerunning the
+					// source's failed checks. Without its current inventory the
+					// source failure is not proven current, so it cannot
+					// authorize repair; only a confirmed replacement failure can.
+					result.Failure.IndependentFailure = result.ReplacementFailure != nil
 				}
 			}
 		}
@@ -269,6 +183,103 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		}
 	}
 	return result
+}
+
+// reconcileRetainedManagedCIExecution brings the retained replacement up to
+// date with one read-only observation and diagnoses a completed failure. It is
+// the only path that refreshes retained execution evidence. refreshed reports
+// a current, fully diagnosed execution. readFailed reports a failed, missing
+// or contradictory read of evidence the client can provide; an absent optional
+// capability leaves the observation unknown without being a failed read.
+func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
+	ctx context.Context,
+	result *managedCILifecycleObservation,
+	retained github.ManagedCIExecution,
+) (refreshed, readFailed bool) {
+	if result.Failure.Repository == "" {
+		name, repoErr := s.deps.githubClient.RepoName(ctx)
+		if repoErr != nil || strings.TrimSpace(name) == "" {
+			result.Failure.Unknown = true
+			return false, true
+		}
+		result.Failure.Repository = strings.TrimSpace(name)
+	}
+	if !strings.EqualFold(retained.Repository, result.Failure.Repository) {
+		result.Failure.Unknown = true
+		return false, false
+	}
+	checks := managedCIVisibleActiveChecksForRun(result.PR, &retained)
+	if len(checks) > 0 {
+		if active, activeErr := s.observeManagedCIActiveExecution(ctx, retained, checks); activeErr == nil {
+			result.Failure.Repository = active.Repository
+			result.Failure.Replacement = active
+			return true, false
+		}
+	}
+	refresher, canRefresh := s.deps.githubClient.(github.ManagedCIExecutionRefresher)
+	if !canRefresh {
+		// Visible active checks mean a newer attempt may be running, so the
+		// retained checkpoint cannot be diagnosed as the current execution.
+		if len(checks) == 0 && strings.EqualFold(strings.TrimSpace(retained.Status), "completed") &&
+			!strings.EqualFold(strings.TrimSpace(retained.Conclusion), "success") {
+			// A completed attempt is immutable, so the retained checkpoint can
+			// still be diagnosed, but it is not a fresh read of the run.
+			s.applyRetainedManagedCIDiagnosis(ctx, result, retained)
+			return false, false
+		}
+		result.Failure.Unknown = true
+		return false, false
+	}
+	current, refreshErr := refresher.RefreshManagedCIExecution(ctx, retained)
+	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
+		result.Failure.Unknown = true
+		return false, true
+	}
+	result.Failure.Repository = current.Repository
+	result.Failure.Replacement = &current
+	if strings.EqualFold(strings.TrimSpace(current.Status), "completed") &&
+		!strings.EqualFold(strings.TrimSpace(current.Conclusion), "success") {
+		diagnosed := s.applyRetainedManagedCIDiagnosis(ctx, result, current)
+		return diagnosed, !diagnosed
+	}
+	return true, false
+}
+
+// applyRetainedManagedCIDiagnosis evaluates a completed, non-successful
+// retained execution afresh. A confirmed code/test failure becomes current
+// repair evidence; a verified hosted-runner shortage keeps the terminal
+// execution; anything else is inconclusive.
+func (s *lifecycleObserver) applyRetainedManagedCIDiagnosis(
+	ctx context.Context,
+	result *managedCILifecycleObservation,
+	execution github.ManagedCIExecution,
+) bool {
+	diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, execution)
+	if diagnosis.Unknown || diagnosis.Replacement == nil {
+		result.Failure.Unknown = true
+		return false
+	}
+	result.Failure.Repository = diagnosis.Repository
+	result.Failure.Replacement = diagnosis.Replacement
+	result.Failure.ReplacementFailures = diagnosis.ReplacementFailures
+	result.Failure.IndependentFailure = result.Failure.IndependentFailure || diagnosis.IndependentFailure
+	if diagnosis.IndependentFailure {
+		result.PR, result.ReplacementFailure = managedCIReplacementFailurePR(
+			result.PR, diagnosis.Replacement, diagnosis.ReplacementFailures,
+		)
+	}
+	return true
+}
+
+// managedCIRetainedExecutionMaySupersedeSource reports whether the retained
+// execution is the source itself or a newer same-workflow execution, and so
+// may already have rerun the source's failed checks.
+func managedCIRetainedExecutionMaySupersedeSource(
+	source *github.ManagedCIExecution,
+	retained github.ManagedCIExecution,
+) bool {
+	return source != nil && (managedCIExecutionIdentityMatches(*source, retained) ||
+		managedCIReplacementFollows(*source, retained))
 }
 
 func managedCIRefreshedExecutionMatches(
@@ -390,13 +401,34 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 		Replacement: &execution, ReplacementFailures: failures,
 	}
 	confirmed, hasConfirmedFailure, valid := managedCIConfirmedReplacementFailures(diagnosis)
-	if !valid || !hasConfirmedFailure {
+	if !valid || len(failures) == 0 {
 		return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
+	}
+	if !hasConfirmedFailure {
+		if !managedCIFailuresAreVerifiedShortage(failures) {
+			// An unexplained terminal failure stays inconclusive.
+			return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
+		}
+		// A verified hosted-runner shortage is a verified terminal state, not
+		// a lookup failure. It does not authorize code repair.
+		return managedCIFailureObservation{Repository: execution.Repository, Replacement: &execution}
 	}
 	return managedCIFailureObservation{
 		Repository: execution.Repository, Replacement: &execution,
 		IndependentFailure: hasConfirmedFailure, ReplacementFailures: confirmed,
 	}
+}
+
+// managedCIFailuresAreVerifiedShortage reports whether every diagnosed failure
+// is a verified hosted-runner shortage. Aggregate failures are not attributed
+// to the shortage here.
+func managedCIFailuresAreVerifiedShortage(failures []github.ManagedCIFailureEvidence) bool {
+	for _, failure := range failures {
+		if failure.Classification != github.ManagedCIRunnerShortage {
+			return false
+		}
+	}
+	return len(failures) > 0
 }
 
 func managedCIExecutionIdentityMatches(left, right github.ManagedCIExecution) bool {

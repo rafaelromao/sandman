@@ -368,7 +368,13 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 	if pr != nil && (strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING")) {
 		return lifecycleRemediationDecision("merge-conflict", "MERGE_CONFLICT", "rebase or merge the base branch, resolve conflicts, and push a new head", pr, evidence.payload)
 	}
-	if pr != nil && strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") {
+	rollup := ""
+	if pr != nil {
+		rollup = strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup))
+	}
+	if pr != nil && (rollup == "failure" || rollup == "") {
+		// The verified replacement, not the rollup string, authorizes this
+		// bounded wait: its jobs may not appear in the PR rollup yet.
 		if managedCIReplacementStillResolves(evidence.payload, pr, repository) {
 			extras := cloneLifecycleExtras(evidence.payload)
 			if extras == nil {
@@ -376,7 +382,11 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 			}
 			extras["pull_request"] = pr.Number
 			extras["head_sha"] = pr.HeadRefOid
-			extras["reason"] = "CI_FAILURE"
+			if rollup == "failure" {
+				extras["reason"] = "CI_FAILURE"
+			} else {
+				delete(extras, "reason")
+			}
 			extras["next_action"] = "wait for the verified newer current-head Actions execution to finish and for its required-check rollup to become authoritative"
 			extras["gate"] = string(lifecycleGatePending)
 			extras["await"] = true
@@ -386,6 +396,8 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 				string(lifecycleGatePending), evidence.payload,
 			)
 		}
+	}
+	if pr != nil && rollup == "failure" {
 		prerequisite := ciRerunPrerequisiteFor(pr, headSHA, repository)
 		action, hasAction := ciRerunActionFromPayload(evidence.payload[ciRerunActionKey])
 		if prerequisite != nil && hasAction && action.matchesPrerequisite(prerequisite) &&
@@ -1289,6 +1301,12 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				} else {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
+				}
+			case "":
+				// No checks are in the rollup yet. Only a verified replacement
+				// execution binds or advances a CI wait here.
+				if waitExecution != nil {
+					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				}
 			default:
 				if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||

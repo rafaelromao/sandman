@@ -1305,7 +1305,17 @@ func TestLifecycleObservation_RediagnosesRetainedFailureUnderPendingRollup(t *te
 		wantKind             lifecycleVerdictKind
 		wantRepair           bool
 		supersedingActiveRun bool
+		wantShortage         bool
 	}{
+		{
+			name: "verified shortage on the retained replacement is not a lookup failure",
+			failures: []github.ManagedCIFailureEvidence{{
+				JobID: 991, RunID: 102, Attempt: 1, CheckName: "build-macos",
+				DetailsURL:     "https://github.com/owner/repo/actions/runs/102/job/991",
+				Classification: github.ManagedCIRunnerShortage,
+			}},
+			wantAction: lifecycleAwait, wantShortage: true,
+		},
 		{
 			name: "confirmed completed replacement failure resumes repair",
 			failures: []github.ManagedCIFailureEvidence{{
@@ -1399,6 +1409,15 @@ func TestLifecycleObservation_RediagnosesRetainedFailureUnderPendingRollup(t *te
 			if len(client.executions) != 1 || client.executions[0] != *replacement {
 				t.Fatalf("diagnosed executions = %+v, want exactly retained replacement %+v",
 					client.executions, *replacement)
+			}
+			if test.wantShortage {
+				wait, _ := verdict.Evidence["ci_wait"].(map[string]any)
+				execution, _ := wait["actions_execution"].(map[string]any)
+				if verdict.Evidence["lookup_error"] != nil || execution["status"] != "completed" ||
+					execution["conclusion"] != "failure" {
+					t.Fatalf("verified replacement shortage was not kept as its terminal execution: %+v", verdict.Evidence)
+				}
+				return
 			}
 			if test.wantRepair {
 				if verdict.ciExecutionID != "actions:9:102:1" ||
@@ -2337,6 +2356,101 @@ func TestLifecycleObservation_RefreshesRetainedReplacementDespiteStaleFailureRol
 	}
 }
 
+func TestLifecycleObservation_EmptyRollupKeepsVerifiedReplacementWait(t *testing.T) {
+	tests := []struct {
+		name, status, conclusion, wantOutcome string
+	}{
+		{name: "running replacement", status: "in_progress", wantOutcome: "pending_past_deadline"},
+		{name: "passed replacement", status: "completed", conclusion: "success", wantOutcome: "passed_required_check_rollup_stale"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Unix(6_650, 0).UTC()
+			workDir := t.TempDir()
+			// The replacement's jobs are not in the PR rollup yet, so a clean PR
+			// has no checks at all.
+			pr := &github.PR{
+				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
+				MergeStateStatus: "CLEAN",
+			}
+			retained := github.ManagedCIExecution{
+				Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base-sha", HeadSHA: "current-sha",
+				WorkflowID: 273743359, Event: "pull_request", RunID: 102, RunNumber: 5289, Attempt: 1,
+				Status: "queued",
+			}
+			seed := &runSession{opts: runSessionOptions{now: func() time.Time { return now }}}
+			waitEvidence, err := seed.ciWaitEvidence(t.Context(), workDir, pr, "current-sha", &retained)
+			if err != nil {
+				t.Fatalf("seed retained replacement wait: %v", err)
+			}
+			wait := waitEvidence["ci_wait"].(map[string]any)
+			deadline := wait["deadline_unix_seconds"].(int64)
+			runID := "run-empty-rollup-replacement"
+			eventLog := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: runID, Issue: 42, Payload: map[string]any{"branch": gateTestBranch}},
+				{Type: "run.await", RunID: runID, Issue: 42, Payload: map[string]any{
+					"await_reason": "pending", "branch": gateTestBranch, "ci_wait": wait,
+				}},
+			}}
+			refreshed := retained
+			refreshed.Status, refreshed.Conclusion = test.status, test.conclusion
+			client := &retainedManagedCIFailureClient{
+				fakeGitHubClient: &fakeGitHubClient{
+					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					prs:    map[string]*github.PR{gateTestBranch: pr},
+				},
+				refreshed: &refreshed,
+			}
+			newSession := func() *runSession {
+				return &runSession{
+					issueNumber: 42, deps: runDeps{
+						githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+					},
+					renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
+					opts: runSessionOptions{
+						now:         func() time.Time { return now },
+						currentHead: func(string) (string, error) { return "current-sha", nil },
+					},
+				}
+			}
+			request := lifecycleObservationRequest{
+				WorkDir: workDir, Branch: gateTestBranch, RunID: runID,
+				HostPathsReady: true, AttemptStatus: "success",
+			}
+			now = now.Add(5 * time.Minute)
+			observed := newLifecycleObserver(newSession()).Observe(t.Context(), request)
+			observedWait, _ := observed.Evidence["ci_wait"].(map[string]any)
+			execution, _ := observedWait["actions_execution"].(map[string]any)
+			if observed.Action != lifecycleAwait || observed.Kind == lifecycleVerdictGitHubUnavailable ||
+				observed.ImplementorWork || observed.Evidence["gate"] != string(lifecycleGatePending) ||
+				execution["status"] != test.status || observedWait["deadline_unix_seconds"] != deadline {
+				t.Fatalf("empty rollup released the verified replacement wait: %+v", observed)
+			}
+			eventLog.events = append(eventLog.events, events.Event{
+				Type: "run.await", RunID: runID, Issue: 42, Payload: cloneLifecycleExtras(observed.Evidence),
+			})
+
+			// A restarted observer keeps the same execution and deadline.
+			now = now.Add(5 * time.Minute)
+			restarted := newLifecycleObserver(newSession()).Observe(t.Context(), request)
+			restartedWait, _ := restarted.Evidence["ci_wait"].(map[string]any)
+			if restarted.Action != lifecycleAwait || restarted.ImplementorWork ||
+				restartedWait["execution_id"] != wait["execution_id"] ||
+				restartedWait["deadline_unix_seconds"] != deadline {
+				t.Fatalf("restart changed the replacement wait: %+v", restarted)
+			}
+
+			now = time.Unix(deadline, 0).UTC()
+			expired := newLifecycleObserver(newSession()).Observe(t.Context(), request)
+			if expired.Action != lifecycleAwait || !continuityHoldPayload(expired.Evidence) ||
+				stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+				stringEvidence(expired.Evidence, "replacement_ci_outcome") != test.wantOutcome {
+				t.Fatalf("empty-rollup replacement expiry = %+v, want the existing CI timeout hold", expired)
+			}
+		})
+	}
+}
+
 func TestLifecycleObservation_RefreshesRetainedReplacementAfterStalePendingLink(t *testing.T) {
 	now := time.Unix(6_700, 0).UTC()
 	workDir := t.TempDir()
@@ -2651,8 +2765,23 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 		omitListing     bool
 		wantRepair      bool
 		jobsErr         error
+		observeErr      error
+		refreshErr      error
 	}{
 		{name: "queued replacement without failed check", wantRepair: true},
+		{
+			// The listing found the replacement but could not read its jobs.
+			name: "listed replacement with failed job reads is inconclusive", omitListing: true,
+			observeErr: errors.New("list replacement jobs"), jobsErr: errors.New("job read unavailable"),
+		},
+		{
+			name: "complete exact inventory without the failed check repairs", omitListing: true,
+			observeErr: errors.New("list replacement jobs"), wantRepair: true,
+		},
+		{
+			name: "omitted listing with failed refresh is inconclusive", omitListing: true,
+			refreshErr: errors.New("refresh unavailable"),
+		},
 		{name: "missing exact jobs evidence is inconclusive", omitListing: true, jobsErr: errors.New("job read unavailable")},
 		{
 			name: "skipped matching job does not replace the failed check", wantRepair: true,
@@ -2731,9 +2860,10 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
 						prs:    map[string]*github.PR{gateTestBranch: pr},
 					},
-					observation: observation,
+					observation: observation, err: test.observeErr,
 				},
 				refreshed: &replacement, jobs: test.replacementJobs, jobsErr: test.jobsErr,
+				refreshErr: test.refreshErr,
 			}
 			session := &runSession{
 				issueNumber: 42, deps: runDeps{
@@ -2752,6 +2882,12 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 			if test.jobsErr != nil {
 				if verdict.Action != lifecycleAwait || verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.ciRepairRequired {
 					t.Fatalf("jobs lookup failure authorized repair: %+v", verdict)
+				}
+				return
+			}
+			if test.refreshErr != nil {
+				if verdict.Action != lifecycleAwait || verdict.ciRepairRequired {
+					t.Fatalf("failed retained refresh authorized repair: %+v", verdict)
 				}
 				return
 			}

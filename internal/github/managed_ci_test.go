@@ -1091,6 +1091,37 @@ func TestCLIClient_ManagedCIReadsReplacementJobsForIndependentSourceFailures(t *
 	}
 }
 
+func TestCLIClient_ManagedCIReportsFailedReplacementJobInventory(t *testing.T) {
+	runner := &fakeRunner{responses: []fakeResponse{
+		{output: `{"name":"repo","owner":{"login":"owner"}}`},
+		{output: `{"total_count":2,"jobs":[
+			{"id":11,"run_id":101,"run_attempt":1,"name":"build-macos","status":"completed","conclusion":"cancelled","runner_name":null,"runner_id":null,"steps":[],"check_run_url":"https://api.github.com/repos/owner/repo/check-runs/731"},
+			{"id":12,"run_id":101,"run_attempt":1,"name":"unit-tests","status":"completed","conclusion":"failure","runner_name":"runner","runner_id":42,"steps":[{"name":"Run tests","status":"completed","conclusion":"failure"}],"check_run_url":"https://api.github.com/repos/owner/repo/check-runs/732"}
+		]}`},
+		{output: `{"id":101,"run_number":51,"run_attempt":1,"workflow_id":9,"event":"pull_request","status":"completed","conclusion":"failure","head_sha":"head","pull_requests":[{"number":17,"base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}]}`},
+		{output: `[{"annotation_level":"failure","message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]`},
+		{output: `[{"annotation_level":"failure","message":"--- FAIL: TestCurrentHead (0.00s)","path":"internal/example_test.go","start_line":10}]`},
+		{output: `{"total_count":2,"workflow_runs":[
+			{"id":101,"run_number":51,"run_attempt":1,"workflow_id":9,"event":"pull_request","status":"completed","conclusion":"failure","head_sha":"head","pull_requests":[{"number":17,"base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}]},
+			{"id":102,"run_number":52,"run_attempt":1,"workflow_id":9,"event":"pull_request","status":"queued","head_sha":"head","pull_requests":[{"number":17,"base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}]}
+		]}`},
+		{err: errors.New("gh api: HTTP 502")},
+	}}
+	observation, err := (&CLIClient{runner: runner}).ObserveManagedCI(context.Background(), ManagedCIRequest{
+		Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base",
+		HeadSHA: "head", FailedWorkflowRunID: "101",
+		FailedChecks: []CIFailedCheck{
+			{Name: "build-macos", DetailsURL: "https://github.com/owner/repo/actions/runs/101/job/11"},
+			{Name: "unit-tests", DetailsURL: "https://github.com/owner/repo/actions/runs/101/job/12"},
+		},
+	})
+	// A failed inventory cannot show whether the replacement reran the failed
+	// check, so it is reported instead of looking like "no such job".
+	if err == nil || observation.ReplacementJobs != nil || len(observation.Failures) != 2 {
+		t.Fatalf("observation = %+v, err = %v; want the source evidence and a replacement jobs error", observation, err)
+	}
+}
+
 func TestCLIClient_ManagedCIDiagnosesCompletedReplacementFailure(t *testing.T) {
 	runner := &fakeRunner{responses: []fakeResponse{
 		{output: `{"name":"repo","owner":{"login":"owner"}}`},
