@@ -1995,6 +1995,39 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 			wantGate:   "ci-failure",
 		},
 		{
+			// The listing verified the replacement; only its job inventory
+			// failed. Unlike a failed listing, it may already be rerunning the
+			// failed check.
+			name:         "verified replacement with unreadable jobs waits on first observation",
+			failedChecks: failedCIChecks("101", "build-macos", "unit-tests"),
+			err:          errors.New("managed CI observation: list replacement jobs: HTTP 502"),
+			observation: github.ManagedCIObservation{
+				Source: github.ManagedCIExecution{
+					Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base-sha", HeadSHA: "current-sha",
+					WorkflowID: 273743359, Event: "pull_request", RunID: 101, RunNumber: 5288, Attempt: 1,
+					Status: "completed", Conclusion: "cancelled",
+				},
+				Failures: []github.ManagedCIFailureEvidence{
+					{
+						JobID: 138, RunID: 101, Attempt: 1, CheckName: "build-macos",
+						DetailsURL:     "https://github.com/owner/repo/actions/runs/101/job/11",
+						Classification: github.ManagedCIRunnerShortage,
+					},
+					{
+						JobID: 139, RunID: 101, Attempt: 1, CheckName: "unit-tests",
+						DetailsURL:     "https://github.com/owner/repo/actions/runs/101/job/12",
+						Classification: github.ManagedCIConfirmedCodeTestFailure,
+					},
+				},
+				Replacement: &github.ManagedCIExecution{
+					Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base-sha", HeadSHA: "current-sha",
+					WorkflowID: 273743359, Event: "pull_request", RunID: 102, RunNumber: 5289, Attempt: 1, Status: "queued",
+				},
+			},
+			wantAction: lifecycleAwait,
+			wantGate:   gateGitHubUnavailable,
+		},
+		{
 			name:         "confirmed independent source failure survives contradictory replacement",
 			failedChecks: failedCIChecks("101", "build-macos", "unit-tests"),
 			observation: github.ManagedCIObservation{
@@ -2446,6 +2479,75 @@ func TestLifecycleObservation_EmptyRollupKeepsVerifiedReplacementWait(t *testing
 				stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
 				stringEvidence(expired.Evidence, "replacement_ci_outcome") != test.wantOutcome {
 				t.Fatalf("empty-rollup replacement expiry = %+v, want the existing CI timeout hold", expired)
+			}
+		})
+	}
+}
+
+func TestLifecycleObservation_EmptyRollupConflictKeepsCIWaitRegistration(t *testing.T) {
+	for _, withReplacement := range []bool{false, true} {
+		name := "without retained replacement"
+		if withReplacement {
+			name = "with retained replacement"
+		}
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(6_680, 0).UTC()
+			workDir := t.TempDir()
+			// GitHub does not run pull_request CI on a conflicting head, so the
+			// rollup is empty.
+			pr := &github.PR{
+				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
+				MergeStateStatus: "DIRTY",
+			}
+			runID := "run-empty-rollup-conflict"
+			eventLog := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: runID, Issue: 42, Payload: map[string]any{"branch": gateTestBranch}},
+			}}
+			retained := github.ManagedCIExecution{
+				Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base-sha", HeadSHA: "current-sha",
+				WorkflowID: 273743359, Event: "pull_request", RunID: 102, RunNumber: 5289, Attempt: 1,
+				Status: "queued",
+			}
+			if withReplacement {
+				seed := &runSession{opts: runSessionOptions{now: func() time.Time { return now }}}
+				waitEvidence, err := seed.ciWaitEvidence(t.Context(), workDir, pr, "current-sha", &retained)
+				if err != nil {
+					t.Fatalf("seed retained replacement wait: %v", err)
+				}
+				eventLog.events = append(eventLog.events, events.Event{
+					Type: "run.await", RunID: runID, Issue: 42, Payload: map[string]any{
+						"await_reason": "pending", "branch": gateTestBranch, "ci_wait": waitEvidence["ci_wait"],
+					},
+				})
+			}
+			client := &retainedManagedCIFailureClient{
+				fakeGitHubClient: &fakeGitHubClient{
+					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					prs:    map[string]*github.PR{gateTestBranch: pr},
+				},
+				refreshed: &retained,
+			}
+			session := &runSession{
+				issueNumber: 42, deps: runDeps{githubClient: client, eventLog: eventLog, errorLog: io.Discard},
+				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
+				opts: runSessionOptions{
+					now:         func() time.Time { return now.Add(time.Minute) },
+					currentHead: func(string) (string, error) { return "current-sha", nil },
+				},
+			}
+			verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+				WorkDir: workDir, Branch: gateTestBranch, RunID: runID,
+				HostPathsReady: true, AttemptStatus: "success",
+			})
+			wait, ok := verdict.Evidence["ci_wait"].(map[string]any)
+			if verdict.Evidence["gate"] != "merge-conflict" || !ok {
+				t.Fatalf("conflicting empty-rollup PR lost its CI wait: %+v", verdict)
+			}
+			if _, replacement := wait["actions_execution"]; replacement != withReplacement {
+				t.Fatalf("CI wait replacement binding = %t, want %t: %#v", replacement, withReplacement, wait)
+			}
+			if _, err := readCIWaitRegistration(filepath.Join(workDir, ".sandman", "state", "17.ci_wait.json")); err != nil {
+				t.Fatalf("conflicting empty-rollup PR did not persist its CI wait: %v", err)
 			}
 		})
 	}

@@ -524,7 +524,17 @@ func classifyManagedCIFailureObservation(
 	err error,
 ) managedCIFailureObservation {
 	if err != nil {
-		return managedCIUncertainFailureObservation(repository, request, observation)
+		uncertain := managedCIUncertainFailureObservation(repository, request, observation)
+		if _, verifiedShortage, _ := managedCISourceFailureKinds(observation.Failures); verifiedShortage &&
+			uncertain.Source != nil && observation.Replacement != nil &&
+			managedCIReplacementFollows(observation.Source, *observation.Replacement) {
+			// The replacement's identity was verified but its job inventory or
+			// diagnosis was not read. It may already be rerunning the failed
+			// checks, so the source failure is not proven current. A failed
+			// listing, where no replacement is known, keeps the source failure.
+			uncertain.IndependentFailure = false
+		}
+		return uncertain
 	}
 	if !managedCIObservationMatchesRequest(observation, request) {
 		return managedCIUncertainFailureObservation(repository, request, observation)

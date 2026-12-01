@@ -1303,10 +1303,14 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
 				}
 			case "":
-				// No checks are in the rollup yet. Only a verified replacement
-				// execution binds or advances a CI wait here.
+				// No checks are in the rollup yet. A verified replacement
+				// execution binds or advances the CI wait; otherwise keep the
+				// ordinary conflicting-head registration below.
 				if waitExecution != nil {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+				} else if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
+					strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
+					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
 				}
 			default:
 				if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
