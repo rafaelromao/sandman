@@ -23,6 +23,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/reviewlaunch"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
+	"github.com/rafaelromao/sandman/internal/reviewquota"
 	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/sandbox"
 	"github.com/rafaelromao/sandman/internal/socketpath"
@@ -66,19 +67,19 @@ const failureBackoffBase = 10 * time.Second
 
 // failureBackoffCap is the ceiling of the launch-failure backoff
 // schedule. Once an attempt's computed backoff exceeds the cap, the
-// cap is used for that attempt and every subsequent attempt. Issue
-// #2210.
-const failureBackoffCap = 60 * time.Second
+// cap is used for that attempt and every subsequent attempt. There is
+// no attempt limit, so the cap is what bounds the cost of a request
+// that keeps failing.
+const failureBackoffCap = 10 * time.Minute
 
-// nextFailureBackoff returns the backoff duration to sleep before
-// the next launch attempt for a commentID that has failed `attempts`
-// times in this daemon lifetime. Schedule:
+// nextFailureBackoff returns the backoff duration to wait before the
+// next launch attempt for a request revision that has failed
+// `attempts` times, across Runs and daemon restarts. Schedule:
 //
 //	attempt 1 → 10s
-//	attempt 2 → 20s
-//	attempt 3 → 40s
-//	attempt 4 → 60s (cap reached)
-//	attempt 5+ → 60s
+//	attempt 2 → 20s, doubling up to
+//	attempt 6 → 320s
+//	attempt 7+ → 10m (cap)
 //
 // attempts < 1 returns 0 so callers can pass raw counters without
 // pre-checking. The bit-shift overflow check (d <= 0) closes the
@@ -233,11 +234,16 @@ type Daemon struct {
 	// at construction by loadSeenCache alongside the seen cache;
 	// updated by recordLaunchFailure (write) and by MarkSeen
 	// "success" via the success-clears-stamp branch.
-	nextAttempt   map[int]map[string]time.Time
-	nextAttemptMu sync.RWMutex
-	slotTable     map[int]struct{}
-	slotPool      chan struct{}
-	slotMu        sync.Mutex
+	nextAttempt map[int]map[string]time.Time
+	// launchAttempts is the failed-launch count per (prNumber, commentID).
+	// Every launch writes its own review-state.json, so the count that
+	// drives the backoff is carried here, across Runs. nextAttemptMu
+	// guards both maps.
+	launchAttempts map[int]map[string]int
+	nextAttemptMu  sync.RWMutex
+	slotTable      map[int]struct{}
+	slotPool       chan struct{}
+	slotMu         sync.Mutex
 	// pendingPost is the rehydrate-on-startup map (issue #1847 S4).
 	// Outer key is PR number; inner key is the trigger comment ID.
 	// Each entry remembers the absolute directory containing the
@@ -288,9 +294,7 @@ type Daemon struct {
 	// back to 10m. Issue #2699.
 	quotaProbeInterval time.Duration
 	quotaMu            sync.Mutex
-	quotaPaused        bool
-	quotaPausedUntil   time.Time
-	quotaLastProbe     time.Time
+	quota              reviewquota.State
 	// Guarded by the health-state advisory lock; reused for restart lifecycle
 	// observation rather than opening a new event-log descriptor every tick.
 	healthEvents *events.JSONLLogger
@@ -312,12 +316,6 @@ func (d *Daemon) effectiveLaunchBackoff(attempts int) time.Duration {
 
 const quotaProbeIntervalDefault = 10 * time.Minute
 
-type quotaPauseState struct {
-	Paused      bool      `json:"paused"`
-	PausedUntil time.Time `json:"paused_until,omitempty"`
-	LastProbeAt time.Time `json:"last_probe_at,omitempty"`
-}
-
 func (d *Daemon) effectiveQuotaProbeInterval() time.Duration {
 	if d.quotaProbeInterval > 0 {
 		return d.quotaProbeInterval
@@ -334,15 +332,11 @@ func (d *Daemon) reviewsDir() string {
 }
 
 func (d *Daemon) quotaPauseStatePath() string {
-	return filepath.Join(d.reviewsDir(), "quota-pause.json")
+	return reviewquota.Path(d.reviewsDir())
 }
 
 func (d *Daemon) saveQuotaPauseLocked() error {
-	return atomicfs.WriteAtomicJSON(d.quotaPauseStatePath(), quotaPauseState{
-		Paused:      d.quotaPaused,
-		PausedUntil: d.quotaPausedUntil,
-		LastProbeAt: d.quotaLastProbe,
-	}, 0644)
+	return atomicfs.WriteAtomicJSON(d.quotaPauseStatePath(), d.quota, 0644)
 }
 
 func (d *Daemon) loadQuotaPause() error {
@@ -353,23 +347,16 @@ func (d *Daemon) loadQuotaPause() error {
 		}
 		return fmt.Errorf("read quota pause: %w", err)
 	}
-	var persisted quotaPauseState
+	var persisted reviewquota.State
 	if err := json.Unmarshal(data, &persisted); err != nil {
 		// A damaged quota record must not reopen provider-wide review retries.
 		d.quotaMu.Lock()
-		d.quotaPaused = true
-		d.quotaPausedUntil = d.now()
-		d.quotaLastProbe = time.Time{}
+		d.quota = reviewquota.State{Paused: true, PausedUntil: d.now()}
 		d.quotaMu.Unlock()
 		return fmt.Errorf("decode quota pause: %w", err)
 	}
-	if !persisted.Paused {
-		return nil
-	}
 	d.quotaMu.Lock()
-	d.quotaPaused = true
-	d.quotaPausedUntil = persisted.PausedUntil
-	d.quotaLastProbe = persisted.LastProbeAt
+	d.quota = persisted
 	d.quotaMu.Unlock()
 	return nil
 }
@@ -377,19 +364,19 @@ func (d *Daemon) loadQuotaPause() error {
 func (d *Daemon) isQuotaPaused() bool {
 	d.quotaMu.Lock()
 	defer d.quotaMu.Unlock()
-	return d.quotaPaused
+	return d.quota.Paused
 }
 
 func (d *Daemon) isQuotaProbeDue() bool {
 	d.quotaMu.Lock()
 	defer d.quotaMu.Unlock()
-	if !d.quotaPaused {
+	if !d.quota.Paused {
 		return false
 	}
-	if d.quotaLastProbe.IsZero() {
+	if d.quota.LastProbeAt.IsZero() {
 		return true
 	}
-	return !d.now().Before(d.quotaLastProbe.Add(d.effectiveQuotaProbeInterval()))
+	return !d.now().Before(d.quota.LastProbeAt.Add(d.effectiveQuotaProbeInterval()))
 }
 
 // IsQuotaPaused reports whether the daemon is currently pausing review launches due to a review agent's usage-limit (quota) exhaustion. Exposed for tests. Issue #2699.
@@ -399,36 +386,48 @@ func (d *Daemon) IsQuotaPaused() bool { return d.isQuotaPaused() }
 func (d *Daemon) QuotaPausedUntil() time.Time {
 	d.quotaMu.Lock()
 	defer d.quotaMu.Unlock()
-	return d.quotaPausedUntil
+	return d.quota.PausedUntil
 }
 
 func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewStateStore) {
 	now := d.now()
 	until := now.Add(d.effectiveQuotaProbeInterval())
 	d.quotaMu.Lock()
-	d.quotaPaused = true
-	d.quotaPausedUntil = until
-	d.quotaLastProbe = now
+	if !d.quota.Paused {
+		d.quota.StartedAt = now
+		// Clock rollback must not create overlapping credited intervals.
+		// Only time past the last recorded recovery can be credited; a
+		// probe that recovers before that boundary closes without credit.
+		if n := len(d.quota.CompletedPauses); n > 0 {
+			if lastRecovery := d.quota.CompletedPauses[n-1].RecoveredAt; lastRecovery.After(now) {
+				d.quota.StartedAt = lastRecovery
+			}
+		}
+	}
+	d.quota.Paused = true
+	d.quota.PausedUntil = until
+	d.quota.LastProbeAt = now
 	if err := d.saveQuotaPauseLocked(); err != nil {
 		d.logf("persist quota pause: %v", err)
 	}
 	d.quotaMu.Unlock()
 	if state != nil {
-		attempts := ReadFailureAttempts(state, commentID) + 1
-		_ = state.MarkSeenWithBudget(commentID, "failure", attempts, until)
+		// A usage limit is not a launch failure of this request: it has its
+		// own schedule and does not advance the backoff count.
+		_ = state.MarkSeenWithBudget(commentID, "failure", d.carriedLaunchAttempts(commentID, state), until)
 	}
 	d.SetNextAttemptAt(prNumber, commentID, until)
 }
 
 func (d *Daemon) clearQuotaPause() {
 	d.quotaMu.Lock()
-	prevUntil := d.quotaPausedUntil
-	d.quotaPaused = false
-	d.quotaPausedUntil = time.Time{}
-	d.quotaLastProbe = time.Time{}
+	previous := d.quota
+	d.quota = reviewquota.State{CompletedPauses: previous.CompletedPauses}
+	if recoveredAt := d.now(); !previous.StartedAt.IsZero() && previous.StartedAt.Before(recoveredAt) {
+		d.quota.CompletedPauses = append(d.quota.CompletedPauses, reviewquota.Pause{StartedAt: previous.StartedAt, RecoveredAt: recoveredAt})
+	}
 	if err := d.saveQuotaPauseLocked(); err != nil {
-		d.quotaPaused = true
-		d.quotaPausedUntil = prevUntil
+		d.quota = previous
 		d.logf("persist cleared quota pause: %v", err)
 		d.quotaMu.Unlock()
 		return
@@ -440,7 +439,7 @@ func (d *Daemon) clearQuotaPause() {
 	d.nextAttemptMu.Lock()
 	for pr, m := range d.nextAttempt {
 		for key, stamp := range m {
-			if !stamp.IsZero() && stamp.Equal(prevUntil) {
+			if !stamp.IsZero() && stamp.Equal(previous.PausedUntil) {
 				delete(m, key)
 			}
 		}
@@ -454,9 +453,9 @@ func (d *Daemon) clearQuotaPause() {
 func (d *Daemon) extendQuotaPauseForProbeFailure() {
 	now := d.now()
 	d.quotaMu.Lock()
-	d.quotaPaused = true
-	d.quotaPausedUntil = now.Add(d.effectiveQuotaProbeInterval())
-	d.quotaLastProbe = now
+	d.quota.Paused = true
+	d.quota.PausedUntil = now.Add(d.effectiveQuotaProbeInterval())
+	d.quota.LastProbeAt = now
 	if err := d.saveQuotaPauseLocked(); err != nil {
 		d.logf("persist quota probe pause: %v", err)
 	}
@@ -784,6 +783,10 @@ func (d *Daemon) NextAttemptAt(prNumber int, commentID string) time.Time {
 func (d *Daemon) SetNextAttemptAt(prNumber int, commentID string, stamp time.Time) {
 	d.nextAttemptMu.Lock()
 	defer d.nextAttemptMu.Unlock()
+	d.setNextAttemptAtLocked(prNumber, commentID, stamp)
+}
+
+func (d *Daemon) setNextAttemptAtLocked(prNumber int, commentID string, stamp time.Time) {
 	if d.nextAttempt == nil {
 		d.nextAttempt = map[int]map[string]time.Time{}
 	}
@@ -795,6 +798,53 @@ func (d *Daemon) SetNextAttemptAt(prNumber int, commentID string, stamp time.Tim
 		return
 	}
 	d.nextAttempt[prNumber][commentID] = stamp
+}
+
+// hydrateRetryLocked folds one persisted record into the retry state of its
+// request revision, which has a record in every Run that launched it. The
+// record with the highest attempt count supplies the count and the
+// next-attempt time, and equal counts keep the later time, so a record without
+// a count (such as "pending") never resets either. Callers hold nextAttemptMu.
+func (d *Daemon) hydrateRetryLocked(prNumber int, sc batchindex.SeenComment) {
+	var stamp time.Time
+	if sc.NextAttemptAt != nil {
+		stamp = *sc.NextAttemptAt
+	}
+	carried := d.launchAttempts[prNumber][sc.CommentID]
+	switch {
+	case sc.Attempts < carried:
+		return
+	case sc.Attempts > carried:
+		d.setLaunchAttemptsLocked(prNumber, sc.CommentID, sc.Attempts)
+	case !stamp.After(d.nextAttempt[prNumber][sc.CommentID]):
+		return
+	}
+	if stamp.IsZero() {
+		delete(d.nextAttempt[prNumber], sc.CommentID)
+		return
+	}
+	if d.nextAttempt[prNumber] == nil {
+		d.nextAttempt[prNumber] = map[string]time.Time{}
+	}
+	d.nextAttempt[prNumber][sc.CommentID] = stamp
+}
+
+func (d *Daemon) setLaunchAttemptsLocked(prNumber int, commentID string, attempts int) {
+	if d.launchAttempts == nil {
+		d.launchAttempts = map[int]map[string]int{}
+	}
+	if d.launchAttempts[prNumber] == nil {
+		d.launchAttempts[prNumber] = map[string]int{}
+	}
+	d.launchAttempts[prNumber][commentID] = attempts
+}
+
+// carriedLaunchAttempts is the failed-launch count of a request revision: the
+// highest of the count carried across Runs and the one this Run's store holds.
+func (d *Daemon) carriedLaunchAttempts(commentID string, state *ReviewStateStore) int {
+	d.nextAttemptMu.RLock()
+	defer d.nextAttemptMu.RUnlock()
+	return max(d.launchAttempts[state.PR()][commentID], ReadFailureAttempts(state, commentID))
 }
 
 // peekPendingPost reports the rehydrate post entry for
@@ -829,6 +879,7 @@ func (d *Daemon) loadSeenCache() error {
 	d.nextAttemptMu.Lock()
 	defer d.nextAttemptMu.Unlock()
 	d.nextAttempt = map[int]map[string]time.Time{}
+	d.launchAttempts = map[int]map[string]int{}
 
 	indexPath := daemon.BatchesIndexPath(d.BaseDir)
 	indexBefore, err := snapshotFile(indexPath)
@@ -905,12 +956,7 @@ func (d *Daemon) loadSeenCache() error {
 				}
 				d.seenCache[entry.PR][sc.CommentID] = true
 			}
-			if sc.NextAttemptAt != nil && !sc.NextAttemptAt.IsZero() {
-				if _, ok := d.nextAttempt[entry.PR]; !ok {
-					d.nextAttempt[entry.PR] = map[string]time.Time{}
-				}
-				d.nextAttempt[entry.PR][sc.CommentID] = *sc.NextAttemptAt
-			}
+			d.hydrateRetryLocked(entry.PR, sc)
 		}
 	}
 	d.replaceSeenFileSnapshots(indexSnapshot, stateSnapshots, commentPaths)
@@ -1248,6 +1294,23 @@ func (d *Daemon) agentOverrideChangesPreset() bool {
 	return d.agentPreset(override) != d.agentPreset(d.Config.EffectiveReviewAgent())
 }
 
+// warnCustomCommand names what a review agent loses by replacing its built-in
+// preset's command: everything Sandman does to a launch beyond running it.
+func (d *Daemon) warnCustomCommand(name string, agent config.Agent) {
+	preset, ok := config.BuiltInAgentPresets[agent.Preset]
+	if !ok || agent.Command == preset.Command {
+		return
+	}
+	lost := "Sandman adds no model or variant flags, selects no session, does not parse its output, and implementation runs on it do not wait for usage limits"
+	if preset.CredentialEnv != "" {
+		lost += "; its credentials are neither passed through nor reconciled"
+	}
+	if len(preset.PermissionModes) > 0 {
+		lost += "; it takes no permission_mode"
+	}
+	d.logf("warning: review agent %q runs a custom command under the %s preset: %s. Keep the command's own model in step with review_model and review_variant, or remove `command` to use the built-in one", name, agent.Preset, lost)
+}
+
 func (d *Daemon) agentPreset(name string) string {
 	agent, err := d.Config.ResolveAgentProvider(strings.TrimSpace(name))
 	if err != nil {
@@ -1454,6 +1517,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.logf("review agent validation failed: %v", err)
 			return err
 		}
+		d.warnCustomCommand(effectiveAgent, agentCfg)
 	}
 
 	if d.Trigger == nil {
@@ -1891,6 +1955,17 @@ func (d *Daemon) reconcileCommentRevisionCache(prNumber int, commentID, key stri
 	d.seenCacheMu.Unlock()
 
 	d.nextAttemptMu.Lock()
+	if counts := d.launchAttempts[prNumber]; counts != nil {
+		if count, ok := counts[commentID]; ok {
+			delete(counts, commentID)
+			counts[key] = max(counts[key], count)
+		}
+		for candidate := range counts {
+			if candidate != key && isCommentRevision(commentID, candidate) {
+				delete(counts, candidate)
+			}
+		}
+	}
 	if attempts := d.nextAttempt[prNumber]; attempts != nil {
 		if stamp, ok := attempts[commentID]; ok {
 			delete(attempts, commentID)
@@ -2913,13 +2988,16 @@ func (d *Daemon) recordLaunchFailure(ctx context.Context, commentID string, stat
 		d.logf("comment %s: ctx cancelled before launch failure recorded; leaving status untouched (issue #1846)", commentID)
 		return cerr
 	}
-	attempts := ReadFailureAttempts(state, commentID) + 1
+	attempts := d.carriedLaunchAttempts(commentID, state) + 1
 	backoff := d.effectiveLaunchBackoff(attempts)
 	stamp := d.now().Add(backoff)
 	if err := state.MarkSeenWithBudget(commentID, "failure", attempts, stamp); err != nil {
 		d.logf("mark %s failure (attempts=%d, nextAttemptAt=%v): %v", commentID, attempts, stamp, err)
 	}
-	d.SetNextAttemptAt(state.PR(), commentID, stamp)
+	d.nextAttemptMu.Lock()
+	d.setLaunchAttemptsLocked(state.PR(), commentID, attempts)
+	d.setNextAttemptAtLocked(state.PR(), commentID, stamp)
+	d.nextAttemptMu.Unlock()
 	d.logf("review launch failed for PR #%d request %s (attempt %d): %s; retrying at %s",
 		state.PR(), commentID, attempts, summarizeOperationError(cause), stamp.UTC().Format(time.RFC3339))
 	return &reportedLaunchFailure{cause: cause}

@@ -92,10 +92,19 @@ worktree_dir: .sandman/worktrees
 # Sandbox mode: podman (default), docker, or worktree.
 sandbox: podman
 
+# Host loopback TCP ports forwarded into podman containers, for example
+# local model servers. Unset by default: nothing is forwarded.
+# sandbox_host_ports: [18080, 11435]
+
 # Remove successful implementation worktrees after terminal cleanup.
 # Review worktrees and unsuccessful runs are always preserved.
 # Default: true.
 cleanup_worktrees: true
+
+# Compact a continuation Task larger than this many bytes.
+# 0 disables automatic compaction; otherwise at least 32768.
+# Default: 49152 (suits agents with a context window of about 250k tokens).
+task_compact_bytes: 49152
 
 # Git configuration for branch management.
 git:
@@ -135,6 +144,12 @@ agents:
     config_dirs: ["~/.config/my-agent"]
     config_files: ["~/.my-agent/config.json"]
 ```
+
+A command receives the prompt's path as `{{.PromptFile}}`. To hand an agent the
+prompt text, redirect it on stdin (`my-agent < "{{.PromptFile}}"`): Linux limits
+one argument to 128 KiB. Setting `command` for a built-in preset replaces what
+Sandman does around the launch; see
+[Agent Compatibility](agent-compatibility.md).
 
 Each entry may set `command`, `model`, `preset`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). When `preset` is set, the custom entry inherits the built-in preset's defaults before applying overrides. See `internal/config/config.go:Agents` and `ResolveAgentProvider`.
 
@@ -210,6 +225,51 @@ When `max_containers=0` (no cap, unbounded pool growth — Sandman creates as ma
 
 See [Sandbox Modes](sandbox-modes.md) for detailed scheduling behavior.
 
+## Host ports
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `sandbox_host_ports` | unset | Host loopback TCP ports forwarded into agent containers, each from 1 to 65535 and listed once |
+
+Agents in a container cannot reach services that listen only on the host's
+loopback interface, such as a local llama.cpp or Ollama model server: inside
+the container, `127.0.0.1` is the container itself. With native rootless
+podman, listing those ports makes `http://127.0.0.1:<port>` inside every
+container Sandman starts, for both `sandman run` and `sandman review`, reach
+the same port on the machine running Sandman:
+
+```yaml
+sandbox_host_ports: [18080, 11435]
+```
+
+- **podman** forwards the ports with its `pasta` network
+  (`--network=pasta:-T,<port>,...`). Forwarding reaches the machine running
+  Sandman only with native **rootless** podman and `passt` installed (pasta
+  is the default rootless network from podman 5). This replaces the
+  container's default network mode with `pasta`; outbound network access is
+  otherwise unchanged.
+  - **Rootful podman** does not support the `pasta` network mode, so
+    containers fail to start with this setting.
+  - **Podman Machine** (macOS, Windows) runs pasta inside its virtual
+    machine, so the ports are forwarded to the VM's loopback, not your
+    computer's. A model server bound to your computer's `127.0.0.1` stays
+    unreachable; it must be reachable from the VM.
+- **docker** cannot forward host loopback ports. Ports with `sandbox: docker`
+  fail config loading, and a run or review whose runtime resolves to docker (a
+  `--sandbox docker` flag, or the podman default falling back to docker when
+  podman is missing) fails before any image build or container start. A
+  review daemon started that way fails every review until you remove the
+  setting or switch to podman.
+- **worktree** runs agents on the host, where the ports are already
+  reachable, so the setting is accepted and forwards nothing.
+
+The setting applies to containers started after the change. Forwarded ports
+are reachable by everything that runs in the container, including the
+repository's own code and tests; list only services you are willing to expose
+to agents. Forwarding only Sandman's containers is narrower than setting
+`pasta_options` in a global `containers.conf`, which opens the ports to every
+rootless container on the machine.
+
 ## Batch pacing
 
 | Key | Default | Description |
@@ -233,6 +293,25 @@ See [Sandbox Modes](sandbox-modes.md) for detailed scheduling behavior.
 | `cleanup_worktrees` | `true` | Remove successful implementation worktrees after completion; `false` preserves them |
 
 This setting only controls successful implementation runs. Review worktrees and unsuccessful or blocked runs remain available for inspection regardless of this setting.
+
+## Task compaction
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `task_compact_bytes` | `49152` | Size in bytes above which an implementation launch compacts its continuation Task. `0` disables automatic compaction; other values must be at least `32768` |
+
+Every continuation, retry and resume sends the Task (`.sandman/task.md`) back to the agent, so a Task that keeps growing costs tokens on every launch. Above the threshold, Sandman first writes the complete Task to `.sandman/task-history/` in the worktree. It then moves the oldest sections the agent added after the template and issue content, keeping the newest ones that fit three quarters of the threshold, and cuts `## Next Step` to its first 4 KiB (it stays whole when it could only be cut to less than half of that). The template and issue sections, every plan, execution checklists, status lines and Sandman's own sections are kept. Sandman tells them apart with comment markers (`<!-- sandman:... -->`) that a fresh run writes into the Task; keep those lines when editing it. If a customised template has a `{{...}}` placeholder in its `## Next Step` section or in the heading after it, or a `#` or underlined heading in that section or ending it, or underlines the `Next Step` heading itself, it is not trimmed. Sandman finds headings with a CommonMark parser: a `##` line inside a code block or HTML comment is not a heading (a top-level block that nothing closes is read as plain text), and text underlined with `---`, outside lists and quotes, is one. So a `---` written directly under text in a plan ends the plan there; leave a blank line above a `---` meant as a separator. A Task without markers, such as one created before this version, is never compacted automatically; the run log says so. `sandman run --continue --compact` compacts it if it has the built-in template's layout and still holds the current issue body. That check cannot tell whether an older customised template had sections after the built-in ones, which would then move into the archive. A `## Sandman Task History` section names the archive, and the run log records the sizes. Review runs and other prompt-only runs are never compacted.
+
+Task text costs about 4.4 bytes per token, so the default is about 11k tokens, 4.5% of a 250k-token context window. As a guide, use about 0.2 bytes per token of context window:
+
+| Context window | `task_compact_bytes` |
+|---|---|
+| 200k | `40960` |
+| 250k | `49152` |
+| 400k | `81920` |
+| 1M | `98304` |
+
+To compact one Task now, even under the threshold, continue with `sandman run --continue --compact <issue>`. It aims for the same size as automatic compaction, so a Task already that small is left alone.
 
 ## Context rollover phrases
 
@@ -267,9 +346,9 @@ to delegated review. See [Reviews](reviews.md#blind-review-default).
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `review_timeout` | `1800` | Absolute wall-clock seconds allowed for one confirmed delegated PR review request. Values below `240` are rejected |
+| `review_timeout` | `1800` | Response budget in seconds for one confirmed delegated PR review request. Values below `240` are rejected |
 
-`review_timeout` governs only the implementor-side delegated review response budget. The deadline starts after a trigger is posted and confirmed; every later command, API call, sleep, and scheduling delay consumes that one absolute budget. A later confirmed trigger receives a fresh full budget, while retries and continuations of the same trigger reuse its original deadline. It does not change the review daemon's reviewer AgentRun lifetime, lifecycle re-evaluation, idle timeout, or review-pass limit. `--review-timeout` overrides the project value for one run or continuation. The effective value is rendered into the current Task and recorded in `run.started` / `run.continued` payloads. Blind review has no timeout or polling window; a blind round is synchronous implementor-owned work.
+`review_timeout` governs only the implementor-side delegated review response budget. The budget starts when the trigger is confirmed. For a managed request serviced by the Sandman review daemon, recorded reviewer quota pauses do not count; standalone and other delegated reviewers keep a wall-clock deadline. A later confirmed trigger receives a fresh budget, while retries and continuations of the same trigger keep the remaining time. The setting does not change reviewer execution time, CI deadlines, implementation quota, idle timeout, or the review-pass limit. `--review-timeout` overrides the project value for one run or continuation. The effective value is rendered into the current Task and recorded in `run.started` / `run.continued` payloads. Blind review has no timeout or polling window; a blind round is synchronous implementor-owned work.
 
 Delegated review and current-head CI waits retain logical row ownership but
 release the execution slot between observations. Review uses its confirmed
@@ -283,7 +362,8 @@ three in-session lifecycle relaunches in addition to entry and configured ordina
 retries; old cumulative repair ledgers cannot prevent a fresh executor from acting.
 Standalone CI instead permits 60 minutes and three fixes per current head within
 one invocation, resetting on a new head or fresh invocation. Reviewer launch
-failures retain backoff and publication recovery without a three-launch gate;
+failures retain backoff (up to ten minutes) and publication recovery without a
+three-launch gate;
 the ten-pass review loop and configured request deadline retain their bounds.
 
 The request deadline belongs to one confirmed trigger. A feedback resume can
@@ -308,7 +388,12 @@ sandman config set review_command ""
 sandman config set model opencode/BigPickle
 sandman config set review_variant "provider/foo bar"
 sandman config set git.base_branch main
+sandman config set sandbox_host_ports 18080,11435
+sandman config set sandbox_host_ports ""
 ```
+
+`sandbox_host_ports` is read and written as comma-separated ports; an empty
+value clears it.
 
 Use `sandman config get` and `sandman config set` for top-level config keys.
 

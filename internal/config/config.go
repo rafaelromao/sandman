@@ -19,16 +19,22 @@ var ErrBreakingContract = errors.New("config contract migration required")
 
 // Defaults for optional config fields.
 const (
-	DefaultAgent             = "opencode"
-	DefaultModel             = "opencode/big-pickle"
-	DefaultReviewAgent       = "opencode"
-	DefaultReviewModel       = "opencode/big-pickle"
-	DefaultBuildToolsPreset  = "generic"
-	DefaultReviewCommand     = ""
-	DefaultParallel          = 1
-	DefaultReviewParallel    = 1
-	DefaultStartDelay        = 0
-	DefaultRunIdleTimeout    = 3600
+	DefaultAgent            = "opencode"
+	DefaultModel            = "opencode/big-pickle"
+	DefaultReviewAgent      = "opencode"
+	DefaultReviewModel      = "opencode/big-pickle"
+	DefaultBuildToolsPreset = "generic"
+	DefaultReviewCommand    = ""
+	DefaultParallel         = 1
+	DefaultReviewParallel   = 1
+	DefaultStartDelay       = 0
+	DefaultRunIdleTimeout   = 3600
+	// DefaultTaskCompactBytes is the Task size above which a continuation is
+	// compacted: about 11k tokens, 4.5% of a 250k-token context window.
+	DefaultTaskCompactBytes = 48 * 1024
+	// MinTaskCompactBytes keeps compaction above the built-in template's own
+	// size, so it does not run on every launch.
+	MinTaskCompactBytes      = 32 * 1024
 	DefaultReviewTimeout     = 1800
 	MinReviewTimeout         = 240
 	DefaultRetries           = 3
@@ -51,23 +57,27 @@ type Config struct {
 	ReviewCommand      string `yaml:"review_command"`
 	// ReviewCommandSet records that review_command was configured, even as
 	// an empty value. An empty configured command selects blind review.
-	ReviewCommandSet      bool             `yaml:"-"`
-	DefaultParallel       int              `yaml:"parallel"`
-	DefaultReviewParallel int              `yaml:"parallel_reviews"`
-	StartDelay            int              `yaml:"start_delay"`
-	RunIdleTimeout        int              `yaml:"run_idle_timeout"`
-	ReviewTimeout         int              `yaml:"review_timeout,omitempty"`
-	ContextErrorPhrases   []string         `yaml:"context_error_phrases,omitempty"`
-	Retries               int              `yaml:"retries"`
-	ContainerCapacity     int              `yaml:"container_capacity"`
-	MaxContainers         int              `yaml:"max_containers"`
-	WorktreeDir           string           `yaml:"worktree_dir"`
-	Sandbox               string           `yaml:"sandbox"`
-	CleanupWorktrees      *bool            `yaml:"cleanup_worktrees,omitempty"`
-	Agents                map[string]Agent `yaml:"agents,omitempty"`
-	Git                   GitConfig        `yaml:"git"`
-	Agent                 string           `yaml:"-"`
-	AgentProviders        map[string]Agent `yaml:"-"`
+	ReviewCommandSet      bool     `yaml:"-"`
+	DefaultParallel       int      `yaml:"parallel"`
+	DefaultReviewParallel int      `yaml:"parallel_reviews"`
+	StartDelay            int      `yaml:"start_delay"`
+	RunIdleTimeout        int      `yaml:"run_idle_timeout"`
+	ReviewTimeout         int      `yaml:"review_timeout,omitempty"`
+	ContextErrorPhrases   []string `yaml:"context_error_phrases,omitempty"`
+	Retries               int      `yaml:"retries"`
+	ContainerCapacity     int      `yaml:"container_capacity"`
+	MaxContainers         int      `yaml:"max_containers"`
+	WorktreeDir           string   `yaml:"worktree_dir"`
+	Sandbox               string   `yaml:"sandbox"`
+	SandboxHostPorts      []int    `yaml:"sandbox_host_ports,omitempty"`
+	CleanupWorktrees      *bool    `yaml:"cleanup_worktrees,omitempty"`
+	// TaskCompactBytes is the continuation Task size above which a launch
+	// compacts it; nil means the default and 0 disables compaction.
+	TaskCompactBytes *int             `yaml:"task_compact_bytes,omitempty"`
+	Agents           map[string]Agent `yaml:"agents,omitempty"`
+	Git              GitConfig        `yaml:"git"`
+	Agent            string           `yaml:"-"`
+	AgentProviders   map[string]Agent `yaml:"-"`
 }
 
 // GitConfig holds git-specific settings.
@@ -112,11 +122,15 @@ type AgentPreset struct {
 	// flag and the agent CLI's own default applies.
 	DefaultModelWhenUnset bool
 	Command               string
-	Env                   map[string]string
-	ConfigDirs            []string
-	ConfigFiles           []string
-	SnapshotExcludes      []string
-	LiveMounts            []string
+	// FormerCommands are the command templates this preset ran before. A
+	// config that spells one out still means the built-in command; see
+	// replacesCommand.
+	FormerCommands   []string
+	Env              map[string]string
+	ConfigDirs       []string
+	ConfigFiles      []string
+	SnapshotExcludes []string
+	LiveMounts       []string
 	// LiveMountDirs are host directories that are live-mounted like
 	// LiveMounts and created on the host first when missing, so the agent
 	// never falls back to writing them into the throwaway snapshot.
@@ -158,12 +172,23 @@ type AgentPreset struct {
 // subagent permission.asked hang observed in Sandman containers.
 const OpencodePermissionExternalDirectoryAllow = `{"external_directory":"allow"}`
 
+// The built-in commands while they passed the prompt as one argument, which
+// Linux limits to 128 KiB. They are pinned as written: operators copied them
+// into config.yaml, and changing a preset's command must not turn such a copy
+// into a custom command.
+const (
+	argumentOpenCodeCommand   = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
+	argumentOpenCodeV2Command = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} "$(cat {{.PromptFile}})"`
+	argumentClaudeCommand     = `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
+)
+
 // BuiltInAgentPresets lists the provider presets Sandman knows about without repo-specific config.
 var BuiltInAgentPresets = map[string]AgentPreset{
 	"opencode": {
-		DisplayName:  "OpenCode",
-		DefaultModel: DefaultModel,
-		Command:      `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`,
+		DisplayName:    "OpenCode",
+		DefaultModel:   DefaultModel,
+		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
+		FormerCommands: []string{argumentOpenCodeCommand},
 		Env: map[string]string{
 			"OPENCODE_PERMISSION": OpencodePermissionExternalDirectoryAllow,
 		},
@@ -205,7 +230,8 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 	"opencode-v2": {
 		DisplayName:    "OpenCode v2",
 		DefaultModel:   DefaultModel,
-		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} "$(cat {{.PromptFile}})"`,
+		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} < "{{.PromptFile}}"`,
+		FormerCommands: []string{argumentOpenCodeV2Command},
 		PermissionHint: "configure permissions in OpenCode v2 config instead",
 		ConfigDirs:     []string{"~/.config/opencode", "~/.claude", "~/.agents"},
 		// V2 credentials and sessions live in SQLite. Mount the entire data
@@ -227,7 +253,8 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 		// often the most expensive model; parallel AFK runs spend subscription
 		// quota, so a minimal config still runs on the preset default.
 		DefaultModelWhenUnset: true,
-		Command:               `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`,
+		Command:               `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
+		FormerCommands:        []string{argumentClaudeCommand},
 		Env: map[string]string{
 			"DISABLE_AUTOUPDATER":                      "1",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -323,7 +350,9 @@ func SupportedKeys() []string {
 		"max_containers",
 		"worktree_dir",
 		"sandbox",
+		"sandbox_host_ports",
 		"cleanup_worktrees",
+		"task_compact_bytes",
 		"git.base_branch",
 	}
 }
@@ -355,7 +384,9 @@ func Load(path string) (*Config, error) {
 		MaxContainers         *int             `yaml:"max_containers"`
 		WorktreeDir           string           `yaml:"worktree_dir"`
 		Sandbox               string           `yaml:"sandbox"`
+		SandboxHostPorts      yaml.Node        `yaml:"sandbox_host_ports"`
 		CleanupWorktrees      *bool            `yaml:"cleanup_worktrees"`
+		TaskCompactBytes      yaml.Node        `yaml:"task_compact_bytes"`
 		Agents                map[string]Agent `yaml:"agents"`
 		Git                   struct {
 			BaseBranch   string  `yaml:"base_branch"`
@@ -404,6 +435,16 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.StartDelay < 0 {
 		return nil, fmt.Errorf("validate config: start_delay must be 0 or greater")
+	}
+	if node := raw.TaskCompactBytes; node.Kind != 0 && node.Tag != "!!null" {
+		value, err := strconv.Atoi(node.Value)
+		if node.Kind != yaml.ScalarNode || node.Tag != "!!int" || err != nil {
+			return nil, fmt.Errorf("validate config: task_compact_bytes must be an integer")
+		}
+		if err := ValidateTaskCompactBytes(value); err != nil {
+			return nil, fmt.Errorf("validate config: %w", err)
+		}
+		cfg.TaskCompactBytes = &value
 	}
 	if raw.RunIdleTimeout == nil {
 		cfg.RunIdleTimeout = DefaultRunIdleTimeout
@@ -460,6 +501,12 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Sandbox == "" {
 		cfg.Sandbox = DefaultSandbox
+	}
+	if cfg.SandboxHostPorts, err = parseSandboxHostPortsNode(raw.SandboxHostPorts); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
+	if err := validateSandboxHostPortsSandbox(cfg.Sandbox, cfg.SandboxHostPorts); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	if cfg.Git.BaseBranch == "" {
 		cfg.Git.BaseBranch = "main"
@@ -526,7 +573,7 @@ func validatePermissionModes(agents map[string]Agent) error {
 			}
 			return errors.New(msg)
 		}
-		if agent.Command != "" && agent.Command != preset.Command {
+		if preset.replacesCommand(agent.Command) {
 			return fmt.Errorf("%s: a custom command receives no permission mode from Sandman; add --permission-mode to the command instead", key)
 		}
 		if slices.Contains(preset.ReadOnlyPermissionModes, mode) {
@@ -651,6 +698,14 @@ func (p AgentPreset) Agent(preset string) Agent {
 	return agent
 }
 
+// replacesCommand reports whether a configured command is a custom command.
+// An unset command, the preset's built-in command and a former built-in
+// command all keep the built-in one.
+func (p AgentPreset) replacesCommand(command string) bool {
+	configured := strings.TrimSpace(command)
+	return configured != "" && configured != p.Command && !slices.Contains(p.FormerCommands, configured)
+}
+
 func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	agent := p.Agent(preset)
 	if override.Name != "" {
@@ -659,7 +714,7 @@ func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	if override.Preset != "" {
 		agent.Preset = override.Preset
 	}
-	if override.Command != "" {
+	if p.replacesCommand(override.Command) {
 		agent.Command = override.Command
 	}
 	if override.Model != "" {
@@ -741,8 +796,12 @@ func (c *Config) GetValue(key string) (string, error) {
 		return c.WorktreeDir, nil
 	case "sandbox":
 		return c.Sandbox, nil
+	case "sandbox_host_ports":
+		return formatSandboxHostPorts(c.SandboxHostPorts), nil
 	case "cleanup_worktrees":
 		return strconv.FormatBool(c.EffectiveCleanupWorktrees()), nil
+	case "task_compact_bytes":
+		return strconv.Itoa(c.EffectiveTaskCompactBytes()), nil
 	case "git.base_branch":
 		return c.Git.BaseBranch, nil
 	case "git.default_branch":
@@ -807,13 +866,34 @@ func (c *Config) SetValue(key, value string) error {
 	case "worktree_dir":
 		c.WorktreeDir = value
 	case "sandbox":
+		if err := validateSandboxHostPortsSandbox(value, c.SandboxHostPorts); err != nil {
+			return err
+		}
 		c.Sandbox = value
+	case "sandbox_host_ports":
+		ports, err := parseSandboxHostPortsValue(value)
+		if err != nil {
+			return err
+		}
+		if err := validateSandboxHostPortsSandbox(c.Sandbox, ports); err != nil {
+			return err
+		}
+		c.SandboxHostPorts = ports
 	case "cleanup_worktrees":
 		cleanup, err := strconv.ParseBool(value)
 		if err != nil {
 			return fmt.Errorf("invalid value for cleanup_worktrees: %w", err)
 		}
 		c.CleanupWorktrees = &cleanup
+	case "task_compact_bytes":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("invalid value for task_compact_bytes: %w", err)
+		}
+		if err := ValidateTaskCompactBytes(n); err != nil {
+			return err
+		}
+		c.TaskCompactBytes = &n
 	case "git.base_branch":
 		c.Git.BaseBranch = value
 	case "git.default_branch":
@@ -822,6 +902,24 @@ func (c *Config) SetValue(key, value string) error {
 		return fmt.Errorf("unknown config key: %s", key)
 	}
 	return nil
+}
+
+// ValidateTaskCompactBytes accepts 0, which disables Task compaction, or a
+// size of at least MinTaskCompactBytes.
+func ValidateTaskCompactBytes(n int) error {
+	if n != 0 && n < MinTaskCompactBytes {
+		return fmt.Errorf("task_compact_bytes must be 0 or at least %d", MinTaskCompactBytes)
+	}
+	return nil
+}
+
+// EffectiveTaskCompactBytes returns the continuation Task size above which a
+// launch compacts it, or 0 when compaction is disabled.
+func (c *Config) EffectiveTaskCompactBytes() int {
+	if c == nil || c.TaskCompactBytes == nil {
+		return DefaultTaskCompactBytes
+	}
+	return *c.TaskCompactBytes
 }
 
 // EffectiveCleanupWorktrees returns whether successful implementation worktrees

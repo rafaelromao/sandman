@@ -31,24 +31,30 @@ For suggestions related to agent behavior, prompts, or domain vocabulary, use th
 
 - Fill in the [required template](.github/PULL_REQUEST_TEMPLATE.md).
 - Change-request titles must follow [Conventional Commits](#conventional-commits) — this is enforced by the `CI / semantic-pull-request` status check. The full regex and allowed-types list are documented in [`AGENTS.md`](AGENTS.md#branching-and-versioning-rules).
-- Change requests branch from `main`. Direct pushes to `main` are blocked by the repository's GitHub Ruleset.
+- Development is trunk-based on `main`; there is no `develop` branch. Branch from `main` unless working on a [feature-branch initiative](#feature-branches). Every change lands by pull request; direct pushes to `main` are blocked by the GitHub Ruleset.
 - Ensure the change-request description clearly describes the problem and solution.
 - Reference the issue this change request addresses in the body (`Closes #<n>`, `Fixes #<n>`, or `Resolves #<n>`), not in the title.
-- Ensure all CI checks pass. The checked-in ruleset requires `CI / quality-gate` alongside the existing `CI / build`, `CI / portal-continuity-browser`, and `CI / semantic-pull-request` contexts. Active enforcement must be verified using the procedure in [testing.md](docs/development/testing.md#quality-gate-and-protection-migration). CI runs on pull requests to any branch, not only on pull requests targeting `main`, so stacked and feature-branch change requests receive the same checks before they reach `main`.
+- Run `make check` locally before pushing and ensure all CI checks pass. See the [main ruleset](.github/rulesets/main.json) for required checks and [Testing](docs/development/testing.md#quality-gate-and-protection-migration) for verifying active enforcement.
+- CI runs on pull requests to any branch, not only on pull requests targeting `main`, so stacked and feature-branch change requests receive the same checks before they reach `main`. Push CI runs only on `main`; pushing directly to a feature branch does not start a duplicate run.
 - For the post-merge release procedure and versioning policy, see the [Releasing guide](docs/development/releasing.md).
+
+When changing a CI gate, update `.github/workflows/go.yml` and
+`.github/rulesets/main.json`. When changing versioning or SemVer rules, update
+the [branching and versioning rules](AGENTS.md#branching-and-versioning-rules)
+and this guide.
 
 ### Release automation
 
 The release workflow requires a repository secret named `RELEASE_PLEASE_TOKEN`. Configure it under **Settings > Secrets and variables > Actions**. Use a fine-grained personal access token limited to this repository with write access to **Contents**, **Issues**, and **Pull requests**. The token must belong to a maintainer who owns its rotation; set an expiration date and replace the repository secret before it expires.
 
-Release automation uses this token instead of `GITHUB_TOKEN` because pull requests created with `GITHUB_TOKEN` do not start `pull_request` workflows. The maintainer token lets release-please create or update the release pull request and allows it to receive the required `CI / build`, `CI / portal-continuity-browser`, and `CI / semantic-pull-request` checks. The exhaustive Linux regression and the focused `Native Compatibility` workflows (four parallel arch-specific jobs: `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`) run separately when Release Please pushes to its release branch; their results are visible on the release pull request and must be reviewed before merging. Never print the token or commit it to the repository. A missing `RELEASE_PLEASE_TOKEN` intentionally fails the release workflow rather than falling back to an unverified credential.
+Release automation uses this token instead of `GITHUB_TOKEN` because pull requests created with `GITHUB_TOKEN` do not start `pull_request` workflows. The maintainer token lets Release Please create or update the release pull request and receive the checks in the [main ruleset](.github/rulesets/main.json). The exhaustive Linux regression and four-platform Native Compatibility workflows run separately on pushes to `release-please--branches--main` and on `workflow_dispatch`. Their results must be reviewed before merging; they are not static ruleset checks. Never print the token or commit it to the repository. A missing `RELEASE_PLEASE_TOKEN` intentionally fails the release workflow rather than falling back to an unverified credential.
 
 ### Feature branches
 
 When several related issues ship together as one initiative, group them under a feature branch cut from `main`. Issue branches are cut from the feature branch and change-requested back to it; the feature branch itself change-requests back to `main` once the last issue lands.
 
 - **Feature branch name** — `feat/<feature-name>`. Lowercase, hyphen-separated. Examples: `feat/release-pipeline-2026q3`, `feat/badge-mark-pagination`.
-- **Issue branch base** — issue branches are cut from the feature branch. The Sandman Go runtime reads `git.base_branch` from `.sandman/config.yaml` (default `main`) and accepts `sandman run --base-branch <feature>` to override; when an issue belongs to a feature-branch initiative, override the base.
+- **Issue branch base** — issue branches (`<issue-no>-<slug>`, the runtime's worktree branch name) are cut from the feature branch. Override the default `main` with `sandman run --base-branch <feature>` or `git.base_branch` in `.sandman/config.yaml`. The source branch of the worktree cut records this relationship; Git's ref namespace prevents encoding it in the issue branch name.
 - **Change-request target** — issue change requests target the feature branch. The feature branch's own change request targets `main`.
 - **Branch lifecycle** — once a feature branch merges to `main`, delete it. Issue branches are deleted on their own merge.
 - **Conventional Commits title** — every change request, issue or feature, carries a Conventional Commits header (see [Conventional Commits](#conventional-commits) below and [`AGENTS.md`](AGENTS.md#branching-and-versioning-rules)).
@@ -68,8 +74,6 @@ main
 ```
 
 The seven change requests cover seven allowed types. Issue change requests PR back to `feat/release-pipeline-2026q3`. Once all seven merge, the feature branch's own change request (titled e.g. `feat: ship the release pipeline initiative`) lands on `main`, and `feat/release-pipeline-2026q3` is deleted. The SemVer bump on `main` is the aggregate of the seven issue change requests plus the feature-branch change request.
-
-The full rule lives in [`AGENTS.md`](AGENTS.md#feature-branches).
 
 ## Code Contributions
 
@@ -119,7 +123,7 @@ Before submitting a PR, always run `make check` locally.
 - Write tests for new functionality.
 - Keep the domain vocabulary in `CONTEXT.md` in mind when naming things.
 
-The aggregate `CI / quality-gate` requires both independent platform build jobs, Portal browser coverage, four-platform snapshot packaging, and PR title validation. Title edits rerun CI; superseded runs cancel only within the same PR. Main pushes intentionally skip title validation. Preserve existing required contexts during migration until the aggregate gate is proven and active. See `docs/development/testing.md` for protection verification and application; a checked-in ruleset alone does not prove active enforcement.
+See [Quality gate and protection migration](docs/development/testing.md#quality-gate-and-protection-migration) for gate dependencies, CI reruns and verification of active protection.
 
 ### Conventional Commits
 
@@ -131,7 +135,7 @@ Change-request and commit titles follow the [Conventional Commits](https://www.c
 
 ## Non-Code Contributions
 
-Sandman's agent-facing documentation (`CLAUDE.md`, `CONTEXT.md`, `docs/agents/`, prompts, and ADRs) is a first-class contribution surface. Improvements to these files help both human contributors and automated agents work more effectively with the codebase.
+Sandman's agent-facing documentation (`AGENTS.md`, `CONTEXT.md`, `docs/agents/`, prompts, and ADRs) is a first-class contribution surface. Improvements to these files help both human contributors and automated agents work more effectively with the codebase.
 
 ### Agent Docs and Prompts
 
@@ -204,66 +208,4 @@ internal/
 
 If you have questions about contributing, feel free to open a [discussion](https://github.com/rafaelromao/sandman/discussions) or ask in an existing issue.
 
-
-### Separate CI validation and reports
-
-`make check` never edits source; use `make fmt` explicitly. CI shares the
-`fmt-check`, `build-check`, `vet`, `staticcheck`, `contracts`, `test-ci`, and
-`test-browser` targets. The aggregate also requires static analysis and
-architecture/documentation contracts. Linux retains Podman coverage; Node tests
-remain on both race platforms, while the dedicated browser job owns actual-page
-scenarios listed in `scripts/portal_browser_tests.txt`, including subject switching
-and visual layout. Logs, structured reports, durations and failure summaries
-are uploaded even on failure. See `docs/development/testing.md` for job ownership,
-local commands, artifact names and hosted timing verification.
-
-Security and workflow validation are mandatory dependencies of `CI / quality-gate`.
-Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
-v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
-workflow also runs every Monday and manually; inspect Scheduled Security in
-Actions for failures. Scanner errors fail closed. Public output contains status
-only, never raw secret findings; reproduce locally to investigate. No scanner
-artifacts are uploaded. The reviewed baseline contains 28 exact historical false positives in Portal
-run/batch identifier fixtures (`.github/security-exceptions.json`), owned by
-rafaelromao and expiring 2027-01-16. No actual secrets are accepted. Never regenerate a baseline
-to accept new findings. Secret exceptions require an exact Gitleaks fingerprint,
-owner, rationale and ISO expiry date; expired entries fail validation. Reachable
-vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
-retains write permissions; validation defaults to contents read and semantic title
-validation gets pull-request read. Existing protection contexts remain in place.
-
-The Go language minimum is 1.26; `toolchain go1.26.11` selects a patched
-standard library for normal builds; `.go-version` selects the same patched
-toolchain explicitly in setup-go and security scans. Keep automatic
-toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
-for export-data compatibility; it does not build release binaries. The checked-in
-ruleset also requires workflow-validation explicitly; apply/verify live protection
-using the existing documented procedure.
-
-### Go coverage policy
-
-CI collects separate atomic profiles in the existing Linux/macOS race suites.
-Coverage starts advisory; thresholds require measured baselines and reviewed
-approval before enforcement. Do not combine platform statement totals or treat
-Go coverage as Portal JavaScript/browser coverage. Preserve behavioral tests.
-See `docs/development/testing.md` for base selection, artifacts, calibration and
-reviewed exemptions in `.github/coverage-policy.json`.
-
-Release validation uses the required scenario manifest in
-`scripts/release_scenarios.json`. Keep it aligned with tagged E2E additions and
-provider changes. Unit/browser, smoke, credential-free integration and live
-provider tiers run independently; missing required prerequisites or unexpected
-skips fail the release gate. Live validation requires the two provider secrets
-and pinned CLI/model versions described in `docs/development/testing.md`.
-Review SHA-bound reports from all tiers and all four native platforms before
-merging a release. Run `python3 scripts/release_report_test.py` for the hermetic
-coverage evaluator; no provider credentials are needed for ordinary PR checks.
-
-Release publication requires fresh CI, regression and native validation of the
-exact merged release commit. Release PR refresh stays independent. Main protection
-must use strict up-to-date required checks; maintainers must apply and verify live
-settings, not rely on the checked-in ruleset. See
-[publication and recovery](docs/development/releasing.md#validated-source-publication-and-recovery)
-and [testing](docs/development/testing.md#publication-authorization).
+For CI validation, security, coverage and release test tiers, see [Testing](docs/development/testing.md).

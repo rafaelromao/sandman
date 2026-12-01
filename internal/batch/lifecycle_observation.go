@@ -1369,12 +1369,33 @@ func isImplementorOwnedGateFailure(evidence map[string]any) bool {
 	return reason == idleGateReason || reason == missingPRReason || reason == "REVIEW_REQUEST_REQUIRED"
 }
 
-func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) lifecycleVerdict {
+func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) (decided lifecycleVerdict) {
+	// Every wait carries the newest merge-conflict review identity the
+	// session knows, whichever writer persists it (#3051).
+	firstIdentity := false
+	defer func() {
+		if decided.Action == lifecycleResume || firstIdentity {
+			o.commitMergeConflictRequest()
+		}
+		o.pendingMergeConflictRequest = ""
+		if decided.Action == lifecycleResume {
+			o.learnReviewRequest(decided.Evidence)
+		}
+		if decided.Action == lifecycleAwait && o.latestMergeConflictSignature != "" {
+			decided.Evidence = cloneLifecycleExtras(decided.Evidence)
+			decided.Evidence[mergeConflictSignatureKey] = o.latestMergeConflictSignature
+		}
+	}()
 	if verdict.Action != lifecycleResume && verdict.Action != lifecycleAwait {
 		return verdict
 	}
 	outcomes := o.continuityTable()
-	stalled, readErr := latestStalledResumes(o.deps.eventLog, runID)
+	stalled, knownSignature, readErr := latestContinuityEvidence(o.deps.eventLog, runID)
+	if o.latestMergeConflictSignature == "" {
+		// A fresh observer (a restart or a batch re-observation) starts from
+		// the identity the Run recorded, so the waits it writes record it too.
+		o.latestMergeConflictSignature = knownSignature
+	}
 	if verdict.Action == lifecycleAwait {
 		if len(stalled) == 0 {
 			return verdict
@@ -1398,11 +1419,31 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 			delete(signatureEvidence, "ci_execution_id")
 		}
 	}
-	signature := resumeSignature(signatureEvidence, o.decisionPRHead)
-	allowanceRound := repairRound(verdict.Evidence, o.decisionPRHead)
+	// Resolve the previous round against what was known before this
+	// observation: resolving the incoming request first would let it claim
+	// relaunches spent before it appeared (#3051).
+	o.lastResumeRound = o.knownRoundRequest(o.lastResumeRound, knownSignature, stalled)
+	signature, first := o.resolveMergeConflictSignature(resumeSignature(signatureEvidence, o.decisionPRHead), stalled, knownSignature)
+	// The incoming round, like the previous one, stands for the request
+	// known for its head when its observation omits it (#3051).
+	firstIdentity = first
+	allowanceRound := o.knownRoundRequest(resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead)), knownSignature, stalled)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
+	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
+		o.lastResumeRound = adopted
+	}
 	if readErr != nil {
+		// Unreadable history is not an empty ledger: never adopt or record
+		// a request from it, and mark the fail-closed wait's ledger as
+		// partial so writers merge it into the retained one (#3051).
+		firstIdentity = false
+		o.pendingMergeConflictRequest = ""
+		defer func() {
+			if decided.Action == lifecycleAwait {
+				decided.Evidence[partialLedgerKey] = true
+			}
+		}()
 		prior := stalledResumes(verdict.Evidence)
 		row := continuityRow{cause: causeUnreadable}
 		if verdict.ImplementorWork {
@@ -1451,7 +1492,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		}
 		return verdict
 	}
-	if containsSignature(stalled, signature) {
+	if containsSignature(stalled, signature) || (firstIdentity && firstIdentityMatchesHold(stalled, signature)) {
 		row := continuityRow{
 			gate:   stringEvidence(verdict.Evidence, "gate"),
 			reason: continuityOutcomeReason(verdict.Evidence, causeStall),
@@ -1464,6 +1505,12 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		case outcomeHold:
 			verdict.Action = lifecycleAwait
 			verdict.Evidence = stalledAwaitExtras(verdict.Evidence, signature, stalled)
+			if firstIdentity {
+				// The first request is the identity of the request-less
+				// entry it matched: it replaces that entry in place, so
+				// it neither takes another slot nor moves (#3051).
+				verdict.Evidence[stalledResumesKey] = replaceRequestlessEntries(stalled, signature)
+			}
 		case outcomeTerminal:
 			verdict.Action = lifecycleFailure
 			verdict.Evidence = stalledTerminalEvidence(row, verdict.Evidence, signature)
@@ -1474,7 +1521,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	used := o.resumeCount
 	if gate == gateActionableFeedback {
 		used = o.feedbackAllowance.usedFor(allowanceRound)
-	} else if o.lastResumeRound != "" && allowanceRound != o.lastResumeRound {
+	} else if o.lastResumeRound != "" && !sameRepairRound(o.lastResumeRound, allowanceRound) {
 		o.resumeCount = 0
 		used = 0
 	}

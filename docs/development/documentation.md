@@ -40,21 +40,35 @@ When adding a public markdown file, update the fallback file list in `docs/docum
 
 Move guidance into `docs/development/` when it is useful to human contributors and does not depend on agent-only workflow context.
 
+[`AGENTS.md`](../../AGENTS.md) is an on-demand index capped at 8,192 bytes;
+`make contracts` checks its size and links. Update the one document that owns
+the topic. Add a pointer to `AGENTS.md` only for a new kind of task, and add
+to `CONTEXT.md` only for new domain terms. Keep the index within its size limit.
+
 When changing the domain vocabulary in `CONTEXT.md`, update the relevant public behavior docs and ADRs in the same change. Keep the glossary focused on durable concepts; put implementation-specific rationale in the ADR or contributor documentation.
 
-## Embedded skills
+## Skill content constraints
 
-Embedded Sandman skills live under `internal/skill/sandman/` and are synced during project setup. They describe user-facing workflows that an agent should follow.
+Embedded Sandman skills under `internal/skill/sandman/` sync during project setup.
+Describe user-facing workflows and concepts such as `.sandman/` state files,
+public CLI commands, review commands, worktrees, and ADRs in the user's
+repository. Skills also run independently: use durable domain language without
+citing Sandman's own ADRs (`docs/adr/`) or `CONTEXT.md`.
 
-Skill prose should avoid unstable implementation details. In particular:
+Skill prose must avoid Sandman's internals: Go package paths under `internal/`,
+Go type and function names such as `processPR`, `MarkSeen` and `launchReview`,
+and other implementation details that may shift. Explain the behavior from the
+contributor's point of view without assuming knowledge of Sandman's package
+layout or workflow automation.
 
-- Describe behavior from the user's point of view.
-- Avoid internal Go package paths.
-- Avoid internal function or type names.
-- Avoid tracker jargon.
-- Prefer durable domain language from `CONTEXT.md`.
+Do not mention the GitHub issue tracker directly: avoid issue numbers, kanban
+labels and triage vocabulary. Describe the work item or a project decision by
+its behavior, for example “the implementor's open work item.”
 
-Run the skill hygiene tests when changing embedded skill prose.
+`sandman-code-review` and `sandman-pr-review` check these constraints.
+`internal/skill/sandman/skill_hygiene_test.go` guards skill prose against internal
+package paths, Go identifiers and tracker jargon. Run the skill hygiene tests
+when changing embedded skill prose.
 
 ```bash
 go test ./internal/skill/...

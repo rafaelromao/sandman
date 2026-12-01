@@ -3,7 +3,9 @@ package batch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,18 +125,49 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 		return err
 	} else if state, ok := states[row.RunID]; ok && state.IsAwaiting() && !state.IsCapacityQueued() && state.AwaitEvent != nil {
 		previous = state.AwaitEvent.Payload
-		if !awaitOperationChanged(state.AwaitEvent.Payload, extras) {
+		if partial, _ := extras[partialLedgerKey].(bool); partial {
+			resolved, known, err := latestContinuityEvidence(e.deps.eventLog, row.RunID)
+			if err != nil {
+				return err
+			}
+			extras = mergePartialLedger(resolved, known, extras)
+		}
+		if !awaitOperationChanged(state.AwaitEvent.Payload, extras) && !continuityLedgerChanged(state.AwaitEvent.Payload, extras) {
 			return nil
 		}
 	}
+	delete(extras, partialLedgerKey)
 	payload := mergeRetainedAwaitEvidence(previous, extras)
 	payload["await"], payload["branch"], payload["base_branch"], payload["batch_id"] = true, row.Branches[row.IssueNumber], row.BaseBranch, row.BatchID
 	return e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload})
 }
 
+// continuityLedgerChanged reports a change in what a continuity hold has
+// recorded: its stalled signatures or its resolved merge-conflict review
+// identity. Such a change is persisted even when the wait's operation is
+// unchanged, so a later observer does not treat known evidence as new
+// (#3051). An unchanged ledger writes nothing.
+func continuityLedgerChanged(previous, observed map[string]any) bool {
+	_, stamped := observed[mergeConflictSignatureKey]
+	identityChanged := stamped && fmt.Sprint(previous[mergeConflictSignatureKey]) != fmt.Sprint(observed[mergeConflictSignatureKey])
+	ledgerChanged := len(stalledResumes(observed)) > 0 && !slices.Equal(stalledResumes(previous), stalledResumes(observed))
+	return identityChanged || ledgerChanged
+}
+
 func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]any {
 	payload := cloneLifecycleExtras(observed)
 	for _, operation := range []string{"ci_wait", "review_request"} {
+		if operation == "ci_wait" && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+			delete(payload, operation)
+			continue
+		}
+		if operation == "review_request" {
+			if _, expired := deferredReviewDiagnostic(observed); expired {
+				// An expired request is retained as diagnostics, never restored
+				// as an active deadline by partial evidence merging.
+				continue
+			}
+		}
 		if _, ok := awaitIdentitySignature(payload, operation); ok {
 			continue
 		}
@@ -161,6 +194,15 @@ func awaitOperationChanged(previous, observed map[string]any) bool {
 	observedRecovery, observedRecovering := githubRecoverySignature(observed)
 	if previousRecovering || observedRecovering {
 		return previousRecovering != observedRecovering || previousRecovery != observedRecovery
+	}
+	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+		return true
+	}
+	if diagnostic, expired := deferredReviewDiagnostic(observed); expired {
+		oldDiagnostic, wasExpired := deferredReviewDiagnostic(previous)
+		if !wasExpired || payloadBoolValue(oldDiagnostic, liveReviewResolverKey) != payloadBoolValue(diagnostic, liveReviewResolverKey) {
+			return true
+		}
 	}
 	for _, key := range []string{ciRerunPrerequisiteKey, ciRerunActionKey} {
 		previousValue, previousOK := previous[key]
@@ -205,7 +247,7 @@ func awaitIdentitySignature(extras map[string]any, operation string) (string, bo
 	if !ok {
 		return "", false
 	}
-	fields := []string{"pull_request", "head_sha", "execution_id", "trigger_id", "deadline_unix_seconds"}
+	fields := []string{"pull_request", "head_sha", "execution_id", "trigger_id", "deadline_unix_seconds", reviewQuotaPausedKey, reviewEffectiveDeadlineKey}
 	signature := make(map[string]any, len(fields))
 	for _, key := range fields {
 		if field, present := value[key]; present {

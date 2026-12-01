@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1613,6 +1614,11 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		return nil, fmt.Errorf("resolve runtime: %w", err)
 	}
 	sandboxMode = resolvedMode
+	// Refuse ports the resolved runtime cannot forward before any preflight,
+	// image build or container start; the docker fallback lands here too.
+	if len(cfg.SandboxHostPorts) > 0 && sandboxMode == "docker" {
+		return nil, fmt.Errorf("sandbox_host_ports requires the podman sandbox; the resolved docker runtime cannot forward host loopback ports (use --sandbox podman, or remove sandbox_host_ports)")
+	}
 
 	agentName := strings.TrimSpace(req.Agent)
 	if agentName == "" {
@@ -2086,6 +2092,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 				PreviousRunBatchIDs: req.PreviousRunBatchIDs,
 				RunID:               runID,
 				ReuseSession:        req.ReuseSession[issueNum],
+				compactTask:         req.CompactTasks[issueNum],
 				BaseBranch:          issueBaseBranch,
 				ExternalBlockers:    req.Blocked[issueNum],
 				RenderCfg:           renderCfg,
@@ -2465,6 +2472,9 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		startOpts.SSH = true
 	}
 	startOpts.RemoteScheme = rm
+	if sandboxMode == "podman" {
+		startOpts.HostPorts = slices.Clone(cfg.SandboxHostPorts)
+	}
 
 	sbFactory := o.sandboxFactory
 	if sbFactory == nil {
@@ -2892,6 +2902,7 @@ type runSession struct {
 	previousRunIDs            map[int]string
 	previousRunBatchIDs       map[int]string
 	reuseSession              bool
+	compactTask               bool // forced Task compaction for the next implementation launch, which consumes it
 	quotaAllowance            usageLimitAllowance
 	outcomeTable              continuityTable
 	identityResolver          *gitIdentityResolver
@@ -3005,6 +3016,17 @@ type runSession struct {
 	pendingResumeSignature string
 	// pendingResumeRound becomes lastResumeRound when the selected resume launches.
 	pendingResumeRound string
+	// pendingMergeConflictRequest is the merge-conflict request the current
+	// continuity decision resolved; it becomes known only if the decision
+	// acts on it.
+	pendingMergeConflictRequest string
+	// knownMergeConflictRequests holds, per merge-conflict head, the last
+	// signature this session observed with a delegated review request, so an
+	// observation that omits the request resolves to it (#3051).
+	knownMergeConflictRequests map[string]string
+	// latestMergeConflictSignature is the newest merge-conflict review identity
+	// the session knows; every wait and relaunch it writes records it.
+	latestMergeConflictSignature string
 	// decisionPRHead is the pull-request head the latest lifecycle decision
 	// observed; it identifies progress in a resume signature.
 	decisionPRHead string
@@ -3421,8 +3443,22 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 	if s.portalHidden {
 		event.Payload["portal_hidden"] = true
 	}
+	if partial, _ := extras[partialLedgerKey].(bool); partial {
+		// A ledger built without the Run's history is merged into the
+		// retained one; if history is still unreadable it is kept as is.
+		if resolved, known, err := latestContinuityEvidence(s.deps.eventLog, runID); err == nil {
+			extras = mergePartialLedger(resolved, known, extras)
+		}
+	}
 	for k, v := range extras {
 		event.Payload[k] = v
+	}
+	delete(event.Payload, partialLedgerKey)
+	// Every wait records the newest merge-conflict review identity the
+	// session knows, so a restart resolves a request-less observation to the
+	// newest round however the session continued (#3051).
+	if s.latestMergeConflictSignature != "" {
+		event.Payload[mergeConflictSignatureKey] = s.latestMergeConflictSignature
 	}
 	// The await reason mirrors the gate reason when the caller did not
 	// provide an explicit await_reason, so RunState.AwaitReason() and
@@ -3946,6 +3982,8 @@ loop:
 				agentRun.preset = s.agentCfg.Preset
 				agentRun.now = s.runtimeNow
 				agentRun.contextRolloverLiterals = append([]string(nil), s.opts.contextRolloverLiterals...)
+				agentRun.taskCompactBytes = s.cfg.EffectiveTaskCompactBytes()
+				agentRun.forceTaskCompaction = s.compactTask
 				if s.opts.taskWriter != nil {
 					agentRun.taskWriter = s.opts.taskWriter
 				}
@@ -3992,6 +4030,9 @@ loop:
 					return runnable.Run(ctx, s.deps.renderer, s.agentCfg.Command, attemptRenderCfg)
 				})
 			})
+			if result.launcherStarted {
+				s.compactTask = false
+			}
 			if result.Issue == nil && s.issueNumber > 0 {
 				result.Issue = issueRef(s.issueNumber)
 			}
