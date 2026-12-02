@@ -479,7 +479,7 @@ func TestShortageRecovery_QuietBeforeTheNextAttempt(t *testing.T) {
 
 func TestShortageRecovery_NeverReplaysAPossiblyCommittedRequest(t *testing.T) {
 	for _, outcome := range []github.ManagedCIRerunOutcome{
-		github.ManagedCIRerunAmbiguous, github.ManagedCIRerunAcceptedUnconfirmed, github.ManagedCIRerunAlreadyRunning,
+		github.ManagedCIRerunAmbiguous, github.ManagedCIRerunAcceptedUnconfirmed, github.ManagedCIRerunAlreadyRunning, github.ManagedCIRerunRejected,
 	} {
 		t.Run(string(outcome), func(t *testing.T) {
 			h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: outcome})
@@ -492,6 +492,26 @@ func TestShortageRecovery_NeverReplaysAPossiblyCommittedRequest(t *testing.T) {
 				t.Fatalf("verdict = %+v with %d reruns, want only reads for the same source", verdict, len(h.client.reruns))
 			}
 		})
+	}
+}
+
+func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing.T) {
+	h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunAmbiguous})
+	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+	h.now = h.now.Add(24*time.Hour - time.Minute)
+	h.client.observation.Replacement = shortageReplacement(2, "queued", "")
+	wait := h.observe(t, lifecycleObservationRequest{})
+	h.persist(t, wait)
+	want, ok := lifecycleCIWaitDeadline(wait.Evidence)
+	if !ok {
+		t.Fatalf("missing original replacement deadline: %+v", wait)
+	}
+	h.now = h.now.Add(2 * time.Minute)
+	h.client.findPRErr = errors.New("temporary PR lookup failure")
+	got := h.observe(t, lifecycleObservationRequest{})
+	deadline, ok := lifecycleCIWaitDeadline(got.Evidence)
+	if got.Action != lifecycleAwait || !ok || !deadline.Equal(want) {
+		t.Fatalf("replacement wait lost after shortage deadline: %+v", got)
 	}
 }
 

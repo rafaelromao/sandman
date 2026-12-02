@@ -33,6 +33,9 @@ const (
 	// ManagedCIRerunNotSent: the pre-mutation revalidation could not be read;
 	// nothing was sent.
 	ManagedCIRerunNotSent ManagedCIRerunOutcome = "not-sent"
+	// ManagedCIRerunRejected is a sent request rejected without a permanent
+	// eligibility verdict. It still consumes the source attempt's request.
+	ManagedCIRerunRejected ManagedCIRerunOutcome = "rejected"
 )
 
 // ManagedCIRerunResult is the typed result of one rerun request. Replacement is
@@ -172,7 +175,7 @@ func (c *CLIClient) readManagedCIRerunTarget(
 
 // classifyManagedCIRerunError separates a definitive refusal from an outcome
 // that may have been committed. A rate limit or failed authentication is
-// rejected before the write is processed, so it is reported as not sent.
+// rejected by GitHub, but still counts as a sent request.
 func classifyManagedCIRerunError(err error) ManagedCIRerunResult {
 	message := strings.TrimSpace(err.Error())
 	switch {
@@ -181,7 +184,7 @@ func classifyManagedCIRerunError(err error) ManagedCIRerunResult {
 	case IsRateLimited(err) || rerunAuthOutput.MatchString(message):
 		// Rejected before the write was processed. An expired token is an
 		// authentication problem, not a permanent eligibility refusal.
-		return ManagedCIRerunResult{Outcome: ManagedCIRerunNotSent, Cause: message}
+		return ManagedCIRerunResult{Outcome: ManagedCIRerunRejected, Cause: message}
 	case !IsTransient(err) && rerunRefusalStatus.MatchString(message) && rerunRefusalOutput.MatchString(message):
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunRefused, Cause: message}
 	default:

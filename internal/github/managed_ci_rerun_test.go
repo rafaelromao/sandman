@@ -134,7 +134,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 				{output: rerunRunJSON("1", "completed", `"failure"`)},
 				{output: "gh: You have exceeded a secondary rate limit (HTTP 403); Retry-After: 1", fail: true},
 			},
-			want: ManagedCIRerunNotSent, posts: 1,
+			want: ManagedCIRerunRejected, posts: 1,
 		},
 		{
 			name: "already running validation is not a refusal",
@@ -152,7 +152,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 				{output: rerunRunJSON("1", "completed", `"failure"`)},
 				{output: "gh: Bad credentials (HTTP 401)", fail: true},
 			},
-			want: ManagedCIRerunNotSent, posts: 1,
+			want: ManagedCIRerunRejected, posts: 1,
 		},
 		{
 			name: "generic validation error is ambiguous",

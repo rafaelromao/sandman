@@ -1328,6 +1328,9 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	)
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
+	// A replacement already under observation owns its CI deadline even
+	// when the current read fails. Fresh shortage evidence can switch back.
+	_, replacementWait := managedCIReplacementWait(verdict.Evidence)
 	if state := o.shortageCheckpoint; state != nil && !o.shortageProgress && ctx.Err() == nil &&
 		state.LastOutcome == string(github.ManagedCIRerunRefused) {
 		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
@@ -1338,7 +1341,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		// the failed jobs instead of spending implementor repair.
 		return o.observeShortageRecovery(ctx, request, *shortage, verdict)
 	}
-	if ctx.Err() == nil && o.shortageCheckpoint != nil && !o.shortageProgress &&
+	if ctx.Err() == nil && o.shortageCheckpoint != nil && !o.shortageProgress && !replacementWait &&
 		verdict.Action != lifecycleSuccess && verdict.Action != lifecycleAborted &&
 		verdict.Kind != lifecycleVerdictClosedPR && verdict.Kind != lifecycleVerdictCompletion {
 		state := *o.shortageCheckpoint
