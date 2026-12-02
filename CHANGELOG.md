@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed CI now recognizes verified GitHub-hosted runner-acquisition failures and follows a newer same-head workflow execution before spending an implementor repair attempt. Incomplete or contradictory Actions reads wait for bounded GitHub recovery instead of being treated as proof that no replacement exists. Replacement waits survive stale or still-empty check rollups, and a failed read of the replacement's jobs never turns an older failed check into repair work. A replacement that also hits a runner shortage is reported as that shortage, not as a GitHub outage. One workflow's success never makes the pull request green or hides an independent failure.
 - A review report repeated in a resumed Task's review evidence is now stored once, with later copies referring to the first.
 - Built-in agent commands now read the prompt on stdin instead of passing it as one argument, so a prompt over Linux's 128 KiB argument limit (a pull request with a long review history) no longer fails every launch with `Argument list too long`. A configured command that spells out the earlier built-in one still means built-in.
 - Reviews and quota probes run by a custom OpenCode command now recognise the raw usage-limit record, even when the command exits zero, so the review daemon pauses instead of relaunching on every poll.
