@@ -14,7 +14,7 @@ Atomic writes mean a torn read can never produce a corrupt document. The portal,
 
 ## Run status is a projection, not a record
 
-The append-only `.sandman/events.jsonl` is the sole lifecycle authority. Status/history, Portal/API, archive/cleanup and recovery use its shared terminality projection. Initial `run.queued` admissions tagged `initial_admission: true` are unfinished; untagged historical records and explicit `terminal_placeholder` records retain terminal skipped-placeholder meaning. A started `run.capacity_queued` continuation remains waiting: readiness/admission are not a return to initial queue. Same RunID retains active duration across waits and batches; new RunID starts fresh. The full [AgentRun state machine](run-state-machine.md) is the canonical transition and budget contract.
+The append-only `.sandman/events.jsonl` is the sole lifecycle authority. Status/history, Portal/API, archive/cleanup and recovery use its shared terminality predicate, `events.RunState.IsTerminal()`. Initial `run.queued` admissions tagged `initial_admission: true` are unfinished; untagged historical records and explicit `terminal_placeholder` records retain terminal skipped-placeholder meaning. A started `run.capacity_queued` continuation remains waiting: readiness/admission are not a return to initial queue. Same RunID retains active duration across waits and batches; new RunID starts fresh. The full [AgentRun state machine](run-state-machine.md) is the canonical transition and budget contract.
 
 Artifact state is independent: indexes record location/availability; socket and advisory RunID claims establish ownership. Missing artifacts cannot revise outcomes. Atomic wait/schedule leases preserve valid ownerless intent for five minutes capped by its operation deadline; normal admission rehydrates within grace. Explicit abort persists terminal cancellation and cannot be reclaimed. Expired recovery appends `run.aborted`; neither socket death nor lease data is itself a lifecycle outcome. Unknown artifact-only rows have no fabricated finish time.
 
@@ -39,12 +39,7 @@ In tests, fakes are injected at the interface boundary (`Runner`, `Sandbox`, `St
 
 ## Two factory seams
 
-`batch.Request` is the public batch input (issues, config, flags) and does not carry factories. Factories are orchestrator dependencies held in `runDeps` / `OrchestratorOpt`:
-
-- `RunnableFactory` — produces the per-row `Runnable` (one per AgentRun).
-- `SandboxFactory` — produces the `Sandbox` for each AgentRun (`WorktreeSandbox` or `ContainerSandbox`).
-
-See `internal/batch/row_spec.go:RunExecutor` / `runDeps` and `internal/cmd/root.go:Dependencies`. New `Runnable` or `Sandbox` implementations plug in by satisfying the interface; nothing else in the orchestrator changes.
+See [Preserve dependency-injection seams](../development/architecture-guidelines.md#preserve-dependency-injection-seams) for the per-Run factories and where they are injected.
 
 ## The `Sandbox.Exec` Setpgid invariant
 

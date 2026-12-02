@@ -73,6 +73,21 @@ func applyManagedReviewClock(registration *reviewRequestRegistration, evidence r
 	return evidence
 }
 
+// withoutManagedReviewClock drops the per-observation quota overlay from
+// retained review evidence, keeping the canonical request identity.
+func withoutManagedReviewClock(evidence map[string]any) map[string]any {
+	request, ok := evidence["review_request"].(map[string]any)
+	if !ok {
+		return evidence
+	}
+	request = cloneLifecycleExtras(request)
+	delete(request, reviewQuotaPausedKey)
+	delete(request, reviewEffectiveDeadlineKey)
+	evidence = cloneLifecycleExtras(evidence)
+	evidence["review_request"] = request
+	return evidence
+}
+
 func reviewRequestOperationDeadline(request map[string]any) (time.Time, bool) {
 	base, ok := lifecycleDeadlineSeconds(request["deadline_unix_seconds"])
 	if !ok || payloadBoolValue(request, reviewQuotaPausedKey) {

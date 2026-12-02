@@ -84,7 +84,19 @@ func TestBlindReviewEvidenceGlossaryAndADRDescribeTheTolerance(t *testing.T) {
 			t.Errorf("ADR-0059 does not carry %q", phrase)
 		}
 	}
-	if agents := readRepoFile(t, "..", "..", "..", "AGENTS.md"); !strings.Contains(agents, "recognised host footer block") {
-		t.Error("AGENTS.md Blind review lifecycle must mention the tolerated host footer block")
+	lifecycle, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "architecture", "run-state-machine.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(lifecycle), "\n## Blind review\n")
+	if !found {
+		t.Fatal("run-state-machine.md must have a Blind review section")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	section = strings.Join(strings.Fields(section), " ")
+	for _, phrase := range []string{"recognised host footer block", "REST", "never by host"} {
+		if !strings.Contains(section, phrase) {
+			t.Errorf("run-state-machine.md Blind review section does not describe %q", phrase)
+		}
 	}
 }
