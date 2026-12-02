@@ -687,7 +687,7 @@ func TestSyncBaseBranchAtSameCommit(t *testing.T) {
 	const shim = `#!/bin/sh
 if [ "$1" = status ] && [ ! -e "$SANDMAN_TEST_STATUS_SEEN" ]; then
   touch "$SANDMAN_TEST_STATUS_SEEN"
-  printf "fatal: Invalid path '%s/.git/worktrees': No such file or directory\n" "$PWD" >&2
+  printf "fatal: Invalid path '%s/.sandman/worktrees/removed-sibling': No such file or directory\n" "$PWD" >&2
   exit 128
 fi
 exec "$SANDMAN_TEST_REAL_GIT" "$@"

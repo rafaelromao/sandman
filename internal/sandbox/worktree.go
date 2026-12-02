@@ -469,10 +469,8 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			return nil
 		}
 		status, err := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
-		if err != nil && localHash == remoteHash &&
-			bytes.Contains(status, []byte("fatal: Invalid path '")) &&
-			bytes.Contains(status, []byte("/.git/worktrees': No such file or directory")) {
-			// Concurrent cleanup can remove the last worktree registration
+		if err != nil && localHash == remoteHash && gitStatusLostWorktree(status, holders[0]) {
+			// Concurrent cleanup can remove a sibling or its registration
 			// while Git inspects it. Retry the read without changing the base.
 			status, err = runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
 		}
@@ -617,6 +615,22 @@ func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+func gitStatusLostWorktree(output []byte, checkout string) bool {
+	const prefix = "fatal: Invalid path '"
+	const suffix = "': No such file or directory"
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		path, ok := strings.CutPrefix(string(line), prefix)
+		if !ok {
+			continue
+		}
+		path, ok = strings.CutSuffix(path, suffix)
+		if ok && filepath.IsAbs(path) && filepath.Clean(path) != filepath.Clean(checkout) {
+			return true
+		}
+	}
+	return false
 }
 
 func gitMergeBaseIsAncestor(dir, a, b string) (bool, error) {
