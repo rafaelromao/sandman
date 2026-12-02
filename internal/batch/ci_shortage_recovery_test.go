@@ -24,10 +24,55 @@ type shortageRerunClient struct {
 	revalidation      *github.ManagedCIObservation
 	retainedFinished  bool
 	replacementLookup *github.ManagedCIExecution
+	replacementErr    error
 }
 
 func (c *shortageRerunClient) FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error) {
-	return c.replacementLookup, nil
+	return c.replacementLookup, c.replacementErr
+}
+
+func TestShortageRecovery_ReentryBeforeAwait(t *testing.T) {
+	for _, mode := range []string{"lookup-failed", "continuation", "refused"} {
+		t.Run(mode, func(t *testing.T) {
+			outcome := github.ManagedCIRerunAmbiguous
+			if mode == "refused" {
+				outcome = github.ManagedCIRerunRefused
+			}
+			h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: outcome, Cause: "recorded cause"})
+			start := h.now
+			h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
+			h.now = start.Add(time.Minute)
+			switch mode {
+			case "lookup-failed":
+				delete(h.client.prs, gateTestBranch)
+			case "continuation":
+				h.runID = "continued"
+				if err := h.log.Log(events.Event{Type: "run.continued", RunID: h.runID, Issue: 42,
+					Payload: map[string]any{"previous_run_id": shortageRunID}}); err != nil {
+					t.Fatal(err)
+				}
+				pr := h.client.prs[gateTestBranch]
+				pr.CIFailedWorkflow, pr.StatusCheckRollup = nil, ""
+				h.client.replacementErr = errors.New("lookup unavailable")
+				start = h.now
+			}
+			verdict := h.observe(t, lifecycleObservationRequest{})
+			if len(h.client.reruns) != 1 {
+				t.Fatalf("re-entry replayed request: %v", h.client.reruns)
+			}
+			if mode == "refused" {
+				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != ciRerunRefusedReason ||
+					verdict.Evidence["refusal_cause"] != "recorded cause" {
+					t.Fatalf("want recorded refusal, got %+v", verdict)
+				}
+				return
+			}
+			_, deadline, ok := ciRecoveryOperation(verdict.Evidence)
+			if verdict.Action != lifecycleAwait || !ok || !deadline.Equal(start.Add(24*time.Hour)) {
+				t.Fatalf("want bounded shortage wait, got %+v (deadline %v)", verdict, deadline)
+			}
+		})
+	}
 }
 
 func (c *shortageRerunClient) ObserveManagedCI(ctx context.Context, request github.ManagedCIRequest) (github.ManagedCIObservation, error) {

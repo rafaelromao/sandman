@@ -278,8 +278,8 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 				}
 				runIntents[index].Outcome = stringField(event.Payload["rerun_outcome"])
 			}
-			if state.PullRequest == pullRequest &&
-				strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA)) {
+			if (pullRequest == 0 || state.PullRequest == pullRequest) &&
+				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) {
 				lastMatching = &state
 			}
 		}

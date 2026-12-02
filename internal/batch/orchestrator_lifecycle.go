@@ -1141,6 +1141,23 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}
+		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
+			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
+			managedCIReplacement == nil && !confirmedIndependentCI &&
+			!strings.EqualFold(pr.StatusCheckRollup, "success") && !ciRecoveryMergeConflict(pr) {
+			// The predecessor supplies identity and a replay fence, not the
+			// new Run's deadline. Persist this window before waiting on reads.
+			now := s.runtimeNow()
+			state := *s.shortageAnchor
+			state.Window = recoveryWindow{WindowStarted: now, NextAttempt: now}
+			state.Writes, state.LastWriteUnixSeconds, state.NotBeforeUnixSeconds = 0, 0, 0
+			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+			s.shortageCheckpoint = &state
+		}
 	}
 	if s.shortageCheckpoint != nil && pr != nil {
 		s.shortageProgress = pr.Merged || strings.EqualFold(pr.State, "closed") ||

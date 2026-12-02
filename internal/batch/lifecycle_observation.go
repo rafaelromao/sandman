@@ -1286,6 +1286,17 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		o.shortageCheckpoint = &state
 		o.shortageAnchor = &state
 	}
+	if _, capable := o.shortageRerunner(); capable && o.shortageCheckpoint == nil &&
+		o.deps.eventLog != nil && request.RunID != "" {
+		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
+		if err != nil {
+			return o.ciShortageUnavailable(request.Branch, err)
+		}
+		if fold.open && fold.state.Branch == request.Branch {
+			o.shortageCheckpoint = &fold.state
+			o.shortageAnchor = o.shortageCheckpoint
+		}
+	}
 	if request.OrdinaryRetry == nil {
 		// Capacity admission observes the still-unconsumed retry handoff before
 		// a new executor starts. Restore it here so an admission lookup outage
@@ -1317,6 +1328,10 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	)
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
+	if state := o.shortageCheckpoint; state != nil && !o.shortageProgress && ctx.Err() == nil &&
+		state.LastOutcome == string(github.ManagedCIRerunRefused) {
+		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
+	}
 	if _, capable := o.shortageRerunner(); shortage != nil && capable && ctx.Err() == nil &&
 		shortageRecoveryEligible(verdict, shortage) {
 		// A verified runner shortage is not a code defect: the runtime reruns
