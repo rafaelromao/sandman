@@ -644,7 +644,7 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 		github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
 	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
 
-	h.now = h.now.Add(30 * time.Hour)
+	h.now = h.now.Add(10 * time.Minute)
 	h.runID = "run-shortage-continued"
 	if err := h.log.Log(events.Event{Type: "run.continued", Timestamp: h.now, RunID: h.runID, Issue: 42,
 		Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": shortageRunID}}); err != nil {
@@ -660,9 +660,16 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 	}
 
 	h.client.observation = shortageObservation(2)
+	held := h.observe(t, lifecycleObservationRequest{})
+	next, ok := ciRecoveryNextAttempt(held.Evidence)
+	if len(h.client.reruns) != 1 || !ok || !next.Equal(h.now.Add(50*time.Minute)) {
+		t.Fatalf("continued request must wait out predecessor's hour: %+v", held)
+	}
+	h.persist(t, held)
+	h.now = next
 	h.observe(t, lifecycleObservationRequest{})
 	if len(h.client.reruns) != 2 || h.client.reruns[1].Attempt != 2 {
-		t.Fatalf("reruns = %+v, want an immediate request for a newer attempt", h.client.reruns)
+		t.Fatalf("reruns = %+v, want a request for a newer attempt after the hour", h.client.reruns)
 	}
 }
 

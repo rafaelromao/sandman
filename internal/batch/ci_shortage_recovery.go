@@ -422,9 +422,13 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	}
 	state.Intent = nil
 	for _, prior := range fold.intents {
-		// A crash between intent and outcome may have committed a write.
-		// Preserve the hourly fence for requests by this Run.
-		if prior.Outcome == "" && prior.StartedUnixSeconds >= state.Window.WindowStarted.Unix() {
+		// The write cadence survives continuation independently of its new
+		// deadline. A crash before recording the outcome also counts.
+		if prior.Source.WorkflowID == source.WorkflowID &&
+			strings.EqualFold(prior.Source.Repository, source.Repository) &&
+			prior.Source.PullRequest == source.PullRequest &&
+			prior.Outcome != string(github.ManagedCIRerunNotSent) &&
+			prior.Outcome != string(github.ManagedCIRerunStale) {
 			state.LastWriteUnixSeconds = max(state.LastWriteUnixSeconds, prior.StartedUnixSeconds)
 		}
 	}
