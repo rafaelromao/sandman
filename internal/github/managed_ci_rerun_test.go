@@ -45,13 +45,17 @@ func (r *scriptedRunner) posts() []string {
 
 const (
 	rerunRepoJSON = `{"name":"sandman","owner":{"login":"rafaelromao"}}`
-	rerunPRJSON   = `{"number":3029,"base":{"ref":"main","sha":"base-sha","repo":{"full_name":"rafaelromao/sandman"}},"head":{"sha":"head-sha"}}`
+	rerunPRJSON   = `{"state":"open","number":3029,"base":{"ref":"main","sha":"base-sha","repo":{"full_name":"rafaelromao/sandman"}},"head":{"sha":"head-sha"}}`
 )
 
 func rerunRunJSON(attempt, status, conclusion string) string {
 	return `{"id":45270155099,"run_number":5288,"run_attempt":` + attempt + `,"workflow_id":273743359,` +
 		`"event":"pull_request","status":"` + status + `","conclusion":` + conclusion + `,"head_sha":"head-sha",` +
 		`"pull_requests":[{"number":3029,"base":{"ref":"main","sha":"base-sha"},"head":{"sha":"head-sha"}}]}`
+}
+
+func rerunWorkflowList() string {
+	return `{"total_count":1,"workflow_runs":[` + rerunRunJSON("1", "completed", `"failure"`) + `]}`
 }
 
 func rerunSource() ManagedCIExecution {
@@ -66,7 +70,7 @@ func TestCLIClient_RerunFailedManagedCIJobsSendsOneWorkflowRequest(t *testing.T)
 	runner := &scriptedRunner{responses: []scriptedResponse{
 		{output: rerunRepoJSON},
 		{output: rerunPRJSON},
-		{output: rerunRunJSON("1", "completed", `"failure"`)},
+		{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 		{output: ""},
 		{output: rerunRunJSON("2", "queued", "null")},
 	}}
@@ -95,8 +99,8 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "accepted without a visible new attempt",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: ""},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()}, {output: ""},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 			},
 			want: ManagedCIRerunAcceptedUnconfirmed, posts: 1,
 		},
@@ -104,7 +108,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "workflow already running",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: This workflow is already running (HTTP 403)", fail: true},
 			},
 			want: ManagedCIRerunAlreadyRunning, posts: 1,
@@ -113,7 +117,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "permission refusal",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Resource not accessible by integration (HTTP 403)", fail: true},
 			},
 			want: ManagedCIRerunRefused, posts: 1,
@@ -122,7 +126,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "eligibility refusal",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Unable to retry this workflow run because it was created over a month ago (HTTP 422)", fail: true},
 			},
 			want: ManagedCIRerunRefused, posts: 1,
@@ -131,7 +135,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "secondary rate limit is not a refusal",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: You have exceeded a secondary rate limit (HTTP 403); Retry-After: 1", fail: true},
 			},
 			want: ManagedCIRerunRejected, posts: 1,
@@ -140,7 +144,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "already running validation is not a refusal",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Workflow run is already queued (HTTP 422)", fail: true},
 			},
 			want: ManagedCIRerunAlreadyRunning, posts: 1,
@@ -149,7 +153,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "expired credentials are not a refusal",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Bad credentials (HTTP 401)", fail: true},
 			},
 			want: ManagedCIRerunRejected, posts: 1,
@@ -158,7 +162,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "generic validation error is ambiguous",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Validation Failed (HTTP 422)", fail: true},
 			},
 			want: ManagedCIRerunAmbiguous, posts: 1,
@@ -167,7 +171,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "server error is ambiguous",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "gh: Bad Gateway (HTTP 502)", fail: true},
 			},
 			want: ManagedCIRerunAmbiguous, posts: 1,
@@ -176,7 +180,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			name: "unclassified failure is ambiguous",
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
-				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: rerunRunJSON("1", "completed", `"failure"`)}, {output: rerunWorkflowList()},
 				{output: "something unexpected", fail: true},
 			},
 			want: ManagedCIRerunAmbiguous, posts: 1,
@@ -196,6 +200,19 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 				{output: strings.Replace(rerunPRJSON, `"head":{"sha":"head-sha"}`, `"head":{"sha":"new-head"}`, 1)},
 			},
 			want: ManagedCIRerunStale, posts: 0,
+		},
+		{
+			name:      "closed pull request",
+			responses: []scriptedResponse{{output: rerunRepoJSON}, {output: strings.Replace(rerunPRJSON, `"open"`, `"closed"`, 1)}},
+			want:      ManagedCIRerunStale,
+		},
+		{
+			name: "newer distinct workflow run",
+			responses: []scriptedResponse{
+				{output: rerunRepoJSON}, {output: rerunPRJSON}, {output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: strings.NewReplacer("45270155099", "45270155100", "5288", "5289").Replace(rerunWorkflowList())},
+			},
+			want: ManagedCIRerunStale,
 		},
 		{
 			name: "pre-mutation read fails",

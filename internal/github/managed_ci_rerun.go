@@ -107,8 +107,8 @@ func (c *CLIClient) RerunFailedManagedCIJobs(ctx context.Context, source Managed
 	if err != nil {
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunNotSent, Cause: "read pull request: " + err.Error()}
 	}
-	if !managedCIPullRequestIdentityMatchesExecution(identity, source) {
-		return ManagedCIRerunResult{Outcome: ManagedCIRerunStale, Cause: "pull request head or base changed"}
+	if identity.State != "open" || !managedCIPullRequestIdentityMatchesExecution(identity, source) {
+		return ManagedCIRerunResult{Outcome: ManagedCIRerunStale, Cause: "pull request is no longer open at the verified head and base"}
 	}
 	current, result, ok := c.readManagedCIRerunTarget(ctx, owner, repo, repository, source)
 	if !ok {
@@ -123,6 +123,13 @@ func (c *CLIClient) RerunFailedManagedCIJobs(ctx context.Context, source Managed
 		return stale
 	}
 
+	replacement, err := c.findManagedCIReplacement(ctx, owner, repo, source)
+	if err != nil {
+		return ManagedCIRerunResult{Outcome: ManagedCIRerunNotSent, Cause: err.Error()}
+	}
+	if replacement != nil {
+		return ManagedCIRerunResult{Outcome: ManagedCIRerunStale, Replacement: replacement, Cause: "newer workflow execution exists"}
+	}
 	callCtx, cancel := c.boundContext(ctx)
 	endpoint := fmt.Sprintf("repos/%s/%s/actions/runs/%d/rerun-failed-jobs", owner, repo, source.RunID)
 	if err := callCtx.Err(); err != nil {

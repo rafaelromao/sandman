@@ -25,6 +25,7 @@ type shortageRerunClient struct {
 	retainedFinished  bool
 	replacementLookup *github.ManagedCIExecution
 	replacementErr    error
+	onRerun           func()
 }
 
 func (c *shortageRerunClient) FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error) {
@@ -125,6 +126,9 @@ func (c *shortageRerunClient) RerunFailedManagedCIJobs(
 	_ context.Context, source github.ManagedCIExecution,
 ) github.ManagedCIRerunResult {
 	c.reruns = append(c.reruns, source)
+	if c.onRerun != nil {
+		c.onRerun()
+	}
 	if len(c.results) == 0 {
 		return github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunAmbiguous, Cause: "unscripted"}
 	}
@@ -642,9 +646,11 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 	h := newShortageHarness(t, shortageObservation(1),
 		github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunAmbiguous, Cause: "HTTP 502"},
 		github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
+	start := h.now
+	h.client.onRerun = func() { h.now = h.now.Add(30 * time.Second) }
 	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
 
-	h.now = h.now.Add(10 * time.Minute)
+	h.now = start.Add(10 * time.Minute)
 	h.runID = "run-shortage-continued"
 	if err := h.log.Log(events.Event{Type: "run.continued", Timestamp: h.now, RunID: h.runID, Issue: 42,
 		Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": shortageRunID}}); err != nil {
@@ -662,7 +668,7 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 	h.client.observation = shortageObservation(2)
 	held := h.observe(t, lifecycleObservationRequest{})
 	next, ok := ciRecoveryNextAttempt(held.Evidence)
-	if len(h.client.reruns) != 1 || !ok || !next.Equal(h.now.Add(50*time.Minute)) {
+	if len(h.client.reruns) != 1 || !ok || !next.Equal(start.Add(time.Hour+30*time.Second)) {
 		t.Fatalf("continued request must wait out predecessor's hour: %+v", held)
 	}
 	h.persist(t, held)

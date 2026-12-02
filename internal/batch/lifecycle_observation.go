@@ -1332,7 +1332,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	// when the current read fails. Fresh shortage evidence can switch back.
 	_, replacementWait := managedCIReplacementWait(verdict.Evidence)
 	_, reviewWait := verdict.Evidence["review_request"].(map[string]any)
-	if state := o.shortageCheckpoint; state != nil && !o.shortageProgress && ctx.Err() == nil &&
+	if state := o.shortageCheckpoint; state != nil && !o.shortageProgress && !replacementWait && !reviewWait && ctx.Err() == nil &&
 		state.LastOutcome == string(github.ManagedCIRerunRefused) {
 		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
 	}

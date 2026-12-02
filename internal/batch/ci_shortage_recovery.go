@@ -84,10 +84,11 @@ func (e ciShortageExecution) follows(earlier ciShortageExecution) bool {
 // ciShortageIntent is a rerun request that was about to be sent for one source
 // execution. Outcome is empty until the request's result is recorded.
 type ciShortageIntent struct {
-	ID                 string              `json:"id"`
-	Source             ciShortageExecution `json:"source"`
-	StartedUnixSeconds int64               `json:"started_unix_seconds"`
-	Outcome            string              `json:"outcome,omitempty"`
+	ID                   string              `json:"id"`
+	Source               ciShortageExecution `json:"source"`
+	StartedUnixSeconds   int64               `json:"started_unix_seconds"`
+	RequestByUnixSeconds int64               `json:"request_by_unix_seconds,omitempty"`
+	Outcome              string              `json:"outcome,omitempty"`
 }
 
 // blocks reports whether the intent forbids a request for source: an intent
@@ -277,6 +278,9 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 					return ciShortageFold{}, fmt.Errorf("runner-shortage rerun outcome does not match an intent")
 				}
 				runIntents[index].Outcome = stringField(event.Payload["rerun_outcome"])
+				if state.Intent != nil {
+					runIntents[index].RequestByUnixSeconds = state.Intent.RequestByUnixSeconds
+				}
 			}
 			if (pullRequest == 0 || state.PullRequest == pullRequest) &&
 				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) {
@@ -429,7 +433,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 			prior.Source.PullRequest == source.PullRequest &&
 			prior.Outcome != string(github.ManagedCIRerunNotSent) &&
 			prior.Outcome != string(github.ManagedCIRerunStale) {
-			state.LastWriteUnixSeconds = max(state.LastWriteUnixSeconds, prior.StartedUnixSeconds)
+			state.LastWriteUnixSeconds = max(state.LastWriteUnixSeconds, prior.StartedUnixSeconds, prior.RequestByUnixSeconds)
 		}
 	}
 	if next := state.nextWrite(); now.Before(next) {
@@ -465,7 +469,9 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if !now.Before(state.bound()) {
 		return o.ciShortageAwait(decided, state, state.bound())
 	}
-	intent := ciShortageIntent{ID: source.id(), Source: source, StartedUnixSeconds: now.Unix()}
+	requestBy := now.Add(min(time.Minute, state.bound().Sub(now)))
+	intent := ciShortageIntent{ID: source.id(), Source: source, StartedUnixSeconds: now.Unix(),
+		RequestByUnixSeconds: requestBy.Unix() + 1}
 	state.Intent = &intent
 	state.LastOutcome = "mutation-intent-recorded"
 	if err := o.logShortageEvent(request, state, ciShortageIntentEvent, nil); err != nil {
@@ -476,7 +482,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
-	remaining := state.bound().Sub(o.runtimeNow())
+	remaining := requestBy.Sub(o.runtimeNow())
 	if remaining <= 0 {
 		return o.ciShortageAwait(decided, state, state.bound())
 	}
@@ -491,7 +497,8 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	state.LastOutcome, state.LastCause = string(result.Outcome), strings.TrimSpace(result.Cause)
 	if result.Committed() {
 		state.Writes++
-		state.LastWriteUnixSeconds = now.Unix()
+		state.LastWriteUnixSeconds = o.runtimeNow().Unix()
+		intent.RequestByUnixSeconds = state.LastWriteUnixSeconds
 	}
 	if result.Replacement != nil && managedCIReplacementFollows(candidate.Source, *result.Replacement) {
 		replacement := ciShortageExecutionFrom(*result.Replacement)

@@ -382,7 +382,8 @@ func (c *CLIClient) fetchManagedCIPullRequestIdentity(
 		return ManagedCIPullRequestIdentity{}, err
 	}
 	var payload struct {
-		Number int `json:"number"`
+		Number int    `json:"number"`
+		State  string `json:"state"`
 		Base   struct {
 			Ref  string `json:"ref"`
 			SHA  string `json:"sha"`
@@ -399,7 +400,7 @@ func (c *CLIClient) fetchManagedCIPullRequestIdentity(
 	}
 	repository := owner + "/" + repo
 	identity := ManagedCIPullRequestIdentity{
-		Repository: repository, PullRequest: payload.Number,
+		Repository: repository, PullRequest: payload.Number, State: payload.State,
 		BaseRefName: strings.TrimSpace(payload.Base.Ref),
 		BaseSHA:     strings.TrimSpace(payload.Base.SHA),
 		HeadSHA:     strings.TrimSpace(payload.Head.SHA),
