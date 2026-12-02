@@ -1163,6 +1163,8 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		s.shortageProgress = pr.Merged || strings.EqualFold(pr.State, "closed") ||
 			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
 			pr.Number != s.shortageCheckpoint.PullRequest ||
+			pr.BaseRefName != "" && pr.BaseRefName != s.shortageCheckpoint.Source.BaseRefName ||
+			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, s.shortageCheckpoint.Source.BaseSHA) ||
 			pr.HeadRefOid != "" && !strings.EqualFold(pr.HeadRefOid, s.shortageCheckpoint.HeadSHA) ||
 			strings.EqualFold(pr.StatusCheckRollup, "success") && !ciActive(pr, headSHA) ||
 			managedCIReplacement != nil || confirmedIndependentCI
@@ -1337,7 +1339,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			switch strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup)) {
 			case "pending", "in_progress", "queued", "failure":
 				if waitExecution != nil {
-					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				} else {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
 				}
@@ -1346,7 +1348,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 				// execution binds or advances the CI wait; otherwise keep the
 				// ordinary conflicting-head registration below.
 				if waitExecution != nil {
-					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				} else if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
 					strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)

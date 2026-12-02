@@ -1352,8 +1352,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 			if managedCIExecutionIsActive(replacement) || replacement.Conclusion == "success" {
 				pr := &github.PR{Number: replacement.PullRequest, HeadRefOid: replacement.HeadSHA,
 					BaseRefName: replacement.BaseRefName, BaseRefOid: replacement.BaseSHA}
-				evidence, err := o.ciWaitEvidenceAt(ctx, request.WorkDir, pr, replacement.HeadSHA,
-					func() time.Time { return time.Unix(state.ReplacementObserved, 0) }, &replacement)
+				evidence, err := o.replacementCIWaitEvidence(ctx, request.WorkDir, pr, replacement.HeadSHA, &replacement)
 				if err != nil {
 					return o.ciShortageUnavailable(request.Branch, err)
 				}

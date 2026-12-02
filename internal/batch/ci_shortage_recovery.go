@@ -130,6 +130,17 @@ type ciShortageRecoveryState struct {
 
 func (s ciShortageRecoveryState) bound() time.Time { return s.Window.bound(ciShortageRecoverySpec) }
 
+func (o *lifecycleObserver) replacementCIWaitEvidence(ctx context.Context, workDir string, pr *github.PR, head string, execution *github.ManagedCIExecution) (map[string]any, error) {
+	started := o.runtimeNow
+	if anchor := o.shortageAnchor; anchor != nil && anchor.ReplacementObserved > 0 {
+		if retained := anchor.replacementForPR(pr, head); retained != nil &&
+			managedCIExecutionIdentityMatches(*retained, *execution) {
+			started = func() time.Time { return time.Unix(anchor.ReplacementObserved, 0) }
+		}
+	}
+	return o.ciWaitEvidenceAt(ctx, workDir, pr, head, started, execution)
+}
+
 func (s ciShortageRecoveryState) matchesPR(pr *github.PR, head string) bool {
 	return pr != nil && pr.Number == s.PullRequest &&
 		strings.EqualFold(pr.HeadRefOid, s.HeadSHA) && strings.EqualFold(head, s.HeadSHA) &&

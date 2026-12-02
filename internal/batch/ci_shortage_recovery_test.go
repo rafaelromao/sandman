@@ -520,22 +520,36 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 }
 
 func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead(t *testing.T) {
-	h := newShortageHarness(t, shortageObservation(1))
-	h.client.err = errors.New("replacement lookup unavailable")
-	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
-	h.now = h.now.Add(24*time.Hour - time.Minute)
-	h.client.err = nil
-	h.client.results = []github.ManagedCIRerunResult{{
-		Outcome: github.ManagedCIRerunConfirmed, Replacement: shortageReplacement(2, "in_progress", ""),
-	}}
-	h.observe(t, lifecycleObservationRequest{}) // Crash before persisting the await.
-	want := h.now.Add(ciWaitTimeout)
-	h.now = h.now.Add(2 * time.Minute)
-	h.client.findPRErr = errors.New("PR lookup unavailable")
-	got := h.observe(t, lifecycleObservationRequest{})
-	deadline, ok := lifecycleCIWaitDeadline(got.Evidence)
-	if got.Action != lifecycleAwait || !ok || !deadline.Equal(want) || len(h.client.reruns) != 1 {
-		t.Fatalf("want replacement wait bound to verified outcome, got %+v", got)
+	for _, mode := range []string{"healthy", "unavailable", "retargeted"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newShortageHarness(t, shortageObservation(1))
+			h.client.err = errors.New("replacement lookup unavailable")
+			h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+			h.now = h.now.Add(24*time.Hour - time.Minute)
+			h.client.err = nil
+			h.client.results = []github.ManagedCIRerunResult{{
+				Outcome: github.ManagedCIRerunConfirmed, Replacement: shortageReplacement(2, "in_progress", ""),
+			}}
+			h.observe(t, lifecycleObservationRequest{}) // Crash before persisting the await.
+			want := h.now.Add(ciWaitTimeout)
+			h.now = h.now.Add(2 * time.Minute)
+			switch mode {
+			case "unavailable":
+				h.client.findPRErr = errors.New("PR lookup unavailable")
+			case "retargeted":
+				h.client.prs[gateTestBranch].BaseRefName = "other"
+				verdict := h.observe(t, lifecycleObservationRequest{})
+				if verdict.Evidence["ci_wait"] != nil || verdict.Evidence[ciShortageRecoveryKey] != nil || len(h.client.reruns) != 1 {
+					t.Fatalf("old base resumed recovery: %+v", verdict)
+				}
+				return
+			}
+			got := h.observe(t, lifecycleObservationRequest{})
+			deadline, ok := lifecycleCIWaitDeadline(got.Evidence)
+			if got.Action != lifecycleAwait || !ok || !deadline.Equal(want) || len(h.client.reruns) != 1 {
+				t.Fatalf("want replacement wait bound to verified outcome, got %+v", got)
+			}
+		})
 	}
 }
 
