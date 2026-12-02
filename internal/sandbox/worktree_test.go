@@ -685,7 +685,8 @@ func TestSyncBaseBranchAtSameCommit(t *testing.T) {
 	}
 	shimDir := t.TempDir()
 	const shim = `#!/bin/sh
-if [ "$1" = status ]; then
+if [ "$1" = status ] && [ ! -e "$SANDMAN_TEST_STATUS_SEEN" ]; then
+  touch "$SANDMAN_TEST_STATUS_SEEN"
   printf "fatal: Invalid path '%s/.git/worktrees': No such file or directory\n" "$PWD" >&2
   exit 128
 fi
@@ -695,6 +696,7 @@ exec "$SANDMAN_TEST_REAL_GIT" "$@"
 		t.Fatal(err)
 	}
 	t.Setenv("SANDMAN_TEST_REAL_GIT", realGit)
+	t.Setenv("SANDMAN_TEST_STATUS_SEEN", filepath.Join(shimDir, "status-seen"))
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	if err := SyncBaseBranch(localDir, "main"); err != nil {

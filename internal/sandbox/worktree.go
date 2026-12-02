@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -458,10 +459,6 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 		}
 		return nil
 	}
-	if localHash == remoteHash {
-		return nil
-	}
-
 	holders, err := worktreePathsForBranch(repoPath, localRef)
 	if err != nil {
 		return fmt.Errorf("sync base branch %q: list worktrees: %w", sourceBranch, err)
@@ -472,6 +469,13 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			return nil
 		}
 		status, err := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+		if err != nil && localHash == remoteHash &&
+			bytes.Contains(status, []byte("fatal: Invalid path '")) &&
+			bytes.Contains(status, []byte("/.git/worktrees': No such file or directory")) {
+			// Concurrent cleanup can remove the last worktree registration
+			// while Git inspects it. Retry the read without changing the base.
+			status, err = runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+		}
 		if err != nil {
 			return fmt.Errorf("sync base branch %q: inspect checked-out worktree: %w\n%s", sourceBranch, err, status)
 		}
