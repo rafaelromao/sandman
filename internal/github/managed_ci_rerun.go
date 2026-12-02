@@ -55,9 +55,29 @@ type ManagedCIRerunner interface {
 	RerunFailedManagedCIJobs(ctx context.Context, source ManagedCIExecution) ManagedCIRerunResult
 }
 
+// FindManagedCIReplacement reconciles a completed source without relying on
+// failed check links remaining visible after a rerun.
+func (c *CLIClient) FindManagedCIReplacement(ctx context.Context, source ManagedCIExecution) (*ManagedCIExecution, error) {
+	latest, err := c.RefreshManagedCIExecution(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	owner, repo, err := c.resolveRepo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	replacement, err := c.findManagedCIReplacement(ctx, owner, repo, source)
+	if latest.Attempt > source.Attempt && (replacement == nil || replacement.RunID == latest.RunID && replacement.Attempt <= latest.Attempt) {
+		return &latest, nil
+	}
+	return replacement, err
+}
+
 var (
 	rerunAlreadyRunningOutput = regexp.MustCompile(`(?i)\balready (?:running|in progress|queued)\b`)
-	rerunRefusalOutput        = regexp.MustCompile(`\bHTTP[ /:]*(?:401|403|404|422)\b`)
+	rerunRefusalOutput        = regexp.MustCompile(`(?i)\b(?:resource not accessible|requires (?:write|actions) permission|permission denied|not authorized|created over a month ago|rerun window (?:has )?expired)\b`)
+	rerunRefusalStatus        = regexp.MustCompile(`\bHTTP[ /:]*(?:403|422)\b`)
+	rerunAuthOutput           = regexp.MustCompile(`\bHTTP[ /:]*401\b`)
 )
 
 // RerunFailedManagedCIJobs revalidates the pull request and the source run,
@@ -91,8 +111,8 @@ func (c *CLIClient) RerunFailedManagedCIJobs(ctx context.Context, source Managed
 	if !ok {
 		return result
 	}
-	if current.Attempt != source.Attempt || !strings.EqualFold(current.Status, "completed") ||
-		strings.EqualFold(current.Conclusion, "success") {
+	if current.Attempt != source.Attempt || current.Status != "completed" ||
+		current.Conclusion != source.Conclusion || current.Conclusion == "success" {
 		stale := ManagedCIRerunResult{Outcome: ManagedCIRerunStale, Cause: "source attempt is no longer the latest failed attempt"}
 		if current.Attempt > source.Attempt {
 			stale.Replacement = &current
@@ -102,8 +122,16 @@ func (c *CLIClient) RerunFailedManagedCIJobs(ctx context.Context, source Managed
 
 	callCtx, cancel := c.boundContext(ctx)
 	endpoint := fmt.Sprintf("repos/%s/%s/actions/runs/%d/rerun-failed-jobs", owner, repo, source.RunID)
-	_, postErr := c.runCmd(callCtx, c.command(callCtx, "gh", "api", "--method", "POST",
-		"-H", "Accept: application/vnd.github+json", endpoint), "gh api rerun failed workflow jobs")
+	if err := callCtx.Err(); err != nil {
+		cancel()
+		return ManagedCIRerunResult{Outcome: ManagedCIRerunNotSent, Cause: err.Error()}
+	}
+	cmd := c.command(callCtx, "gh", "api", "--method", "POST", "-H", "Accept: application/vnd.github+json", endpoint)
+	output, err := cmd.CombinedOutput()
+	var postErr error
+	if err != nil {
+		postErr = commandError(callCtx, "gh api rerun failed workflow jobs", err, output)
+	}
 	cancel()
 	if postErr != nil {
 		return classifyManagedCIRerunError(postErr)
@@ -143,16 +171,18 @@ func (c *CLIClient) readManagedCIRerunTarget(
 }
 
 // classifyManagedCIRerunError separates a definitive refusal from an outcome
-// that may have been committed. A rate limit is refused before the write is
-// processed, so it is reported as not sent.
+// that may have been committed. A rate limit or failed authentication is
+// rejected before the write is processed, so it is reported as not sent.
 func classifyManagedCIRerunError(err error) ManagedCIRerunResult {
 	message := strings.TrimSpace(err.Error())
 	switch {
 	case rerunAlreadyRunningOutput.MatchString(message):
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunAlreadyRunning, Cause: message}
-	case IsRateLimited(err):
+	case IsRateLimited(err) || rerunAuthOutput.MatchString(message):
+		// Rejected before the write was processed. An expired token is an
+		// authentication problem, not a permanent eligibility refusal.
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunNotSent, Cause: message}
-	case !IsTransient(err) && rerunRefusalOutput.MatchString(message):
+	case !IsTransient(err) && rerunRefusalStatus.MatchString(message) && rerunRefusalOutput.MatchString(message):
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunRefused, Cause: message}
 	default:
 		return ManagedCIRerunResult{Outcome: ManagedCIRerunAmbiguous, Cause: message}

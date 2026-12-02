@@ -256,7 +256,7 @@ hourly, and only for a newer execution. It records the intent first and never
 replays a possibly committed request. A verified replacement is followed under
 its ordinary CI wait. A definitive refusal finishes `CI_RERUN_REFUSED`;
 unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
-_See_: CI recovery window, Recovery window.
+_See_: CI recovery window, Recovery window, ADR-0064.
 
 **Publication verdict**:
 The closed-set decision (`approved` or `changes_requested`) a review publication

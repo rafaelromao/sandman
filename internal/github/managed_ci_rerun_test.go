@@ -132,7 +132,7 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 			responses: []scriptedResponse{
 				{output: rerunRepoJSON}, {output: rerunPRJSON},
 				{output: rerunRunJSON("1", "completed", `"failure"`)},
-				{output: "gh: You have exceeded a secondary rate limit (HTTP 403)", fail: true},
+				{output: "gh: You have exceeded a secondary rate limit (HTTP 403); Retry-After: 1", fail: true},
 			},
 			want: ManagedCIRerunNotSent, posts: 1,
 		},
@@ -144,6 +144,24 @@ func TestCLIClient_RerunFailedManagedCIJobsClassifiesResponses(t *testing.T) {
 				{output: "gh: Workflow run is already queued (HTTP 422)", fail: true},
 			},
 			want: ManagedCIRerunAlreadyRunning, posts: 1,
+		},
+		{
+			name: "expired credentials are not a refusal",
+			responses: []scriptedResponse{
+				{output: rerunRepoJSON}, {output: rerunPRJSON},
+				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: "gh: Bad credentials (HTTP 401)", fail: true},
+			},
+			want: ManagedCIRerunNotSent, posts: 1,
+		},
+		{
+			name: "generic validation error is ambiguous",
+			responses: []scriptedResponse{
+				{output: rerunRepoJSON}, {output: rerunPRJSON},
+				{output: rerunRunJSON("1", "completed", `"failure"`)},
+				{output: "gh: Validation Failed (HTTP 422)", fail: true},
+			},
+			want: ManagedCIRerunAmbiguous, posts: 1,
 		},
 		{
 			name: "server error is ambiguous",

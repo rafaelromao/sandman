@@ -103,15 +103,18 @@ func (i ciShortageIntent) blocks(source ciShortageExecution) bool {
 // ciShortageRecord is the recovery state carried by every recovery event and
 // wait, beside the window.
 type ciShortageRecord struct {
-	Issue                int                  `json:"issue"`
-	Branch               string               `json:"branch"`
-	Repository           string               `json:"repository"`
-	PullRequest          int                  `json:"pull_request"`
-	HeadSHA              string               `json:"head_sha"`
-	Source               ciShortageExecution  `json:"source"`
-	ShortageChecks       []string             `json:"shortage_checks"`
-	Writes               int                  `json:"rerun_requests"`
-	LastWriteUnixSeconds int64                `json:"last_rerun_unix_seconds,omitempty"`
+	Issue                int                 `json:"issue"`
+	Branch               string              `json:"branch"`
+	Repository           string              `json:"repository"`
+	PullRequest          int                 `json:"pull_request"`
+	HeadSHA              string              `json:"head_sha"`
+	Source               ciShortageExecution `json:"source"`
+	ShortageChecks       []string            `json:"shortage_checks"`
+	Writes               int                 `json:"rerun_requests"`
+	LastWriteUnixSeconds int64               `json:"last_rerun_unix_seconds,omitempty"`
+	// NotBeforeUnixSeconds defers the next request after a skipped hour,
+	// without claiming that a request was sent.
+	NotBeforeUnixSeconds int64                `json:"not_before_unix_seconds,omitempty"`
 	LastOutcome          string               `json:"last_rerun_outcome,omitempty"`
 	LastCause            string               `json:"last_rerun_cause,omitempty"`
 	Replacement          *ciShortageExecution `json:"replacement,omitempty"`
@@ -125,6 +128,24 @@ type ciShortageRecoveryState struct {
 
 func (s ciShortageRecoveryState) bound() time.Time { return s.Window.bound(ciShortageRecoverySpec) }
 
+func (s ciShortageRecoveryState) matchesPR(pr *github.PR, head string) bool {
+	return pr != nil && pr.Number == s.PullRequest &&
+		strings.EqualFold(pr.HeadRefOid, s.HeadSHA) && strings.EqualFold(head, s.HeadSHA) &&
+		pr.BaseRefName == s.Source.BaseRefName &&
+		(pr.BaseRefOid == "" || strings.EqualFold(pr.BaseRefOid, s.Source.BaseSHA))
+}
+
+func (s ciShortageRecoveryState) replacementForPR(pr *github.PR, head string) *github.ManagedCIExecution {
+	if !s.matchesPR(pr, head) || s.Replacement == nil ||
+		!strings.EqualFold(pr.HeadRefOid, s.HeadSHA) || !strings.EqualFold(head, s.HeadSHA) ||
+		pr.BaseRefName != s.Replacement.BaseRefName ||
+		(pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, s.Replacement.BaseSHA)) {
+		return nil
+	}
+	replacement := s.Replacement.managed()
+	return &replacement
+}
+
 func (s ciShortageRecoveryState) lastWrite() time.Time {
 	if s.LastWriteUnixSeconds <= 0 {
 		return time.Time{}
@@ -135,11 +156,16 @@ func (s ciShortageRecoveryState) lastWrite() time.Time {
 // nextWrite is when the window may send its next request: at once before
 // the first request, then an interval after the previous one.
 func (s ciShortageRecoveryState) nextWrite() time.Time {
-	last := s.lastWrite()
-	if last.IsZero() {
-		return s.Window.WindowStarted
+	next := s.Window.WindowStarted
+	if last := s.lastWrite(); !last.IsZero() {
+		next = last.Add(ciShortageRecoverySpec.Interval)
 	}
-	return last.Add(ciShortageRecoverySpec.Interval)
+	if s.NotBeforeUnixSeconds > 0 {
+		if notBefore := time.Unix(s.NotBeforeUnixSeconds, 0).UTC(); notBefore.After(next) {
+			next = notBefore
+		}
+	}
+	return next
 }
 
 func (s ciShortageRecoveryState) payload() map[string]any {
@@ -217,7 +243,10 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 				continue
 			}
 			if event.Type == "run.continued" {
-				if candidate := stringField(event.Payload["previous_run_id"]); candidate != current {
+				if candidate := stringField(event.Payload["previous_run_id"]); candidate != "" && candidate != current {
+					if previous != "" && previous != candidate {
+						return ciShortageFold{}, fmt.Errorf("runner-shortage recovery has ambiguous continuation history")
+					}
 					previous = candidate
 				}
 				continue
@@ -253,6 +282,9 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			}
 		}
 		fold.intents = append(fold.intents, runIntents...)
+		if visited[previous] {
+			return ciShortageFold{}, fmt.Errorf("runner-shortage recovery has cyclic continuation history")
+		}
 		current = previous
 	}
 	return fold, nil
@@ -267,21 +299,33 @@ type managedCIShortageCandidate struct {
 	Inconclusive bool
 }
 
+type managedCIReplacementLookup interface {
+	FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error)
+}
+
 func managedCIShortageCandidateFor(
 	failure managedCIFailureObservation,
 	pr *github.PR,
 	headSHA string,
 ) *managedCIShortageCandidate {
-	if !failure.VerifiedShortage || failure.Source == nil || failure.IndependentFailure || pr == nil ||
+	if failure.IndependentFailure || len(failure.ReplacementFailures) > 0 || pr == nil ||
 		!strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
-		!strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") ||
+		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") ||
 		strings.TrimSpace(headSHA) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) ||
-		!strings.EqualFold(strings.TrimSpace(failure.Source.HeadSHA), strings.TrimSpace(headSHA)) ||
 		ciRecoveryMergeConflict(pr) {
 		return nil
 	}
-	if failure.Replacement != nil && managedCIReplacementFollows(*failure.Source, *failure.Replacement) {
+	if failure.Replacement != nil && len(failure.ReplacementShortages) > 0 {
+		return &managedCIShortageCandidate{
+			Source: *failure.Replacement, ShortageJobs: failure.ReplacementShortages,
+			Inconclusive: failure.Unknown && failure.Source != nil &&
+				!managedCIExecutionIdentityMatches(*failure.Source, *failure.Replacement),
+		}
+	}
+	if !failure.VerifiedShortage || failure.Source == nil ||
+		!strings.EqualFold(strings.TrimSpace(failure.Source.HeadSHA), strings.TrimSpace(headSHA)) ||
+		failure.Replacement != nil && managedCIReplacementFollows(*failure.Source, *failure.Replacement) {
 		return nil
 	}
 	return &managedCIShortageCandidate{
@@ -294,11 +338,12 @@ func managedCIShortageCandidateFor(
 // shortageRecoveryEligible reports whether the decided verdict is one the
 // runtime-owned recovery replaces: ordinary CI repair, or a wait on GitHub
 // caused by inconclusive replacement evidence.
-func shortageRecoveryEligible(verdict lifecycleVerdict) bool {
+func shortageRecoveryEligible(verdict lifecycleVerdict, candidate *managedCIShortageCandidate) bool {
 	if verdict.Action == lifecycleResume && verdict.ciRepairRequired {
 		return true
 	}
-	return verdict.Action == lifecycleAwait && verdict.Kind == lifecycleVerdictGitHubUnavailable
+	return verdict.Action == lifecycleAwait && (verdict.Kind == lifecycleVerdictGitHubUnavailable ||
+		managedCIWaitIncludesExecution(verdict.Evidence, &candidate.Source))
 }
 
 func (o *lifecycleObserver) shortageRerunner() (github.ManagedCIRerunner, bool) {
@@ -319,6 +364,10 @@ func (o *lifecycleObserver) observeShortageRecovery(
 ) lifecycleVerdict {
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
+	}
+	rerunner, ok := o.shortageRerunner()
+	if !ok {
+		return decided
 	}
 	source := ciShortageExecutionFrom(candidate.Source)
 	fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, source.PullRequest, source.HeadSHA)
@@ -363,6 +412,13 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		return o.ciShortageAwait(decided, state, o.shortageReadAfter(state, now))
 	}
 	state.Intent = nil
+	for _, prior := range fold.intents {
+		// A crash between intent and outcome may have committed a write.
+		// Preserve the hourly fence for requests by this Run.
+		if prior.Outcome == "" && prior.StartedUnixSeconds >= state.Window.WindowStarted.Unix() {
+			state.LastWriteUnixSeconds = max(state.LastWriteUnixSeconds, prior.StartedUnixSeconds)
+		}
+	}
 	if next := state.nextWrite(); now.Before(next) {
 		return o.ciShortageAwait(decided, state, next)
 	}
@@ -372,8 +428,10 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		}
 		state.LastOutcome = "skipped-github-actions-outage"
 		// A skipped hour counts as the hour's attempt.
-		state.LastWriteUnixSeconds = now.Unix()
-		_ = o.logShortageEvent(request, state, ciShortageStatusEvent, map[string]any{"status_decision": "skip"})
+		state.NotBeforeUnixSeconds = now.Add(ciShortageRecoverySpec.Interval).Unix()
+		if err := o.logShortageEvent(request, state, ciShortageStatusEvent, map[string]any{"status_decision": "skip"}); err != nil {
+			state.LastCause = "status evidence write failed: " + err.Error()
+		}
 		return o.ciShortageAwait(decided, state, now.Add(ciShortageRecoverySpec.Interval))
 	}
 	if ctx.Err() != nil {
@@ -388,11 +446,11 @@ func (o *lifecycleObserver) observeShortageRecovery(
 			return lifecycleVerdict{Action: lifecycleAborted}
 		}
 		state.LastOutcome = reason
-		return o.ciShortageAwait(decided, state, now)
+		return o.ciShortageAwait(decided, state, now.Add(managedObservationInterval))
 	}
-	rerunner, ok := o.shortageRerunner()
-	if !ok {
-		return decided
+	now = o.runtimeNow()
+	if !now.Before(state.bound()) {
+		return o.ciShortageAwait(decided, state, state.bound())
 	}
 	intent := ciShortageIntent{ID: source.id(), Source: source, StartedUnixSeconds: now.Unix()}
 	state.Intent = &intent
@@ -405,7 +463,13 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
-	result := rerunner.RerunFailedManagedCIJobs(ctx, candidate.Source)
+	remaining := state.bound().Sub(o.runtimeNow())
+	if remaining <= 0 {
+		return o.ciShortageAwait(decided, state, state.bound())
+	}
+	mutationCtx, cancel := context.WithTimeout(ctx, remaining)
+	result := rerunner.RerunFailedManagedCIJobs(mutationCtx, candidate.Source)
+	cancel()
 	if ctx.Err() != nil {
 		// The unresolved intent stays durable; it is never replayed.
 		return lifecycleVerdict{Action: lifecycleAborted}
@@ -416,7 +480,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		state.Writes++
 		state.LastWriteUnixSeconds = now.Unix()
 	}
-	if result.Replacement != nil {
+	if result.Replacement != nil && managedCIReplacementFollows(candidate.Source, *result.Replacement) {
 		replacement := ciShortageExecutionFrom(*result.Replacement)
 		state.Replacement = &replacement
 	}
@@ -458,8 +522,8 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		return "pre-mutation-pr-revalidation-failed"
 	}
 	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
-		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), candidate.Source.HeadSHA) ||
-		!strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") || ciRecoveryMergeConflict(pr) {
+		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(candidate.Source.HeadSHA)) ||
+		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") || ciRecoveryMergeConflict(pr) {
 		return "pre-mutation-pull-request-changed"
 	}
 	if strings.TrimSpace(pr.BaseRefOid) == "" {
@@ -469,6 +533,19 @@ func (o *lifecycleObserver) revalidateShortageSource(
 	}
 	failure := o.observeManagedCIFailure(ctx, pr, candidate.Source.HeadSHA, candidate.Source.Repository)
 	current := managedCIShortageCandidateFor(failure, pr, candidate.Source.HeadSHA)
+	if lookup, ok := o.deps.githubClient.(managedCIReplacementLookup); ok {
+		replacement, err := lookup.FindManagedCIReplacement(ctx, candidate.Source)
+		if replacement != nil {
+			return "pre-mutation-shortage-changed"
+		}
+		if err != nil {
+			return "pre-mutation-replacement-lookup-inconclusive"
+		}
+		if current == nil {
+			diagnosis := o.observeRetainedManagedCIExecutionFailure(ctx, candidate.Source)
+			current = managedCIShortageCandidateFor(diagnosis, pr, candidate.Source.HeadSHA)
+		}
+	}
 	switch {
 	case current == nil:
 		return "pre-mutation-shortage-changed"

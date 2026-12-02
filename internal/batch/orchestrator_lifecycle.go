@@ -994,6 +994,7 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
 	s.decisionPRHead = ""
 	s.managedCIShortage = nil
+	s.shortageProgress = false
 	if s.deps.githubClient == nil {
 		return lifecycleVerdict{}
 	}
@@ -1129,6 +1130,14 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}
+	}
+	if s.shortageCheckpoint != nil && pr != nil {
+		s.shortageProgress = pr.Merged || strings.EqualFold(pr.State, "closed") ||
+			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
+			pr.Number != s.shortageCheckpoint.PullRequest ||
+			pr.HeadRefOid != "" && !strings.EqualFold(pr.HeadRefOid, s.shortageCheckpoint.HeadSHA) ||
+			strings.EqualFold(pr.StatusCheckRollup, "success") && !ciActive(pr, headSHA) ||
+			managedCIReplacement != nil || confirmedIndependentCI
 	}
 
 	if gate == lifecycleGateNone {
