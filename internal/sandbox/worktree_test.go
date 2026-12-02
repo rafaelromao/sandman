@@ -331,6 +331,77 @@ func TestSyncBaseBranchFastForwardsCleanCheckedOutBaseAndStartsRunsFromOrigin(t 
 	}
 }
 
+// The wrapper injects the Git diagnostic observed in release CI at the
+// status call, while fetch, worktree discovery and fast-forward use real Git.
+func TestSyncBaseBranchWorktreeStatusRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		diagnostic string
+		persistent bool
+		wantCalls  int
+		wantError  bool
+	}{
+		{"cleanup race", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
+		{"persistent error", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
+		{"unrelated error", "fatal: Invalid path '/example/unrelated/.git/index': No such file or directory", false, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := t.TempDir()
+			remote := initGitRepoWithRemote(t, seed)
+			local := t.TempDir()
+			runGit(t, local, "clone", "-b", "main", remote, ".")
+			before := strings.TrimSpace(runGit(t, local, "rev-parse", "HEAD"))
+			commitGitFile(t, seed, "tracked.txt", "from origin", "advance origin")
+			runGit(t, seed, "push", "origin", "main")
+			want := strings.TrimSpace(runGit(t, seed, "rev-parse", "HEAD"))
+
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			shimDir := t.TempDir()
+			calls := filepath.Join(shimDir, "status-calls")
+			t.Setenv("SANDMAN_TEST_REAL_GIT", realGit)
+			t.Setenv("SANDMAN_TEST_STATUS_CALLS", calls)
+			t.Setenv("SANDMAN_TEST_STATUS_DIAGNOSTIC", tc.diagnostic)
+			t.Setenv("SANDMAN_TEST_STATUS_PERSISTENT", strconv.FormatBool(tc.persistent))
+			shim := `#!/bin/sh
+if [ "$1" = status ] && [ "$2" = --porcelain ]; then
+    previous=
+    if [ -f "$SANDMAN_TEST_STATUS_CALLS" ]; then previous=yes; fi
+    echo status >> "$SANDMAN_TEST_STATUS_CALLS"
+    if [ -z "$previous" ] || [ "$SANDMAN_TEST_STATUS_PERSISTENT" = true ]; then
+        printf '%s\n' "$SANDMAN_TEST_STATUS_DIAGNOSTIC" >&2
+        exit 128
+    fi
+fi
+exec "$SANDMAN_TEST_REAL_GIT" "$@"
+`
+			if err := os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err = SyncBaseBranch(local, "main")
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+					t.Fatalf("want original inspection error, got %v", err)
+				}
+				want = before
+			} else if err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			gotCalls, err := os.ReadFile(calls)
+			if err != nil || strings.Count(string(gotCalls), "status") != tc.wantCalls {
+				t.Fatalf("status calls = %q, error %v; want %d attempts", gotCalls, err, tc.wantCalls)
+			}
+			if got := strings.TrimSpace(runGit(t, local, "rev-parse", "HEAD")); got != want {
+				t.Fatalf("HEAD = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestSyncBaseBranchLeavesDirtyCheckedOutBaseAndWarns(t *testing.T) {
 	seedDir := t.TempDir()
 	remoteDir := initGitRepoWithRemote(t, seedDir)

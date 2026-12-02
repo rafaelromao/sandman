@@ -468,7 +468,7 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			warn("it is checked out in multiple worktrees")
 			return nil
 		}
-		status, err := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+		status, err := checkedOutWorktreeStatus(holders[0])
 		if err != nil {
 			return fmt.Errorf("sync base branch %q: inspect checked-out worktree: %w\n%s", sourceBranch, err, status)
 		}
@@ -499,7 +499,7 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			if revErr == nil && currentHash == remoteHash {
 				return nil
 			}
-			status, statusErr := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+			status, statusErr := checkedOutWorktreeStatus(holders[0])
 			if statusErr == nil && strings.TrimSpace(string(status)) != "" {
 				warn("the checked-out worktree became dirty during synchronization")
 				return nil
@@ -638,6 +638,26 @@ func runGitCommand(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
+}
+
+// Git can lose its view of the worktree registry when a sibling removes
+// the last linked worktree. Retry only the read, never a mutating command.
+func checkedOutWorktreeStatus(dir string) ([]byte, error) {
+	status := func() ([]byte, error) {
+		cmd := exec.Command("git", "status", "--porcelain", "--untracked-files=normal")
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+		return cmd.CombinedOutput()
+	}
+	out, err := status()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.HasPrefix(msg, "fatal: Invalid path '") &&
+			strings.HasSuffix(msg, "/.git/worktrees': No such file or directory") {
+			return status()
+		}
+	}
+	return out, err
 }
 
 func gitRevParse(dir string, args ...string) (string, error) {
