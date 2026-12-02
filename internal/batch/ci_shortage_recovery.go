@@ -203,7 +203,8 @@ func ciShortageRecoveryFromEvidence(evidence map[string]any) (ciShortageRecovery
 // ciShortageFold is the recovery state rebuilt from the Run's durable events,
 // whatever its current wait.
 type ciShortageFold struct {
-	state ciShortageRecoveryState
+	state       ciShortageRecoveryState
+	predecessor *ciShortageRecoveryState
 	// open reports a window for the same pull request and head.
 	open bool
 	// intents are this Run's and its continuation predecessors' requests.
@@ -238,6 +239,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 		previous := ""
 		intents := map[string]int{}
 		var runIntents []ciShortageIntent
+		var lastMatching *ciShortageRecoveryState
 		for _, event := range history {
 			if event.RunID != current || event.Payload == nil {
 				continue
@@ -276,9 +278,16 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 				}
 				runIntents[index].Outcome = stringField(event.Payload["rerun_outcome"])
 			}
-			if current == runID && state.PullRequest == pullRequest &&
+			if state.PullRequest == pullRequest &&
 				strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA)) {
-				fold.state, fold.open = state, true
+				lastMatching = &state
+			}
+		}
+		if lastMatching != nil {
+			if current == runID {
+				fold.state, fold.open = *lastMatching, true
+			} else if fold.predecessor == nil {
+				fold.predecessor = lastMatching
 			}
 		}
 		fold.intents = append(fold.intents, runIntents...)
@@ -532,6 +541,9 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		pr = &resolved
 	}
 	failure := o.observeManagedCIFailure(ctx, pr, candidate.Source.HeadSHA, candidate.Source.Repository)
+	if failure.IndependentFailure || len(failure.ReplacementFailures) > 0 {
+		return "pre-mutation-confirmed-code-or-test-failure"
+	}
 	current := managedCIShortageCandidateFor(failure, pr, candidate.Source.HeadSHA)
 	if lookup, ok := o.deps.githubClient.(managedCIReplacementLookup); ok {
 		replacement, err := lookup.FindManagedCIReplacement(ctx, candidate.Source)
@@ -541,7 +553,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		if err != nil {
 			return "pre-mutation-replacement-lookup-inconclusive"
 		}
-		if current == nil {
+		if current == nil && !failure.Unknown && failure.Source == nil {
 			diagnosis := o.observeRetainedManagedCIExecutionFailure(ctx, candidate.Source)
 			current = managedCIShortageCandidateFor(diagnosis, pr, candidate.Source.HeadSHA)
 		}

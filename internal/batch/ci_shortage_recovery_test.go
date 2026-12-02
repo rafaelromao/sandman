@@ -21,8 +21,13 @@ type shortageRerunClient struct {
 	reruns  []github.ManagedCIExecution
 	// revalidation, when set, answers every managed-CI read after the first
 	// of an observation, modelling a change just before the request.
-	revalidation     *github.ManagedCIObservation
-	retainedFinished bool
+	revalidation      *github.ManagedCIObservation
+	retainedFinished  bool
+	replacementLookup *github.ManagedCIExecution
+}
+
+func (c *shortageRerunClient) FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error) {
+	return c.replacementLookup, nil
 }
 
 func (c *shortageRerunClient) ObserveManagedCI(ctx context.Context, request github.ManagedCIRequest) (github.ManagedCIObservation, error) {
@@ -727,6 +732,57 @@ func TestShortageRecovery_FollowsRetainedReplacementAfterRollupLosesJobLinks(t *
 	wait, _ := verdict.Evidence["ci_wait"].(map[string]any)
 	if verdict.Action != lifecycleAwait || wait["execution_id"] != "actions:273743359:101:2" || len(h.client.reruns) != 1 {
 		t.Fatalf("verdict = %+v, reruns = %d; want ordinary CI wait for retained attempt 2", verdict, len(h.client.reruns))
+	}
+}
+
+func TestShortageRecovery_RestoresAnchorBeforeAwaitWasWritten(t *testing.T) {
+	for _, mode := range []string{"intent-only", "outcome", "continuation"} {
+		t.Run(mode, func(t *testing.T) {
+			replacement := shortageReplacement(2, "queued", "")
+			h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{
+				Outcome: github.ManagedCIRerunAmbiguous,
+			})
+			h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
+			if mode == "intent-only" {
+				h.log.events = h.log.events[:len(h.log.events)-1]
+			}
+			if mode == "continuation" {
+				h.runID = "continued"
+				if err := h.log.Log(events.Event{Type: "run.continued", RunID: h.runID, Issue: 42,
+					Payload: map[string]any{"previous_run_id": shortageRunID}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pr := h.client.prs[gateTestBranch]
+			pr.CIFailedWorkflow, pr.StatusCheckRollup = nil, ""
+			h.client.replacementLookup = replacement
+
+			verdict := h.observe(t, lifecycleObservationRequest{})
+
+			wait, _ := verdict.Evidence["ci_wait"].(map[string]any)
+			if verdict.Action != lifecycleAwait || wait["execution_id"] != "actions:273743359:101:2" || len(h.client.reruns) != 1 {
+				t.Fatalf("verdict = %+v, reruns = %d; want replacement wait without replay", verdict, len(h.client.reruns))
+			}
+		})
+	}
+}
+
+func TestShortageRecovery_ConfirmedFailureAtRevalidationVetoesWrite(t *testing.T) {
+	failure := shortageObservation(1)
+	failure.Failures[1].Classification = github.ManagedCIConfirmedCodeTestFailure
+	h := newShortageHarness(t, shortageObservation(1))
+	h.client.revalidation = &failure
+
+	verdict := h.observe(t, lifecycleObservationRequest{})
+	state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if !ok || state.LastOutcome != "pre-mutation-confirmed-code-or-test-failure" || len(h.client.reruns) != 0 {
+		t.Fatalf("verdict = %+v, reruns = %d; want no write after a confirmed test failure", verdict, len(h.client.reruns))
+	}
+	h.persist(t, verdict)
+	h.now = h.now.Add(managedObservationInterval)
+	verdict = h.observe(t, lifecycleObservationRequest{})
+	if verdict.Action != lifecycleResume || !verdict.ciRepairRequired {
+		t.Fatalf("verdict = %+v; want ordinary CI repair", verdict)
 	}
 }
 

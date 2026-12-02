@@ -67,6 +67,7 @@ type lifecycleObserver struct {
 	// relaunching the implementor.
 	managedCIShortage  *managedCIShortageCandidate
 	shortageCheckpoint *ciShortageRecoveryState
+	shortageAnchor     *ciShortageRecoveryState
 	shortageProgress   bool
 }
 
@@ -142,8 +143,8 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			retainedExecution := managedCIReplacementExecutionForObservation(
 				retained, result.PR, result.Failure.Repository,
 			)
-			if retainedExecution == nil && s.shortageCheckpoint != nil {
-				retainedExecution = s.shortageCheckpoint.replacementForPR(result.PR, headSHA)
+			if retainedExecution == nil && s.shortageAnchor != nil {
+				retainedExecution = s.shortageAnchor.replacementForPR(result.PR, headSHA)
 			}
 			if retainedExecution != nil && result.Failure.Replacement != nil {
 				listed := result.Failure.Replacement
@@ -166,16 +167,16 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				}
 			}
 		}
-		if !established && s.shortageCheckpoint != nil && result.Failure.Replacement == nil {
-			if replacement := s.shortageCheckpoint.replacementForPR(result.PR, headSHA); replacement != nil {
+		if !established && s.shortageAnchor != nil && result.Failure.Replacement == nil {
+			if replacement := s.shortageAnchor.replacementForPR(result.PR, headSHA); replacement != nil {
 				retainedExecutionRefreshed, _ = s.reconcileRetainedManagedCIExecution(ctx, &result, *replacement)
 			}
 		}
-		if s.shortageCheckpoint != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
-			s.shortageCheckpoint.matchesPR(result.PR, headSHA) {
+		if s.shortageAnchor != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
+			s.shortageAnchor.matchesPR(result.PR, headSHA) {
 			lookup, ok := s.deps.githubClient.(managedCIReplacementLookup)
 			if ok {
-				source := s.shortageCheckpoint.Source.managed()
+				source := s.shortageAnchor.Source.managed()
 				replacement, err := lookup.FindManagedCIReplacement(ctx, source)
 				if replacement != nil && managedCIReplacementFollows(source, *replacement) {
 					result.Failure.Repository = replacement.Repository
@@ -1280,8 +1281,10 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		}
 	}
 	o.shortageCheckpoint = nil
+	o.shortageAnchor = nil
 	if state, ok := ciShortageRecoveryFromEvidence(shortageBase); shortageWaiting && ok {
 		o.shortageCheckpoint = &state
+		o.shortageAnchor = &state
 	}
 	if request.OrdinaryRetry == nil {
 		// Capacity admission observes the still-unconsumed retry handoff before
