@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Run the macOS build and race suite only during release validation. Ordinary pull requests and main pushes no longer wait for a macOS runner.
+
 - A verified GitHub-hosted runner shortage on the current head is now rerun by Sandman instead of spending implementor repair. Sandman sends one "rerun failed jobs" request for the failed workflow attempt, records its intent first so a possibly committed request is never repeated, follows the replacement under the ordinary CI wait, and retries at most hourly on a newer attempt for 24 hours (`CI_RECOVERY_EXHAUSTED`). A confirmed code or test failure still goes to repair, and a permanent permission or eligibility refusal ends the Run with `CI_RERUN_REFUSED`.
 - Managed CI now recognizes verified GitHub-hosted runner-acquisition failures and follows a newer same-head workflow execution before spending an implementor repair attempt. Incomplete or contradictory Actions reads wait for bounded GitHub recovery instead of being treated as proof that no replacement exists. Replacement waits survive stale or still-empty check rollups, and a failed read of the replacement's jobs never turns an older failed check into repair work. A replacement that also hits a runner shortage is reported as that shortage, not as a GitHub outage. One workflow's success never makes the pull request green or hides an independent failure.
 - A review report repeated in a resumed Task's review evidence is now stored once, with later copies referring to the first.
