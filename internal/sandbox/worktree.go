@@ -458,6 +458,9 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 		}
 		return nil
 	}
+	if localHash == remoteHash {
+		return nil
+	}
 
 	holders, err := worktreePathsForBranch(repoPath, localRef)
 	if err != nil {

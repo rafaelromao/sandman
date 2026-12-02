@@ -679,6 +679,24 @@ func TestSyncBaseBranchAtSameCommit(t *testing.T) {
 	runGit(t, localDir, "config", "user.email", "test@test.com")
 	runGit(t, localDir, "config", "user.name", "Test")
 
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shimDir := t.TempDir()
+	const shim = `#!/bin/sh
+if [ "$1" = status ]; then
+  printf "fatal: Invalid path '%s/.git/worktrees': No such file or directory\n" "$PWD" >&2
+  exit 128
+fi
+exec "$SANDMAN_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SANDMAN_TEST_REAL_GIT", realGit)
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	if err := SyncBaseBranch(localDir, "main"); err != nil {
 		t.Fatalf("expected sync to succeed when local equals remote, got: %v", err)
 	}
