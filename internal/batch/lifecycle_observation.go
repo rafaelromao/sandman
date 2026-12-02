@@ -62,6 +62,10 @@ type lifecycleObserver struct {
 	*runSession
 	outcomes     continuityTable
 	ciRecoveryPR *github.PR
+	// managedCIShortage is the verified current-head runner shortage the
+	// latest decision observed; the runtime may recover it instead of
+	// relaunching the implementor.
+	managedCIShortage *managedCIShortageCandidate
 }
 
 type managedCIFailureObservation struct {
@@ -73,6 +77,11 @@ type managedCIFailureObservation struct {
 	ReplacementFailures []github.ManagedCIFailureEvidence
 	SourceFailures      []github.ManagedCIFailureEvidence
 	ConfirmedSourceJobs []github.ManagedCIFailureEvidence
+	// VerifiedShortage reports a verified hosted-runner shortage on the
+	// identity-checked Source, even when the replacement lookup failed.
+	// ShortageFailures are its shortage-classified jobs.
+	VerifiedShortage bool
+	ShortageFailures []github.ManagedCIFailureEvidence
 }
 
 type managedCILifecycleObservation struct {
@@ -518,6 +527,39 @@ func managedCIRequestForPR(pr *github.PR, headSHA, repository string) (github.Ma
 }
 
 func classifyManagedCIFailureObservation(
+	repository string,
+	request github.ManagedCIRequest,
+	observation github.ManagedCIObservation,
+	err error,
+) managedCIFailureObservation {
+	result := classifyManagedCIFailureEvidence(repository, request, observation, err)
+	if result.Source != nil && managedCIExecutionIdentityMatches(*result.Source, observation.Source) {
+		result.ShortageFailures, result.VerifiedShortage = managedCIVerifiedShortage(observation, request)
+	}
+	return result
+}
+
+// managedCIVerifiedShortage returns the shortage-classified source jobs when
+// the source failure claims are bound to the request and to the complete
+// source job inventory.
+func managedCIVerifiedShortage(
+	observation github.ManagedCIObservation,
+	request github.ManagedCIRequest,
+) ([]github.ManagedCIFailureEvidence, bool) {
+	if !managedCISourceFailuresMatchRequest(observation, request) ||
+		!managedCISourceFailureClaimsMatchJobs(observation.Failures, observation.SourceJobs) {
+		return nil, false
+	}
+	var shortages []github.ManagedCIFailureEvidence
+	for _, failure := range observation.Failures {
+		if failure.Classification == github.ManagedCIRunnerShortage {
+			shortages = append(shortages, failure)
+		}
+	}
+	return shortages, len(shortages) > 0
+}
+
+func classifyManagedCIFailureEvidence(
 	repository string,
 	request github.ManagedCIRequest,
 	observation github.ManagedCIObservation,
@@ -1182,6 +1224,15 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 			return verdict
 		}
 	}
+	shortageWindow, shortageBase, shortageWaiting, _ := o.openRecoveryWindow(ciShortageRecoverySpec, request.RunID)
+	if shortageWaiting {
+		// Before its next attempt a runner-shortage wait stays quiet: no
+		// GitHub call, and the identical wait is returned.
+		if now := o.runtimeNow(); now.Before(shortageWindow.NextAttempt) &&
+			now.Before(shortageWindow.bound(ciShortageRecoverySpec)) {
+			return lifecycleVerdict{Action: lifecycleAwait, Evidence: shortageBase}
+		}
+	}
 	if request.OrdinaryRetry == nil {
 		// Capacity admission observes the still-unconsumed retry handoff before
 		// a new executor starts. Restore it here so an admission lookup outage
@@ -1211,6 +1262,22 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		request.AfterAgentAttempt,
 		request.CIRerunAction,
 	)
+	shortage := o.managedCIShortage
+	o.managedCIShortage = nil
+	if _, capable := o.shortageRerunner(); shortage != nil && capable && ctx.Err() == nil &&
+		shortageRecoveryEligible(verdict) {
+		// A verified runner shortage is not a code defect: the runtime reruns
+		// the failed jobs instead of spending implementor repair.
+		return o.observeShortageRecovery(ctx, request, *shortage, verdict)
+	}
+	if shortageWaiting && verdict.Kind == lifecycleVerdictGitHubUnavailable && ctx.Err() == nil &&
+		!o.runtimeNow().Before(shortageWindow.bound(ciShortageRecoverySpec)) {
+		// The final read at the bound could not establish progress.
+		if state, ok := ciShortageRecoveryFromEvidence(shortageBase); ok {
+			state.LastOutcome = "final-lookup-failed"
+			return o.ciShortageExhausted(state)
+		}
+	}
 	if recovering && request.OrdinaryRetry != nil && !request.UsageLimitReached && ordinaryRetryNoOp(verdict) {
 		return ordinaryRetryAfterGitHubRecovery(*request.OrdinaryRetry, request.Branch)
 	}

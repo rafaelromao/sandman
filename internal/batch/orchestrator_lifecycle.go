@@ -993,6 +993,7 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 
 func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
 	s.decisionPRHead = ""
+	s.managedCIShortage = nil
 	if s.deps.githubClient == nil {
 		return lifecycleVerdict{}
 	}
@@ -1124,6 +1125,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		confirmedIndependentCI = managedCI.Failure.IndependentFailure
 		managedCIObservationUnknown = managedCI.Failure.Unknown
 		managedCIReplacementFailure = managedCI.ReplacementFailure
+		s.managedCIShortage = managedCIShortageCandidateFor(managedCI.Failure, pr, headSHA)
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}
