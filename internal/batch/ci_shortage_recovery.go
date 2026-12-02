@@ -119,6 +119,7 @@ type ciShortageRecord struct {
 	LastOutcome          string               `json:"last_rerun_outcome,omitempty"`
 	LastCause            string               `json:"last_rerun_cause,omitempty"`
 	Replacement          *ciShortageExecution `json:"replacement,omitempty"`
+	ReplacementObserved  int64                `json:"replacement_observed_unix_seconds,omitempty"`
 	Intent               *ciShortageIntent    `json:"mutation_intent,omitempty"`
 }
 
@@ -497,12 +498,17 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	state.LastOutcome, state.LastCause = string(result.Outcome), strings.TrimSpace(result.Cause)
 	if result.Committed() {
 		state.Writes++
-		state.LastWriteUnixSeconds = o.runtimeNow().Unix()
+		responseTime := o.runtimeNow()
+		state.LastWriteUnixSeconds = responseTime.Unix()
+		if responseTime.Nanosecond() != 0 {
+			state.LastWriteUnixSeconds++
+		}
 		intent.RequestByUnixSeconds = state.LastWriteUnixSeconds
 	}
 	if result.Replacement != nil && managedCIReplacementFollows(candidate.Source, *result.Replacement) {
 		replacement := ciShortageExecutionFrom(*result.Replacement)
 		state.Replacement = &replacement
+		state.ReplacementObserved = o.runtimeNow().Unix()
 	}
 	state.Intent = &intent
 	if err := o.logShortageEvent(request, state, ciShortageOutcomeEvent, map[string]any{

@@ -1286,7 +1286,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		o.shortageCheckpoint = &state
 		o.shortageAnchor = &state
 	}
-	if _, capable := o.shortageRerunner(); capable && o.shortageCheckpoint == nil &&
+	if _, capable := o.shortageRerunner(); capable &&
 		o.deps.eventLog != nil && request.RunID != "" {
 		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
 		if err != nil {
@@ -1347,6 +1347,30 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		verdict.Kind != lifecycleVerdictClosedPR && verdict.Kind != lifecycleVerdictCompletion {
 		state := *o.shortageCheckpoint
 		now := o.runtimeNow()
+		if state.Replacement != nil && state.ReplacementObserved > 0 {
+			replacement := state.Replacement.managed()
+			if managedCIExecutionIsActive(replacement) || replacement.Conclusion == "success" {
+				pr := &github.PR{Number: replacement.PullRequest, HeadRefOid: replacement.HeadSHA,
+					BaseRefName: replacement.BaseRefName, BaseRefOid: replacement.BaseSHA}
+				evidence, err := o.ciWaitEvidenceAt(ctx, request.WorkDir, pr, replacement.HeadSHA,
+					func() time.Time { return time.Unix(state.ReplacementObserved, 0) }, &replacement)
+				if err != nil {
+					return o.ciShortageUnavailable(request.Branch, err)
+				}
+				evidence = mergeLifecycleDiagnostics(verdict.Evidence, evidence)
+				evidence["branch"] = request.Branch
+				evidence["gate"] = string(lifecycleGatePending)
+				evidence["await_reason"] = string(lifecycleGatePending)
+				if deadline, ok := lifecycleCIWaitDeadline(evidence); ok && !now.Before(deadline) {
+					evidence["reason"] = "CI_WAIT_TIMEOUT"
+					evidence["gate"] = gateCIWaitTimeout
+					return o.applyContinuityDisposition(
+						continuityRow{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeFailure},
+						lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}, lifecycleVerdict{})
+				}
+				return lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}
+			}
+		}
 		state.Window.LookupError = "current pull request or replacement lookup is inconclusive"
 		if !now.Before(state.bound()) {
 			return o.ciShortageExhausted(state)

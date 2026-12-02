@@ -519,6 +519,26 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 	}
 }
 
+func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead(t *testing.T) {
+	h := newShortageHarness(t, shortageObservation(1))
+	h.client.err = errors.New("replacement lookup unavailable")
+	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+	h.now = h.now.Add(24*time.Hour - time.Minute)
+	h.client.err = nil
+	h.client.results = []github.ManagedCIRerunResult{{
+		Outcome: github.ManagedCIRerunConfirmed, Replacement: shortageReplacement(2, "in_progress", ""),
+	}}
+	h.observe(t, lifecycleObservationRequest{}) // Crash before persisting the await.
+	want := h.now.Add(ciWaitTimeout)
+	h.now = h.now.Add(2 * time.Minute)
+	h.client.findPRErr = errors.New("PR lookup unavailable")
+	got := h.observe(t, lifecycleObservationRequest{})
+	deadline, ok := lifecycleCIWaitDeadline(got.Evidence)
+	if got.Action != lifecycleAwait || !ok || !deadline.Equal(want) || len(h.client.reruns) != 1 {
+		t.Fatalf("want replacement wait bound to verified outcome, got %+v", got)
+	}
+}
+
 func TestShortageRecovery_RestartBetweenIntentAndOutcomeDoesNotReplay(t *testing.T) {
 	h := newShortageHarness(t, shortageObservation(1))
 	state := ciShortageRecoveryState{
@@ -647,7 +667,7 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 		github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunAmbiguous, Cause: "HTTP 502"},
 		github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
 	start := h.now
-	h.client.onRerun = func() { h.now = h.now.Add(30 * time.Second) }
+	h.client.onRerun = func() { h.now = h.now.Add(30*time.Second + 200*time.Millisecond) }
 	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
 
 	h.now = start.Add(10 * time.Minute)
@@ -668,7 +688,7 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 	h.client.observation = shortageObservation(2)
 	held := h.observe(t, lifecycleObservationRequest{})
 	next, ok := ciRecoveryNextAttempt(held.Evidence)
-	if len(h.client.reruns) != 1 || !ok || !next.Equal(start.Add(time.Hour+30*time.Second)) {
+	if len(h.client.reruns) != 1 || !ok || !next.Equal(start.Add(time.Hour+31*time.Second)) {
 		t.Fatalf("continued request must wait out predecessor's hour: %+v", held)
 	}
 	h.persist(t, held)

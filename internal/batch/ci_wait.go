@@ -64,6 +64,10 @@ type ciWaitCheckExecution struct {
 }
 
 func (s *runSession) ciWaitEvidence(ctx context.Context, workDir string, pr *github.PR, headSHA string, verified ...*github.ManagedCIExecution) (map[string]any, error) {
+	return s.ciWaitEvidenceAt(ctx, workDir, pr, headSHA, s.runtimeNow, verified...)
+}
+
+func (s *runSession) ciWaitEvidenceAt(ctx context.Context, workDir string, pr *github.PR, headSHA string, started func() time.Time, verified ...*github.ManagedCIExecution) (map[string]any, error) {
 	if pr == nil || pr.Number <= 0 || strings.TrimSpace(headSHA) == "" || !strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
 		return nil, nil
 	}
@@ -91,7 +95,7 @@ func (s *runSession) ciWaitEvidence(ctx context.Context, workDir string, pr *git
 			}
 		}
 		registration, writeReason, err := nextCIWaitRegistration(
-			registration, missing, candidate, pr, headSHA, s.runtimeNow,
+			registration, missing, candidate, pr, headSHA, started,
 		)
 		if err != nil {
 			return err
