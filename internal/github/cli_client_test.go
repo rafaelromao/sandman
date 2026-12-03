@@ -110,6 +110,35 @@ func TestCLIClient_CIWorkflowRerunCapabilityUsesCurrentJobAPIEndpoints(t *testin
 	})
 }
 
+func TestCLIClient_RerunFailedWorkflowJobs(t *testing.T) {
+	runner := &fakeRunner{responses: []fakeResponse{
+		{output: `{"name":"sandman","owner":{"login":"owner"}}`},
+		{},
+	}}
+	client := &CLIClient{runner: runner}
+	if err := client.RerunFailedWorkflowJobs(context.Background(), 101); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("calls = %d, want repository lookup and one mutation", len(runner.calls))
+	}
+	got := strings.Join(runner.calls[1].args, " ")
+	if !strings.Contains(got, "--method POST") || !strings.HasSuffix(got, "repos/owner/sandman/actions/runs/101/rerun-failed-jobs") {
+		t.Fatalf("rerun command = %q", got)
+	}
+}
+
+func TestCLIClient_RerunFailedWorkflowJobsInvalidID(t *testing.T) {
+	runner := &fakeRunner{}
+	client := &CLIClient{runner: runner}
+	if err := client.RerunFailedWorkflowJobs(context.Background(), 0); err == nil {
+		t.Fatal("invalid run ID accepted")
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("invalid ID made %d calls", len(runner.calls))
+	}
+}
+
 // blockingFakeRunner blocks the supplied *exec.Cmd on ctx cancellation.
 // Used to prove that CLIClient honours the caller's ctx and the
 // configured per-call Timeout.
