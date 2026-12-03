@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -250,7 +250,6 @@ func TestCIShortageRecoveryRerunsFailedJobsOnceForVerifiedShortage(t *testing.T)
 		t.Fatalf("shortage recovery spent implementor work: %+v", verdict)
 	}
 }
-
 
 func TestCIShortageRecoveryRerunsTwoShortageJobsInOneRequest(t *testing.T) {
 	f := newShortageFixture(t,
