@@ -1165,6 +1165,16 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		}
 	}
 	if s.shortageCheckpoint != nil && pr != nil {
+		state := *s.shortageCheckpoint
+		baseChanged := pr.Number == state.PullRequest && strings.EqualFold(pr.HeadRefOid, state.HeadSHA) &&
+			(pr.BaseRefName != "" && pr.BaseRefName != state.Source.BaseRefName ||
+				pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, state.Source.BaseSHA))
+		if baseChanged || s.managedCIIdentityChanged {
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+		}
 		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
 			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
 			pr.Number != s.shortageCheckpoint.PullRequest ||

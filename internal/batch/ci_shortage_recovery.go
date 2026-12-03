@@ -29,6 +29,7 @@ const (
 	ciShortageStatusEvent      = "ci.shortage_recovery.status_check"
 	ciShortageIntentEvent      = "ci.shortage_recovery.rerun_intent"
 	ciShortageOutcomeEvent     = "ci.shortage_recovery.rerun_outcome"
+	ciShortageRetiredEvent     = "ci.shortage_recovery.binding_retired"
 )
 
 var ciShortageRecoverySpec = recoverySpec{
@@ -63,6 +64,16 @@ func ciShortageExecutionFrom(execution github.ManagedCIExecution) ciShortageExec
 
 func (e ciShortageExecution) managed() github.ManagedCIExecution {
 	return github.ManagedCIExecution(e)
+}
+
+type ciShortagePRBinding struct {
+	repository, head, baseRef, baseSHA string
+	number                             int
+}
+
+func (e ciShortageExecution) prBinding() ciShortagePRBinding {
+	return ciShortagePRBinding{strings.ToLower(e.Repository), strings.ToLower(e.HeadSHA),
+		e.BaseRefName, strings.ToLower(e.BaseSHA), e.PullRequest}
 }
 
 func (e ciShortageExecution) id() string {
@@ -247,6 +258,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 	}
 	var fold ciShortageFold
 	visited := map[string]bool{}
+	retired := make(map[ciShortagePRBinding]bool)
 	for current := runID; current != "" && !visited[current]; {
 		visited[current] = true
 		previous := ""
@@ -277,6 +289,8 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 				continue
 			}
 			switch event.Type {
+			case ciShortageRetiredEvent:
+				retired[state.Source.prBinding()] = true
 			case ciShortageIntentEvent:
 				if state.Intent == nil || state.Intent.ID == "" {
 					return ciShortageFold{}, fmt.Errorf("runner-shortage rerun intent is invalid")
@@ -295,9 +309,13 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 				}
 			}
 			if (pullRequest == 0 || state.PullRequest == pullRequest) &&
-				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) {
+				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) &&
+				!retired[state.Source.prBinding()] {
 				lastMatching = &state
 			}
+		}
+		if lastMatching != nil && retired[lastMatching.Source.prBinding()] {
+			lastMatching = nil
 		}
 		if lastMatching != nil {
 			if current == runID {

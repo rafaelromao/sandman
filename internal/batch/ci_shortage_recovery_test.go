@@ -535,7 +535,11 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
 	for _, hydrate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hydrate=%t", hydrate), func(t *testing.T) {
-			h := newShortageHarness(t, shortageObservation(1))
+			h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{
+				Outcome: github.ManagedCIRerunConfirmed, Replacement: shortageReplacement(2, "queued", ""),
+			})
+			h.observe(t, lifecycleObservationRequest{})
+			h.now = h.now.Add(managedObservationInterval)
 			h.client.observation.Replacement = shortageReplacement(2, "queued", "")
 			request := lifecycleObservationRequest{WorkDir: t.TempDir()}
 			initial := h.observe(t, request)
@@ -556,8 +560,14 @@ func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
 				h.client.refreshErr = &github.ManagedCIPullRequestMismatch{Identity: identity}
 			}
 			got := h.observe(t, request)
-			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 0 {
+			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 1 {
 				t.Fatalf("superseded replacement retained: %+v", got)
+			}
+			h.persist(t, got)
+			h.client.findPRErr = errors.New("PR lookup unavailable after base change")
+			got = h.observe(t, request)
+			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 1 {
+				t.Fatalf("superseded replacement restored after lookup error: %+v", got)
 			}
 		})
 	}
