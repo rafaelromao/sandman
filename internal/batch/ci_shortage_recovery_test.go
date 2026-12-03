@@ -2,7 +2,6 @@ package batch
 
 import (
 	"context"
-	"errors"
 	"io"
 	"testing"
 	"time"
@@ -226,4 +225,58 @@ func TestCIShortageRecoveryRerunsFailedJobsOnceForVerifiedShortage(t *testing.T)
 	}
 }
 
-var _ = errors.New
+
+func TestCIShortageRecoveryRerunsTwoShortageJobsInOneRequest(t *testing.T) {
+	f := newShortageFixture(t,
+		shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),
+		shortageFailure(139, "build (windows-latest)", github.ManagedCIRunnerShortage, 1),
+	)
+
+	verdict := f.observe(t)
+
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 1 || f.client.rerunCalls[0] != 101 {
+		t.Fatalf("two shortage jobs = %s with rerun calls %v, want one workflow-attempt request", verdict.status(), f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryUnexplainedFailureDoesNotVetoRerun(t *testing.T) {
+	f := newShortageFixture(t,
+		shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),
+		shortageFailure(141, "lint", github.ManagedCIUnexplainedFailure, 1),
+	)
+
+	verdict := f.observe(t)
+
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 1 {
+		t.Fatalf("shortage plus unexplained failure = %s with rerun calls %v, want one rerun", verdict.status(), f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryConfirmedCodeFailureRoutesToImplementorRepair(t *testing.T) {
+	f := newShortageFixture(t,
+		shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),
+		shortageFailure(141, "unit-tests", github.ManagedCIConfirmedCodeTestFailure, 1),
+	)
+
+	verdict := f.observe(t)
+
+	if len(f.client.rerunCalls) != 0 {
+		t.Fatalf("confirmed code/test failure issued rerun calls %v", f.client.rerunCalls)
+	}
+	if verdict.Action != lifecycleResume || stringEvidence(verdict.Evidence, "reason") != "CI_FAILURE" {
+		t.Fatalf("confirmed code/test failure = %s/%v, want ordinary CI repair", verdict.status(), verdict.Evidence)
+	}
+}
+
+func TestCIShortageRecoveryWithoutShortageKeepsOrdinaryRepair(t *testing.T) {
+	f := newShortageFixture(t, shortageFailure(141, "lint", github.ManagedCIUnexplainedFailure, 1))
+
+	verdict := f.observe(t)
+
+	if len(f.client.rerunCalls) != 0 || shortageGate(verdict) {
+		t.Fatalf("no shortage = %s/%v with rerun calls %v, want no shortage recovery", verdict.status(), verdict.Evidence, f.client.rerunCalls)
+	}
+	if f.eventCount(ciShortageRecoveryIntentEvent) != 0 {
+		t.Fatal("no shortage recorded a shortage intent")
+	}
+}
