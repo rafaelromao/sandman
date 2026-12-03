@@ -468,3 +468,126 @@ func TestCIShortageRecoveryLooksForReplacementWhenAlreadyRunning(t *testing.T) {
 		t.Fatalf("already running = %s/%+v with calls %v, want the replacement observed without another write", verdict.status(), state, f.client.rerunCalls)
 	}
 }
+
+func TestCIShortageRecoveryRestartPreservesWindowAndReplacementIdentity(t *testing.T) {
+	f := newShortageFixture(t)
+	first := f.observe(t)
+	f.persist(t, "run-shortage", first)
+	started := *f.now
+	recorded, _ := ciShortageRecoveryFromEvidence(first.Evidence)
+
+	*f.now = f.now.Add(10 * time.Second)
+	restarted := f.observe(t)
+
+	state, ok := ciShortageRecoveryFromEvidence(restarted.Evidence)
+	if !ok || !shortageGate(restarted) || !state.Window.WindowStarted.Equal(started) ||
+		!state.Window.NextAttempt.Equal(recorded.Window.NextAttempt) ||
+		state.Replacement == nil || state.Replacement.RunID != 101 || state.Replacement.Attempt != 2 {
+		t.Fatalf("restart = %s/%+v, want the same window, next attempt and replacement identity", restarted.status(), state)
+	}
+
+	// The replacement is now visible in the rollup: the window gives way to
+	// the ordinary CI wait.
+	f.client.prs[gateTestBranch].StatusCheckRollup = "pending"
+	*f.now = f.now.Add(ciShortageReadRetryInterval)
+	observed := f.observe(t)
+	if shortageGate(observed) || len(f.client.rerunCalls) != 1 {
+		t.Fatalf("running replacement = %s/%v, want the ordinary CI wait without another write", observed.status(), observed.Evidence)
+	}
+}
+
+func TestCIShortageRecoveryFurtherWriteNeedsNewerAttemptAndHourlyCadence(t *testing.T) {
+	f := newShortageFixture(t)
+	first := f.observe(t)
+	f.persist(t, "run-shortage", first)
+	started := *f.now
+
+	// The same attempt still shows the shortage: never written twice.
+	*f.now = f.now.Add(time.Minute)
+	f.client.afterRerun = nil
+	same := f.observe(t)
+	if len(f.client.rerunCalls) != 1 {
+		t.Fatalf("repeat shortage on the rerun attempt wrote again: %v", f.client.rerunCalls)
+	}
+	f.persist(t, "run-shortage", same)
+
+	// The replacement attempt fails with fresh shortage evidence before the
+	// hour has passed: the write waits for the hourly cadence.
+	*f.now = f.now.Add(time.Minute)
+	f.setFailures(2,
+		shortageFailure(238, "build (macos-latest)", github.ManagedCIRunnerShortage, 2),
+		shortageFailure(240, "CI / quality-gate", github.ManagedCIDependentFailure, 2),
+	)
+	early := f.observe(t)
+	state, _ := ciShortageRecoveryFromEvidence(early.Evidence)
+	if len(f.client.rerunCalls) != 1 || state.LastRerunOutcome != "awaiting-hourly-write" ||
+		!state.Window.NextAttempt.Equal(started.Add(ciShortageRecoveryInterval)) {
+		t.Fatalf("early newer-attempt shortage = %+v with calls %v, want the write deferred to the hour", state, f.client.rerunCalls)
+	}
+	f.persist(t, "run-shortage", early)
+
+	*f.now = started.Add(ciShortageRecoveryInterval)
+	after := shortageSource(3)
+	after.Status, after.Conclusion = "queued", ""
+	f.client.afterRerun = &after
+	f.observe(t)
+	if len(f.client.rerunCalls) != 2 {
+		t.Fatalf("hourly newer-attempt shortage calls = %v, want a second single request", f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryReentryKeepsWindowAfterReplacementWait(t *testing.T) {
+	f := newShortageFixture(t)
+	f.observe(t)
+	started := *f.now
+
+	// The Run left the window for the replacement's ordinary CI wait and
+	// the replacement then failed on another shortage.
+	*f.now = f.now.Add(10 * time.Minute)
+	f.setFailures(2,
+		shortageFailure(238, "build (macos-latest)", github.ManagedCIRunnerShortage, 2),
+		shortageFailure(240, "CI / quality-gate", github.ManagedCIDependentFailure, 2),
+	)
+	verdict := f.observe(t)
+
+	state, _ := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 1 || !state.Window.WindowStarted.Equal(started) ||
+		state.LastRerunOutcome != "awaiting-hourly-write" {
+		t.Fatalf("re-entry = %s/%+v with calls %v, want the original window and hourly cadence", verdict.status(), state, f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryContinuationCannotReplayPredecessorIntent(t *testing.T) {
+	f := newShortageFixture(t)
+	f.client.rerunErr = errors.New("gh api rerun failed workflow jobs: context deadline exceeded")
+	f.client.afterRerun = nil
+	first := f.observe(t)
+	f.persist(t, "run-shortage", first)
+
+	*f.now = f.now.Add(2 * time.Hour)
+	if err := f.log.Log(events.Event{
+		Type: "run.continued", Timestamp: *f.now, RunID: "run-next", Issue: 42,
+		Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": "run-shortage"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.client.rerunErr = nil
+	continued := f.observeIn(t.Context(), "run-next")
+
+	state, _ := ciShortageRecoveryFromEvidence(continued.Evidence)
+	if !shortageGate(continued) || len(f.client.rerunCalls) != 1 || !state.Window.WindowStarted.Equal(*f.now) ||
+		state.LastRerunOutcome != "attempt-already-rerun" {
+		t.Fatalf("continuation = %s/%+v with calls %v, want a fresh window that cannot replay attempt 1", continued.status(), state, f.client.rerunCalls)
+	}
+
+	f.setFailures(2,
+		shortageFailure(238, "build (macos-latest)", github.ManagedCIRunnerShortage, 2),
+		shortageFailure(240, "CI / quality-gate", github.ManagedCIDependentFailure, 2),
+	)
+	f.persist(t, "run-next", continued)
+	*f.now = f.now.Add(time.Minute)
+	f.observeIn(t.Context(), "run-next")
+	if len(f.client.rerunCalls) != 2 {
+		t.Fatalf("fresh shortage on a newer attempt calls = %v, want one further write", f.client.rerunCalls)
+	}
+}
