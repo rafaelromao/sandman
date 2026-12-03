@@ -361,3 +361,110 @@ func TestCIShortageRecoveryRetriesInconclusiveReplacementLookupWithoutWriting(t 
 		t.Fatal("inconclusive lookup spent ordinary repair")
 	}
 }
+
+func TestCIShortageRecoverySkipsWriteDuringActionsOutage(t *testing.T) {
+	f := newShortageFixture(t)
+	f.status.outage = true
+
+	verdict := f.observe(t)
+
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 0 {
+		t.Fatalf("Actions outage = %s with rerun calls %v, want a skipped write", verdict.status(), f.client.rerunCalls)
+	}
+	state, _ := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if state.LastRerunOutcome != "skipped-github-actions-outage" || state.Window.LastStatus != "outage" ||
+		!state.Window.NextAttempt.Equal(f.now.Add(ciShortageRecoveryInterval)) {
+		t.Fatalf("outage state = %+v, want the next attempt an hour later", state)
+	}
+
+	f.persist(t, "run-shortage", verdict)
+	f.status.outage = false
+	*f.now = f.now.Add(ciShortageRecoveryInterval)
+	retried := f.observe(t)
+	if !shortageGate(retried) || len(f.client.rerunCalls) != 1 {
+		t.Fatalf("after the outage = %s with rerun calls %v, want the deferred rerun", retried.status(), f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryUnavailableStatusPageIsNotAnOutage(t *testing.T) {
+	f := newShortageFixture(t)
+	f.status = nil
+	session := f.session
+	session.deps.githubStatus = nil
+
+	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+		Branch: gateTestBranch, RunID: "run-shortage", HostPathsReady: true, AttemptStatus: "success",
+	})
+
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 1 {
+		t.Fatalf("unreachable status page = %s with rerun calls %v, want an immediate rerun", verdict.status(), f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryReportsPermanentRefusalPromptly(t *testing.T) {
+	for _, status := range []string{"403", "404", "422"} {
+		t.Run(status, func(t *testing.T) {
+			f := newShortageFixture(t)
+			f.client.rerunErr = errors.New("gh api rerun failed workflow jobs: exit status 1\n{\"message\":\"Resource not accessible by integration\"} (HTTP " + status + ")")
+
+			verdict := f.observe(t)
+
+			if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRerunRefusedReason {
+				t.Fatalf("permanent refusal = %s/%v, want %s", verdict.status(), verdict.Evidence, ciRerunRefusedReason)
+			}
+			if verdict.Evidence["workflow_run"] != int64(101) || verdict.Evidence["attempt"] != 1 ||
+				stringEvidence(verdict.Evidence, "cause") == "" || stringEvidence(verdict.Evidence, "next_action") == "" {
+				t.Fatalf("refusal evidence = %v, want workflow, attempt, cause and next action", verdict.Evidence)
+			}
+		})
+	}
+}
+
+func TestCIShortageRecoveryReconcilesAmbiguousResultWithoutReplay(t *testing.T) {
+	f := newShortageFixture(t)
+	f.client.rerunErr = errors.New("gh api rerun failed workflow jobs: exit status 1\n{\"message\":\"Server Error\"} (HTTP 502)")
+	f.client.afterRerun = nil
+
+	verdict := f.observe(t)
+
+	state, _ := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if !shortageGate(verdict) || state.MutationIntent == nil || state.LastRerunOutcome != "post-error-unconfirmed" {
+		t.Fatalf("ambiguous result = %s/%+v, want an unresolved intent, not a refusal", verdict.status(), state)
+	}
+
+	f.persist(t, "run-shortage", verdict)
+	*f.now = f.now.Add(2 * ciShortageRecoveryInterval)
+	again := f.observe(t)
+
+	if len(f.client.rerunCalls) != 1 {
+		t.Fatalf("rerun calls = %v, want no replay of the possibly committed request", f.client.rerunCalls)
+	}
+	state, _ = ciShortageRecoveryFromEvidence(again.Evidence)
+	if !shortageGate(again) || state.LastRerunOutcome != "intent-unresolved-no-replay" || state.MutationIntent == nil {
+		t.Fatalf("reconciliation = %s/%+v, want an unresolved intent read again", again.status(), state)
+	}
+
+	// GitHub now reports the rerun: the intent is reconciled by reading.
+	after := shortageSource(2)
+	after.Status, after.Conclusion = "in_progress", ""
+	f.client.afterRerun, f.client.rerunApplied = &after, true
+	f.persist(t, "run-shortage", again)
+	*f.now = f.now.Add(time.Minute)
+	f.observe(t)
+	if len(f.client.rerunCalls) != 1 || f.eventCount(ciShortageRecoveryOutcomeEvent) != 2 {
+		t.Fatalf("reconciled rerun calls = %v, outcomes = %d, want a read-only confirmation", f.client.rerunCalls, f.eventCount(ciShortageRecoveryOutcomeEvent))
+	}
+}
+
+func TestCIShortageRecoveryLooksForReplacementWhenAlreadyRunning(t *testing.T) {
+	f := newShortageFixture(t)
+	f.client.rerunErr = errors.New("gh api rerun failed workflow jobs: exit status 1\n{\"message\":\"This workflow is already running\"} (HTTP 403)")
+
+	verdict := f.observe(t)
+
+	state, _ := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if !shortageGate(verdict) || state.LastRerunOutcome != "confirmed-already-running" || state.Replacement == nil ||
+		len(f.client.rerunCalls) != 1 {
+		t.Fatalf("already running = %s/%+v with calls %v, want the replacement observed without another write", verdict.status(), state, f.client.rerunCalls)
+	}
+}
