@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"testing"
@@ -528,6 +529,37 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 	deadline, ok := lifecycleCIWaitDeadline(got.Evidence)
 	if got.Action != lifecycleAwait || !ok || !deadline.Equal(want) {
 		t.Fatalf("replacement wait lost after shortage deadline: %+v", got)
+	}
+}
+
+func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
+	for _, hydrate := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hydrate=%t", hydrate), func(t *testing.T) {
+			h := newShortageHarness(t, shortageObservation(1))
+			h.client.observation.Replacement = shortageReplacement(2, "queued", "")
+			request := lifecycleObservationRequest{WorkDir: t.TempDir()}
+			initial := h.observe(t, request)
+			if _, ok := managedCIReplacementWait(initial.Evidence); !ok {
+				t.Fatalf("missing registered replacement: %+v", initial)
+			}
+			h.persist(t, initial)
+			h.now = h.now.Add(ciWaitTimeout + time.Second)
+			pr := h.client.prs[gateTestBranch]
+			pr.BaseRefOid, pr.StatusCheckRollup, pr.CIFailedWorkflow = "", "pending", nil
+			identity := github.ManagedCIPullRequestIdentity{
+				Repository: "owner/repo", PullRequest: pr.Number, BaseRefName: pr.BaseRefName,
+				BaseSHA: "advanced-base", HeadSHA: pr.HeadRefOid,
+			}
+			if hydrate {
+				h.client.prIdentity = &identity
+			} else {
+				h.client.refreshErr = &github.ManagedCIPullRequestMismatch{Identity: identity}
+			}
+			got := h.observe(t, request)
+			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 0 {
+				t.Fatalf("superseded replacement retained: %+v", got)
+			}
+		})
 	}
 }
 

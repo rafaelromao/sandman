@@ -142,9 +142,24 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			}
 		}
 		if established {
+			bindingPR := result.PR
+			if retainedReplacement && bindingPR != nil && bindingPR.BaseRefOid == "" {
+				// This only reconstructs the target of the identity-checked
+				// refresh. It does not establish the live PR's base.
+				actions, _ := managedCIReplacementWait(retained)
+				copy := *bindingPR
+				copy.BaseRefOid = stringEvidence(actions, "base_sha")
+				bindingPR = &copy
+			}
 			retainedExecution := managedCIReplacementExecutionForObservation(
-				retained, result.PR, result.Failure.Repository,
+				retained, bindingPR, result.Failure.Repository,
 			)
+			if actions, bound := managedCIReplacementWait(retained); bound && result.PR != nil &&
+				(result.PR.BaseRefName != "" && result.PR.BaseRefName != stringEvidence(actions, "base_ref_name") ||
+					result.PR.BaseRefOid != "" && !strings.EqualFold(result.PR.BaseRefOid, stringEvidence(actions, "base_sha"))) {
+				s.managedCIIdentityChanged = true
+				s.shortageProgress = true
+			}
 			if retainedExecution == nil && s.shortageAnchor != nil {
 				retainedExecution = s.shortageAnchor.replacementForPR(result.PR, headSHA)
 			}
@@ -193,9 +208,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 					}
 					retainedExecutionRefreshed = true
 				} else if errors.Is(err, github.ErrManagedCIPullRequestChanged) {
-					s.shortageProgress = true
-					s.managedCIIdentityChanged = true
-					s.shortageAnchor = nil
+					s.invalidateManagedCIIdentity(&result, err)
 				} else if err != nil {
 					result.Failure.Unknown = true
 				}
@@ -282,11 +295,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 	}
 	current, refreshErr := refresher.RefreshManagedCIExecution(ctx, retained)
 	if errors.Is(refreshErr, github.ErrManagedCIPullRequestChanged) {
-		s.shortageProgress = true
-		s.managedCIIdentityChanged = true
-		s.shortageAnchor = nil
-		result.Failure.Replacement = nil
-		result.Failure.Unknown = true
+		s.invalidateManagedCIIdentity(result, refreshErr)
 		return false, true
 	}
 	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
@@ -301,6 +310,23 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		return diagnosed, !diagnosed
 	}
 	return true, false
+}
+
+func (s *lifecycleObserver) invalidateManagedCIIdentity(result *managedCILifecycleObservation, err error) {
+	s.shortageProgress = true
+	s.managedCIIdentityChanged = true
+	s.shortageAnchor = nil
+	result.Failure.Replacement = nil
+	result.Failure.Unknown = true
+	var mismatch *github.ManagedCIPullRequestMismatch
+	if errors.As(err, &mismatch) && result.PR != nil &&
+		mismatch.Identity.PullRequest == result.PR.Number &&
+		strings.EqualFold(mismatch.Identity.HeadSHA, result.PR.HeadRefOid) {
+		pr := *result.PR
+		pr.BaseRefName, pr.BaseRefOid = mismatch.Identity.BaseRefName, mismatch.Identity.BaseSHA
+		result.PR = &pr
+		result.Failure.Unknown = false
+	}
 }
 
 // applyRetainedManagedCIDiagnosis evaluates a completed, non-successful
@@ -1342,6 +1368,12 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	)
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
+	if o.managedCIIdentityChanged && verdict.Action == lifecycleAwait {
+		if verdict.Evidence == nil {
+			verdict.Evidence = map[string]any{}
+		}
+		verdict.Evidence[ciWaitSupersededKey] = true
+	}
 	// A replacement already under observation owns its CI deadline even
 	// when the current read fails. Fresh shortage evidence can switch back.
 	_, replacementWait := managedCIReplacementWait(verdict.Evidence)

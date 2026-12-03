@@ -17,6 +17,13 @@ const managedCIPageSize = 100
 // the binding of the retained execution.
 var ErrManagedCIPullRequestChanged = errors.New("managed CI refresh: pull request identity changed")
 
+type ManagedCIPullRequestMismatch struct {
+	Identity ManagedCIPullRequestIdentity
+}
+
+func (e *ManagedCIPullRequestMismatch) Error() string { return ErrManagedCIPullRequestChanged.Error() }
+func (e *ManagedCIPullRequestMismatch) Unwrap() error { return ErrManagedCIPullRequestChanged }
+
 var runnerAcquisitionAnnotation = regexp.MustCompile(
 	`(?i)^(?:the job was not acquired by runner of type hosted even after multiple attempts|` +
 		`the job was not acquired by (?:a )?github[- ]hosted runner within 10 minutes of the request)\.?` +
@@ -271,7 +278,7 @@ func (c *CLIClient) RefreshManagedCIExecution(
 	}
 	if prIdentity.PullRequest != execution.PullRequest ||
 		!managedCIPullRequestIdentityMatchesExecution(prIdentity, execution) {
-		return ManagedCIExecution{}, ErrManagedCIPullRequestChanged
+		return ManagedCIExecution{}, &ManagedCIPullRequestMismatch{Identity: prIdentity}
 	}
 
 	run, err := c.fetchManagedWorkflowRun(ctx, owner, repo, execution.RunID)

@@ -20,8 +20,9 @@ const (
 	ciWaitProtocol = "ci-wait/v1"
 	// ciWaitTimeout is deliberately separate from review_timeout. CI has no
 	// reviewer request to supply a deadline, so the runtime owns this budget.
-	ciWaitTimeout     = 30 * time.Minute
-	gateCIWaitTimeout = "ci-wait-timeout"
+	ciWaitTimeout       = 30 * time.Minute
+	gateCIWaitTimeout   = "ci-wait-timeout"
+	ciWaitSupersededKey = "ci_wait_superseded"
 )
 
 type ciWaitRegistration struct {
@@ -183,6 +184,14 @@ func selectCIWaitActions(
 		newHead: !missing && !strings.EqualFold(registration.HeadSHA, headSHA),
 	}
 	if selection.newHead {
+		return selection, nil
+	}
+	if retained := registration.ActionsExecution; retained != nil &&
+		(pr.BaseRefName != "" && pr.BaseRefName != retained.BaseRefName ||
+			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, retained.BaseSHA)) {
+		// A conclusive base change retires the old generation, even
+		// before GitHub exposes a verified execution for the new base.
+		selection.newExecution = true
 		return selection, nil
 	}
 	if candidate != nil && registration.ActionsExecution != nil {

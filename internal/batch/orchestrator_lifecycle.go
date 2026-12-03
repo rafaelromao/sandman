@@ -1223,6 +1223,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			lookupError = "refresh-failed"
 		}
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
 		if !established && usageLimitReached && attemptNeedsRetry(attemptStatus) {
 			// Provider quota recovery owns recognized usage-limit failures;
 			// do not replace that gate with a GitHub outage wait.
@@ -1294,6 +1297,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		evidence.payload = map[string]any{}
 	}
 	if retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA); established {
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
 		// This observation's managed review clock is authoritative; a quota
 		// overlay retained from an earlier await must not mask expiry.
 		evidence.payload = mergeLifecycleDiagnostics(withoutManagedReviewClock(retained), evidence.payload)
