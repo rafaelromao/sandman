@@ -1126,6 +1126,14 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		confirmedIndependentCI = managedCI.Failure.IndependentFailure
 		managedCIObservationUnknown = managedCI.Failure.Unknown
 		managedCIReplacementFailure = managedCI.ReplacementFailure
+		if managedCIObservationUnknown && managedCIShortage != nil && !confirmedIndependentCI &&
+			gate == lifecycleGateFailed && !ciRecoveryMergeConflict(pr) && ctx.Err() == nil {
+			return lifecycleVerdict{Action: lifecycleResume, ciRepairRequired: true, Evidence: map[string]any{
+				"reason": "CI_FAILURE", "branch": branch, "pull_request": pr.Number,
+				"head_sha": headSHA, ciShortageEvidenceKey: managedCIShortage,
+				"shortage_lookup_inconclusive": true,
+			}}
+		}
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}

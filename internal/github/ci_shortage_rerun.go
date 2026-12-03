@@ -58,7 +58,8 @@ func ClassifyCIRerunError(err error) CIRerunErrorKind {
 	case "403", "404":
 		return CIRerunRefused
 	case "422":
-		if strings.Contains(message, "unable to retry this workflow run") {
+		if strings.Contains(message, "unable to retry this workflow run") ||
+			strings.Contains(message, "resource not accessible") {
 			return CIRerunRefused
 		}
 		return CIRerunAmbiguous

@@ -418,6 +418,9 @@ func (o *lifecycleObserver) beginCIShortageRecovery(ctx context.Context, request
 	recovery.PullRequest, recovery.HeadSHA = prNumber, head
 	recovery.LastMutatedRunID, recovery.LastMutatedAttempt = lastRunID, lastAttempt
 	recovery.Replacement = nil
+	if inconclusive, _ := verdict.Evidence["shortage_lookup_inconclusive"].(bool); inconclusive {
+		return o.scheduleCIShortageRead(request, &recovery, nil, "lookup-inconclusive", ""), true
+	}
 	return o.observeCIShortageRecovery(ctx, request, &recovery, nil)
 }
 

@@ -251,6 +251,16 @@ func TestCIShortageRecoveryRerunsFailedJobsOnceForVerifiedShortage(t *testing.T)
 	}
 }
 
+func TestCIShortageRecoveryInitialReplacementLookupFailureWaits(t *testing.T) {
+	f := newShortageFixture(t)
+	f.client.observeErrOn = 1
+	verdict := f.observe(t)
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 0 {
+		t.Fatalf("initial inconclusive lookup = %s/%v, reruns %v; want shortage wait without mutation",
+			verdict.status(), verdict.Evidence, f.client.rerunCalls)
+	}
+}
+
 func TestCIShortageRecoveryRerunsTwoShortageJobsInOneRequest(t *testing.T) {
 	f := newShortageFixture(t,
 		shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),

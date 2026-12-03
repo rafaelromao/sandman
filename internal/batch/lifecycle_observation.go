@@ -529,6 +529,11 @@ func classifyManagedCIFailureObservation(
 ) managedCIFailureObservation {
 	if err != nil {
 		uncertain := managedCIUncertainFailureObservation(repository, request, observation)
+		independent, shortage, _ := managedCISourceFailureKinds(observation.Failures)
+		if uncertain.Source != nil && shortage && !independent &&
+			managedCISourceFailureClaimsMatchJobs(observation.Failures, observation.SourceJobs) {
+			uncertain.Shortage = managedCIShortageEvidence(uncertain.Source, observation.Failures)
+		}
 		if _, verifiedShortage, _ := managedCISourceFailureKinds(observation.Failures); verifiedShortage &&
 			uncertain.Source != nil && observation.Replacement != nil &&
 			managedCIReplacementFollows(observation.Source, *observation.Replacement) {
