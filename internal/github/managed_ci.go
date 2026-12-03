@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -11,6 +12,10 @@ import (
 )
 
 const managedCIPageSize = 100
+
+// ErrManagedCIPullRequestChanged means a successful identity read disproved
+// the binding of the retained execution.
+var ErrManagedCIPullRequestChanged = errors.New("managed CI refresh: pull request identity changed")
 
 var runnerAcquisitionAnnotation = regexp.MustCompile(
 	`(?i)^(?:the job was not acquired by runner of type hosted even after multiple attempts|` +
@@ -266,7 +271,7 @@ func (c *CLIClient) RefreshManagedCIExecution(
 	}
 	if prIdentity.PullRequest != execution.PullRequest ||
 		!managedCIPullRequestIdentityMatchesExecution(prIdentity, execution) {
-		return ManagedCIExecution{}, fmt.Errorf("managed CI refresh: pull request identity changed")
+		return ManagedCIExecution{}, ErrManagedCIPullRequestChanged
 	}
 
 	run, err := c.fetchManagedWorkflowRun(ctx, owner, repo, execution.RunID)

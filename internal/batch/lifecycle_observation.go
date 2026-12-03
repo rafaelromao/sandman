@@ -65,10 +65,11 @@ type lifecycleObserver struct {
 	// managedCIShortage is the verified current-head runner shortage the
 	// latest decision observed; the runtime may recover it instead of
 	// relaunching the implementor.
-	managedCIShortage  *managedCIShortageCandidate
-	shortageCheckpoint *ciShortageRecoveryState
-	shortageAnchor     *ciShortageRecoveryState
-	shortageProgress   bool
+	managedCIShortage        *managedCIShortageCandidate
+	shortageCheckpoint       *ciShortageRecoveryState
+	shortageAnchor           *ciShortageRecoveryState
+	shortageProgress         bool
+	managedCIIdentityChanged bool
 }
 
 type managedCIFailureObservation struct {
@@ -191,6 +192,10 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 						s.applyRetainedManagedCIDiagnosis(ctx, &result, *replacement)
 					}
 					retainedExecutionRefreshed = true
+				} else if errors.Is(err, github.ErrManagedCIPullRequestChanged) {
+					s.shortageProgress = true
+					s.managedCIIdentityChanged = true
+					s.shortageAnchor = nil
 				} else if err != nil {
 					result.Failure.Unknown = true
 				}
@@ -276,6 +281,14 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		return false, false
 	}
 	current, refreshErr := refresher.RefreshManagedCIExecution(ctx, retained)
+	if errors.Is(refreshErr, github.ErrManagedCIPullRequestChanged) {
+		s.shortageProgress = true
+		s.managedCIIdentityChanged = true
+		s.shortageAnchor = nil
+		result.Failure.Replacement = nil
+		result.Failure.Unknown = true
+		return false, true
+	}
 	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
 		result.Failure.Unknown = true
 		return false, true

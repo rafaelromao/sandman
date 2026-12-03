@@ -26,6 +26,7 @@ type shortageRerunClient struct {
 	replacementLookup *github.ManagedCIExecution
 	replacementErr    error
 	prIdentity        *github.ManagedCIPullRequestIdentity
+	refreshErr        error
 	onRerun           func()
 }
 
@@ -98,6 +99,9 @@ func (c *shortageRerunClient) ObserveManagedCI(ctx context.Context, request gith
 func (c *shortageRerunClient) RefreshManagedCIExecution(
 	_ context.Context, execution github.ManagedCIExecution,
 ) (github.ManagedCIExecution, error) {
+	if c.refreshErr != nil {
+		return github.ManagedCIExecution{}, c.refreshErr
+	}
 	if c.retainedFinished {
 		execution.Status, execution.Conclusion = "completed", "failure"
 	}
@@ -528,7 +532,7 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 }
 
 func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead(t *testing.T) {
-	for _, mode := range []string{"healthy", "unavailable", "retargeted", "base-advanced"} {
+	for _, mode := range []string{"healthy", "unavailable", "retargeted", "base-advanced", "base-advanced-during-refresh"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newShortageHarness(t, shortageObservation(1))
 			h.client.err = errors.New("replacement lookup unavailable")
@@ -544,7 +548,7 @@ func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead
 			switch mode {
 			case "unavailable":
 				h.client.findPRErr = errors.New("PR lookup unavailable")
-			case "retargeted", "base-advanced":
+			case "retargeted", "base-advanced", "base-advanced-during-refresh":
 				pr := h.client.prs[gateTestBranch]
 				if mode == "retargeted" {
 					pr.BaseRefName = "other"
@@ -553,6 +557,10 @@ func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead
 					h.client.prIdentity = &github.ManagedCIPullRequestIdentity{
 						Repository: "owner/repo", PullRequest: pr.Number,
 						BaseRefName: pr.BaseRefName, BaseSHA: "advanced-base", HeadSHA: pr.HeadRefOid,
+					}
+					if mode == "base-advanced-during-refresh" {
+						h.client.prIdentity = nil
+						h.client.refreshErr = github.ErrManagedCIPullRequestChanged
 					}
 				}
 				verdict := h.observe(t, lifecycleObservationRequest{})

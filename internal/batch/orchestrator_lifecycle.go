@@ -995,6 +995,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	s.decisionPRHead = ""
 	s.managedCIShortage = nil
 	s.shortageProgress = false
+	s.managedCIIdentityChanged = false
 	if s.deps.githubClient == nil {
 		return lifecycleVerdict{}
 	}
@@ -1138,6 +1139,10 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		managedCIObservationUnknown = managedCI.Failure.Unknown
 		managedCIReplacementFailure = managedCI.ReplacementFailure
 		s.managedCIShortage = managedCIShortageCandidateFor(managedCI.Failure, pr, headSHA)
+		if s.managedCIIdentityChanged {
+			s.managedCIShortage = nil
+			managedCISource = nil
+		}
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}
@@ -1160,7 +1165,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		}
 	}
 	if s.shortageCheckpoint != nil && pr != nil {
-		s.shortageProgress = pr.Merged || strings.EqualFold(pr.State, "closed") ||
+		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
 			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
 			pr.Number != s.shortageCheckpoint.PullRequest ||
 			pr.BaseRefName != "" && pr.BaseRefName != s.shortageCheckpoint.Source.BaseRefName ||

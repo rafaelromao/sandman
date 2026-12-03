@@ -440,8 +440,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	for _, prior := range fold.intents {
 		// The write cadence survives continuation independently of its new
 		// deadline. A crash before recording the outcome also counts.
-		if prior.Source.WorkflowID == source.WorkflowID &&
-			strings.EqualFold(prior.Source.Repository, source.Repository) &&
+		if strings.EqualFold(prior.Source.Repository, source.Repository) &&
 			prior.Source.PullRequest == source.PullRequest &&
 			prior.Outcome != string(github.ManagedCIRerunNotSent) &&
 			prior.Outcome != string(github.ManagedCIRerunStale) {
