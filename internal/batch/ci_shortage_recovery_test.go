@@ -620,6 +620,9 @@ func TestCIShortageRecoveryFinalReadOnlyObservationAtTheBound(t *testing.T) {
 			t.Fatalf("bound = %s/%v, want %s", verdict.status(), verdict.Evidence, ciRecoveryExhaustedReason)
 		}
 		state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
+		if _, entry := verdict.Evidence[ciShortageEvidenceKey].(map[string]any); !entry {
+			t.Fatalf("exhaustion evidence = %v, want the verified shortage that opened the window", verdict.Evidence)
+		}
 		if !ok || len(state.ShortageEvidence) == 0 || stringEvidence(verdict.Evidence, "last_rerun_outcome") == "" {
 			t.Fatalf("exhaustion evidence = %v, want shortage evidence and the last outcome", verdict.Evidence)
 		}

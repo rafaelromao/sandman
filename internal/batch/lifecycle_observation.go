@@ -1242,7 +1242,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	if !verdict.handled() || ctx.Err() != nil {
 		return verdict
 	}
-	if !shortageRecovering && !shortageUnknown && !ciRecovering && verdict.ciRepairRequired {
+	if !shortageRecovering && !shortageUnknown && !ciRecovering && !ciUnknown && verdict.ciRepairRequired {
 		// The managed runtime owns the first rerun for a verified
 		// current-head runner shortage; it spends no implementor slot or
 		// repair allowance.

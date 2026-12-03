@@ -70,6 +70,9 @@ type ciShortageDetail struct {
 	NextWriteUnix      int64                             `json:"next_write_unix_seconds,omitempty"`
 	MutationIntent     *ciShortageMutationIntent         `json:"mutation_intent,omitempty"`
 	Replacement        *github.ManagedCIExecution        `json:"replacement,omitempty"`
+	// EntryEvidence is the verified shortage that opened the window, kept so
+	// exhaustion reports it even when every later read is inconclusive.
+	EntryEvidence map[string]any `json:"entry_evidence,omitempty"`
 }
 
 type ciShortageRecoveryState struct {
@@ -220,13 +223,13 @@ func ciShortageEventType(eventType string) bool {
 // intent for, so no lineage member can replay a possibly committed request,
 // and the latest checkpoint of this Run's own window so leaving and
 // re-entering the window keeps its bound and hourly write cadence.
-func ciShortageLineage(log events.EventLog, runID string, issue int, branch string) (lastRunID int64, lastAttempt int, own *ciShortageRecoveryState, err error) {
+func ciShortageLineage(log events.EventLog, runID string, issue int, branch string) (lastRunID int64, lastAttempt int, nextWrite int64, own *ciShortageRecoveryState, err error) {
 	if log == nil || strings.TrimSpace(runID) == "" || issue <= 0 || strings.TrimSpace(branch) == "" {
-		return 0, 0, nil, fmt.Errorf("CI shortage recovery history is unavailable")
+		return 0, 0, 0, nil, fmt.Errorf("CI shortage recovery history is unavailable")
 	}
 	history, err := log.Read()
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, 0, 0, nil, err
 	}
 	note := func(run int64, attempt int) {
 		if run > lastRunID || run == lastRunID && attempt > lastAttempt {
@@ -236,7 +239,7 @@ func ciShortageLineage(log events.EventLog, runID string, issue int, branch stri
 	visited := make(map[string]bool)
 	for current := runID; current != ""; {
 		if visited[current] {
-			return 0, 0, nil, fmt.Errorf("CI shortage recovery history has cyclic continuation lineage")
+			return 0, 0, 0, nil, fmt.Errorf("CI shortage recovery history has cyclic continuation lineage")
 		}
 		visited[current] = true
 		previous := ""
@@ -248,7 +251,7 @@ func ciShortageLineage(log events.EventLog, runID string, issue int, branch stri
 				candidate := stringField(event.Payload["previous_run_id"])
 				if candidate != "" && candidate != current {
 					if previous != "" && previous != candidate {
-						return 0, 0, nil, fmt.Errorf("CI shortage recovery history has ambiguous continuation lineage")
+						return 0, 0, 0, nil, fmt.Errorf("CI shortage recovery history has ambiguous continuation lineage")
 					}
 					previous = candidate
 				}
@@ -260,7 +263,7 @@ func ciShortageLineage(log events.EventLog, runID string, issue int, branch stri
 			state, ok := ciShortageRecoveryFromEvidence(event.Payload)
 			if !ok {
 				if event.Type == ciShortageRecoveryIntentEvent {
-					return 0, 0, nil, fmt.Errorf("CI shortage recovery intent evidence is invalid")
+					return 0, 0, 0, nil, fmt.Errorf("CI shortage recovery intent evidence is invalid")
 				}
 				continue
 			}
@@ -273,6 +276,8 @@ func ciShortageLineage(log events.EventLog, runID string, issue int, branch stri
 			if state.LastMutatedRunID > 0 {
 				note(state.LastMutatedRunID, state.LastMutatedAttempt)
 			}
+			// The hourly write cadence spans the whole lineage.
+			nextWrite = max(nextWrite, state.NextWriteUnix)
 			if current == runID {
 				copy := state
 				own = &copy
@@ -280,7 +285,7 @@ func ciShortageLineage(log events.EventLog, runID string, issue int, branch stri
 		}
 		current = previous
 	}
-	return lastRunID, lastAttempt, own, nil
+	return lastRunID, lastAttempt, nextWrite, own, nil
 }
 
 func (o *lifecycleObserver) ciShortageAwait(base map[string]any, branch string, recovery ciShortageRecoveryState, nextAction string) lifecycleVerdict {
@@ -317,6 +322,7 @@ func (o *lifecycleObserver) ciShortageExhausted(recovery ciShortageRecoveryState
 		"head_sha":            recovery.HeadSHA,
 		"last_rerun_outcome":  recovery.LastRerunOutcome,
 		"last_lookup_error":   recovery.Window.LookupError,
+		ciShortageEvidenceKey: recovery.EntryEvidence,
 		ciShortageRecoveryKey: recovery.payload(),
 	}
 	return o.applyContinuityDisposition(
@@ -384,7 +390,7 @@ func (o *lifecycleObserver) beginCIShortageRecovery(ctx context.Context, request
 		return lifecycleVerdict{}, false
 	}
 	issue := o.issueNumber
-	lastRunID, lastAttempt, own, err := ciShortageLineage(o.deps.eventLog, request.RunID, issue, request.Branch)
+	lastRunID, lastAttempt, nextWrite, own, err := ciShortageLineage(o.deps.eventLog, request.RunID, issue, request.Branch)
 	if err != nil {
 		return lifecycleVerdict{}, false
 	}
@@ -400,10 +406,14 @@ func (o *lifecycleObserver) beginCIShortageRecovery(ctx context.Context, request
 	if own != nil {
 		// Leaving the window for a replacement's CI wait does not reset its
 		// bound or the hourly write cadence.
+		// A scheduled outage skip or read retry keeps its next attempt.
 		recovery = *own
-		recovery.Window.NextAttempt = now
-		recovery.MutationIntent = own.MutationIntent
+		if recovery.Window.NextAttempt.Before(now) {
+			recovery.Window.NextAttempt = now
+		}
 	}
+	recovery.NextWriteUnix = max(recovery.NextWriteUnix, nextWrite)
+	recovery.EntryEvidence = cloneLifecycleExtras(shortage)
 	recovery.Repository, recovery.Issue, recovery.Branch = repository, issue, request.Branch
 	recovery.PullRequest, recovery.HeadSHA = prNumber, head
 	recovery.LastMutatedRunID, recovery.LastMutatedAttempt = lastRunID, lastAttempt
@@ -452,7 +462,10 @@ func (o *lifecycleObserver) assessCIShortage(ctx context.Context, branch string,
 		result.leave = true
 		return result
 	}
-	observer := o.deps.githubClient.(github.ManagedCIObserver)
+	observer, ok := o.deps.githubClient.(github.ManagedCIObserver)
+	if !ok {
+		return shortageAssessment{pr: pr, inconclusive: true, lookupError: "managed CI observer is unavailable"}
+	}
 	observation, err := observer.ObserveManagedCI(ctx, request)
 	if err != nil {
 		return shortageAssessment{pr: pr, inconclusive: true, lookupError: err.Error()}
@@ -482,7 +495,9 @@ func (o *lifecycleObserver) observeCIShortageRecovery(ctx context.Context, reque
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}, true
 	}
-	if request.Branch != recovery.Branch || o.issueNumber != recovery.Issue {
+	_, canRerun := o.deps.githubClient.(github.CIShortageRerunClient)
+	if request.Branch != recovery.Branch || o.issueNumber != recovery.Issue || !canRerun {
+		// Without the rerun capability the window fails closed.
 		return o.ciShortageUnavailable(request.Branch), true
 	}
 	now := o.runtimeNow()
