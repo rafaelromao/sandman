@@ -73,6 +73,10 @@ type managedCIFailureObservation struct {
 	ReplacementFailures []github.ManagedCIFailureEvidence
 	SourceFailures      []github.ManagedCIFailureEvidence
 	ConfirmedSourceJobs []github.ManagedCIFailureEvidence
+	// Shortage is entry evidence for runner-shortage recovery: a verified
+	// hosted-runner shortage on the source with no verified replacement and
+	// no confirmed code/test failure.
+	Shortage map[string]any
 }
 
 type managedCILifecycleObservation struct {
@@ -571,10 +575,14 @@ func classifyManagedCIFailureObservation(
 		return managedCIUncertainFailureObservation(repository, request, observation)
 	}
 	if !verifiedShortage || !replacementFollows {
-		return managedCIFailureObservation{
+		result := managedCIFailureObservation{
 			Repository: repository, Source: &source, IndependentFailure: len(confirmedSourceFailures) > 0,
 			SourceFailures: confirmedSourceFailures,
 		}
+		if verifiedShortage && observation.Replacement == nil {
+			result.Shortage = managedCIShortageEvidence(&source, observation.Failures)
+		}
+		return result
 	}
 	currentSourceFailures := managedCIUnsupersededSourceFailures(
 		confirmedSourceFailures, observation.Replacement, observation.ReplacementJobs,
@@ -1173,6 +1181,17 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
+	shortage, shortageBase, shortageRecovering, shortageUnknown := o.ciShortageRecoveryWindow(request.RunID)
+	if shortageUnknown && (request.CIRecoveryRequired || shortageBase != nil) {
+		return o.ciShortageUnavailable(request.Branch)
+	}
+	if shortageRecovering {
+		// A verified runner shortage is recovered by the managed runtime and
+		// takes precedence over the receipt-based recovery.
+		if verdict, handled := o.observeCIShortageRecovery(ctx, request, &shortage, shortageBase); handled {
+			return verdict
+		}
+	}
 	ciRecovery, ciBase, ciRecovering, ciUnknown := o.ciRecoveryWindow(request.RunID)
 	if ciUnknown && (request.CIRecoveryRequired || ciBase != nil) {
 		return o.ciRecoveryUnavailable(request.Branch)
@@ -1222,6 +1241,14 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	}
 	if !verdict.handled() || ctx.Err() != nil {
 		return verdict
+	}
+	if !shortageRecovering && !shortageUnknown && !ciRecovering && verdict.ciRepairRequired {
+		// The managed runtime owns the first rerun for a verified
+		// current-head runner shortage; it spends no implementor slot or
+		// repair allowance.
+		if wait, ok := o.beginCIShortageRecovery(ctx, request, verdict); ok {
+			return wait
+		}
 	}
 	if !ciRecovering && !ciUnknown && !request.AfterAgentAttempt && verdict.ciRepairRequired &&
 		verdict.Action == lifecycleResume {

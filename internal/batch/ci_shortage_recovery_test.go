@@ -1,0 +1,229 @@
+package batch
+
+import (
+	"context"
+	"errors"
+	"io"
+	"testing"
+	"time"
+
+	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/prompt"
+)
+
+// shortageClient fakes the read-only managed CI observation, the exact
+// execution refresh used for readback, and the single rerun-failed-jobs
+// mutation. No real credentials or Actions calls are involved.
+type shortageClient struct {
+	*managedCILifecycleClient
+	log           *spyEventLog
+	rerunCalls    []int64
+	rerunErr      error
+	intentVisible bool
+	// afterRerun is the execution GitHub reports for the source run once the
+	// rerun request has been made.
+	afterRerun   *github.ManagedCIExecution
+	rerunApplied bool
+	refreshErr   error
+	refreshReads int
+}
+
+func (c *shortageClient) RerunFailedWorkflowJobs(_ context.Context, runID int64) error {
+	c.rerunCalls = append(c.rerunCalls, runID)
+	for _, event := range c.log.snapshot() {
+		if event.Type == ciShortageRecoveryIntentEvent {
+			c.intentVisible = true
+		}
+	}
+	if github.ClassifyCIRerunError(c.rerunErr) != github.CIRerunRefused {
+		c.rerunApplied = true
+	}
+	return c.rerunErr
+}
+
+func (c *shortageClient) RefreshManagedCIExecution(_ context.Context, execution github.ManagedCIExecution) (github.ManagedCIExecution, error) {
+	c.refreshReads++
+	if c.refreshErr != nil {
+		return github.ManagedCIExecution{}, c.refreshErr
+	}
+	if c.rerunApplied && c.afterRerun != nil {
+		return *c.afterRerun, nil
+	}
+	return execution, nil
+}
+
+type fakeStatus struct {
+	outage bool
+	calls  int
+}
+
+func (s *fakeStatus) GitHubStatus(context.Context) (github.StatusReport, error) {
+	s.calls++
+	return github.StatusReport{Outage: s.outage, Description: "fake"}, nil
+}
+
+const shortageURL = "https://github.com/owner/repo/actions/runs/101/job/"
+
+func shortageSource(attempt int) github.ManagedCIExecution {
+	return github.ManagedCIExecution{
+		Repository: "owner/repo", PullRequest: 17, BaseRefName: "main", BaseSHA: "base-sha", HeadSHA: "current-sha",
+		WorkflowID: 273743359, Event: "pull_request", RunID: 101, RunNumber: 5288, Attempt: attempt,
+		Status: "completed", Conclusion: "failure",
+	}
+}
+
+func shortageFailure(jobID int64, name string, classification github.ManagedCIFailureClassification, attempt int) github.ManagedCIFailureEvidence {
+	failure := github.ManagedCIFailureEvidence{
+		JobID: jobID, RunID: 101, Attempt: attempt, CheckName: name,
+		DetailsURL: shortageURL + name, Classification: classification,
+	}
+	if classification == github.ManagedCIDependentFailure {
+		failure.CausedByChecks, failure.CausedByResults = []string{"build-macos"}, []string{"abandoned"}
+	}
+	return failure
+}
+
+type shortageFixture struct {
+	client  *shortageClient
+	log     *spyEventLog
+	session *runSession
+	status  *fakeStatus
+	now     *time.Time
+}
+
+func newShortageFixture(t *testing.T, failures ...github.ManagedCIFailureEvidence) *shortageFixture {
+	t.Helper()
+	if len(failures) == 0 {
+		failures = []github.ManagedCIFailureEvidence{
+			shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),
+			shortageFailure(140, "CI / quality-gate", github.ManagedCIDependentFailure, 1),
+		}
+	}
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	fixture := &shortageFixture{log: &spyEventLog{}, status: &fakeStatus{}, now: &now}
+	fixture.client = &shortageClient{
+		managedCILifecycleClient: &managedCILifecycleClient{
+			fakeGitHubClient: &fakeGitHubClient{
+				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+				prs:    map[string]*github.PR{},
+			},
+		},
+		log: fixture.log,
+	}
+	fixture.setFailures(1, failures...)
+	after := shortageSource(2)
+	after.Status, after.Conclusion = "queued", ""
+	fixture.client.afterRerun = &after
+	if err := fixture.log.Log(events.Event{
+		Type: "run.started", Timestamp: now.Add(-time.Hour), RunID: "run-shortage", Issue: 42,
+		Payload: map[string]any{"branch": gateTestBranch},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.session = fixture.newSession("run-shortage")
+	return fixture
+}
+
+func (f *shortageFixture) newSession(string) *runSession {
+	return &runSession{
+		issueNumber: 42,
+		deps: runDeps{
+			githubClient: f.client, eventLog: f.log, errorLog: io.Discard, githubStatus: f.status,
+		},
+		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
+		opts: runSessionOptions{
+			now:         func() time.Time { return *f.now },
+			currentHead: func(string) (string, error) { return "current-sha", nil },
+		},
+	}
+}
+
+// setFailures publishes a failed rollup for the given source attempt and the
+// matching managed CI observation.
+func (f *shortageFixture) setFailures(attempt int, failures ...github.ManagedCIFailureEvidence) {
+	checks := make([]github.CIFailedCheck, 0, len(failures))
+	names := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		checks = append(checks, github.CIFailedCheck{Name: failure.CheckName, DetailsURL: failure.DetailsURL})
+		names = append(names, failure.CheckName)
+	}
+	f.client.prs[gateTestBranch] = &github.PR{
+		Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
+		StatusCheckRollup: "failure", MergeStateStatus: "BLOCKED",
+		CIFailedWorkflow: &github.CIFailedWorkflow{RunID: "101", FailedChecks: checks, CheckNames: names},
+	}
+	f.client.observation = github.ManagedCIObservation{Source: shortageSource(attempt), Failures: failures}
+	f.client.rerunApplied = false
+}
+
+func (f *shortageFixture) observe(t *testing.T) lifecycleVerdict {
+	t.Helper()
+	return f.observeIn(t.Context(), "run-shortage")
+}
+
+func (f *shortageFixture) observeIn(ctx context.Context, runID string) lifecycleVerdict {
+	return newLifecycleObserver(f.newSession(runID)).Observe(ctx, lifecycleObservationRequest{
+		WorkDir: "", Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
+	})
+}
+
+// persist records an await the way the row driver does, so the next
+// observation rehydrates it.
+func (f *shortageFixture) persist(t *testing.T, runID string, verdict lifecycleVerdict) {
+	t.Helper()
+	if verdict.Action != lifecycleAwait {
+		t.Fatalf("persist verdict = %s/%v, want an await", verdict.status(), verdict.Evidence)
+	}
+	payload := cloneLifecycleExtras(verdict.Evidence)
+	payload["await"], payload["branch"] = true, gateTestBranch
+	if err := f.log.Log(events.Event{Type: "run.await", Timestamp: *f.now, RunID: runID, Issue: 42, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *shortageFixture) eventCount(eventType string) int {
+	count := 0
+	for _, event := range f.log.snapshot() {
+		if event.Type == eventType {
+			count++
+		}
+	}
+	return count
+}
+
+func shortageGate(verdict lifecycleVerdict) bool {
+	return verdict.Action == lifecycleAwait && stringEvidence(verdict.Evidence, "gate") == ciShortageRecoveryGate
+}
+
+func TestCIShortageRecoveryRerunsFailedJobsOnceForVerifiedShortage(t *testing.T) {
+	f := newShortageFixture(t)
+
+	verdict := f.observe(t)
+
+	if !shortageGate(verdict) {
+		t.Fatalf("verified shortage verdict = %s/%v, want a managed shortage-recovery wait", verdict.status(), verdict.Evidence)
+	}
+	if len(f.client.rerunCalls) != 1 || f.client.rerunCalls[0] != 101 {
+		t.Fatalf("rerun-failed-jobs calls = %v, want exactly one for run 101", f.client.rerunCalls)
+	}
+	if !f.client.intentVisible {
+		t.Fatal("rerun was issued before its durable intent was recorded")
+	}
+	state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if !ok {
+		t.Fatalf("shortage recovery evidence did not decode: %#v", verdict.Evidence[ciShortageRecoveryKey])
+	}
+	if state.LastRerunOutcome != "confirmed" || state.Replacement == nil || state.Replacement.Attempt != 2 ||
+		state.MutationIntent != nil {
+		t.Fatalf("recovery state = %+v, want a confirmed higher-attempt replacement", state)
+	}
+	if !state.Window.WindowStarted.Equal(*f.now) || !state.bound().Equal(f.now.Add(24*time.Hour)) {
+		t.Fatalf("window = %+v, want a 24-hour window opened at first verification", state.Window)
+	}
+	if verdict.ImplementorWork || verdict.ciRepairRequired {
+		t.Fatalf("shortage recovery spent implementor work: %+v", verdict)
+	}
+}
+
+var _ = errors.New
