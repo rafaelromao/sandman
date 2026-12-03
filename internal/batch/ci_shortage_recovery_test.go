@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -26,6 +27,25 @@ type shortageClient struct {
 	rerunApplied bool
 	refreshErr   error
 	refreshReads int
+	observeCalls int
+	// onObserve runs after each managed CI observation is answered, so a
+	// test can change GitHub state between the reads of one observation.
+	onObserve func(call int)
+	// observeErrOn fails the given observation call as an inconclusive read.
+	observeErrOn int
+}
+
+func (c *shortageClient) ObserveManagedCI(ctx context.Context, request github.ManagedCIRequest) (github.ManagedCIObservation, error) {
+	c.observeCalls++
+	call := c.observeCalls
+	observation, err := c.managedCILifecycleClient.ObserveManagedCI(ctx, request)
+	if call == c.observeErrOn {
+		err = errors.New("replacement lookup failed")
+	}
+	if c.onObserve != nil {
+		c.onObserve(call)
+	}
+	return observation, err
 }
 
 func (c *shortageClient) RerunFailedWorkflowJobs(_ context.Context, runID int64) error {
@@ -278,5 +298,66 @@ func TestCIShortageRecoveryWithoutShortageKeepsOrdinaryRepair(t *testing.T) {
 	}
 	if f.eventCount(ciShortageRecoveryIntentEvent) != 0 {
 		t.Fatal("no shortage recorded a shortage intent")
+	}
+}
+
+func TestCIShortageRecoveryRevalidatesImmediatelyBeforeMutation(t *testing.T) {
+	cases := map[string]func(f *shortageFixture){
+		"head changed": func(f *shortageFixture) { f.client.prs[gateTestBranch].HeadRefOid = "new-sha" },
+		"pull request changed": func(f *shortageFixture) {
+			f.client.prs[gateTestBranch].Number = 18
+		},
+		"authoritatively green": func(f *shortageFixture) {
+			f.client.prs[gateTestBranch].StatusCheckRollup = "success"
+			f.client.prs[gateTestBranch].CIFailedWorkflow = nil
+		},
+		"verified replacement": func(f *shortageFixture) {
+			replacement := shortageSource(2)
+			replacement.Status, replacement.Conclusion = "queued", ""
+			f.client.observation.Replacement = &replacement
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newShortageFixture(t)
+			// Calls: lifecycle diagnosis, recovery assessment, then the
+			// pre-mutation revalidation, which must observe the change.
+			f.client.onObserve = func(call int) {
+				if call == 2 {
+					change(f)
+				}
+			}
+
+			verdict := f.observe(t)
+
+			if f.client.observeCalls < 2 {
+				t.Fatalf("recovery made %d observations, want the pre-mutation revalidation", f.client.observeCalls)
+			}
+			if len(f.client.rerunCalls) != 0 || f.eventCount(ciShortageRecoveryIntentEvent) != 0 {
+				t.Fatalf("stale identity issued rerun calls %v", f.client.rerunCalls)
+			}
+			if shortageGate(verdict) {
+				t.Fatalf("stale identity kept the shortage wait: %v", verdict.Evidence)
+			}
+		})
+	}
+}
+
+func TestCIShortageRecoveryRetriesInconclusiveReplacementLookupWithoutWriting(t *testing.T) {
+	f := newShortageFixture(t)
+	f.client.observeErrOn = 2
+
+	verdict := f.observe(t)
+
+	if !shortageGate(verdict) || len(f.client.rerunCalls) != 0 {
+		t.Fatalf("inconclusive lookup = %s/%v with rerun calls %v, want a read retry inside the window", verdict.status(), verdict.Evidence, f.client.rerunCalls)
+	}
+	state, _ := ciShortageRecoveryFromEvidence(verdict.Evidence)
+	if state.LastRerunOutcome != "lookup-inconclusive" ||
+		!state.Window.NextAttempt.Equal(f.now.Add(ciShortageReadRetryInterval)) {
+		t.Fatalf("inconclusive state = %+v, want a 30-second read retry", state)
+	}
+	if verdict.ImplementorWork || verdict.ciRepairRequired {
+		t.Fatal("inconclusive lookup spent ordinary repair")
 	}
 }
