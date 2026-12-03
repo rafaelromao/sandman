@@ -331,6 +331,87 @@ func TestSyncBaseBranchFastForwardsCleanCheckedOutBaseAndStartsRunsFromOrigin(t 
 	}
 }
 
+// The wrapper injects the Git diagnostic observed in release CI at its
+// original read, while the rest of synchronization uses real Git.
+func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		read       string
+		diagnostic string
+		persistent bool
+		wantCalls  int
+		wantError  bool
+	}{
+		{"status cleanup race", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
+		{"status persistent error", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
+		{"status unrelated error", "status", "fatal: Invalid path '/example/unrelated/.git/index': No such file or directory", false, 1, true},
+		{"list cleanup race", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': No such file or directory", false, 2, false},
+		{"list persistent error", "list", "fatal: failed to read '/example/.git/worktrees/7-independent/locked': No such file or directory", true, 2, true},
+		{"list unrelated path", "list", "fatal: failed to read '.git/modules/7-independent/locked': No such file or directory", false, 1, true},
+		{"list permission error", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': Permission denied", false, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := t.TempDir()
+			remote := initGitRepoWithRemote(t, seed)
+			local := t.TempDir()
+			runGit(t, local, "clone", "-b", "main", remote, ".")
+			before := strings.TrimSpace(runGit(t, local, "rev-parse", "HEAD"))
+			commitGitFile(t, seed, "tracked.txt", "from origin", "advance origin")
+			runGit(t, seed, "push", "origin", "main")
+			want := strings.TrimSpace(runGit(t, seed, "rev-parse", "HEAD"))
+
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			shimDir := t.TempDir()
+			calls := filepath.Join(shimDir, "read-calls")
+			t.Setenv("SANDMAN_TEST_REAL_GIT", realGit)
+			t.Setenv("SANDMAN_TEST_READ_COMMAND", tc.read)
+			t.Setenv("SANDMAN_TEST_READ_CALLS", calls)
+			t.Setenv("SANDMAN_TEST_READ_DIAGNOSTIC", tc.diagnostic)
+			t.Setenv("SANDMAN_TEST_READ_PERSISTENT", strconv.FormatBool(tc.persistent))
+			shim := `#!/bin/sh
+if { [ "$SANDMAN_TEST_READ_COMMAND" = status ] && [ "$1" = status ] && [ "$2" = --porcelain ]; } ||
+   { [ "$SANDMAN_TEST_READ_COMMAND" = list ] && [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ]; }; then
+    previous=
+    if [ -f "$SANDMAN_TEST_READ_CALLS" ]; then previous=yes; fi
+    echo read >> "$SANDMAN_TEST_READ_CALLS"
+    if [ -z "$previous" ] || [ "$SANDMAN_TEST_READ_PERSISTENT" = true ]; then
+        if [ "$SANDMAN_TEST_READ_COMMAND" = list ]; then
+            printf 'worktree /obsolete/path\nbranch refs/heads/main\n\n'
+        fi
+        printf '%s\n' "$SANDMAN_TEST_READ_DIAGNOSTIC" >&2
+        exit 128
+    fi
+fi
+exec "$SANDMAN_TEST_REAL_GIT" "$@"
+`
+			if err := os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err = SyncBaseBranch(local, "main")
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+					t.Fatalf("want Git read error, got %v", err)
+				}
+				want = before
+			} else if err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			gotCalls, err := os.ReadFile(calls)
+			if err != nil || strings.Count(string(gotCalls), "read") != tc.wantCalls {
+				t.Fatalf("Git read calls = %q, error %v; want %d attempts", gotCalls, err, tc.wantCalls)
+			}
+			if got := strings.TrimSpace(runGit(t, local, "rev-parse", "HEAD")); got != want {
+				t.Fatalf("HEAD = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestSyncBaseBranchLeavesDirtyCheckedOutBaseAndWarns(t *testing.T) {
 	seedDir := t.TempDir()
 	remoteDir := initGitRepoWithRemote(t, seedDir)
