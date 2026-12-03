@@ -88,12 +88,15 @@ for the staged policy and sibling-owned rows.
 For diagnosed CI recovery, run:
 
 ```bash
-go test ./internal/batch ./internal/github -run 'CIRerun|RowDriverCIRecovery|AFKContinuityContract' -count=1
+go test ./internal/batch ./internal/github -run 'CIRerun|CIShortageRecovery|ManagedCIRerunFailed|RowDriverCIRecovery|AFKContinuityContract' -count=1
 ```
 
 The slice covers the stalled-rerun incident, receipt lineage, quiet until due,
 Actions outage gating, durable mutation intent, read-back reconciliation,
-restart, abort and expiry.
+restart, abort and expiry. It also covers receipt-free runner-shortage
+recovery: one rerun-failed-jobs request, shortage versus confirmed code/test
+failures, pre-mutation revalidation, refusal versus ambiguity, no replay across
+continuation, hourly cadence and the 24-hour bound.
 
 For OpenCode context rollover changes, the hermetic production-path coverage is:
 

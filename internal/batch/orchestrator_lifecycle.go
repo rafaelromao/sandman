@@ -1022,6 +1022,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	var managedCIReplacementFailures []github.ManagedCIFailureEvidence
 	var managedCIReplacementFailure map[string]any
 	var managedCISourceFailure map[string]any
+	var managedCIShortage map[string]any
 	confirmedIndependentCI := false
 	managedCIObservationUnknown := false
 	gate := lifecycleGateNone
@@ -1121,6 +1122,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		managedCIReplacement = managedCI.Failure.Replacement
 		managedCIReplacementFailures = managedCI.Failure.ReplacementFailures
 		managedCISourceFailure = managedCI.SourceFailure
+		managedCIShortage = managedCI.Failure.Shortage
 		confirmedIndependentCI = managedCI.Failure.IndependentFailure
 		managedCIObservationUnknown = managedCI.Failure.Unknown
 		managedCIReplacementFailure = managedCI.ReplacementFailure
@@ -1379,6 +1381,11 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if managedCISourceFailure != nil {
 			evidence.payload = mergeLifecycleDiagnostics(evidence.payload, map[string]any{
 				"managed_ci_source_failure": managedCISourceFailure,
+			})
+		}
+		if managedCIShortage != nil && !confirmedIndependentCI && managedCIReplacement == nil {
+			evidence.payload = mergeLifecycleDiagnostics(evidence.payload, map[string]any{
+				ciShortageEvidenceKey: managedCIShortage,
 			})
 		}
 		if confirmedIndependentCI {

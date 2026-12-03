@@ -330,20 +330,6 @@ type ManagedCIActiveExecutionRequest struct {
 // acquisition failures from confirmed source failures and unexplained ones.
 type ManagedCIFailureClassification string
 
-// CIShortageRerunClient submits one failed-jobs request. Callers own
-// identity validation, durable intent and reconciliation of uncertain outcomes.
-type CIShortageRerunClient interface {
-	RerunFailedWorkflowJobs(context.Context, int64) error
-}
-
-type CIRerunErrorKind string
-
-const (
-	CIRerunAlreadyRunning CIRerunErrorKind = "already-running"
-	CIRerunRefused        CIRerunErrorKind = "refused"
-	CIRerunAmbiguous      CIRerunErrorKind = "ambiguous"
-)
-
 const (
 	ManagedCIRunnerShortage           ManagedCIFailureClassification = "runner-shortage"
 	ManagedCIConfirmedCodeTestFailure ManagedCIFailureClassification = "confirmed-code-test-failure"

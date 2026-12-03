@@ -61,6 +61,8 @@ func (e *runExecutor) lifecycleObserverForRow(ctx context.Context, row RowSpec) 
 	}
 	observer := newLifecycleObserver(session)
 	_, _, recovering, recoveryUnknown := observer.ciRecoveryWindow(runID)
+	_, _, shortageRecovering, shortageUnknown := observer.ciShortageRecoveryWindow(runID)
+	recovering, recoveryUnknown = recovering || shortageRecovering, recoveryUnknown || shortageUnknown
 	ciRecoveryRequired := recovering
 	if recoveryUnknown && !ciRecoveryRequired {
 		ciRecoveryRequired = e.ciRecoveryWaitFromSidecar(row, runID)
@@ -90,7 +92,7 @@ func (e *runExecutor) ciRecoveryWaitFromSidecar(row RowSpec, runID string) bool 
 	}
 	location := e.deps.layout.LocateBatch(batchID, row.BatchDir)
 	wait, err := daemon.ReadRunWaitAt(e.deps.layout, location, runID)
-	return err == nil && strings.HasPrefix(wait.OperationID, ciRecoverySpec.Operation+":")
+	return err == nil && isCIRecoveryOperationID(wait.OperationID)
 }
 
 func (e *runExecutor) observeRowLifecycle(ctx context.Context, row RowSpec) lifecycleVerdict {
@@ -183,8 +185,8 @@ func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]an
 }
 
 func awaitOperationChanged(previous, observed map[string]any) bool {
-	previousCIRecovery, previousCIRecovering := ciRecoverySignature(previous)
-	observedCIRecovery, observedCIRecovering := ciRecoverySignature(observed)
+	previousCIRecovery, previousCIRecovering := ciAnyRecoverySignature(previous)
+	observedCIRecovery, observedCIRecovering := ciAnyRecoverySignature(observed)
 	if previousCIRecovering || observedCIRecovering {
 		return previousCIRecovering != observedCIRecovering || previousCIRecovery != observedCIRecovery
 	}

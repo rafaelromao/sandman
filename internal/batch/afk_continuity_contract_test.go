@@ -2506,6 +2506,9 @@ var lifecycleReasonAssignmentSources = map[string]bool{
 	"recordGitHubLookupFailure:githubUnavailableReason":                                          true,
 	"ciRecoveryFailure:continuityRow.reason=ciRecoveryExhaustedReason":                           true,
 	"ciRecoveryUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
+	"ciShortageExhausted:continuityRow.reason=ciRecoveryExhaustedReason":                         true,
+	"ciShortageUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
+	"ciShortageRefused:continuityRow.reason=ciRerunRefusedReason":                                true,
 }
 
 func lifecycleReasonAssignmentClassified(expression string) bool {

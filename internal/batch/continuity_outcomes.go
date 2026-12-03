@@ -52,6 +52,7 @@ const (
 	continuityGateQuota         = "usage-limit"
 	continuityGateCapacity      = "capacity"
 	continuityGateCIRecovery    = ciRecoveryGate
+	continuityGateCIShortage    = ciShortageRecoveryGate
 )
 
 // continuityRow keys one outcome by gate, reason and cause. An empty gate or
@@ -91,6 +92,7 @@ var continuityOutcomes = continuityTable{
 	// the GitHub recovery window, quota admission and the batch scheduler.
 	{gate: continuityGateCurrentHeadCI, cause: causeResolving}:                            outcomeWait,
 	{gate: continuityGateCIRecovery, cause: causeResolving}:                               outcomeWait,
+	{gate: continuityGateCIShortage, cause: causeResolving}:                               outcomeWait,
 	{gate: continuityGateReviewRequest, cause: causeResolving}:                            outcomeWait,
 	{gate: gateGitHubUnavailable, reason: githubUnavailableReason, cause: causeResolving}: outcomeWait,
 	{gate: continuityGateQuota, reason: "AGENT_USAGE_LIMIT", cause: causeResolving}:       outcomeWait,
@@ -109,6 +111,7 @@ var continuityOutcomes = continuityTable{
 	{reason: "CI_WAIT_STATE_ERROR", cause: causeFailure}:                 outcomeTerminal, // corrupt CI wait state
 	{reason: ciRecoveryExhaustedReason, cause: causeFailure}:             outcomeTerminal, // the diagnosed CI recovery window expired
 	{reason: ciRecoveryStateUnavailableReason, cause: causeFailure}:      outcomeHold,     // recovery evidence cannot be read or validated
+	{reason: ciRerunRefusedReason, cause: causeFailure}:                  outcomeTerminal, // GitHub definitively refused the shortage rerun
 	{reason: stateErrorReason, cause: causeFailure}:                      outcomeTerminal, // corrupt review state, nothing resolving
 	{reason: lookupGateReason, cause: causeFailure}:                      outcomeTerminal, // GitHub stayed unavailable for 24 hours
 	{reason: githubUnavailableReason, cause: causeFailure}:               outcomeHold,     // waits for GitHub to recover
