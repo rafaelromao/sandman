@@ -593,6 +593,11 @@ func (o *lifecycleObserver) observeCIShortageRecovery(ctx context.Context, reque
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}, true
 	}
+	if !o.runtimeNow().Before(recovery.bound()) {
+		recovery.LastRerunOutcome = "deadline-before-mutation"
+		recovery.Window.NextAttempt = recovery.bound()
+		return o.ciShortageAwait(base, request.Branch, *recovery, "perform final read-only observation"), true
+	}
 	client := o.deps.githubClient.(github.CIShortageRerunClient)
 	postErr := client.RerunFailedWorkflowJobs(ctx, source.RunID)
 	if ctx.Err() != nil {

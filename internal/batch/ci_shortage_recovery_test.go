@@ -261,6 +261,31 @@ func TestCIShortageRecoveryInitialReplacementLookupFailureWaits(t *testing.T) {
 	}
 }
 
+type shortageDeadlineLog struct {
+	*spyEventLog
+	now *time.Time
+}
+
+func (l *shortageDeadlineLog) Log(event events.Event) error {
+	err := l.spyEventLog.Log(event)
+	if event.Type == ciShortageRecoveryIntentEvent {
+		*l.now = l.now.Add(24 * time.Hour)
+	}
+	return err
+}
+
+func TestCIShortageRecoveryDeadlineCrossedAfterIntentDoesNotMutate(t *testing.T) {
+	f := newShortageFixture(t)
+	session := f.newSession("run-shortage")
+	session.deps.eventLog = &shortageDeadlineLog{spyEventLog: f.log, now: f.now}
+	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+		WorkDir: f.workDir, Branch: gateTestBranch, RunID: "run-shortage", HostPathsReady: true, AttemptStatus: "success",
+	})
+	if len(f.client.rerunCalls) != 0 {
+		t.Fatalf("rerun after deadline: %v, verdict %v", f.client.rerunCalls, verdict.Evidence)
+	}
+}
+
 func TestCIShortageRecoveryRerunsTwoShortageJobsInOneRequest(t *testing.T) {
 	f := newShortageFixture(t,
 		shortageFailure(138, "build (macos-latest)", github.ManagedCIRunnerShortage, 1),
