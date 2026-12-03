@@ -1305,14 +1305,14 @@ func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) l
 // override as every other observed action.
 func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifecycleObservationRequest, result AgentRunResult, initial lifecycleVerdict) lifecycleVerdict {
 	verdict := initial
-	if stringEvidence(initial.Evidence, "gate") == ciRecoveryGate {
+	if isCIRecoveryGate(stringEvidence(initial.Evidence, "gate")) {
 		request.CIRecoveryRequired = true
 	}
 	plan := o.lifecyclePollIntervals(verdict.Evidence)
 	freshlyObserved := false
 	for index := 0; ; index++ {
 		_, githubWait := githubRecoveryNextAttempt(verdict.Evidence)
-		_, ciRecoveryWait := ciRecoveryNextAttempt(verdict.Evidence)
+		_, ciRecoveryWait := ciAnyRecoveryNextAttempt(verdict.Evidence)
 		if deadline, gate, ok := lifecycleDeadline(verdict.Evidence); ok && !githubWait && !ciRecoveryWait && !o.runtimeNow().Before(deadline) {
 			if (gate == gateReviewTimeout || gate == gateCIWaitTimeout) && o.deps.githubClient != nil {
 				// Operation expiry cannot override another live resolver.
@@ -1379,7 +1379,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 		if next, ok := githubRecoveryNextAttempt(verdict.Evidence); ok {
 			// Sleep until the next hourly recovery attempt.
 			interval = max(next.Sub(o.runtimeNow()), 0)
-		} else if next, ok := ciRecoveryNextAttempt(verdict.Evidence); ok {
+		} else if next, ok := ciAnyRecoveryNextAttempt(verdict.Evidence); ok {
 			interval = max(next.Sub(o.runtimeNow()), 0)
 		}
 		if err := o.waitForLifecyclePoll(ctx, interval); err != nil {
@@ -1402,7 +1402,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 			verdict = failureForUnhandledObservation(verdict)
 		}
 		if verdict.Action == lifecycleAwait {
-			request.CIRecoveryRequired = stringEvidence(verdict.Evidence, "gate") == ciRecoveryGate
+			request.CIRecoveryRequired = isCIRecoveryGate(stringEvidence(verdict.Evidence, "gate"))
 			if stringEvidence(verdict.Evidence, "reason") != ciRecoveryStateUnavailableReason &&
 				(!ciRecoveryWait || awaitOperationChanged(previousEvidence, verdict.Evidence)) {
 				o.emitAwait(ctx, request.RunID, result, verdict.Evidence)

@@ -181,7 +181,7 @@ func (d *rowDriver) drive(ctx context.Context, run RunSpec, state *rowDriverStat
 				// A GitHub recovery wait sleeps until its next hourly attempt
 				// instead of re-observing every poll interval.
 				state.recovering, state.nextPollAt = true, next
-			} else if next, ok := ciRecoveryNextAttempt(verdict.Evidence); ok {
+			} else if next, ok := ciAnyRecoveryNextAttempt(verdict.Evidence); ok {
 				state.recovering, state.nextPollAt = true, next
 				state.ciRecoveryScheduled = true
 			}

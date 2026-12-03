@@ -3,12 +3,17 @@ package batch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"io"
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/batchindex"
+	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
 
@@ -668,5 +673,56 @@ func TestCIShortageRecoveryAbortStopsProbesAndReruns(t *testing.T) {
 
 	if verdict.Action != lifecycleAborted || len(f.client.rerunCalls) != 1 || f.status.calls != statusCalls {
 		t.Fatalf("abort = %s with rerun calls %v and %d status probes, want nothing further", verdict.status(), f.client.rerunCalls, f.status.calls-statusCalls)
+	}
+}
+
+func TestCIShortageRecoveryWaitIsABoundedSchedulerOperation(t *testing.T) {
+	layout := paths.NewLayout(nil, t.TempDir())
+	batchDir := filepath.Join(layout.SandmanDir, "batches", "batch-shortage")
+	if err := (&batchindex.Index{Version: batchindex.IndexVersion, Batches: []batchindex.Batch{{
+		ID: "batch-shortage", Path: batchDir, Status: batchindex.StatusActive, Kind: batchindex.KindIssue,
+	}}}).Save(layout.BatchesIndexPath); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-2 * time.Hour)
+	awaitedAt := now.Add(-time.Minute)
+	nextAttempt := now.Add(40 * time.Minute)
+	recovery := ciShortageRecoveryState{
+		Window: recoveryWindow{WindowStarted: startedAt, NextAttempt: nextAttempt},
+		ciShortageDetail: ciShortageDetail{
+			Repository: "owner/repo", Issue: 42, Branch: "42-ci", PullRequest: 17, HeadSHA: "head",
+		},
+	}
+	await := (&lifecycleObserver{runSession: &runSession{}}).ciShortageAwait(nil, "42-ci", recovery, "").Evidence
+	await["await"], await["base_branch"], await["batch_id"] = true, "main", "batch-shortage"
+	eventLog := []events.Event{
+		{Type: "run.started", Timestamp: startedAt.Add(-time.Hour), RunID: "run-ci", Issue: 42,
+			Payload: map[string]any{"branch": "42-ci", "base_branch": "main", "batch_id": "batch-shortage"}},
+		{Type: "run.await", Timestamp: awaitedAt, RunID: "run-ci", Issue: 42, Payload: await},
+	}
+
+	ready := FindReadyContinuationsAt(eventLog, layout, now)
+	if len(ready) != 1 || ready[0].Wait == nil {
+		t.Fatalf("shortage recovery continuation = %#v, want one recovered wait", ready)
+	}
+	wait := ready[0].Wait
+	wantOperationID := fmt.Sprintf("ci-shortage-recovery:%d", startedAt.Unix())
+	if wait.Ready || wait.OperationID != wantOperationID ||
+		!wait.OperationDeadline.Equal(startedAt.Add(ciShortageRecoveryBound)) ||
+		!wait.NextPollAt.Equal(nextAttempt) ||
+		!wait.LeaseExpiresAt.Equal(awaitedAt.Add(daemon.RunRecoveryGrace)) {
+		t.Fatalf("scheduler wait = %+v, want operation %q bounded at 24 hours and sleeping until the next attempt", wait, wantOperationID)
+	}
+
+	states := events.ProjectRunStates(eventLog)
+	stale := daemon.RunWait{
+		Protocol: "run-wait/v1", RunID: "run-ci", BatchID: "batch-shortage",
+		LeaseExpiresAt: now.Add(daemon.RunRecoveryGrace), OperationID: "old-operation",
+		NextPollAt: now.Add(5 * time.Minute),
+	}
+	reconciled, changed, valid := reconcileRecoveryWait(stale, states[0])
+	if !valid || !changed || reconciled.OperationID != wantOperationID || !reconciled.NextPollAt.Equal(nextAttempt) {
+		t.Fatalf("checkpoint reconciliation = %+v changed=%v valid=%v", reconciled, changed, valid)
 	}
 }

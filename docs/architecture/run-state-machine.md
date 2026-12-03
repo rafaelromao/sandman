@@ -50,6 +50,9 @@ queued → running ⇄ waiting → success / failure / aborted
 | Blind reviewer cannot be spawned | Fail closed with `REVIEW_SUBAGENT_UNAVAILABLE`; never self-approve or post a delegated trigger |
 | Next action ready, capacity occupied | Stay **waiting**, reason capacity |
 | CI failure | Resume bounded repair; on stall or exhaustion, enter `ci-recovery` only with a matching confirmed transient rerun receipt, otherwise finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming `ci-failure` |
+| CI failure with a verified GitHub-hosted runner shortage on the current head and no confirmed code/test failure | Enter `ci-shortage-recovery` without a receipt and without spending an implementor slot or repair allowance; the runtime issues one rerun-failed-jobs request |
+| Runner-shortage recovery reaches its bound unresolved | Finish **failure** (`CI_RECOVERY_EXHAUSTED`, `external_gate: ci-shortage-recovery`) with the shortage evidence and last rerun or lookup outcome |
+| GitHub definitively refuses the shortage rerun (permission or eligibility) | Finish **failure** (`CI_RERUN_REFUSED`) naming the workflow run, attempt, cause and next action |
 | Diagnosed CI recovery reaches its bound without conclusive changed evidence | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with retained `ci_recovery` evidence |
 | Merge conflict | Resume bounded repair; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
 | Missing PR, or an undelivered review request when a review command is configured | Perform bounded owned-work remediation (`run.retry` reason `lifecycle-owned-work`), then failure; never invent external waiting |
@@ -112,6 +115,39 @@ start at the bound. Restart restores the deadline and due time. Manual
 `--continue` can attempt immediately in a fresh window using a matching
 confirmed receipt from its continuation lineage. Abort prevents further work.
 See [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md).
+
+### Runner-shortage CI recovery
+
+A failed current-head rollup whose managed CI observation verifies a
+GitHub-hosted runner shortage, with no verified replacement and no confirmed
+code/test failure, enters `ci-shortage-recovery` instead of implementor repair.
+It needs no implementor rerun receipt and is checked before the receipt-based
+`ci-recovery`. Unexplained failures beside the shortage do not veto it.
+
+The 24-hour window opens at first verification and the first attempt runs
+immediately unless githubstatus.com reports an Actions outage; an unreachable
+status page is not an outage. Immediately before mutating, the runtime
+re-reads the PR, head and latest workflow execution: a changed identity,
+authoritative green or a verified replacement returns to ordinary lifecycle
+selection, and an inconclusive lookup retries the read within the window.
+A durable intent keyed by workflow run and attempt precedes one
+rerun-failed-jobs request for that attempt, never per-job requests, a full
+rerun, a PR edit or a commit. Read-back confirms the rerun only by a higher
+run attempt. Ambiguous results are reconciled by reading and never replayed;
+"already running" looks for the replacement; a 403/404/422 refusal finishes
+`CI_RERUN_REFUSED`.
+
+A confirmed replacement is observed every 30 seconds and, once visible, under
+its own ordinary 30-minute CI wait, whose expiry uses the existing CI-timeout
+hold. A further write needs fresh shortage evidence on a newer attempt and
+waits for the hourly cadence; re-entering the window keeps its bound. At the
+bound only a read-only observation runs: green, a replacement or a new head
+return to ordinary selection, otherwise the Run finishes
+`CI_RECOVERY_EXHAUSTED`. Restart restores the window, next attempt,
+replacement identity and unresolved intent. Manual `--continue` opens a fresh
+window but cannot write for any source attempt its continuation lineage
+already recorded an intent for. Abort prevents further probes, reruns and
+launches.
 
 ### Continuity outcomes
 

@@ -248,9 +248,9 @@ func reconcileRecoveryWait(record daemon.RunWait, state events.RunState) (daemon
 			record.OperationID, record.OperationDeadline = id, deadline
 			record.NextPollAt, _ = githubRecoveryNextAttempt(state.AwaitEvent.Payload)
 			recoveryScheduleChanged = !quotaSchedulesMatch(previous.NextPollAt, record.NextPollAt)
-		} else if id, deadline, ok := ciRecoveryOperation(state.AwaitEvent.Payload); ok {
+		} else if id, deadline, ok := ciAnyRecoveryOperation(state.AwaitEvent.Payload); ok {
 			record.OperationID, record.OperationDeadline = id, deadline
-			record.NextPollAt, _ = ciRecoveryNextAttempt(state.AwaitEvent.Payload)
+			record.NextPollAt, _ = ciAnyRecoveryNextAttempt(state.AwaitEvent.Payload)
 			recoveryScheduleChanged = !quotaSchedulesMatch(previous.NextPollAt, record.NextPollAt)
 		} else if continuityHoldPayload(state.AwaitEvent.Payload) {
 			// A continuity hold has no operation deadline. It stays
@@ -305,7 +305,7 @@ func ciRecoveryAwaitWait(state events.RunState) (daemon.RunWait, bool) {
 	if event == nil || event.Timestamp.IsZero() || state.RunID == "" || state.IssueNumber() <= 0 {
 		return daemon.RunWait{}, false
 	}
-	id, deadline, ok := ciRecoveryOperation(event.Payload)
+	id, deadline, ok := ciAnyRecoveryOperation(event.Payload)
 	if !ok {
 		return daemon.RunWait{}, false
 	}
@@ -319,7 +319,7 @@ func ciRecoveryAwaitWait(state events.RunState) (daemon.RunWait, bool) {
 	if deadline.Before(leaseExpiresAt) {
 		leaseExpiresAt = deadline
 	}
-	nextPollAt, _ := ciRecoveryNextAttempt(event.Payload)
+	nextPollAt, _ := ciAnyRecoveryNextAttempt(event.Payload)
 	return daemon.RunWait{
 		Protocol:          "run-wait/v1",
 		RunID:             state.RunID,
