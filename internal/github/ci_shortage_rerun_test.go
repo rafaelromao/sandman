@@ -63,6 +63,7 @@ func TestCLIClient_ManagedCIRerunFailedJobsClassifiesErrors(t *testing.T) {
 		{"permission", `{"message":"Resource not accessible by integration"} (HTTP 403)`, CIRerunRefused},
 		{"missing run", `{"message":"Not Found"} (HTTP 404)`, CIRerunRefused},
 		{"ineligible", `{"message":"Unable to retry this workflow run"} (HTTP 422)`, CIRerunRefused},
+		{"unexplained validation error", `{"message":"Validation Failed"} (HTTP 422)`, CIRerunAmbiguous},
 		{"server error", `{"message":"Server Error"} (HTTP 502)`, CIRerunAmbiguous},
 		{"network", `dial tcp: connection reset by peer`, CIRerunAmbiguous},
 	}

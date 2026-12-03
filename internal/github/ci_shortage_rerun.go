@@ -34,8 +34,7 @@ var ciRerunHTTPStatus = regexp.MustCompile(`\(HTTP (\d{3})\)`)
 
 // ClassifyCIRerunError classifies a rerun error. The message is checked before
 // the status code, because GitHub reports an already-running workflow with
-// the same status as a refusal. Only an explicit 403, 404 or 422 is a
-// permanent refusal; anything else is ambiguous.
+// the same status as a refusal. Unexplained validation errors are ambiguous.
 func ClassifyCIRerunError(err error) CIRerunErrorKind {
 	if err == nil {
 		return ""
@@ -56,8 +55,13 @@ func ClassifyCIRerunError(err error) CIRerunErrorKind {
 		return CIRerunAmbiguous
 	}
 	switch matches[len(matches)-1][1] {
-	case "403", "404", "422":
+	case "403", "404":
 		return CIRerunRefused
+	case "422":
+		if strings.Contains(message, "unable to retry this workflow run") {
+			return CIRerunRefused
+		}
+		return CIRerunAmbiguous
 	default:
 		return CIRerunAmbiguous
 	}
