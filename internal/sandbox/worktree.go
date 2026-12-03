@@ -594,7 +594,7 @@ func fastForwardUnheldBaseBranch(repoPath, sourceBranch, remoteRef string) error
 }
 
 func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
-	out, err := runGitCommand(repoPath, "worktree", "list", "--porcelain")
+	out, err := readWorktreeGit(repoPath, missingWorktreeLock, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list --porcelain: %w\n%s", err, out)
 	}
@@ -640,24 +640,49 @@ func runGitCommand(dir string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-// Git can lose its view of the worktree registry when a sibling removes
-// the last linked worktree. Retry only the read, never a mutating command.
-func checkedOutWorktreeStatus(dir string) ([]byte, error) {
-	status := func() ([]byte, error) {
-		cmd := exec.Command("git", "status", "--porcelain", "--untracked-files=normal")
+// Git can lose its view of the worktree registry when a sibling cleans up
+// a linked worktree. Retry only the affected reads, never a mutating command.
+func readWorktreeGit(dir string, retryable func(string) bool, args ...string) ([]byte, error) {
+	read := func() ([]byte, error) {
+		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		return cmd.CombinedOutput()
 	}
-	out, err := status()
+	out, err := read()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if strings.HasPrefix(msg, "fatal: Invalid path '") &&
-			strings.HasSuffix(msg, "/.git/worktrees': No such file or directory") {
-			return status()
+		for _, line := range strings.Split(string(out), "\n") {
+			if retryable(strings.TrimSpace(line)) {
+				return read()
+			}
 		}
 	}
 	return out, err
+}
+
+func checkedOutWorktreeStatus(dir string) ([]byte, error) {
+	return readWorktreeGit(dir, func(line string) bool {
+		return strings.HasPrefix(line, "fatal: Invalid path '") &&
+			strings.HasSuffix(line, "/.git/worktrees': No such file or directory")
+	}, "status", "--porcelain", "--untracked-files=normal")
+}
+
+// A list can print partial porcelain output before it reads a sibling's
+// disappearing lock file. The caller only parses the successful attempt.
+func missingWorktreeLock(line string) bool {
+	path, ok := strings.CutPrefix(line, "fatal: failed to read '")
+	if !ok {
+		return false
+	}
+	path, ok = strings.CutSuffix(path, "/locked': No such file or directory")
+	if !ok {
+		return false
+	}
+	entry, found := strings.CutPrefix(path, ".git/worktrees/")
+	if !found {
+		_, entry, found = strings.Cut(path, "/.git/worktrees/")
+	}
+	return found && entry != "" && !strings.Contains(entry, "/")
 }
 
 func gitRevParse(dir string, args ...string) (string, error) {

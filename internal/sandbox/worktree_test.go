@@ -331,19 +331,24 @@ func TestSyncBaseBranchFastForwardsCleanCheckedOutBaseAndStartsRunsFromOrigin(t 
 	}
 }
 
-// The wrapper injects the Git diagnostic observed in release CI at the
-// status call, while fetch, worktree discovery and fast-forward use real Git.
-func TestSyncBaseBranchWorktreeStatusRetry(t *testing.T) {
+// The wrapper injects the Git diagnostic observed in release CI at its
+// original read, while the rest of synchronization uses real Git.
+func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		read       string
 		diagnostic string
 		persistent bool
 		wantCalls  int
 		wantError  bool
 	}{
-		{"cleanup race", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
-		{"persistent error", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
-		{"unrelated error", "fatal: Invalid path '/example/unrelated/.git/index': No such file or directory", false, 1, true},
+		{"status cleanup race", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
+		{"status persistent error", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
+		{"status unrelated error", "status", "fatal: Invalid path '/example/unrelated/.git/index': No such file or directory", false, 1, true},
+		{"list cleanup race", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': No such file or directory", false, 2, false},
+		{"list persistent error", "list", "fatal: failed to read '/example/.git/worktrees/7-independent/locked': No such file or directory", true, 2, true},
+		{"list unrelated path", "list", "fatal: failed to read '.git/modules/7-independent/locked': No such file or directory", false, 1, true},
+		{"list permission error", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': Permission denied", false, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seed := t.TempDir()
@@ -360,18 +365,23 @@ func TestSyncBaseBranchWorktreeStatusRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			shimDir := t.TempDir()
-			calls := filepath.Join(shimDir, "status-calls")
+			calls := filepath.Join(shimDir, "read-calls")
 			t.Setenv("SANDMAN_TEST_REAL_GIT", realGit)
-			t.Setenv("SANDMAN_TEST_STATUS_CALLS", calls)
-			t.Setenv("SANDMAN_TEST_STATUS_DIAGNOSTIC", tc.diagnostic)
-			t.Setenv("SANDMAN_TEST_STATUS_PERSISTENT", strconv.FormatBool(tc.persistent))
+			t.Setenv("SANDMAN_TEST_READ_COMMAND", tc.read)
+			t.Setenv("SANDMAN_TEST_READ_CALLS", calls)
+			t.Setenv("SANDMAN_TEST_READ_DIAGNOSTIC", tc.diagnostic)
+			t.Setenv("SANDMAN_TEST_READ_PERSISTENT", strconv.FormatBool(tc.persistent))
 			shim := `#!/bin/sh
-if [ "$1" = status ] && [ "$2" = --porcelain ]; then
+if { [ "$SANDMAN_TEST_READ_COMMAND" = status ] && [ "$1" = status ] && [ "$2" = --porcelain ]; } ||
+   { [ "$SANDMAN_TEST_READ_COMMAND" = list ] && [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ]; }; then
     previous=
-    if [ -f "$SANDMAN_TEST_STATUS_CALLS" ]; then previous=yes; fi
-    echo status >> "$SANDMAN_TEST_STATUS_CALLS"
-    if [ -z "$previous" ] || [ "$SANDMAN_TEST_STATUS_PERSISTENT" = true ]; then
-        printf '%s\n' "$SANDMAN_TEST_STATUS_DIAGNOSTIC" >&2
+    if [ -f "$SANDMAN_TEST_READ_CALLS" ]; then previous=yes; fi
+    echo read >> "$SANDMAN_TEST_READ_CALLS"
+    if [ -z "$previous" ] || [ "$SANDMAN_TEST_READ_PERSISTENT" = true ]; then
+        if [ "$SANDMAN_TEST_READ_COMMAND" = list ]; then
+            printf 'worktree /obsolete/path\nbranch refs/heads/main\n\n'
+        fi
+        printf '%s\n' "$SANDMAN_TEST_READ_DIAGNOSTIC" >&2
         exit 128
     fi
 fi
@@ -385,15 +395,15 @@ exec "$SANDMAN_TEST_REAL_GIT" "$@"
 			err = SyncBaseBranch(local, "main")
 			if tc.wantError {
 				if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
-					t.Fatalf("want original inspection error, got %v", err)
+					t.Fatalf("want Git read error, got %v", err)
 				}
 				want = before
 			} else if err != nil {
 				t.Fatalf("sync: %v", err)
 			}
 			gotCalls, err := os.ReadFile(calls)
-			if err != nil || strings.Count(string(gotCalls), "status") != tc.wantCalls {
-				t.Fatalf("status calls = %q, error %v; want %d attempts", gotCalls, err, tc.wantCalls)
+			if err != nil || strings.Count(string(gotCalls), "read") != tc.wantCalls {
+				t.Fatalf("Git read calls = %q, error %v; want %d attempts", gotCalls, err, tc.wantCalls)
 			}
 			if got := strings.TrimSpace(runGit(t, local, "rev-parse", "HEAD")); got != want {
 				t.Fatalf("HEAD = %s, want %s", got, want)
