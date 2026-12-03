@@ -704,11 +704,32 @@ func (c *CLIClient) RerunFailedWorkflowJobs(ctx context.Context, runID int64) er
 	callCtx, cancel := c.boundContext(ctx)
 	defer cancel()
 	endpoint := fmt.Sprintf("repos/%s/%s/actions/runs/%d/rerun-failed-jobs", owner, repo, runID)
-	_, err = c.runCmd(callCtx, c.command(callCtx, "gh", "api", "--method", "POST", "-H", "Accept: application/vnd.github+json", endpoint), "gh api rerun failed workflow jobs")
+	cmd := c.command(callCtx, "gh", "api", "--method", "POST", "-H", "Accept: application/vnd.github+json", endpoint)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("gh api rerun failed workflow jobs: %w", err)
+		return commandError(callCtx, "gh api rerun failed workflow jobs", err, out)
 	}
 	return nil
+}
+
+// ClassifyCIRerunError treats only explicit permission or eligibility
+// diagnostics as permanent. Unknown responses must be reconciled by reading.
+func ClassifyCIRerunError(err error) CIRerunErrorKind {
+	if err == nil {
+		return CIRerunAmbiguous
+	}
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "already running") || strings.Contains(message, "already in progress") {
+		return CIRerunAlreadyRunning
+	}
+	if strings.Contains(message, "rate limit") || strings.Contains(message, "retry-after") {
+		return CIRerunAmbiguous
+	}
+	if strings.Contains(message, "http 403") &&
+		(strings.Contains(message, "resource not accessible") || strings.Contains(message, "permission")) {
+		return CIRerunRefused
+	}
+	return CIRerunAmbiguous
 }
 
 // FetchIssue fetches issue metadata via gh CLI.

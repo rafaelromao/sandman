@@ -139,6 +139,49 @@ func TestCLIClient_RerunFailedWorkflowJobsInvalidID(t *testing.T) {
 	}
 }
 
+type rerunRateLimitRunner struct{ calls int }
+
+func (r *rerunRateLimitRunner) Run(ctx context.Context, name string, args ...string) *exec.Cmd {
+	r.calls++
+	if r.calls == 1 {
+		return exec.CommandContext(ctx, "echo", `{"name":"sandman","owner":{"login":"owner"}}`)
+	}
+	return exec.CommandContext(ctx, "sh", "-c", "printf 'rate limit; retry-after: 1' >&2; exit 1")
+}
+
+func TestCLIClient_RerunFailedWorkflowJobsNeverRetriesRateLimit(t *testing.T) {
+	runner := &rerunRateLimitRunner{}
+	client := &CLIClient{runner: runner}
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	if err := client.RerunFailedWorkflowJobs(ctx, 101); err == nil {
+		t.Fatal("expected rate limit error")
+	}
+	if runner.calls != 2 {
+		t.Fatalf("calls = %d, want one lookup and one mutation", runner.calls)
+	}
+}
+
+func TestClassifyFailedWorkflowRerunError(t *testing.T) {
+	tests := []struct {
+		message string
+		want    CIRerunErrorKind
+	}{
+		{"HTTP 403: Resource not accessible by integration", CIRerunRefused},
+		{"HTTP 403: API rate limit exceeded", CIRerunAmbiguous},
+		{"HTTP 422: Workflow run is already running", CIRerunAlreadyRunning},
+		{"HTTP 422: Validation failed", CIRerunAmbiguous},
+		{"HTTP 500: server error", CIRerunAmbiguous},
+	}
+	for _, tt := range tests {
+		t.Run(tt.message, func(t *testing.T) {
+			if got := ClassifyCIRerunError(errors.New(tt.message)); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // blockingFakeRunner blocks the supplied *exec.Cmd on ctx cancellation.
 // Used to prove that CLIClient honours the caller's ctx and the
 // configured per-call Timeout.
