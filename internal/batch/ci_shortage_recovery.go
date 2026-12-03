@@ -227,6 +227,7 @@ func ciShortageRecoveryFromEvidence(evidence map[string]any) (ciShortageRecovery
 // ciShortageFold is the recovery state rebuilt from the Run's durable events,
 // whatever its current wait.
 type ciShortageFold struct {
+	retired     map[ciShortagePRBinding]bool
 	state       ciShortageRecoveryState
 	predecessor *ciShortageRecoveryState
 	// open reports a window for the same pull request and head.
@@ -259,6 +260,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 	var fold ciShortageFold
 	visited := map[string]bool{}
 	retired := make(map[ciShortagePRBinding]bool)
+	fold.retired = retired
 	for current := runID; current != "" && !visited[current]; {
 		visited[current] = true
 		previous := ""

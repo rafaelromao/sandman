@@ -70,6 +70,8 @@ type lifecycleObserver struct {
 	shortageAnchor           *ciShortageRecoveryState
 	shortageProgress         bool
 	managedCIIdentityChanged bool
+	retiredShortageBindings  map[ciShortagePRBinding]bool
+	retiredAwaitCI           bool
 }
 
 type managedCIFailureObservation struct {
@@ -1312,29 +1314,26 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		}
 	}
 	shortageWindow, shortageBase, shortageWaiting, _ := o.openRecoveryWindow(ciShortageRecoverySpec, request.RunID)
-	if shortageWaiting {
-		// Before its next attempt a runner-shortage wait stays quiet: no
-		// GitHub call, and the identical wait is returned.
-		if now := o.runtimeNow(); now.Before(shortageWindow.NextAttempt) &&
-			now.Before(shortageWindow.bound(ciShortageRecoverySpec)) {
-			return lifecycleVerdict{Action: lifecycleAwait, Evidence: shortageBase}
-		}
-	}
 	o.shortageCheckpoint = nil
 	o.shortageAnchor = nil
-	if state, ok := ciShortageRecoveryFromEvidence(shortageBase); shortageWaiting && ok {
-		o.shortageCheckpoint = &state
-		o.shortageAnchor = &state
-	}
+	o.retiredShortageBindings = nil
+	o.retiredAwaitCI = false
 	if _, capable := o.shortageRerunner(); capable &&
 		o.deps.eventLog != nil && request.RunID != "" {
 		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
 		if err != nil {
 			return o.ciShortageUnavailable(request.Branch, err)
 		}
+		o.retiredShortageBindings = fold.retired
 		if fold.open && fold.state.Branch == request.Branch {
 			o.shortageCheckpoint = &fold.state
 			o.shortageAnchor = o.shortageCheckpoint
+		}
+	}
+	if state, ok := ciShortageRecoveryFromEvidence(shortageBase); shortageWaiting && ok &&
+		!o.retiredShortageBindings[state.Source.prBinding()] {
+		if now := o.runtimeNow(); now.Before(shortageWindow.NextAttempt) && now.Before(state.bound()) {
+			return lifecycleVerdict{Action: lifecycleAwait, Evidence: shortageBase}
 		}
 	}
 	if request.OrdinaryRetry == nil {
@@ -1368,7 +1367,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	)
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
-	if o.managedCIIdentityChanged && verdict.Action == lifecycleAwait {
+	if (o.managedCIIdentityChanged || o.retiredAwaitCI) && verdict.Action == lifecycleAwait {
 		if verdict.Evidence == nil {
 			verdict.Evidence = map[string]any{}
 		}

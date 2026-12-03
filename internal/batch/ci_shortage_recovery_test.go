@@ -563,7 +563,8 @@ func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
 			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 1 {
 				t.Fatalf("superseded replacement retained: %+v", got)
 			}
-			h.persist(t, got)
+			// Restart before the new await is persisted; the retirement is
+			// durable even though the old replacement await is still latest.
 			h.client.findPRErr = errors.New("PR lookup unavailable after base change")
 			got = h.observe(t, request)
 			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 1 {
