@@ -119,27 +119,28 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		!ciActive(result.PR, headSHA)
 	if !authoritativeGreen {
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
-		if established {
-			if _, retainedReplacement := managedCIReplacementWait(retained); result.PR != nil &&
-				strings.TrimSpace(result.PR.BaseRefOid) == "" && retainedReplacement {
-				provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
-				if !ok {
-					result.Failure.Unknown = true
-				} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
-					ctx, result.PR.Number,
-				); identityErr != nil ||
-					identity.PullRequest != result.PR.Number ||
-					identity.BaseRefName != result.PR.BaseRefName ||
-					!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
-					result.Failure.Repository != "" &&
-						!strings.EqualFold(identity.Repository, result.Failure.Repository) {
-					result.Failure.Unknown = true
-				} else {
-					resolvedPR := *result.PR
-					resolvedPR.BaseRefOid = identity.BaseSHA
-					result.PR = &resolvedPR
-				}
+		_, retainedReplacement := managedCIReplacementWait(retained)
+		anchoredReplacement := s.shortageAnchor != nil && s.shortageAnchor.matchesPR(result.PR, headSHA)
+		if result.PR != nil && strings.TrimSpace(result.PR.BaseRefOid) == "" && (retainedReplacement || anchoredReplacement) {
+			provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
+			if !ok {
+				result.Failure.Unknown = true
+			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
+				ctx, result.PR.Number,
+			); identityErr != nil ||
+				identity.PullRequest != result.PR.Number ||
+				identity.BaseRefName != result.PR.BaseRefName ||
+				!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
+				result.Failure.Repository != "" &&
+					!strings.EqualFold(identity.Repository, result.Failure.Repository) {
+				result.Failure.Unknown = true
+			} else {
+				resolvedPR := *result.PR
+				resolvedPR.BaseRefOid = identity.BaseSHA
+				result.PR = &resolvedPR
 			}
+		}
+		if established {
 			retainedExecution := managedCIReplacementExecutionForObservation(
 				retained, result.PR, result.Failure.Repository,
 			)

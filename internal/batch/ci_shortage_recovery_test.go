@@ -25,7 +25,15 @@ type shortageRerunClient struct {
 	retainedFinished  bool
 	replacementLookup *github.ManagedCIExecution
 	replacementErr    error
+	prIdentity        *github.ManagedCIPullRequestIdentity
 	onRerun           func()
+}
+
+func (c *shortageRerunClient) FetchManagedCIPullRequestIdentity(context.Context, int) (github.ManagedCIPullRequestIdentity, error) {
+	if c.prIdentity == nil {
+		return github.ManagedCIPullRequestIdentity{}, errors.New("PR identity unavailable")
+	}
+	return *c.prIdentity, nil
 }
 
 func (c *shortageRerunClient) FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error) {
@@ -520,7 +528,7 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 }
 
 func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead(t *testing.T) {
-	for _, mode := range []string{"healthy", "unavailable", "retargeted"} {
+	for _, mode := range []string{"healthy", "unavailable", "retargeted", "base-advanced"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newShortageHarness(t, shortageObservation(1))
 			h.client.err = errors.New("replacement lookup unavailable")
@@ -536,8 +544,17 @@ func TestShortageRecovery_VerifiedOutcomeEstablishesReplacementWaitWithoutPRRead
 			switch mode {
 			case "unavailable":
 				h.client.findPRErr = errors.New("PR lookup unavailable")
-			case "retargeted":
-				h.client.prs[gateTestBranch].BaseRefName = "other"
+			case "retargeted", "base-advanced":
+				pr := h.client.prs[gateTestBranch]
+				if mode == "retargeted" {
+					pr.BaseRefName = "other"
+				} else {
+					pr.BaseRefOid, pr.StatusCheckRollup, pr.CIFailedWorkflow = "", "", nil
+					h.client.prIdentity = &github.ManagedCIPullRequestIdentity{
+						Repository: "owner/repo", PullRequest: pr.Number,
+						BaseRefName: pr.BaseRefName, BaseSHA: "advanced-base", HeadSHA: pr.HeadRefOid,
+					}
+				}
 				verdict := h.observe(t, lifecycleObservationRequest{})
 				if verdict.Evidence["ci_wait"] != nil || verdict.Evidence[ciShortageRecoveryKey] != nil || len(h.client.reruns) != 1 {
 					t.Fatalf("old base resumed recovery: %+v", verdict)
