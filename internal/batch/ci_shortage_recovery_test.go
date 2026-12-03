@@ -109,6 +109,7 @@ type shortageFixture struct {
 	session *runSession
 	status  *fakeStatus
 	now     *time.Time
+	workDir string
 }
 
 func newShortageFixture(t *testing.T, failures ...github.ManagedCIFailureEvidence) *shortageFixture {
@@ -120,7 +121,7 @@ func newShortageFixture(t *testing.T, failures ...github.ManagedCIFailureEvidenc
 		}
 	}
 	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
-	fixture := &shortageFixture{log: &spyEventLog{}, status: &fakeStatus{}, now: &now}
+	fixture := &shortageFixture{log: &spyEventLog{}, status: &fakeStatus{}, now: &now, workDir: t.TempDir()}
 	fixture.client = &shortageClient{
 		managedCILifecycleClient: &managedCILifecycleClient{
 			fakeGitHubClient: &fakeGitHubClient{
@@ -183,7 +184,7 @@ func (f *shortageFixture) observe(t *testing.T) lifecycleVerdict {
 
 func (f *shortageFixture) observeIn(ctx context.Context, runID string) lifecycleVerdict {
 	return newLifecycleObserver(f.newSession(runID)).Observe(ctx, lifecycleObservationRequest{
-		WorkDir: "", Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
+		WorkDir: f.workDir, Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
 	})
 }
 
@@ -393,7 +394,7 @@ func TestCIShortageRecoveryUnavailableStatusPageIsNotAnOutage(t *testing.T) {
 	session.deps.githubStatus = nil
 
 	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
-		Branch: gateTestBranch, RunID: "run-shortage", HostPathsReady: true, AttemptStatus: "success",
+		WorkDir: f.workDir, Branch: gateTestBranch, RunID: "run-shortage", HostPathsReady: true, AttemptStatus: "success",
 	})
 
 	if !shortageGate(verdict) || len(f.client.rerunCalls) != 1 {
@@ -589,5 +590,83 @@ func TestCIShortageRecoveryContinuationCannotReplayPredecessorIntent(t *testing.
 	f.observeIn(t.Context(), "run-next")
 	if len(f.client.rerunCalls) != 2 {
 		t.Fatalf("fresh shortage on a newer attempt calls = %v, want one further write", f.client.rerunCalls)
+	}
+}
+
+func TestCIShortageRecoveryFinalReadOnlyObservationAtTheBound(t *testing.T) {
+	setup := func(t *testing.T) *shortageFixture {
+		f := newShortageFixture(t)
+		f.client.rerunErr = errors.New("gh api rerun failed workflow jobs: connection reset")
+		f.client.afterRerun = nil
+		first := f.observe(t)
+		f.persist(t, "run-shortage", first)
+		*f.now = f.now.Add(ciShortageRecoveryBound)
+		f.client.rerunErr = nil
+		return f
+	}
+
+	t.Run("unresolved exhausts", func(t *testing.T) {
+		f := setup(t)
+		statusCalls := f.status.calls
+
+		verdict := f.observe(t)
+
+		if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRecoveryExhaustedReason ||
+			stringEvidence(verdict.Evidence, "external_gate") != ciShortageRecoveryGate {
+			t.Fatalf("bound = %s/%v, want %s", verdict.status(), verdict.Evidence, ciRecoveryExhaustedReason)
+		}
+		state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
+		if !ok || len(state.ShortageEvidence) == 0 || stringEvidence(verdict.Evidence, "last_rerun_outcome") == "" {
+			t.Fatalf("exhaustion evidence = %v, want shortage evidence and the last outcome", verdict.Evidence)
+		}
+		if len(f.client.rerunCalls) != 1 || f.status.calls != statusCalls {
+			t.Fatalf("bound made rerun calls %v and %d status probes, want a read-only observation", f.client.rerunCalls, f.status.calls-statusCalls)
+		}
+	})
+
+	t.Run("verified replacement keeps its ordinary CI wait", func(t *testing.T) {
+		f := setup(t)
+		replacement := shortageSource(1)
+		replacement.RunID, replacement.RunNumber = 102, 5289
+		replacement.Status, replacement.Conclusion = "queued", ""
+		f.client.observation.Replacement = &replacement
+
+		verdict := f.observe(t)
+
+		wait, _ := verdict.Evidence["ci_wait"].(map[string]any)
+		if wait == nil || wait["execution_id"] != "actions:273743359:102:1" {
+			t.Fatalf("replacement CI wait = %v, want one bound to the verified replacement", verdict.Evidence["ci_wait"])
+		}
+		if verdict.Action != lifecycleAwait || shortageGate(verdict) || len(f.client.rerunCalls) != 1 {
+			t.Fatalf("replacement at the bound = %s/%v, want the ordinary CI wait", verdict.status(), verdict.Evidence)
+		}
+	})
+
+	t.Run("authoritative green leaves the window", func(t *testing.T) {
+		f := setup(t)
+		f.client.prs[gateTestBranch].StatusCheckRollup = "success"
+		f.client.prs[gateTestBranch].CIFailedWorkflow = nil
+
+		verdict := f.observe(t)
+
+		if shortageGate(verdict) || stringEvidence(verdict.Evidence, "reason") == ciRecoveryExhaustedReason {
+			t.Fatalf("green at the bound = %s/%v, want the ordinary lifecycle", verdict.status(), verdict.Evidence)
+		}
+	})
+}
+
+func TestCIShortageRecoveryAbortStopsProbesAndReruns(t *testing.T) {
+	f := newShortageFixture(t)
+	first := f.observe(t)
+	f.persist(t, "run-shortage", first)
+	*f.now = f.now.Add(2 * ciShortageRecoveryInterval)
+	statusCalls := f.status.calls
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	verdict := f.observeIn(ctx, "run-shortage")
+
+	if verdict.Action != lifecycleAborted || len(f.client.rerunCalls) != 1 || f.status.calls != statusCalls {
+		t.Fatalf("abort = %s with rerun calls %v and %d status probes, want nothing further", verdict.status(), f.client.rerunCalls, f.status.calls-statusCalls)
 	}
 }
