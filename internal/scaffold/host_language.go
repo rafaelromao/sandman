@@ -54,16 +54,21 @@ func (s *Scaffolder) resolveToolchainVersions(preset, repoRoot, selector string,
 }
 
 // resolveElixirPair resolves Elixir together with the Erlang/OTP release it
-// is installed with. A host selection pins the exact OTP release the host
-// runs; its pair was validated before `host` was offered.
+// is installed with. The host pair is read and validated once, before `host`
+// is offered, and that same pair is what a host selection pins: a host `erl`
+// that answered once must still be usable after the user picks it.
 func (s *Scaffolder) resolveElixirPair(repoRoot, selector string, p Prompter) (elixir, erlang string, err error) {
-	elixir, hostSelected, err := s.resolveLanguageWithHostSelection(elixirResolver, repoRoot, selector, p)
+	var hostOTP string
+	elixir, hostSelected, err := s.resolveLanguageWithHostCandidate(elixirResolver, repoRoot, selector, p, func() (string, error) {
+		version, otp, err := s.hostElixirPair()
+		hostOTP = otp
+		return version, err
+	})
 	if err != nil {
 		return "", "", err
 	}
 	if hostSelected {
-		erlang, err = s.hostElixirOTP(elixir)
-		return elixir, erlang, err
+		return elixir, hostOTP, nil
 	}
 	erlang, err = deriveErlangOTPFromElixir(elixir)
 	return elixir, erlang, err
@@ -84,6 +89,17 @@ func (s *Scaffolder) resolveLanguageWithHost(r versionResolver, root, selector s
 }
 
 func (s *Scaffolder) resolveLanguageWithHostSelection(r versionResolver, root, selector string, p Prompter) (string, bool, error) {
+	return s.resolveLanguageWithHostCandidate(r, root, selector, p, func() (string, error) {
+		return s.hostLanguageVersion(r.miseTool)
+	})
+}
+
+// resolveLanguageWithHostCandidate resolves a toolchain version: an explicit
+// selector, then a repository hint, then the host, then the bundled default.
+// candidate reads the host's version once, validated and ready to pin; it is
+// not called when a selector or hint decides, and a failure means the host is
+// not offered. The bool reports that the host version was chosen.
+func (s *Scaffolder) resolveLanguageWithHostCandidate(r versionResolver, root, selector string, p Prompter, candidate func() (string, error)) (string, bool, error) {
 	if strings.TrimSpace(selector) != "" {
 		version, err := resolveVersion(r, root, selector, p)
 		return version, false, err
@@ -96,7 +112,7 @@ func (s *Scaffolder) resolveLanguageWithHostSelection(r versionResolver, root, s
 		version, err := resolveVersion(r, root, selector, p)
 		return version, false, err
 	}
-	host, err := s.hostLanguageVersion(r.miseTool)
+	host, err := candidate()
 	if err != nil {
 		version, err := resolveVersion(r, root, selector, p)
 		return version, false, err
@@ -115,6 +131,11 @@ func (s *Scaffolder) resolveLanguageWithHostSelection(r versionResolver, root, s
 	return resolved, false, nil
 }
 
+// minHostLanguageVersion is the oldest host toolchain offered for pinning.
+// Node before 18 is end of life and, before 14.19 and 16.9, ships no corepack,
+// so a recipe built on it could not run `corepack enable`.
+var minHostLanguageVersion = map[string]string{"node": "18"}
+
 // hostLanguageVersion uses only unambiguous stable version strings. Project
 // hints and explicit selectors take precedence at the call site.
 func (s *Scaffolder) hostLanguageVersion(tool string) (string, error) {
@@ -131,29 +152,27 @@ func (s *Scaffolder) hostLanguageVersion(tool string) (string, error) {
 	if err != nil || !valid {
 		return "", fmt.Errorf("host %s version unavailable", tool)
 	}
-	if tool == "elixir" {
-		// Validate the whole pair before it can be offered: Elixir is only
-		// usable together with the exact OTP release it runs on.
-		if _, err := s.hostElixirOTP(version); err != nil {
-			return "", err
-		}
+	if min, ok := minHostLanguageVersion[tool]; ok && !versionAtLeast(version, min) {
+		return "", fmt.Errorf("host %s %s is older than the supported %s", tool, version, min)
 	}
 	return version, nil
 }
 
-// hostElixirOTP returns the host's exact OTP release for the OTP major version
-// the given `X.Y.Z-otp-N` Elixir targets. It fails when that release cannot be
-// read or is not an N release, so a mismatched host never reaches a picker.
-func (s *Scaffolder) hostElixirOTP(elixirVersion string) (string, error) {
-	pair := hostElixirVersionPattern.FindStringSubmatch(elixirVersion)
-	if pair == nil {
-		return "", fmt.Errorf("host elixir version %q does not name its OTP release", elixirVersion)
+// hostElixirPair reads the host's Elixir (`X.Y.Z-otp-N`) and the exact OTP
+// release it runs on, once. It fails when that release cannot be read or is
+// not an N release, so an unusable pair is never offered, and it returns both
+// so the caller never has to probe again after selection.
+func (s *Scaffolder) hostElixirPair() (elixir, otp string, err error) {
+	elixir, err = s.hostLanguageVersion("elixir")
+	if err != nil {
+		return "", "", err
 	}
-	otp, err := s.hostLanguageVersion("erlang")
-	if err != nil || !strings.HasPrefix(otp, pair[2]+".") {
-		return "", fmt.Errorf("host Elixir %s requires a matching, readable OTP %s release", elixirVersion, pair[2])
+	major := hostElixirVersionPattern.FindStringSubmatch(elixir)[2]
+	otp, err = s.hostLanguageVersion("erlang")
+	if err != nil || !strings.HasPrefix(otp, major+".") {
+		return "", "", fmt.Errorf("host Elixir %s requires a matching, readable OTP %s release", elixir, major)
 	}
-	return otp, nil
+	return elixir, otp, nil
 }
 
 // languageVersionParsers read the version a language toolchain prints. A
@@ -188,6 +207,15 @@ func namedVersionFold(name string) func(fields []string) string {
 	}
 }
 
+// languageProbeArgs are the arguments that make a toolchain print its version.
+// The go command has no `--version` flag.
+func languageProbeArgs(tool string) []string {
+	if tool == "go" {
+		return []string{"version"}
+	}
+	return []string{"--version"}
+}
+
 // languageProbeCommand is the executable that reports a toolchain's version.
 func languageProbeCommand(tool string) string {
 	if tool == "rust" {
@@ -211,7 +239,7 @@ func probeHostLanguageVersion(tool string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("unsupported host language %q", tool)
 	}
-	out, err := probe.combinedOutput(languageProbeCommand(tool), "--version")
+	out, err := probe.combinedOutput(languageProbeCommand(tool), languageProbeArgs(tool)...)
 	if err != nil {
 		return "", err
 	}

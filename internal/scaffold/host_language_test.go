@@ -283,7 +283,8 @@ func TestScaffoldHostNodeProvidesCorepack(t *testing.T) {
 			}
 			content := string(data)
 			enable := strings.Index(content, "RUN corepack enable\n")
-			install := strings.Index(content, "RUN npm install -g corepack")
+			// The install must be exact (ADR-0007), never a floating `corepack`.
+			install := strings.Index(content, "RUN npm install -g corepack@"+DefaultCorepackVersion+" ")
 			if enable < 0 {
 				t.Fatalf("Dockerfile missing corepack enable:\n%s", content)
 			}

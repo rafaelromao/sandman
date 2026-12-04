@@ -142,12 +142,17 @@ precedence. Unrecognized version formats use the bundled fallback.
 Two toolchains are adjusted so a host version still produces a working image.
 Java builds are vendor-specific, so a host Java is pinned by its major version
 (`java@21`), as the bundled LTS already is. Node 25 and later no longer ship
-corepack, so the Dockerfile installs it with npm before `corepack enable`.
+corepack, so the Dockerfile installs the exact pinned release (`corepack@0.36.0`)
+with npm before `corepack enable`. A host Node older than 18 is not offered,
+because its recipe could not run `corepack enable`.
 
 Analyzer pins may follow a detected host patch release on the bundled
 major/minor compatibility line; otherwise Sandman keeps its bundled pin.
-Go analyzers require readable module build metadata; Crap4DotNet must be a
-global tool on `PATH`. Clippy follows the selected Rust toolchain.
+`init` reads each tool's own version output: ESLint, Radon and PMD report it
+with `--version`, and the Go analyzers (gocognit, gocyclo) through the module
+metadata that `go version -m` reads from their binaries. Crap4DotNet must be a
+global tool on `PATH`. Flog's `--version` does not report a version, so Flog
+keeps its bundled pin. Clippy follows the selected Rust toolchain.
 
 ## Non-interactive init
 

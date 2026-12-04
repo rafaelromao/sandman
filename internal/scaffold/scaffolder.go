@@ -73,6 +73,10 @@ const DefaultMISEVersion = "v2026.5.8"
 
 const DefaultRTKVersion = "v1.3.0"
 
+// DefaultCorepackVersion is installed with npm on Node releases that no longer
+// bundle corepack, so the pin stays exact (ADR-0007).
+const DefaultCorepackVersion = "0.36.0"
+
 const DefaultGocognitVersion = "v1.2.1"
 
 const DefaultGocycloVersion = "v0.6.0"
@@ -2615,9 +2619,10 @@ func renderDotnetInstallCommand(version string) string {
 func renderNodeInstallCommand(version string) string {
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("RUN mise use -g --pin node@%s\n", version))
-	// Node 25 removed the bundled corepack; install it so the shim exists.
+	// Node 25 removed the bundled corepack; install an exact release so the
+	// shim exists and the pin stays reproducible (ADR-0007).
 	if versionAtLeast(version, minNodeVersionWithoutCorepack) {
-		out.WriteString("RUN npm install -g corepack && mise reshim\n")
+		out.WriteString(fmt.Sprintf("RUN npm install -g corepack@%s && mise reshim\n", DefaultCorepackVersion))
 	}
 	out.WriteString("RUN corepack enable\n")
 	return out.String()

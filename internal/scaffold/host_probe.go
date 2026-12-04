@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,24 +61,44 @@ var goAnalyzerModules = map[string]string{
 	"gocyclo":  "github.com/fzipp/gocyclo",
 }
 
-// toolVersionParsers read the version a tool prints for `--version`. A parser
-// returns "" when the output is not the shape it expects, so an unrelated
-// executable of the same name is never trusted.
-var toolVersionParsers = map[string]func(fields []string) string{
-	"mise":   func(fields []string) string { return firstField(fields) },
-	"eslint": func(fields []string) string { return onlyField(fields) },
-	"radon":  namedVersion("radon"),
-	"flog":   namedVersion("flog"),
-	"pmd":    namedVersion("PMD"),
-	"credo": func(fields []string) string {
-		if v := onlyField(fields); sharedVersionPattern.MatchString(v) {
-			return v
-		}
-		if v := namedVersion("Credo")(fields); sharedVersionPattern.MatchString(v) {
-			return v
-		}
-		return ""
-	},
+// toolVersionParsers read the version a tool prints for `--version`, from the
+// shapes the real tools print (checked against the installed tools, not
+// assumed). A parser returns "" when the output is not the shape it expects, so
+// an unrelated executable of the same name is never trusted.
+var toolVersionParsers = map[string]func(output string) string{
+	"mise":   fieldsParser(firstField),
+	"eslint": fieldsParser(onlyField),                   // `v10.8.0`
+	"radon":  fieldsParser(bareOrNamedVersion("radon")), // `6.0.1`
+	"flog":   fieldsParser(namedVersion("flog")),
+	"credo":  fieldsParser(credoVersion),
+	"pmd":    pmdVersion, // a banner, then `PMD 7.27.0 (<sha>, <date>)`
+}
+
+// pmdVersionLine is the line PMD prints its version on, after its banner:
+// `PMD 7.27.0 (<sha>, <date>)`. A line holding only `PMD <version>` is accepted
+// too; anything else that merely mentions PMD is not.
+var pmdVersionLine = regexp.MustCompile(`(?m)^PMD ([0-9]+\.[0-9]+\.[0-9]+)(?: \(|[ \t]*$)`)
+
+func pmdVersion(output string) string {
+	if match := pmdVersionLine.FindStringSubmatch(output); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+func credoVersion(fields []string) string {
+	if v := onlyField(fields); sharedVersionPattern.MatchString(v) {
+		return v
+	}
+	if v := namedVersion("Credo")(fields); sharedVersionPattern.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+// fieldsParser adapts a parser of whitespace-separated fields.
+func fieldsParser(parse func(fields []string) string) func(output string) string {
+	return func(output string) string { return parse(strings.Fields(output)) }
 }
 
 func firstField(fields []string) string {
@@ -101,6 +122,17 @@ func namedVersion(name string) func(fields []string) string {
 			return ""
 		}
 		return fields[1]
+	}
+}
+
+// bareOrNamedVersion parses `<version>` or `<name> <version>`.
+func bareOrNamedVersion(name string) func(fields []string) string {
+	named := namedVersion(name)
+	return func(fields []string) string {
+		if v := onlyField(fields); v != "" {
+			return v
+		}
+		return named(fields)
 	}
 }
 
@@ -129,7 +161,7 @@ func probeSharedToolVersion(tool string) (string, error) {
 	case tool == "rtk":
 		return probeRTKVersion(probe, fields)
 	case parsed:
-		if version := toolVersionParsers[tool](fields); version != "" {
+		if version := toolVersionParsers[tool](string(out)); version != "" {
 			return version, nil
 		}
 		return "", fmt.Errorf("unrecognized %s version", tool)
