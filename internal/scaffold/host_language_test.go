@@ -1,11 +1,29 @@
 package scaffold
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestHostLanguagePrompterDoesNotTreatErrorsAsHostSelection(t *testing.T) {
+	for _, tc := range []struct {
+		err      error
+		wantHost bool
+	}{
+		{io.EOF, true},
+		{errors.New("selection failed"), false},
+	} {
+		p := &hostLanguagePrompter{Prompter: &fakePrompter{selectErr: tc.err}}
+		_, _ = p.Select("choose", []string{"latest"})
+		if p.selectedHost != tc.wantHost {
+			t.Errorf("selection error %v: host selected = %v", tc.err, p.selectedHost)
+		}
+	}
+}
 
 func TestScaffoldHostLanguageVersion(t *testing.T) {
 	dir := t.TempDir()

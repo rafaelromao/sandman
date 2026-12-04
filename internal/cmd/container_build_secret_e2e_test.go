@@ -36,7 +36,7 @@ func TestPythonBuildSecretIsTransient(t *testing.T) {
 			}
 			repo := t.TempDir()
 			s := &scaffold.Scaffolder{}
-			if err := s.Scaffold(repo, scaffold.Options{BuildTools: "python"}, smokePrompter{}); err != nil {
+			if err := s.Scaffold(repo, scaffold.Options{BuildTools: "python", ToolVersion: "latest"}, smokePrompter{}); err != nil {
 				t.Fatal(err)
 			}
 			dockerfile := filepath.Join(repo, ".sandman", "Dockerfile")

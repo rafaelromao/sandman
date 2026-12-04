@@ -2,7 +2,9 @@ package scaffold
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -17,7 +19,7 @@ var defaultHostLanguageVersionProbe = probeHostLanguageVersion
 
 func (p *hostLanguagePrompter) Select(message string, choices []string) (string, error) {
 	selected, err := p.Prompter.Select(message, append([]string{"host"}, choices...))
-	if err != nil || selected == "host" || selected == "" {
+	if errors.Is(err, io.EOF) || (err == nil && (selected == "host" || selected == "")) {
 		p.selectedHost = true
 		return "latest", nil
 	}
