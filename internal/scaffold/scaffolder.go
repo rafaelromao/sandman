@@ -75,6 +75,18 @@ func probeSharedToolVersion(tool string) (string, error) {
 			return "", fmt.Errorf("unrecognized mise version")
 		}
 		return fields[0], nil
+	case "eslint":
+		if len(fields) == 1 {
+			return fields[0], nil
+		}
+	case "radon", "flog":
+		if len(fields) == 2 && fields[0] == tool {
+			return fields[1], nil
+		}
+	case "pmd":
+		if len(fields) == 2 && fields[0] == "PMD" {
+			return fields[1], nil
+		}
 	}
 	if installer, ok := agentInstallers[tool]; ok && installer.parseHostVersion != nil {
 		return installer.parseHostVersion(fields)
@@ -1581,23 +1593,23 @@ func elixirMixProjectValue(line string) string {
 }
 
 func (s *Scaffolder) resolveGoVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(goResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(goResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveDotnetVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(dotnetResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(dotnetResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveNodeVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(nodeResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(nodeResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveRubyVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(rubyResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(rubyResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveRustVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(rustResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(rustResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (string, error) {
@@ -2300,7 +2312,19 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 		rtkVersion = DefaultRTKVersion
 	}
 	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtkVersion)
-	fmt.Fprintf(&out, "%s\n", renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion))
+	analyzers := analyzerList(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
+	metadata := renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
+	install := renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion)
+	for _, analyzer := range analyzers {
+		name, fallback, ok := strings.Cut(analyzer, "@")
+		if !ok || name == "clippy" {
+			continue
+		}
+		version := s.hostAnalyzerVersion(name, fallback)
+		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
+		install = strings.ReplaceAll(install, fallback, version)
+	}
+	fmt.Fprintf(&out, "%s\n", metadata)
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
 	fmt.Fprintf(&out, "FROM %s\n", preset.BaseImage)
 	aptPackages := append([]string{}, preset.SharedPackages...)
@@ -2344,14 +2368,38 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 	if preset.Name == javaBuildToolsPreset {
 		out.WriteString(renderJavaInstallCommand(javaVersion))
 	}
-	out.WriteString(renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion))
+	out.WriteString(install)
 	out.WriteString(renderAgentInstallCommand(defaultAgent, agentVersion))
 	out.WriteString(renderRTKInstallCommand(rtkVersion))
 	return out.String()
 }
 
+// hostAnalyzerVersion accepts only patch releases on the bundled compatibility
+// line; other versions may require a newer language runtime or change CLI behavior.
+func (s *Scaffolder) hostAnalyzerVersion(tool, fallback string) string {
+	probe := s.HostVersion
+	if probe == nil {
+		probe = defaultHostVersionProbe
+	}
+	version, err := probe(tool)
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	base := strings.TrimPrefix(fallback, "v")
+	if err != nil || !sharedVersionPattern.MatchString(version) {
+		return fallback
+	}
+	parts := strings.Split(version, ".")
+	baseParts := strings.Split(base, ".")
+	if parts[0] != baseParts[0] || parts[1] != baseParts[1] {
+		return fallback
+	}
+	if strings.HasPrefix(fallback, "v") {
+		return "v" + version
+	}
+	return version
+}
+
 func (s *Scaffolder) resolvePythonVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(pythonResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(pythonResolver, repoRoot, selector, p)
 }
 
 func readNodeVersionHint(repoRoot string) (string, bool, error) {
@@ -2629,7 +2677,7 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 	case rustBuildToolsPreset:
 		return ""
 	case javaBuildToolsPreset:
-		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F7.27.0/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion)
+		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F%s/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion, DefaultPMDVersion)
 	default:
 		return ""
 	}

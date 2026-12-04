@@ -122,6 +122,15 @@ Supported selectors vary by preset, but the common choices are:
 | Version shorthand | Use a version such as `20`, `22`, `3.12`, `1.24`, or `17` |
 
 If `--tool-version` is omitted, Sandman uses repository hints when possible, otherwise it picks the preset default.
+For the Go, .NET, Node, Python, Ruby and Rust presets, when no repository hint
+or explicit selector exists, init offers the host toolchain version when it can
+read an exact version. A non-interactive init uses that host version; an
+explicit selection still takes precedence.
+
+Analyzer pins may follow a detected host patch release on the bundled
+major/minor compatibility line; otherwise Sandman keeps its bundled pin.
+Host detection currently covers ESLint, Radon, Flog and PMD. Other analyzers
+keep their bundled pins.
 
 ## Non-interactive init
 

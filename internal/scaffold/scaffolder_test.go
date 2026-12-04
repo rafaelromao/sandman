@@ -3938,5 +3938,8 @@ func TestMain(m *testing.M) {
 	productionHostProbe := defaultHostVersionProbe
 	defaultHostVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
 	defer func() { defaultHostVersionProbe = productionHostProbe }()
+	productionLanguageProbe := defaultHostLanguageVersionProbe
+	defaultHostLanguageVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
+	defer func() { defaultHostLanguageVersionProbe = productionLanguageProbe }()
 	m.Run()
 }
