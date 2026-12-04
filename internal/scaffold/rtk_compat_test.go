@@ -178,6 +178,46 @@ if (result.family !== "go:test" || result.reason !== "eligible") throw Error(JSO
 	}
 }
 
+// The documented upgrade is `sandman init --build-tools <configured preset>`.
+// It must keep the configured preset, so the regenerated Dockerfile still
+// passes the metadata check that rejects a build-tools mismatch.
+func TestScaffoldRTKUpgradeKeepsConfiguredPreset(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
+	opts := Options{BuildTools: "node", ToolVersion: "latest", Agent: "opencode"}
+	if err := s.Scaffold(dir, opts, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	dockerfilePath := filepath.Join(dir, ".sandman", "Dockerfile")
+	current, err := os.ReadFile(dockerfilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.ReplaceAll(string(current), DefaultRTKVersion, "v0.42.0")
+	if err := os.WriteFile(dockerfilePath, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Scaffold(dir, opts, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := os.ReadFile(dockerfilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# sandman build-tools: node\n", "# sandman rtk-version: v1.3.0\n", "/releases/download/v1.3.0/"} {
+		if !strings.Contains(string(upgraded), want) {
+			t.Errorf("regenerated Dockerfile missing %q", want)
+		}
+	}
+	if strings.Contains(string(upgraded), "v0.42.0") {
+		t.Error("regenerated Dockerfile still pins the old RTK")
+	}
+	if err := ValidateDockerfileMetadata(dir, "node", "opencode", nil); err != nil {
+		t.Fatalf("regenerated Dockerfile does not match the configured preset: %v", err)
+	}
+}
+
 func TestScaffoldRTKUpgradePreservesConfig(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}

@@ -40,14 +40,24 @@ OpenCode hook and reports a supported version; otherwise they pin RTK v1.3.0.
 They also select the host mise version when it reports a valid release version.
 Existing Dockerfiles and images are not
 automatically upgraded. To regenerate, back up any edits to `.sandman/Dockerfile`
-and `.sandman/prompt.md`, run `sandman init` and accept the overwrite, then
+and `.sandman/prompt.md`, then run `sandman init --build-tools <preset>` with the
+`build_tools` value from `.sandman/config.yaml`, accept the overwrite, and
 reapply those edits. Valid configuration is preserved except for the explicit
 overrides described above.
 
-Alternatively, update both the `# sandman rtk-version:` header and the RTK
-release URL in a customized Dockerfile to `v1.3.0`. Rebuild the image from the
-updated Dockerfile before using it; an existing image keeps its old binary.
-The generated download currently selects the x86_64 Linux musl archive.
+Pass the configured preset explicitly. `init` keeps `build_tools` in
+`config.yaml` but renders the Dockerfile for the preset chosen on this run, and
+without `--build-tools` that is the repository's detected preset or the
+`generic` default. If it differs from the configured one, runs stop with
+`scaffold metadata drift: Dockerfile build-tools "generic" does not match
+expected "node"`. Language versions are resolved again too: pass
+`--tool-version` to keep a specific one.
+
+Alternatively, as the minimal upgrade for a customized Dockerfile, update both
+the `# sandman rtk-version:` header and the RTK release URL to `v1.3.0` and
+leave everything else alone. Rebuild the image from the updated Dockerfile
+before using it; an existing image keeps its old binary. The generated download
+currently selects the x86_64 Linux musl archive.
 
 ## Trusted CA certificates
 

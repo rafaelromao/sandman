@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHostLanguagePrompterDoesNotTreatErrorsAsHostSelection(t *testing.T) {
@@ -115,6 +116,139 @@ func TestScaffoldHostLanguagePresets(t *testing.T) {
 			}
 			if !strings.Contains(string(data), "# sandman "+tc.metadata+"-version: "+tc.version) {
 				t.Errorf("generated Dockerfile does not use host %s version", tc.tool)
+			}
+		})
+	}
+}
+
+// recordingPrompter remembers the choices every picker offered.
+type recordingPrompter struct {
+	fakePrompter
+	offered [][]string
+}
+
+func (r *recordingPrompter) Select(msg string, options []string) (string, error) {
+	r.offered = append(r.offered, append([]string(nil), options...))
+	return r.fakePrompter.Select(msg, options)
+}
+
+// The host Elixir/OTP pair is validated before `host` is offered: a host whose
+// OTP patch version is unreadable or does not match leaves one normal picker,
+// and unattended init uses the bundled fallback.
+func TestScaffoldHostElixirUnusablePairIsNeverOffered(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		erl    string
+		erlErr error
+	}{
+		{"mismatched OTP patch", "28.2.0", nil},
+		{"unreadable OTP patch", "", os.ErrNotExist},
+	} {
+		host := func(tool string) (string, error) {
+			switch tool {
+			case "elixir":
+				return "1.20.5-otp-29", nil
+			case "erlang":
+				return tc.erl, tc.erlErr
+			}
+			return "", os.ErrNotExist
+		}
+		wantFallback := "# sandman elixir-version: " + BundledElixirVersion("latest")
+
+		t.Run(tc.name+"/interactive", func(t *testing.T) {
+			dir := t.TempDir()
+			p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+			if err := (&Scaffolder{HostVersion: host}).Scaffold(dir, Options{BuildTools: "elixir"}, p); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.offered) != 1 {
+				t.Fatalf("version picker shown %d times, want once: %v", len(p.offered), p.offered)
+			}
+			for _, choice := range p.offered[0] {
+				if choice == "host" {
+					t.Fatalf("unusable host pair was offered: %v", p.offered[0])
+				}
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), wantFallback) {
+				t.Fatalf("Dockerfile missing %q:\n%s", wantFallback, data)
+			}
+		})
+
+		t.Run(tc.name+"/unattended", func(t *testing.T) {
+			dir := t.TempDir()
+			if err := (&Scaffolder{HostVersion: host}).Scaffold(dir, Options{BuildTools: "elixir"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), wantFallback) {
+				t.Fatalf("unattended init must use the bundled fallback %q:\n%s", wantFallback, data)
+			}
+		})
+	}
+}
+
+// A probe must return within its bound even when the tool leaves a helper
+// holding its output pipe: `sandman init` runs these probes synchronously.
+func TestHostProbesReturnWithinBoundWhenHelperHoldsOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tool   string
+		script string
+		probe  func(string) (string, error)
+		want   string
+	}{
+		{"language", "node", "#!/bin/sh\nsleep 8 &\nprintf '%s\\n' v22.16.0\n", probeHostLanguageVersion, "22.16.0"},
+		{"shared", "mise", "#!/bin/sh\nsleep 8 &\nprintf '%s\\n' '2026.11.8 linux-x64'\n", probeSharedToolVersion, "2026.11.8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, tc.tool), []byte(tc.script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			start := time.Now()
+			got, err := tc.probe(tc.tool)
+			if elapsed := time.Since(start); elapsed > 4*time.Second {
+				t.Fatalf("probe took %s while a helper held its output, want under 4s", elapsed)
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A tool that never answers must hit the probe deadline, not hang init.
+func TestHostProbesGiveUpOnAToolThatNeverAnswers(t *testing.T) {
+	previous := hostProbeTimeout
+	hostProbeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { hostProbeTimeout = previous })
+	for _, tc := range []struct {
+		tool  string
+		probe func(string) (string, error)
+	}{
+		{"node", probeHostLanguageVersion},
+		{"mise", probeSharedToolVersion},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, tc.tool), []byte("#!/bin/sh\nsleep 30\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			start := time.Now()
+			if got, err := tc.probe(tc.tool); err == nil {
+				t.Fatalf("accepted a version %q from a tool that never answered", got)
+			}
+			if elapsed := time.Since(start); elapsed > 4*time.Second {
+				t.Fatalf("probe took %s, want it bounded near %s", elapsed, hostProbeTimeout)
 			}
 		})
 	}

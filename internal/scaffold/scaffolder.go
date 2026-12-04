@@ -3,7 +3,6 @@ package scaffold
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
@@ -51,93 +49,6 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 		return fallback
 	}
 	return "v" + version
-}
-
-func probeSharedToolVersion(tool string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	modules := map[string]string{
-		"gocognit": "github.com/uudashr/gocognit",
-		"gocyclo":  "github.com/fzipp/gocyclo",
-	}
-	if module := modules[tool]; module != "" {
-		path, err := exec.LookPath(tool)
-		if err != nil {
-			return "", err
-		}
-		out, err := exec.CommandContext(ctx, "go", "version", "-m", path).Output()
-		if err != nil {
-			return "", err
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) >= 3 && fields[0] == "mod" && fields[1] == module {
-				if sharedVersionPattern.MatchString(strings.TrimPrefix(fields[2], "v")) {
-					return fields[2], nil
-				}
-			}
-		}
-		return "", fmt.Errorf("unrecognized %s module version", tool)
-	}
-	if tool == "dotnet-crap" {
-		if _, err := exec.LookPath(tool); err != nil {
-			return "", err
-		}
-		out, err := exec.CommandContext(ctx, "dotnet", "tool", "list", "--global").Output()
-		if err != nil {
-			return "", err
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 3 && strings.EqualFold(fields[0], "crap4dotnet") && fields[2] == tool && sharedVersionPattern.MatchString(fields[1]) {
-				return fields[1], nil
-			}
-		}
-		return "", fmt.Errorf("unrecognized dotnet-crap global tool")
-	}
-	out, err := exec.CommandContext(ctx, tool, "--version").Output()
-	if err != nil {
-		return "", err
-	}
-	fields := strings.Fields(string(out))
-	switch tool {
-	case "rtk":
-		if len(fields) != 2 || fields[0] != "rtk" {
-			return "", fmt.Errorf("unrecognized rtk version")
-		}
-		if err := exec.CommandContext(ctx, tool, "hook", "opencode", "--help").Run(); err != nil {
-			return "", err
-		}
-		return fields[1], nil
-	case "mise":
-		if len(fields) == 0 {
-			return "", fmt.Errorf("unrecognized mise version")
-		}
-		return fields[0], nil
-	case "eslint":
-		if len(fields) == 1 {
-			return fields[0], nil
-		}
-	case "radon", "flog":
-		if len(fields) == 2 && fields[0] == tool {
-			return fields[1], nil
-		}
-	case "credo":
-		if len(fields) == 1 && sharedVersionPattern.MatchString(fields[0]) {
-			return fields[0], nil
-		}
-		if len(fields) == 2 && fields[0] == "Credo" && sharedVersionPattern.MatchString(fields[1]) {
-			return fields[1], nil
-		}
-	case "pmd":
-		if len(fields) == 2 && fields[0] == "PMD" {
-			return fields[1], nil
-		}
-	}
-	if installer, ok := agentInstallers[tool]; ok && installer.parseHostVersion != nil {
-		return installer.parseHostVersion(fields)
-	}
-	return "", fmt.Errorf("unsupported host tool %q", tool)
 }
 
 const defaultBuildToolsPreset = "generic"
@@ -754,76 +665,13 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	preset.MiseVersion = s.hostSharedVersion("mise", DefaultMISEVersion)
 	preset.RTKVersion = s.hostSharedVersion("rtk", DefaultRTKVersion)
 
-	goVersion := ""
-	dotnetVersion := ""
-	nodeVersion := ""
-	pythonVersion := ""
-	elixirVersion := ""
-	erlangVersion := ""
-	rubyVersion := ""
-	rustVersion := ""
-	javaVersion := ""
-	if preset.Name == goBuildToolsPreset {
-		goVersion, err = s.resolveGoVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == dotnetBuildToolsPreset {
-		dotnetVersion, err = s.resolveDotnetVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == nodeBuildToolsPreset {
-		nodeVersion, err = s.resolveNodeVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == pythonBuildToolsPreset {
-		pythonVersion, err = s.resolvePythonVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == elixirBuildToolsPreset {
-		var hostSelected bool
-		elixirVersion, hostSelected, err = s.resolveLanguageWithHostSelection(elixirResolver, repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-		erlangVersion, err = deriveErlangOTPFromElixir(elixirVersion)
-		if err != nil {
-			return err
-		}
-		if hostSelected {
-			hostOTP, probeErr := s.hostLanguageVersion("erlang")
-			if probeErr == nil && strings.HasPrefix(hostOTP, erlangVersion+".") {
-				erlangVersion = hostOTP
-			} else {
-				elixirVersion, err = resolveVersion(elixirResolver, repoRoot, opts.ToolVersion, p)
-				if err != nil {
-					return err
-				}
-				erlangVersion, err = deriveErlangOTPFromElixir(elixirVersion)
-				if err != nil {
-					return err
-				}
-			}
-		}
-	} else if preset.Name == rubyBuildToolsPreset {
-		rubyVersion, err = s.resolveRubyVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == rustBuildToolsPreset {
-		rustVersion, err = s.resolveRustVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == javaBuildToolsPreset {
-		javaVersion, err = s.resolveJavaVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
+	toolchain, err := s.resolveToolchainVersions(preset.Name, repoRoot, opts.ToolVersion, p)
+	if err != nil {
+		return err
 	}
+	goVersion, dotnetVersion, nodeVersion := toolchain.goVersion, toolchain.dotnetVersion, toolchain.nodeVersion
+	pythonVersion, elixirVersion, erlangVersion := toolchain.pythonVersion, toolchain.elixirVersion, toolchain.erlangVersion
+	rubyVersion, rustVersion, javaVersion := toolchain.rubyVersion, toolchain.rustVersion, toolchain.javaVersion
 
 	parallel := config.DefaultParallel
 	if opts.Parallel > 0 {
