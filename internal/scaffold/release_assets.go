@@ -2,7 +2,10 @@ package scaffold
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -49,20 +52,54 @@ func (s *Scaffolder) assetAvailable(url string) bool {
 	return err == nil && ok
 }
 
-// probeAssetAvailable asks whether the asset at url exists with one bounded
-// HEAD request, without downloading it. Redirects are not followed: GitHub
-// answers an existing release asset with a redirect to its storage, and a
-// missing one with 404, so the first answer is enough.
-func probeAssetAvailable(url string) (bool, error) {
-	return probeAssetAvailableWithin(url, assetLookupTimeout)
+// assetRule is the one response shape that confirms an asset on a host. A
+// server also answers a missing asset with a login redirect, a captive-portal
+// page or a "not modified", so "not an error" is never confirmation.
+type assetRule struct {
+	// directTypes: the asset is served at the URL itself, so HEAD must answer
+	// 200 with one of these archive content types. Empty when the host
+	// publishes through a redirect.
+	directTypes []string
+	// redirectHost and redirectPath: the asset is published through release
+	// storage, so HEAD must answer a redirect to an https URL on this host (or a
+	// subdomain) whose path starts with redirectPath. Empty when the host serves
+	// the archive directly.
+	redirectHost string
+	redirectPath string
 }
 
-func probeAssetAvailableWithin(url string, timeout time.Duration) (bool, error) {
-	client := &http.Client{
-		Timeout:       timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// assetRules are the hosts whose answers the lookup knows how to read, with
+// the shape each really sends (checked by TestReleaseAssetLookupsAgainstTheRealServers):
+// GitHub answers an existing release asset with a 302 to its release storage
+// and a missing one with 404; builds.hex.pm answers 200 with the archive.
+var assetRules = map[string]assetRule{
+	"github.com": {redirectHost: "githubusercontent.com", redirectPath: "/github-production-release-asset"},
+	"builds.hex.pm": {directTypes: []string{
+		"application/x-tar", "application/zip", "application/gzip", "application/x-gzip", "application/octet-stream",
+	}},
+}
+
+// probeAssetAvailable asks whether the asset at rawURL exists with one bounded
+// HEAD request, without downloading it. Redirects are not followed: the first
+// answer is read against the host's rule. A host without a rule, a missing
+// asset (404) and every other answer are "not confirmed".
+func probeAssetAvailable(rawURL string) (bool, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false, err
 	}
-	req, err := http.NewRequest(http.MethodHead, url, nil)
+	rule, ok := assetRules[u.Hostname()]
+	if u.Scheme != "https" || !ok {
+		return false, fmt.Errorf("no confirmation rule for %s", rawURL)
+	}
+	return confirmAsset(&http.Client{}, rawURL, rule, assetLookupTimeout)
+}
+
+func confirmAsset(base *http.Client, rawURL string, rule assetRule, timeout time.Duration) (bool, error) {
+	client := *base
+	client.Timeout = timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequest(http.MethodHead, rawURL, nil)
 	if err != nil {
 		return false, err
 	}
@@ -72,12 +109,31 @@ func probeAssetAvailableWithin(url string, timeout time.Duration) (bool, error) 
 		return false, err
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 400:
-		return true, nil
-	case resp.StatusCode == http.StatusNotFound:
+	if resp.StatusCode == http.StatusNotFound {
 		return false, nil
-	default:
-		return false, fmt.Errorf("unexpected status %d for %s", resp.StatusCode, url)
 	}
+	if rule.redirectHost != "" {
+		switch resp.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			target, err := resp.Location()
+			if err == nil && target.Scheme == "https" && hostIsOrUnder(target.Hostname(), rule.redirectHost) && strings.HasPrefix(target.Path, rule.redirectPath) {
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("unexpected answer %d (location %q) for %s", resp.StatusCode, resp.Header.Get("Location"), rawURL)
+	}
+	if resp.StatusCode == http.StatusOK {
+		mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		for _, want := range rule.directTypes {
+			if mediaType == want {
+				return true, nil
+			}
+		}
+	}
+	return false, fmt.Errorf("unexpected answer %d (%q) for %s", resp.StatusCode, resp.Header.Get("Content-Type"), rawURL)
+}
+
+// hostIsOrUnder reports whether host is domain or one of its subdomains.
+func hostIsOrUnder(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
 }

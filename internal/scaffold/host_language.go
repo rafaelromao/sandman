@@ -135,7 +135,8 @@ func (s *Scaffolder) resolveLanguageWithHostCandidate(r versionResolver, root, s
 // recipe generated for it must be able to build. Node before 18 is end of life
 // and, before 14.19 and 16.9, ships no corepack, so `corepack enable` fails. Go
 // before 1.18 cannot `go install` the gocyclo analyzer the recipe always adds.
-var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo}
+// Rust before 1.31 has no rustfmt component, which the recipe always adds.
+var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo, "rust": minRustVersionForComponents}
 
 // hostLanguageVersion uses only unambiguous stable version strings. Project
 // hints and explicit selectors take precedence at the call site.
@@ -200,8 +201,9 @@ var languageVersionParsers = map[string]func(fields []string) string{
 	"python": namedVersionFold("python"),
 	"ruby":   namedVersionFold("ruby"),
 	"rust":   namedVersionFold("rustc"),
-	// Read for detection only: Java is never pinned from the host (ADR-0007;
-	// see resolveJavaVersion).
+	// Read for detection only: Java, Python and Ruby are never pinned from the
+	// host (ADR-0007; see resolveJavaVersion, resolvePythonVersion and
+	// resolveRubyVersion).
 	"java": func(fields []string) string {
 		if len(fields) >= 2 && (fields[0] == "openjdk" || fields[0] == "java") {
 			return strings.Trim(fields[1], `"`)

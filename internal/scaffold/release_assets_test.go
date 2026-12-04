@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,19 +33,46 @@ func (f *fakeAssets) available(url string) (bool, error) {
 	return f.exists[url], nil
 }
 
-func TestProbeAssetAvailable(t *testing.T) {
-	var redirected atomic.Int32
+// The two shapes a host can publish an asset in. The rules mirror assetRules,
+// pointed at the local TLS server.
+var (
+	directRule   = assetRule{directTypes: []string{"application/x-tar", "application/zip"}}
+	redirectRule = assetRule{redirectHost: "127.0.0.1", redirectPath: "/github-production-release-asset"}
+)
+
+// "Not an error" is not confirmation: a missing archive can answer with a login
+// redirect, an HTML page or a 304. Only the shape the host really sends for a
+// published asset confirms it.
+func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
+	var followed atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodHead {
-			t.Errorf("lookup used %s, want a HEAD that downloads nothing", r.Method)
+	archive := func(contentType string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodHead {
+				t.Errorf("lookup used %s, want a HEAD that downloads nothing", r.Method)
+			}
+			w.Header().Set("Content-Type", contentType)
 		}
-	})
-	mux.HandleFunc("/published", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/storage", http.StatusFound)
-	})
-	mux.HandleFunc("/storage", func(http.ResponseWriter, *http.Request) { redirected.Add(1) })
-	mux.HandleFunc("/missing", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	}
+	redirect := func(location string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+	mux.HandleFunc("/tar", archive("application/x-tar"))
+	mux.HandleFunc("/zip-with-charset", archive("application/zip; charset=binary"))
+	mux.HandleFunc("/html", archive("text/html; charset=utf-8"))
+	mux.HandleFunc("/no-type", archive(""))
+	mux.HandleFunc("/published", redirect("/github-production-release-asset/1/asset"))
+	mux.HandleFunc("/login", redirect("/login?return_to=%2Fdownload"))
+	mux.HandleFunc("/other-path", redirect("/somewhere/else"))
+	mux.HandleFunc("/lookalike-suffix", redirect("https://evil127.0.0.1/github-production-release-asset/1"))
+	mux.HandleFunc("/lookalike-subdomain", redirect("https://127.0.0.1.evil.example/github-production-release-asset/1"))
+	mux.HandleFunc("/no-location", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusFound) })
+	mux.HandleFunc("/github-production-release-asset/", func(http.ResponseWriter, *http.Request) { followed.Add(1) })
+	mux.HandleFunc("/not-modified", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
+	mux.HandleFunc("/missing", http.NotFound)
 	mux.HandleFunc("/limited", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) })
 	mux.HandleFunc("/broken", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
@@ -53,39 +81,86 @@ func TestProbeAssetAvailable(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
+	plain := httptest.NewServer(redirect("/github-production-release-asset/1/asset"))
+	defer plain.Close()
 
 	for _, tc := range []struct {
+		name    string
+		rule    assetRule
 		path    string
 		want    bool
 		wantErr bool
 	}{
-		{"/ok", true, false},
-		{"/published", true, false},
-		{"/missing", false, false},
-		{"/limited", false, true},
-		{"/broken", false, true},
-		{"/slow", false, true},
+		{"archive served directly", directRule, "/tar", true, false},
+		{"archive with a content-type parameter", directRule, "/zip-with-charset", true, false},
+		{"HTML 200 is not an archive", directRule, "/html", false, true},
+		{"200 without a content type", directRule, "/no-type", false, true},
+		{"redirect where the archive must be direct", directRule, "/published", false, true},
+		{"release storage redirect", redirectRule, "/published", true, false},
+		{"login redirect", redirectRule, "/login", false, true},
+		{"redirect to another path", redirectRule, "/other-path", false, true},
+		{"redirect to a host that only ends like the storage host", redirectRule, "/lookalike-suffix", false, true},
+		{"redirect to a subdomain of an unrelated domain", redirectRule, "/lookalike-subdomain", false, true},
+		{"redirect without a location", redirectRule, "/no-location", false, true},
+		{"archive where a redirect is required", redirectRule, "/tar", false, true},
+		{"304 under a direct rule", directRule, "/not-modified", false, true},
+		{"304 under a redirect rule", redirectRule, "/not-modified", false, true},
+		{"missing under a direct rule", directRule, "/missing", false, false},
+		{"missing under a redirect rule", redirectRule, "/missing", false, false},
+		{"throttled", redirectRule, "/limited", false, true},
+		{"server error", directRule, "/broken", false, true},
+		{"slower than the bound", directRule, "/slow", false, true},
 	} {
-		t.Run(strings.TrimPrefix(tc.path, "/"), func(t *testing.T) {
-			got, err := probeAssetAvailableWithin(srv.URL+tc.path, 200*time.Millisecond)
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := confirmAsset(srv.Client(), srv.URL+tc.path, tc.rule, 300*time.Millisecond)
 			if got != tc.want || (err != nil) != tc.wantErr {
 				t.Fatalf("got %v, %v; want %v, error=%v", got, err, tc.want, tc.wantErr)
 			}
 		})
 	}
-	if n := redirected.Load(); n != 0 {
+	if n := followed.Load(); n != 0 {
 		t.Fatalf("the redirect target was requested %d times; the first answer is enough", n)
 	}
 
+	t.Run("redirect over plain http", func(t *testing.T) {
+		got, err := confirmAsset(plain.Client(), plain.URL+"/x", redirectRule, 300*time.Millisecond)
+		if got || err == nil {
+			t.Fatalf("a redirect to http must not confirm an asset: got %v, %v", got, err)
+		}
+	})
 	t.Run("unreachable", func(t *testing.T) {
-		url := srv.URL + "/ok"
+		client, url := srv.Client(), srv.URL+"/tar"
 		srv.Close()
-		if got, err := probeAssetAvailableWithin(url, 200*time.Millisecond); got || err == nil {
+		if got, err := confirmAsset(client, url, directRule, 300*time.Millisecond); got || err == nil {
 			t.Fatalf("an unreachable host must not confirm an asset: got %v, %v", got, err)
 		}
 	})
+}
+
+// The lookup reads only hosts it has a rule for, over https, and every URL the
+// scaffold asks about must have one: a new asset URL without a rule would
+// silently never be confirmed.
+func TestEveryAssetURLHasAConfirmationRule(t *testing.T) {
+	for name, rawURL := range map[string]string{
+		"rtk":    rtkArchiveURL("v1.4.0"),
+		"otp":    otpArchiveURL("27.2.4"),
+		"elixir": elixirArchiveURL("1.18.4-otp-27"),
+	} {
+		u, err := url.Parse(rawURL)
+		if err != nil || u.Scheme != "https" {
+			t.Fatalf("%s: %q is not an https URL (%v)", name, rawURL, err)
+		}
+		if _, ok := assetRules[u.Hostname()]; !ok {
+			t.Errorf("%s: no assetRules entry for %s", name, u.Hostname())
+		}
+	}
+	for _, rawURL := range []string{"http://github.com/x", "https://example.com/x", "://bad"} {
+		if ok, err := probeAssetAvailable(rawURL); ok || err == nil {
+			t.Errorf("%s must be unconfirmed with an error, got %v, %v", rawURL, ok, err)
+		}
+	}
 }
 
 // A host RTK that passes the hook check can still have no published archive for

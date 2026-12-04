@@ -138,11 +138,25 @@ the detected host version; an explicit selection still takes precedence.
 Unrecognized version formats use the bundled fallback.
 
 A host version is offered only when the Dockerfile generated for it can build.
-A host Go older than 1.18 is not offered, because the recipe installs gocyclo
-with `go install <module>@<version>`. A host Node older than 18 is not offered,
-because its recipe could not run `corepack enable`; Node 25 and later no longer
-ship corepack, so the Dockerfile installs the exact pinned release
-(`corepack@0.36.0`) with npm before `corepack enable`.
+Each floor below was checked by installing the release the way the recipe does:
+
+- A host Go older than 1.18 is not offered, because the recipe installs gocyclo
+  with `go install <module>@<version>`.
+- A host Node older than 18 is not offered, because its recipe could not run
+  `corepack enable`; Node 25 and later no longer ship corepack, so the
+  Dockerfile installs the exact pinned release (`corepack@0.36.0`) with npm
+  before `corepack enable`.
+- A host Rust older than 1.31 is not offered: the recipe runs
+  `rustup component add rustfmt clippy`, and Rust 1.28 to 1.30 have no `rustfmt`
+  component.
+- A host Elixir and OTP pair has the checks described below.
+
+An analyzer is provisioned only when the selected toolchain can run it, and the
+`# sandman analyzers:` line and the install command always agree. ESLint
+declares `^20.19.0 || ^22.13.0 || >=24` for Node, which is not one minimum: Node
+21, 23 and 22.0 to 22.12 fall between its ranges. On those the toolchain is
+still pinned and the analyzers line reads `manual`, because ESLint would crash
+there.
 
 Two host versions are used only when the exact archive the Dockerfile
 downloads for them is confirmed to exist, because a version that runs on the
@@ -161,11 +175,25 @@ host may have no published build for the image:
   alone is not enough.
 
 Each lookup is one bounded `HEAD` request (5 seconds, redirects not followed,
-nothing downloaded) to `github.com` or `builds.hex.pm`. If the host version
-equals the bundled pin, no lookup happens. When a lookup fails, for example
+nothing downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
+published asset really gets confirms it: from GitHub a redirect to its release
+storage (an `https` URL on `githubusercontent.com` under
+`/github-production-release-asset`), from `builds.hex.pm` a `200` with an
+archive content type. A `404`, a login redirect, a `304`, an HTML page, any
+other status, a timeout and a host without a rule are all "not confirmed". If
+the host version equals the bundled pin, no lookup happens. When a lookup fails, for example
 offline, the version cannot be confirmed and init keeps the bundled pin. mise,
 Claude Code and the analyzers are not looked up: init pins them from what the
 tool reports, and a host build that was never released is not detected.
+
+Python and Ruby are never matched to the host either. mise installs Python from
+python-build-standalone builds and verifies each one's GitHub attestation, so
+builds from before attestations existed fail (`python@3.10.2` and
+`python@3.12.1` do; Ubuntu 24.04 ships 3.12.3). The recipe installs Ruby with
+`MISE_RUBY_COMPILE=false`, which needs a precompiled build, and mise publishes
+those only for some releases (`ruby@3.1.0` and `ruby@2.7.8` fail). A distribution
+release of either could therefore break the image build, so both keep their
+bundled pins.
 
 Java is never matched to the host. mise's Java builds are vendor-specific, so a
 host release cannot be installed exactly, and Java keeps its bundled pin. That

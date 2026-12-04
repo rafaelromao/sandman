@@ -95,8 +95,8 @@ func TestScaffoldHostLanguagePresets(t *testing.T) {
 	for _, tc := range []struct{ preset, tool, metadata, version string }{
 		{"node", "node", "node", "22.16.0"},
 		{"dotnet", "dotnet", "dotnet", "8.0.416"},
-		{"python", "python", "python", "3.12.9"},
-		{"ruby", "ruby", "ruby", "3.3.8"},
+		// Python and Ruby are absent on purpose: a host release cannot be assumed
+		// installable by mise (TestScaffoldPythonAndRubyNeverFollowTheHost).
 		{"rust", "rust", "rust", "1.95.0"},
 	} {
 		t.Run(tc.preset, func(t *testing.T) {

@@ -113,7 +113,10 @@ const DefaultCrap4DotnetVersion = "0.1.1"
 const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
-	minNodeVersionForESLint       = "20.19"
+	// First stable Rust whose toolchain ships both components the Rust recipe
+	// adds with `rustup component add rustfmt clippy`: 1.28 to 1.30 fail with
+	// "toolchain does not contain component 'rustfmt'" (checked with rustup).
+	minRustVersionForComponents = "1.31.0"
 	// The Go recipe always installs gocyclo with `go install <module>@<version>`
 	// (Go 1.16+), and gocyclo v0.6.0 itself declares Go 1.18.
 	minGoVersionForGocyclo = "1.18"
@@ -1541,8 +1544,14 @@ func (s *Scaffolder) resolveNodeVersion(repoRoot, selector string, p Prompter) (
 	return s.resolveLanguageWithHost(nodeResolver, repoRoot, selector, p)
 }
 
+// resolveRubyVersion never follows the host. The recipe installs Ruby with
+// `MISE_RUBY_COMPILE=false`, which needs a precompiled build, and mise publishes
+// those only for some releases: installing mise's `ruby@3.1.0` or `ruby@2.7.8`
+// fails with "no precompiled ruby found", and those are the releases a
+// distribution ships. A host release cannot be assumed installable, so Ruby
+// keeps its bundled pins (see resolveJavaVersion).
 func (s *Scaffolder) resolveRubyVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return s.resolveLanguageWithHost(rubyResolver, repoRoot, selector, p)
+	return resolveVersion(rubyResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveRustVersion(repoRoot, selector string, p Prompter) (string, error) {
@@ -2342,8 +2351,14 @@ func (s *Scaffolder) hostAnalyzerVersion(tool, fallback string) string {
 	return version
 }
 
+// resolvePythonVersion never follows the host. mise installs Python from
+// python-build-standalone builds and verifies each one's GitHub attestation, and
+// builds from before attestations existed fail ("No GitHub artifact attestations
+// found"): `python@3.10.2` and `python@3.12.1` do, and 3.12.3 is what Ubuntu 24.04
+// ships. A host release cannot be assumed installable, so Python keeps its
+// bundled pins (see resolveJavaVersion).
 func (s *Scaffolder) resolvePythonVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return s.resolveLanguageWithHost(pythonResolver, repoRoot, selector, p)
+	return resolveVersion(pythonResolver, repoRoot, selector, p)
 }
 
 func readNodeVersionHint(repoRoot string) (string, bool, error) {
@@ -2554,6 +2569,30 @@ func renderAnalyzerMetadataLine(preset, goVersion, nodeVersion, dotnetVersion, r
 	return "# sandman analyzers: " + strings.Join(analyzers, ",")
 }
 
+// nodeSupportsESLint reports whether the bundled ESLint runs on a Node release.
+// ESLint declares `engines.node: ^20.19.0 || ^22.13.0 || >=24`, which is not a
+// single minimum: Node 21, 23 and 22.0 to 22.12 fall between its ranges, and
+// ESLint crashes there (`util.styleText is not a function`). The metadata line
+// and the install command both ask this one predicate. Raise it with
+// DefaultESLintVersion.
+func nodeSupportsESLint(nodeVersion string) bool {
+	nodeVersion = strings.TrimPrefix(strings.TrimSpace(nodeVersion), "v")
+	major, err := strconv.Atoi(strings.SplitN(nodeVersion, ".", 2)[0])
+	if err != nil {
+		return false
+	}
+	// A bare major resolves to its newest release, which clears the minor floor.
+	exact := strings.Contains(nodeVersion, ".")
+	switch {
+	case major == 20:
+		return !exact || versionAtLeast(nodeVersion, "20.19")
+	case major == 22:
+		return !exact || versionAtLeast(nodeVersion, "22.13")
+	default:
+		return major >= 24
+	}
+}
+
 func analyzerList(preset, goVersion, nodeVersion, dotnetVersion, rustVersion string) []string {
 	switch preset {
 	case goBuildToolsPreset:
@@ -2569,7 +2608,7 @@ func analyzerList(preset, goVersion, nodeVersion, dotnetVersion, rustVersion str
 		}
 		return []string{"dotnet-crap@" + DefaultCrap4DotnetVersion}
 	case nodeBuildToolsPreset:
-		if !versionAtLeast(nodeVersion, minNodeVersionForESLint) {
+		if !nodeSupportsESLint(nodeVersion) {
 			return nil
 		}
 		return []string{"eslint@" + DefaultESLintVersion}
@@ -2605,7 +2644,7 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 		return "RUN dotnet tool install -g Crap4DotNet --version " + DefaultCrap4DotnetVersion + "\n" +
 			"ENV PATH=\"/root/.dotnet/tools:$PATH\"\n"
 	case nodeBuildToolsPreset:
-		if !versionAtLeast(nodeVersion, minNodeVersionForESLint) {
+		if !nodeSupportsESLint(nodeVersion) {
 			return ""
 		}
 		return "RUN npm install -g eslint@" + DefaultESLintVersion + "\n"

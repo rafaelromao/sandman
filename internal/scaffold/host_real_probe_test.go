@@ -204,3 +204,137 @@ func TestScaffoldHostGoBelowTheRecipeFloorIsNeverOffered(t *testing.T) {
 		})
 	}
 }
+
+// The recipe installs Python from python-build-standalone builds that mise
+// verifies by attestation, and Ruby from precompiled builds mise publishes for
+// only some releases. `python@3.10.2`, `python@3.12.1`, `ruby@3.1.0` and
+// `ruby@2.7.8` fail to install, and 3.12.3 and 3.1.2 are what Ubuntu 24.04 and
+// Debian ship. Neither follows the host, so no host release can break the image.
+func TestScaffoldPythonAndRubyNeverFollowTheHost(t *testing.T) {
+	for _, tc := range []struct {
+		preset, tool, host string
+	}{
+		{"python", "python", "3.12.3"},
+		{"python", "python", "3.10.2"},
+		{"ruby", "ruby", "3.1.2"},
+		{"ruby", "ruby", "2.7.8"},
+	} {
+		t.Run(tc.preset+" "+tc.host, func(t *testing.T) {
+			host := func(tool string) (string, error) {
+				if tool == tc.tool {
+					return tc.host, nil
+				}
+				return "", os.ErrNotExist
+			}
+			bundled := scaffoldedDockerfile2(t, func(string) (string, error) { return "", os.ErrNotExist }, Options{BuildTools: tc.preset}, nil)
+			unattended := scaffoldedDockerfile2(t, host, Options{BuildTools: tc.preset}, nil)
+			if strings.Contains(unattended, tc.host) {
+				t.Fatalf("host %s %s reached the Dockerfile:\n%s", tc.tool, tc.host, unattended)
+			}
+			version := func(content string) string {
+				for _, line := range strings.Split(content, "\n") {
+					if strings.HasPrefix(line, "# sandman "+tc.tool+"-version:") {
+						return line
+					}
+				}
+				return ""
+			}
+			if version(unattended) == "" || version(unattended) != version(bundled) {
+				t.Fatalf("%s pin = %q, want the bundled %q", tc.tool, version(unattended), version(bundled))
+			}
+			p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+			scaffoldedDockerfile2(t, host, Options{BuildTools: tc.preset}, p)
+			for _, offer := range p.offered {
+				for _, choice := range offer {
+					if choice == "host" {
+						t.Fatalf("host offered for %s: %v", tc.tool, p.offered)
+					}
+				}
+			}
+		})
+	}
+}
+
+// ESLint declares `^20.19.0 || ^22.13.0 || >=24`, so Node 21, 23 and 22.0 to
+// 22.12 fall between its ranges. Metadata and install must agree, and neither
+// may advertise an ESLint the selected Node cannot run.
+func TestNodeSupportsESLint(t *testing.T) {
+	for version, want := range map[string]bool{
+		"18.20.8": false, "20.18.0": false, "20.19.0": true, "20.20.1": true,
+		"21.0.0": false, "21.7.3": false,
+		"22.0.0": false, "22.12.0": false, "22.13.0": true, "22.20.0": true,
+		"23.11.0": false, "24.0.0": true, "25.1.0": true, "26.13.1": true,
+		"20": true, "21": false, "22": true, "23": false, "24": true, "18": false,
+		"v22.13.0": true, "lts": false, "": false,
+	} {
+		if got := nodeSupportsESLint(version); got != want {
+			t.Errorf("nodeSupportsESLint(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestScaffoldNodeAnalyzerFollowsTheNodeRange(t *testing.T) {
+	for _, tc := range []struct {
+		node   string
+		eslint bool
+	}{
+		{"21.0.0", false}, {"23.11.0", false}, {"22.12.0", false}, {"20.18.0", false},
+		{"22.13.0", true}, {"20.19.0", true}, {"24.2.0", true},
+	} {
+		t.Run(tc.node, func(t *testing.T) {
+			host := func(tool string) (string, error) {
+				if tool == "node" {
+					return tc.node, nil
+				}
+				return "", os.ErrNotExist
+			}
+			content := scaffoldedDockerfile2(t, host, Options{BuildTools: "node"}, nil)
+			if !strings.Contains(content, "# sandman node-version: "+tc.node+"\n") {
+				t.Fatalf("host Node %s should still be pinned (only the analyzer changes):\n%s", tc.node, content)
+			}
+			inMetadata := strings.Contains(content, "# sandman analyzers: eslint@")
+			inInstall := strings.Contains(content, "npm install -g eslint@")
+			if inMetadata != tc.eslint || inInstall != tc.eslint {
+				t.Fatalf("Node %s: ESLint metadata=%v install=%v, want both %v:\n%s", tc.node, inMetadata, inInstall, tc.eslint, content)
+			}
+			if !tc.eslint && !strings.Contains(content, "# sandman analyzers: manual") {
+				t.Errorf("without ESLint the analyzers line must say manual:\n%s", content)
+			}
+		})
+	}
+}
+
+// Rust before 1.31 has no rustfmt component, so the recipe's
+// `rustup component add rustfmt clippy` fails the image build.
+func TestScaffoldHostRustBelowTheComponentFloorIsNeverOffered(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		offered bool
+	}{
+		{"1.28.0", false}, {"1.30.0", false}, {"1.31.0", true}, {"1.75.0", true}, {"1.95.0", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			host := func(tool string) (string, error) {
+				if tool == "rust" {
+					return tc.version, nil
+				}
+				return "", os.ErrNotExist
+			}
+			p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+			scaffoldedDockerfile2(t, host, Options{BuildTools: "rust"}, p)
+			var sawHost bool
+			for _, offer := range p.offered {
+				for _, choice := range offer {
+					sawHost = sawHost || choice == "host"
+				}
+			}
+			if sawHost != tc.offered {
+				t.Fatalf("host offered = %v, want %v (picker: %v)", sawHost, tc.offered, p.offered)
+			}
+			unattended := scaffoldedDockerfile2(t, host, Options{BuildTools: "rust"}, nil)
+			if got := strings.Contains(unattended, "# sandman rust-version: "+tc.version+"\n"); got != tc.offered {
+				t.Fatalf("unattended init pinned host Rust %s = %v, want %v", tc.version, got, tc.offered)
+			}
+		})
+	}
+}
