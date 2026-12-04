@@ -2057,6 +2057,9 @@ func runRootCommand(t *testing.T, deps Dependencies, args ...string) (string, er
 	if deps.HostVersion == nil {
 		deps.HostVersion = hermeticHostVersion
 	}
+	if deps.AssetAvailable == nil {
+		deps.AssetAvailable = hermeticAssetAvailable
+	}
 	var buf bytes.Buffer
 	root := NewRootCmd(deps)
 	root.SetOut(&buf)

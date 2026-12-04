@@ -14,7 +14,7 @@ import (
 
 func TestScaffoldHostSharedToolVersions(t *testing.T) {
 	dir := t.TempDir()
-	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+	s := &Scaffolder{AssetAvailable: assetsConfirmed, HostVersion: func(tool string) (string, error) {
 		switch tool {
 		case "rtk":
 			return "1.4.0", nil
@@ -105,13 +105,19 @@ func TestScaffoldRTKImage(t *testing.T) {
 		t.Skip("set SANDMAN_TEST_RTK_IMAGE=1 to build the sandbox image")
 	}
 	dir := t.TempDir()
-	s := &Scaffolder{HostVersion: probeSharedToolVersion}
+	// The image is built from the bundled pin, whatever RTK this machine has:
+	// that is what init writes when the host has no usable RTK or no archive
+	// is confirmed for it, and it is the pin known to publish a Linux archive.
+	s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
 	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	meta, found, err := readDockerfileMetadata(filepath.Join(dir, ".sandman", "Dockerfile"))
 	if err != nil || !found {
 		t.Fatalf("read generated metadata: found=%v err=%v", found, err)
+	}
+	if meta.RtkVersion != DefaultRTKVersion {
+		t.Fatalf("image test must build the bundled RTK pin %s, scaffold wrote %s", DefaultRTKVersion, meta.RtkVersion)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()

@@ -46,6 +46,11 @@ type Dependencies struct {
 	// one. Nil uses the real probes; tests inject a deterministic one so
 	// the output never depends on what the machine has installed.
 	HostVersion func(tool string) (string, error)
+	// AssetAvailable reports whether a release asset exists at a URL, so
+	// `sandman init` pins a host RTK or Elixir/OTP pair only when the archive
+	// its Dockerfile downloads is confirmed. Nil asks the real servers; tests
+	// inject a deterministic one so nothing reaches the network.
+	AssetAvailable func(url string) (bool, error)
 	// RepoRoot is the repository root the CLI commands operate on. When
 	// empty, commands fall back to the current working directory, matching
 	// the pre-Layout behaviour for callers that have not migrated.
@@ -71,7 +76,7 @@ execution, and event logging for automated coding workflows.`,
 		return MarkUsage(err)
 	})
 
-	root.AddCommand(NewInitCmd(WithHostVersion(deps.HostVersion)))
+	root.AddCommand(NewInitCmd(WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable)))
 	root.AddCommand(NewRunCmd(deps))
 	root.AddCommand(NewStatusCmd(deps.EventLog))
 	root.AddCommand(NewHistoryCmd(deps.EventLog))

@@ -3941,5 +3941,10 @@ func TestMain(m *testing.M) {
 	productionLanguageProbe := defaultHostLanguageVersionProbe
 	defaultHostLanguageVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
 	defer func() { defaultHostLanguageVersionProbe = productionLanguageProbe }()
+	// No test reaches the network: a test that needs a release asset to be
+	// confirmed injects Scaffolder.AssetAvailable.
+	productionAssetProbe := defaultAssetProbe
+	defaultAssetProbe = func(string) (bool, error) { return false, errors.New("test env: asset lookup unavailable") }
+	defer func() { defaultAssetProbe = productionAssetProbe }()
 	m.Run()
 }

@@ -48,7 +48,15 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	if tool == "rtk" && !versionAtLeast(version, "1.3.0") {
 		return fallback
 	}
-	return "v" + version
+	pinned := "v" + version
+	// The hook check proves the host RTK can run the hook, not that a release
+	// archive exists for the Linux image: a build from source or a new version
+	// may have no published asset. The bundled pin is known good, so it is
+	// never looked up.
+	if tool == "rtk" && pinned != fallback && !s.assetAvailable(rtkArchiveURL(pinned)) {
+		return fallback
+	}
+	return pinned
 }
 
 const defaultBuildToolsPreset = "generic"
@@ -86,6 +94,11 @@ const DefaultRadonVersion = "6.0.1"
 const DefaultESLintVersion = "10.8.0"
 
 const DefaultCredoVersion = "1.7.19"
+
+// minElixirVersionForCredo is the oldest Elixir the bundled Credo supports: its
+// hex.pm release declares `elixir: ">= 1.13.0"`. A host Elixir below it would
+// build an image whose Credo install fails. Raise it with DefaultCredoVersion.
+const minElixirVersionForCredo = "1.13.0"
 
 const DefaultFlogVersion = "4.9.4"
 
@@ -562,6 +575,11 @@ type Scaffolder struct {
 	TLSTrust TLSTrust
 	// HostVersion returns a validated host tool version. Nil uses host probes.
 	HostVersion func(tool string) (string, error)
+	// AssetAvailable reports whether a release asset exists at a URL. A host
+	// tool version is used only when the asset the Dockerfile would download
+	// for it is confirmed; an error or false keeps the bundled pin. Nil asks
+	// the real server with one bounded request.
+	AssetAvailable func(url string) (bool, error)
 }
 
 // resolveGitignore returns the configured GitignoreRuleWriter, falling
@@ -1538,9 +1556,12 @@ func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (
 		}
 	}
 	// Java is deliberately not matched to the host. mise's Java builds are
-	// vendor-specific, so a host release cannot be pinned exactly: `java@21`
-	// would resolve at image build time to whatever mise lists, and ADR-0007
-	// requires the Dockerfile to record and install an exact release.
+	// vendor-specific, so a host release cannot be installed exactly: a pin
+	// such as `java@21` resolves at image build time to whatever mise lists,
+	// which would break ADR-0007's exact-pin rule for every host-selected
+	// Java. The bundled pins stay. The one existing exception is the bundled
+	// LTS pin, which is recorded exactly but installed by its major version
+	// (see renderJavaInstallCommand).
 	return resolveVersion(javaResolver, repoRoot, selector, p)
 }
 
@@ -2723,7 +2744,7 @@ func agentInstallName(agent string) string {
 }
 
 func renderRTKInstallCommand(version string) string {
-	return fmt.Sprintf("RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n", version)
+	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
 }
 
 func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVersion string, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {

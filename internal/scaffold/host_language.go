@@ -160,18 +160,28 @@ func (s *Scaffolder) hostLanguageVersion(tool string) (string, error) {
 }
 
 // hostElixirPair reads the host's Elixir (`X.Y.Z-otp-N`) and the exact OTP
-// release it runs on, once. It fails when that release cannot be read or is
-// not an N release, so an unusable pair is never offered, and it returns both
-// so the caller never has to probe again after selection.
+// release it runs on, once, and returns both so the caller never has to probe
+// again after selection. The pair is returned only when the image generated for
+// it can be built: the OTP release matches the Elixir build, Elixir meets the
+// bundled Credo's floor, and both precompiled builds mise will download exist.
+// A matching major is not enough: mise has no Ubuntu 22.04 build for OTP before
+// 24.3 or for every later patch. Anything unconfirmed returns an error, so an
+// unusable pair is never offered and the bundled pair is kept.
 func (s *Scaffolder) hostElixirPair() (elixir, otp string, err error) {
 	elixir, err = s.hostLanguageVersion("elixir")
 	if err != nil {
 		return "", "", err
 	}
-	major := hostElixirVersionPattern.FindStringSubmatch(elixir)[2]
+	match := hostElixirVersionPattern.FindStringSubmatch(elixir)
+	if !versionAtLeast(match[1], minElixirVersionForCredo) {
+		return "", "", fmt.Errorf("host Elixir %s is older than the %s the bundled Credo supports", elixir, minElixirVersionForCredo)
+	}
 	otp, err = s.hostLanguageVersion("erlang")
-	if err != nil || !strings.HasPrefix(otp, major+".") {
-		return "", "", fmt.Errorf("host Elixir %s requires a matching, readable OTP %s release", elixir, major)
+	if err != nil || !strings.HasPrefix(otp, match[2]+".") {
+		return "", "", fmt.Errorf("host Elixir %s requires a matching, readable OTP %s release", elixir, match[2])
+	}
+	if !s.assetAvailable(otpArchiveURL(otp)) || !s.assetAvailable(elixirArchiveURL(elixir)) {
+		return "", "", fmt.Errorf("host Elixir %s on OTP %s has no confirmed precompiled build", elixir, otp)
 	}
 	return elixir, otp, nil
 }

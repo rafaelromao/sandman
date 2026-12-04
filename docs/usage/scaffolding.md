@@ -133,11 +133,9 @@ Supported selectors vary by preset, but the common choices are:
 
 If `--tool-version` is omitted, Sandman uses repository hints when possible, otherwise it picks the preset default.
 When no repository hint or explicit selector exists, init offers the host
-toolchain version when it can read an exact version. For Elixir, the running
-OTP version must match the version Elixir was compiled with, and its exact
-patch version must be readable. A non-interactive init uses the detected host
-version; an explicit selection still takes
-precedence. Unrecognized version formats use the bundled fallback.
+toolchain version when it can read an exact version. A non-interactive init uses
+the detected host version; an explicit selection still takes precedence.
+Unrecognized version formats use the bundled fallback.
 
 A host version is offered only when the Dockerfile generated for it can build.
 A host Go older than 1.18 is not offered, because the recipe installs gocyclo
@@ -146,9 +144,35 @@ because its recipe could not run `corepack enable`; Node 25 and later no longer
 ship corepack, so the Dockerfile installs the exact pinned release
 (`corepack@0.36.0`) with npm before `corepack enable`.
 
+Two host versions are used only when the exact archive the Dockerfile
+downloads for them is confirmed to exist, because a version that runs on the
+host may have no published build for the image:
+
+- **RTK.** A host RTK is used when it supports `rtk hook opencode`, is at least
+  `1.3.0`, and its Linux archive
+  (`rtk-x86_64-unknown-linux-musl.tar.gz` for that release) answers a lookup.
+  A release without that archive keeps the bundled pin.
+- **Elixir and OTP.** The running OTP version must match the version Elixir was
+  compiled with and its exact patch version must be readable. The pair is
+  offered only when Elixir is at least `1.13.0` (the oldest the bundled Credo
+  supports) and both precompiled builds mise downloads exist: the Ubuntu 22.04
+  build of that exact OTP release and the Elixir build for it. mise has no such
+  OTP build before 24.3 or for every later patch, so a matching major version
+  alone is not enough.
+
+Each lookup is one bounded `HEAD` request (5 seconds, redirects not followed,
+nothing downloaded) to `github.com` or `builds.hex.pm`. If the host version
+equals the bundled pin, no lookup happens. When a lookup fails, for example
+offline, the version cannot be confirmed and init keeps the bundled pin. mise,
+Claude Code and the analyzers are not looked up: init pins them from what the
+tool reports, and a host build that was never released is not detected.
+
 Java is never matched to the host. mise's Java builds are vendor-specific, so a
-host release cannot be pinned exactly, and the Dockerfile must record and
-install an exact release; Java keeps its bundled pin.
+host release cannot be installed exactly, and Java keeps its bundled pin. That
+pin follows [ADR-0007](../adr/0007-buildtoolspreset-and-pinned-init-scaffolding.md)'s
+exact-pin rule with one existing exception: the bundled LTS pin is recorded
+exactly (`# sandman java-version: 17.0.10`) but installed by its major version
+(`mise use -g --pin java@17`), because mise cannot install that patch release.
 
 Analyzer pins may follow a detected host patch release on the bundled
 major/minor compatibility line; otherwise Sandman keeps its bundled pin.

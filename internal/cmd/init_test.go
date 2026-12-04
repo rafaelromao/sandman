@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,10 +32,14 @@ func installInitHostVersion(t *testing.T, output string) {
 // whatever the machine running the test has installed.
 func hermeticHostVersion(string) (string, error) { return "", os.ErrNotExist }
 
+// hermeticAssetAvailable confirms no release asset, so a test never reaches the
+// network: init keeps the bundled pins unless the test injects its own lookup.
+func hermeticAssetAvailable(string) (bool, error) { return false, errors.New("no network in tests") }
+
 func newInitCommandForTest(t *testing.T) *cobra.Command {
 	t.Helper()
 	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
-	return NewInitCmd(WithHostVersion(hermeticHostVersion))
+	return NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
 }
 
 // initMiseInstall is the fail-fast mise install `sandman init` scaffolds.
@@ -53,6 +58,11 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 			return "2026.11.8", nil
 		}
 		return "", os.ErrNotExist
+	}
+	var asked []string
+	deps.AssetAvailable = func(url string) (bool, error) {
+		asked = append(asked, url)
+		return true, nil
 	}
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -75,6 +85,58 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("Dockerfile missing %q:\n%s", want, data)
 		}
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], "/rtk-ai/rtk/releases/download/v1.4.0/") {
+		t.Errorf("init should confirm the host RTK archive through Dependencies.AssetAvailable, asked %v", asked)
+	}
+}
+
+// A host RTK whose release archive is not confirmed must not reach the
+// Dockerfile: the bundled pin is kept, in the header and in the download.
+func TestInitViaRoot_KeepsTheBundledRTKWhenItsArchiveIsNotConfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(string) (bool, error)
+	}{
+		{"archive does not exist", func(string) (bool, error) { return false, nil }},
+		{"lookup fails", func(string) (bool, error) { return false, errors.New("offline") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installInitHostVersion(t, "2.1.2")
+			deps := newTestDeps(t)
+			deps.HostVersion = func(tool string) (string, error) {
+				if tool == "rtk" {
+					return "1.4.0", nil
+				}
+				return "", os.ErrNotExist
+			}
+			deps.AssetAvailable = tc.answer
+			dir := t.TempDir()
+			t.Chdir(dir)
+
+			rootCmd := NewRootCmd(deps)
+			var buf bytes.Buffer
+			rootCmd.SetOut(&buf)
+			rootCmd.SetErr(&buf)
+			rootCmd.SetIn(strings.NewReader(""))
+			rootCmd.SetArgs([]string{"init", "--build-tools", "generic"})
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatalf("unexpected error: %v\n%s", err, buf.String())
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := scaffold.DefaultRTKVersion
+			for _, line := range []string{"# sandman rtk-version: " + want + "\n", "/rtk-ai/rtk/releases/download/" + want + "/rtk-x86_64-unknown-linux-musl.tar.gz"} {
+				if !strings.Contains(string(data), line) {
+					t.Errorf("Dockerfile missing %q:\n%s", line, data)
+				}
+			}
+			if strings.Contains(string(data), "v1.4.0") {
+				t.Errorf("unconfirmed host RTK reached the Dockerfile:\n%s", data)
+			}
+		})
 	}
 }
 
@@ -134,7 +196,7 @@ func TestInit_OpenCodeGenerations(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, "opencode v"+tc.version)
-			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", tc.preset})
 			err := cmd.Execute()
@@ -1417,7 +1479,7 @@ func TestInit_ModelSettingsForEveryBuiltInAgent(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(""))
 			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", agent, "--model", "implementation-model", "--variant", "high", "--review-model", "review-model", "--review-variant", "  low  "})
@@ -1444,7 +1506,7 @@ func TestInit_IndependentReviewSettings(t *testing.T) {
 			t.Run(agent+"/"+setting, func(t *testing.T) {
 				t.Chdir(t.TempDir())
 				installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-				cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
+				cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
 				cmd.SetOut(&bytes.Buffer{})
 				cmd.SetIn(strings.NewReader(""))
 				args := []string{"--build-tools", "generic", "--agent", agent}

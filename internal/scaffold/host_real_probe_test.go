@@ -22,19 +22,22 @@ func installShim(t *testing.T, name, script string) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// useRealHostProbes undoes TestMain's isolation for one test, so Scaffold runs
-// the production probes against the shims on PATH.
-func useRealHostProbes(t *testing.T) {
-	t.Helper()
-	shared, language := defaultHostVersionProbe, defaultHostLanguageVersionProbe
-	defaultHostVersionProbe, defaultHostLanguageVersionProbe = probeSharedToolVersion, probeHostLanguageVersion
-	t.Cleanup(func() { defaultHostVersionProbe, defaultHostLanguageVersionProbe = shared, language })
+// realHostVersion is what Scaffold probes in production, as one per-instance
+// seam: language toolchains through probeHostLanguageVersion, every other tool
+// through probeSharedToolVersion. The tests below inject it through
+// Scaffolder.HostVersion, so they run the real probes against shims on PATH
+// without swapping any package state.
+func realHostVersion(tool string) (string, error) {
+	if _, ok := languageVersionParsers[tool]; ok || tool == "elixir" || tool == "erlang" {
+		return probeHostLanguageVersion(tool)
+	}
+	return probeSharedToolVersion(tool)
 }
 
 func scaffoldedDockerfile(t *testing.T, opts Options, p Prompter) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := (&Scaffolder{}).Scaffold(dir, opts, p); err != nil {
+	if err := (&Scaffolder{HostVersion: realHostVersion, AssetAvailable: assetsConfirmed}).Scaffold(dir, opts, p); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
@@ -54,7 +57,6 @@ echo "go version go1.26.11 linux/amd64"
 		t.Fatalf("got %q, %v; want 1.26.11", got, err)
 	}
 
-	useRealHostProbes(t)
 	content := scaffoldedDockerfile(t, Options{BuildTools: "go"}, nil)
 	if !strings.Contains(content, "# sandman go-version: 1.26.11\n") {
 		t.Fatalf("init did not follow the host Go:\n%s", content)
@@ -94,7 +96,6 @@ func TestRealProbeKeepsTheValidatedElixirPairThroughSelection(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "erl-calls")
 	installShim(t, "elixir", "printf 'Erlang/OTP 29 [erts-17.1.1] [source]\\n\\nElixir 1.20.5 (compiled with Erlang/OTP 29)\\n'\n")
 	installShim(t, "erl", "[ -e '"+counter+"' ] && exit 1\ntouch '"+counter+"'\nprintf '%s' 29.1.2\n")
-	useRealHostProbes(t)
 
 	p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
 	content := scaffoldedDockerfile(t, Options{BuildTools: "elixir"}, p)
@@ -154,7 +155,7 @@ func TestScaffoldHostNodeBelowTheSupportedLinesIsNeverOffered(t *testing.T) {
 func scaffoldedDockerfile2(t *testing.T, host func(string) (string, error), opts Options, p Prompter) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := (&Scaffolder{HostVersion: host}).Scaffold(dir, opts, p); err != nil {
+	if err := (&Scaffolder{HostVersion: host, AssetAvailable: assetsConfirmed}).Scaffold(dir, opts, p); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))

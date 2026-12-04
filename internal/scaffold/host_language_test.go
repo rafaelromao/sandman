@@ -299,8 +299,9 @@ func TestScaffoldHostNodeProvidesCorepack(t *testing.T) {
 }
 
 // mise's Java builds are vendor-specific, so exact patch releases are not
-// reliably installable. The bundled LTS pin installs by major version, and a
-// host-selected Java does the same.
+// reliably installable. The bundled LTS pin is recorded exactly but installed
+// by its major version. This is the existing exception to ADR-0007's exact
+// pins; a host Java is never selected (TestScaffoldHostJavaVersion).
 func TestScaffoldJavaLTSInstallsByMajor(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
@@ -334,10 +335,11 @@ func TestScaffoldHostJavaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ADR-0007: the Dockerfile records and installs an exact release. mise's
-	// Java builds are vendor-specific, so a host Java cannot be pinned exactly
-	// (`java@21` would resolve at image build time to some other release), and
-	// Java keeps the bundled exact pin.
+	// ADR-0007: pins are exact. mise's Java builds are vendor-specific, so a
+	// host Java cannot be installed exactly (`java@21` would resolve at image
+	// build time to some other release), and Java keeps the bundled pin. The
+	// bundled LTS pin is the one existing exception, covered by
+	// TestScaffoldJavaLTSInstallsByMajor.
 	bundled := BundledJavaVersion("latest")
 	for _, want := range []string{"# sandman java-version: " + bundled + "\n", "mise use -g --pin java@" + bundled + "\n"} {
 		if !strings.Contains(string(data), want) {
@@ -377,7 +379,7 @@ func TestProbeHostJavaVersion(t *testing.T) {
 
 func TestScaffoldHostElixirOTPVersion(t *testing.T) {
 	dir := t.TempDir()
-	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+	s := &Scaffolder{AssetAvailable: assetsConfirmed, HostVersion: func(tool string) (string, error) {
 		if tool == "elixir" {
 			return "1.20.5-otp-29", nil
 		}

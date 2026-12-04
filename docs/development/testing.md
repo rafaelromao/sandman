@@ -52,6 +52,14 @@ SANDMAN_LOCAL_AI_POLICY="$HOME/.config/opencode/lean-tools/lib/native-policy.mjs
 This host-specific check requires Node, RTK and that plugin; it is not part of
 the default test suite or the sandbox-image test.
 
+To check that the release-archive lookups `sandman init` uses to confirm a host
+RTK or Elixir/OTP pair still match the real servers (they contact `github.com`
+and `builds.hex.pm`):
+
+```bash
+SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAssetLookupsAgainstTheRealServers$' -count=1 -v
+```
+
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash
