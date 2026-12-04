@@ -119,3 +119,98 @@ func TestScaffoldHostLanguagePresets(t *testing.T) {
 		})
 	}
 }
+
+func TestScaffoldHostJavaVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+		if tool == "java" {
+			return "17.0.10", nil
+		}
+		return "", os.ErrNotExist
+	}}
+	if err := s.Scaffold(dir, Options{BuildTools: "java"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# sandman java-version: 17.0.10", "mise use -g --pin java@17.0.10"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("generated Dockerfile missing %q", want)
+		}
+	}
+}
+
+func TestProbeHostJavaVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, want string
+	}{
+		{"openjdk", "openjdk 21.0.2 2024-01-16", "21.0.2"},
+		{"quoted", `java "17.0.10" 2024-01-16`, "17.0.10"},
+		{"nonportable", "openjdk 27.0.1.0.2 2026-10-21", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\nprintf '%s\\n' '" + tc.output + "' >&2\n"
+			if err := os.WriteFile(filepath.Join(bin, "java"), []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			got, err := probeHostLanguageVersion("java")
+			if tc.want == "" && err == nil {
+				t.Fatalf("accepted nonportable version %q", got)
+			}
+			if tc.want != "" && (err != nil || got != tc.want) {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestScaffoldHostElixirOTPVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+		if tool == "elixir" {
+			return "1.20.5-otp-29", nil
+		}
+		return "", os.ErrNotExist
+	}}
+	if err := s.Scaffold(dir, Options{BuildTools: "elixir"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# sandman elixir-version: 1.20.5-otp-29", "# sandman erlang-version: 29", "mise use -g --pin elixir@1.20.5-otp-29", "mise use -g --pin erlang@29"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("generated Dockerfile missing %q", want)
+		}
+	}
+}
+
+func TestProbeHostElixirOTPVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, compiled, want string
+	}{
+		{"matching", "29", "29", "1.20.5-otp-29"},
+		{"mismatch", "28", "29", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\nprintf '%s\\n' 'Erlang/OTP " + tc.runtime + " [erts-17.1]' '' 'Elixir 1.20.5 (compiled with Erlang/OTP " + tc.compiled + ")'\n"
+			if err := os.WriteFile(filepath.Join(bin, "elixir"), []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			got, err := probeHostLanguageVersion("elixir")
+			if tc.want == "" && err == nil {
+				t.Fatalf("accepted mismatched OTP: %q", got)
+			}
+			if tc.want != "" && (err != nil || got != tc.want) {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

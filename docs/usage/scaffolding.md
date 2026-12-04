@@ -122,15 +122,16 @@ Supported selectors vary by preset, but the common choices are:
 | Version shorthand | Use a version such as `20`, `22`, `3.12`, `1.24`, or `17` |
 
 If `--tool-version` is omitted, Sandman uses repository hints when possible, otherwise it picks the preset default.
-For the Go, .NET, Node, Python, Ruby and Rust presets, when no repository hint
-or explicit selector exists, init offers the host toolchain version when it can
-read an exact version. A non-interactive init uses that host version; an
-explicit selection still takes precedence.
+When no repository hint or explicit selector exists, init offers the host
+toolchain version when it can read an exact version. For Elixir, the running
+OTP version must match the version Elixir was compiled with. A non-interactive
+init uses the detected host version; an explicit selection still takes
+precedence. Unrecognized version formats use the bundled fallback.
 
 Analyzer pins may follow a detected host patch release on the bundled
 major/minor compatibility line; otherwise Sandman keeps its bundled pin.
-Host detection currently covers ESLint, Radon, Flog and PMD. Other analyzers
-keep their bundled pins.
+Go analyzers require readable module build metadata; Crap4DotNet must be a
+global tool on `PATH`. Clippy follows the selected Rust toolchain.
 
 ## Non-interactive init
 

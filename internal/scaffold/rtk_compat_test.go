@@ -147,6 +147,37 @@ func TestScaffoldRTKImage(t *testing.T) {
 	}
 }
 
+// TestRTKLocalAIIntegration exercises the installed local-AI policy, which is
+// not part of Sandman. The caller supplies its native-policy.mjs path.
+func TestRTKLocalAIIntegration(t *testing.T) {
+	policy := os.Getenv("SANDMAN_LOCAL_AI_POLICY")
+	if policy == "" {
+		t.Skip("set SANDMAN_LOCAL_AI_POLICY to the installed native-policy.mjs")
+	}
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const js = `
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+const { inspectNative } = await import(pathToFileURL(process.env.SANDMAN_LOCAL_AI_POLICY));
+const command = "go test ./internal/scaffold -run TestScaffoldHostJavaVersion";
+const rewritten = JSON.parse(execFileSync("rtk", ["hook", "opencode", command], {encoding:"utf8"})).command;
+if (typeof rewritten !== "string" || !rewritten.startsWith("rtk ")) throw Error("RTK did not rewrite command");
+const args = rewritten.split(" ");
+const output = execFileSync(args[0], args.slice(1), {encoding:"utf8"});
+const result = inspectNative({tool:"shell",status:"completed",input:{command:rewritten},
+  result:{output:{output,exitCode:0},metadata:{status:"completed",exit:0,truncated:false},content:[{type:"text",text:output}]}});
+if (result.family !== "go:test" || result.reason !== "eligible") throw Error(JSON.stringify(result));
+`
+	cmd := exec.Command("node", "--input-type=module", "-e", js)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("RTK/local-AI interaction: %v\n%s", err, out)
+	}
+}
+
 func TestScaffoldRTKUpgradePreservesConfig(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}

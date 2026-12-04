@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -16,6 +17,10 @@ type hostLanguagePrompter struct {
 }
 
 var defaultHostLanguageVersionProbe = probeHostLanguageVersion
+
+var hostElixirVersionPattern = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)-otp-([0-9]+)$`)
+var hostElixirRuntimePattern = regexp.MustCompile(`(?m)^Erlang/OTP ([0-9]+)(?:\s|$)`)
+var hostElixirBuildPattern = regexp.MustCompile(`(?m)^Elixir ([0-9]+\.[0-9]+\.[0-9]+) \(compiled with Erlang/OTP ([0-9]+)\)\s*$`)
 
 func (p *hostLanguagePrompter) Select(message string, choices []string) (string, error) {
 	selected, err := p.Prompter.Select(message, append([]string{"host"}, choices...))
@@ -64,7 +69,11 @@ func (s *Scaffolder) hostLanguageVersion(tool string) (string, error) {
 	}
 	version, err := probe(tool)
 	version = strings.TrimPrefix(version, "v")
-	if err != nil || !sharedVersionPattern.MatchString(version) {
+	valid := sharedVersionPattern.MatchString(version)
+	if tool == "elixir" {
+		valid = hostElixirVersionPattern.MatchString(version)
+	}
+	if err != nil || !valid {
 		return "", fmt.Errorf("host %s version unavailable", tool)
 	}
 	return version, nil
@@ -81,6 +90,14 @@ func probeHostLanguageVersion(tool string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if tool == "elixir" {
+		runtime := hostElixirRuntimePattern.FindStringSubmatch(string(out))
+		build := hostElixirBuildPattern.FindStringSubmatch(string(out))
+		if len(runtime) == 2 && len(build) == 3 && runtime[1] == build[2] {
+			return build[1] + "-otp-" + runtime[1], nil
+		}
+		return "", fmt.Errorf("host elixir and OTP versions unavailable or mismatched")
+	}
 	fields := strings.Fields(string(out))
 	var version string
 	switch tool {
@@ -95,6 +112,10 @@ func probeHostLanguageVersion(tool string) (string, error) {
 	case "python", "ruby", "rust":
 		if len(fields) >= 2 && strings.EqualFold(fields[0], command) {
 			version = fields[1]
+		}
+	case "java":
+		if len(fields) >= 2 && (fields[0] == "openjdk" || fields[0] == "java") {
+			version = strings.Trim(fields[1], `"`)
 		}
 	}
 	if sharedVersionPattern.MatchString(version) {

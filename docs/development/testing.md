@@ -39,8 +39,18 @@ SANDMAN_TEST_RTK_IMAGE=1 go test ./internal/scaffold -run '^TestScaffoldRTKImage
 ```
 
 This opt-in test builds the complete image and checks the RTK version, hook
-help, a permitted rewrite, and an unsupported-command control. It does not
-test host-specific OpenCode plugins or local AI interception.
+help, a permitted rewrite, and an unsupported-command control.
+
+When the optional local-AI OpenCode plugin is installed, check the actual RTK
+rewrite and the plugin's shell-output policy together:
+
+```bash
+SANDMAN_LOCAL_AI_POLICY="$HOME/.config/opencode/lean-tools/lib/native-policy.mjs" \
+  go test ./internal/scaffold -run '^TestRTKLocalAIIntegration$' -count=1
+```
+
+This host-specific check requires Node, RTK and that plugin; it is not part of
+the default test suite or the sandbox-image test.
 
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 

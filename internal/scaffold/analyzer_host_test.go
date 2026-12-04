@@ -119,3 +119,64 @@ func TestScaffold_AnalyzerDefaultHostProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestProbeGoAnalyzerModuleVersions(t *testing.T) {
+	for _, tc := range []struct{ tool, module, version string }{
+		{"gocognit", "github.com/uudashr/gocognit", "v1.2.2"},
+		{"gocyclo", "github.com/fzipp/gocyclo", "v0.6.1"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, tc.tool), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			output := "binary: go1.26.0\n\tmod\t" + tc.module + "\t" + tc.version + "\th1:fixture\n"
+			script := "#!/bin/sh\n[ \"$1\" = version ] && [ \"$2\" = -m ] || exit 1\nprintf '%s' '" + output + "'\n"
+			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			got, err := probeSharedToolVersion(tc.tool)
+			if err != nil || got != tc.version {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.version)
+			}
+		})
+	}
+}
+
+func TestProbeOtherAnalyzerVersions(t *testing.T) {
+	bin := t.TempDir()
+	scripts := map[string]string{
+		"dotnet-crap": "#!/bin/sh\nexit 1\n",
+		"dotnet":      "#!/bin/sh\n[ \"$*\" = 'tool list --global' ] || exit 1\nprintf '%s\\n' 'Package Id Version Commands' 'crap4dotnet 0.1.2 dotnet-crap'\n",
+		"credo":       "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'Credo 1.7.20'\n",
+	}
+	for name, script := range scripts {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for tool, want := range map[string]string{"dotnet-crap": "0.1.2", "credo": "1.7.20"} {
+		got, err := probeSharedToolVersion(tool)
+		if err != nil || got != want {
+			t.Errorf("%s: got %q, %v; want %q", tool, got, err, want)
+		}
+	}
+}
+
+func TestProbeGoAnalyzerRejectsWrongModule(t *testing.T) {
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"gocyclo": "#!/bin/sh\nexit 1\n",
+		"go":      "#!/bin/sh\nprintf '%s\\n' 'mod github.com/example/unrelated v0.6.1 h1:fixture'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if version, err := probeSharedToolVersion("gocyclo"); err == nil {
+		t.Fatalf("accepted unrelated module version %q", version)
+	}
+}

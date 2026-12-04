@@ -31,7 +31,7 @@ func installInitHostVersion(t *testing.T, output string) {
 		t.Fatal(err)
 	}
 	// Keep scaffold host probes independent of tools installed on the runner.
-	for _, tool := range []string{"go", "node", "dotnet", "python", "ruby", "rustc", "eslint", "radon", "flog", "pmd"} {
+	for _, tool := range []string{"go", "node", "dotnet", "python", "ruby", "rustc", "java", "elixir", "gocognit", "gocyclo", "dotnet-crap", "credo", "eslint", "radon", "flog", "pmd"} {
 		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}

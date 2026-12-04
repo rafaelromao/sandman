@@ -56,6 +56,45 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 func probeSharedToolVersion(tool string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	modules := map[string]string{
+		"gocognit": "github.com/uudashr/gocognit",
+		"gocyclo":  "github.com/fzipp/gocyclo",
+	}
+	if module := modules[tool]; module != "" {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			return "", err
+		}
+		out, err := exec.CommandContext(ctx, "go", "version", "-m", path).Output()
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[0] == "mod" && fields[1] == module {
+				if sharedVersionPattern.MatchString(strings.TrimPrefix(fields[2], "v")) {
+					return fields[2], nil
+				}
+			}
+		}
+		return "", fmt.Errorf("unrecognized %s module version", tool)
+	}
+	if tool == "dotnet-crap" {
+		if _, err := exec.LookPath(tool); err != nil {
+			return "", err
+		}
+		out, err := exec.CommandContext(ctx, "dotnet", "tool", "list", "--global").Output()
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 3 && strings.EqualFold(fields[0], "crap4dotnet") && fields[2] == tool && sharedVersionPattern.MatchString(fields[1]) {
+				return fields[1], nil
+			}
+		}
+		return "", fmt.Errorf("unrecognized dotnet-crap global tool")
+	}
 	out, err := exec.CommandContext(ctx, tool, "--version").Output()
 	if err != nil {
 		return "", err
@@ -81,6 +120,13 @@ func probeSharedToolVersion(tool string) (string, error) {
 		}
 	case "radon", "flog":
 		if len(fields) == 2 && fields[0] == tool {
+			return fields[1], nil
+		}
+	case "credo":
+		if len(fields) == 1 && sharedVersionPattern.MatchString(fields[0]) {
+			return fields[0], nil
+		}
+		if len(fields) == 2 && fields[0] == "Credo" && sharedVersionPattern.MatchString(fields[1]) {
 			return fields[1], nil
 		}
 	case "pmd":
@@ -1618,11 +1664,11 @@ func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (
 			return v, nil
 		}
 	}
-	return resolveVersion(javaResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(javaResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveElixirVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(elixirResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(elixirResolver, repoRoot, selector, p)
 }
 
 // versionResolver parameterises the shared tool-resolution algorithm with
@@ -2771,11 +2817,7 @@ func renderRustInstallCommand(version string) string {
 }
 
 func renderJavaInstallCommand(version string) string {
-	installVersion := version
-	if ltsPin := bundledJavaVersionCatalog["lts"]; strings.HasPrefix(version, ltsPin) {
-		installVersion = strings.Split(ltsPin, ".")[0]
-	}
-	return fmt.Sprintf("RUN mise use -g --pin java@%s\n", installVersion)
+	return fmt.Sprintf("RUN mise use -g --pin java@%s\n", version)
 }
 
 func renderAgentInstallCommand(agent, version string) string {
