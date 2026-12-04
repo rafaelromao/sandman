@@ -11,6 +11,48 @@ import (
 	"time"
 )
 
+func TestScaffoldHostSharedToolVersions(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+		switch tool {
+		case "rtk":
+			return "1.4.0", nil
+		case "mise":
+			return "2026.11.8", nil
+		default:
+			return "", os.ErrNotExist
+		}
+	}}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"# sandman rtk-version: v1.4.0",
+		"releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz",
+		"# sandman mise-version: v2026.11.8",
+		"MISE_VERSION=v2026.11.8",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("generated Dockerfile missing %q", want)
+		}
+	}
+}
+
+func TestScaffoldHostSharedToolFallback(t *testing.T) {
+	for _, version := range []string{"", "0.42.0", "1.3.0; touch /tmp/bad", "1.3.0-beta"} {
+		t.Run(version, func(t *testing.T) {
+			s := &Scaffolder{HostVersion: func(string) (string, error) { return version, nil }}
+			if got := s.hostSharedVersion("rtk", DefaultRTKVersion); got != DefaultRTKVersion {
+				t.Fatalf("unsafe or incompatible RTK version selected: %s", got)
+			}
+		})
+	}
+}
+
 func TestScaffoldRTKOpenCodePin(t *testing.T) {
 	for _, preset := range KnownBuildToolsPresets {
 		t.Run(preset, func(t *testing.T) {

@@ -3,6 +3,7 @@ package scaffold
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
@@ -30,6 +32,50 @@ import (
 // to assert the opencode host-pinning behavior without depending on
 // the user's actual installed opencode.
 var probeOpencodeVersion = opencode.VersionProbe
+
+var sharedVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
+	probe := s.HostVersion
+	if probe == nil {
+		probe = probeSharedToolVersion
+	}
+	version, err := probe(tool)
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if err != nil || !sharedVersionPattern.MatchString(version) {
+		return fallback
+	}
+	if tool == "rtk" && !versionAtLeast(version, "1.3.0") {
+		return fallback
+	}
+	return "v" + version
+}
+
+func probeSharedToolVersion(tool string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, tool, "--version").Output()
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(out))
+	switch tool {
+	case "rtk":
+		if len(fields) != 2 || fields[0] != "rtk" {
+			return "", fmt.Errorf("unrecognized rtk version")
+		}
+		if err := exec.CommandContext(ctx, tool, "hook", "opencode", "--help").Run(); err != nil {
+			return "", err
+		}
+		return fields[1], nil
+	case "mise":
+		if len(fields) == 0 {
+			return "", fmt.Errorf("unrecognized mise version")
+		}
+		return fields[0], nil
+	}
+	return "", fmt.Errorf("unsupported host tool %q", tool)
+}
 
 const defaultBuildToolsPreset = "generic"
 
@@ -120,6 +166,7 @@ type BuildToolsPreset struct {
 	SharedPackages []string
 	ExtraPackages  []string
 	MiseVersion    string
+	RTKVersion     string
 }
 
 // Prompter asks the user for confirmation or selection interactively.
@@ -517,6 +564,8 @@ type Scaffolder struct {
 	// TLSTrust is the host trust seam for `--ca-cert auto`; the zero value
 	// probes the real download hosts with the host's trust store.
 	TLSTrust TLSTrust
+	// HostVersion returns a validated host tool version. Nil uses host probes.
+	HostVersion func(tool string) (string, error)
 }
 
 // resolveGitignore returns the configured GitignoreRuleWriter, falling
@@ -618,6 +667,8 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if err != nil {
 		return err
 	}
+	preset.MiseVersion = s.hostSharedVersion("mise", DefaultMISEVersion)
+	preset.RTKVersion = s.hostSharedVersion("rtk", DefaultRTKVersion)
 
 	goVersion := ""
 	dotnetVersion := ""
@@ -2220,7 +2271,11 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 		fmt.Fprintf(&out, "# sandman java-version: %s\n", javaVersion)
 	}
 	fmt.Fprintf(&out, "# sandman mise-version: %s\n", preset.MiseVersion)
-	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", DefaultRTKVersion)
+	rtkVersion := preset.RTKVersion
+	if rtkVersion == "" {
+		rtkVersion = DefaultRTKVersion
+	}
+	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtkVersion)
 	fmt.Fprintf(&out, "%s\n", renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion))
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
 	fmt.Fprintf(&out, "FROM %s\n", preset.BaseImage)
@@ -2267,7 +2322,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 	}
 	out.WriteString(renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion))
 	out.WriteString(renderAgentInstallCommand(defaultAgent, agentVersion))
-	out.WriteString(renderRTKInstallCommand())
+	out.WriteString(renderRTKInstallCommand(rtkVersion))
 	return out.String()
 }
 
@@ -2667,8 +2722,8 @@ func agentInstallName(agent string) string {
 	return installer.InstallName()
 }
 
-func renderRTKInstallCommand() string {
-	return fmt.Sprintf("RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n", DefaultRTKVersion)
+func renderRTKInstallCommand(version string) string {
+	return fmt.Sprintf("RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n", version)
 }
 
 func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVersion string, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {

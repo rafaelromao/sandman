@@ -368,7 +368,7 @@ func TestScaffold_AllPresetsInstallMiseFailFast(t *testing.T) {
 	for _, preset := range presets {
 		t.Run(preset, func(t *testing.T) {
 			dir := t.TempDir()
-			s := &Scaffolder{}
+			s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
 
 			if err := s.Scaffold(dir, Options{BuildTools: preset}, &fakePrompter{confirm: true}); err != nil {
 				t.Fatalf("scaffold: %v", err)
