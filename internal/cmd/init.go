@@ -45,8 +45,32 @@ func (c *cliPrompter) Select(msg string, options []string) (string, error) {
 	return options[n-1], nil
 }
 
+// InitOption customizes the init command.
+type InitOption func(*initConfig)
+
+type initConfig struct {
+	hostVersion    func(tool string) (string, error)
+	assetAvailable func(url string) (bool, error)
+}
+
+// WithHostVersion replaces how init reads host tool versions (see
+// Dependencies.HostVersion). A nil probe keeps the scaffold's real probes.
+func WithHostVersion(probe func(tool string) (string, error)) InitOption {
+	return func(c *initConfig) { c.hostVersion = probe }
+}
+
+// WithAssetAvailable replaces how init confirms that a release asset exists
+// (see Dependencies.AssetAvailable). A nil probe keeps the real lookup.
+func WithAssetAvailable(probe func(url string) (bool, error)) InitOption {
+	return func(c *initConfig) { c.assetAvailable = probe }
+}
+
 // NewInitCmd creates the init command.
-func NewInitCmd() *cobra.Command {
+func NewInitCmd(opts ...InitOption) *cobra.Command {
+	var cfg initConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize a new Sandman project in the current directory",
@@ -78,7 +102,7 @@ func NewInitCmd() *cobra.Command {
 				return err
 			}
 
-			s := &scaffold.Scaffolder{}
+			s := &scaffold.Scaffolder{HostVersion: cfg.hostVersion, AssetAvailable: cfg.assetAvailable}
 			prompter := &cliPrompter{
 				in:  bufio.NewReader(cmd.InOrStdin()),
 				out: cmd.OutOrStdout(),

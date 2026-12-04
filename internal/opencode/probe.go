@@ -14,16 +14,12 @@
 package opencode
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"os/signal"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/rafaelromao/sandman/internal/hostprobe"
 )
 
 // versionProbeTimeout bounds one host `opencode --version` probe. A
@@ -34,23 +30,9 @@ import (
 // probe synchronously before doing any work.
 const versionProbeTimeout = 5 * time.Second
 
-// versionProbeWaitDelay bounds pipe draining after the probe exits or
-// its process group is killed, so a helper that escaped the group or
-// outlived the probe while holding stdout cannot extend the wait.
-const versionProbeWaitDelay = time.Second
-
-// redeliveryGrace is how long the probe pauses after re-delivering an
-// operator signal. Delivery to the process is asynchronous, so without a
-// handler sandman dies during the pause instead of resuming the caller
-// (for example `sandman init` writing its Dockerfile). A caller with a
-// handler pays the pause once, after the operator already asked to stop.
-const redeliveryGrace = 100 * time.Millisecond
-
-// operatorSignals are the signals that stop sandman from a terminal or
-// a supervisor. The probe watches them because its own process group
-// receives neither a terminal Ctrl-C nor the hangup when the terminal
-// closes.
-var operatorSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+// versionProbeWaitDelay bounds pipe draining after the probe exits or its
+// process group is killed; the shared probe boundary owns it.
+const versionProbeWaitDelay = hostprobe.WaitDelay
 
 // VersionProbe shells `opencode --version` and returns a validated,
 // normalized version. Production wires the bounded host probe at
@@ -70,49 +52,12 @@ var VersionProbe = func() (string, error) {
 	return probeVersionWithin(versionProbeTimeout)
 }
 
-// probeVersionWithin runs `opencode --version` in its own process group.
-// It kills the whole group when timeout elapses, when an operator signal
-// arrives, or when the probe does not finish cleanly, so in those cases
-// no process in the group outlives the call; a clean exit leaves the
-// group alone. WaitDelay bounds any pipe a helper outside the group
-// still holds. An operator signal is handed back once the group is gone,
-// so the caller's own disposition still applies: without a handler,
-// sandman dies by that signal shortly after, as if no probe ran.
+// probeVersionWithin runs `opencode --version` through the shared host-probe
+// boundary, which owns the process group, the deadline, pipe draining and
+// operator-signal handling, and parses what it printed.
 func probeVersionWithin(timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	stopWatching := cancelOnOperatorSignal(cancel)
-	cmd := exec.CommandContext(ctx, "opencode", "--version")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return killProbeGroup(cmd) }
-	cmd.WaitDelay = versionProbeWaitDelay
-	out, err := cmd.Output()
-	sig := stopWatching()
-	if (err != nil || sig != nil) && cmd.Process != nil {
-		// Cancel only runs on timeout or interrupt. This also stops a
-		// helper that kept stdout open past WaitDelay, outlived a failed
-		// probe, or was still running when a signal arrived just after
-		// the probe exited.
-		_ = killProbeGroup(cmd)
-	}
-	if sig != nil {
-		// Re-deliver the signal now that the group is gone; without a
-		// handler of its own, sandman dies shortly after.
-		if s, ok := sig.(syscall.Signal); ok {
-			_ = syscall.Kill(os.Getpid(), s)
-			time.Sleep(redeliveryGrace)
-		}
-		return "", errors.Join(fmt.Errorf("opencode --version interrupted by %v", sig), err)
-	}
-	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
-		// opencode answered and exited cleanly; only a helper held
-		// stdout open, so the version it printed is still valid.
-		err = nil
-	}
+	out, err := hostprobe.Output(timeout, "opencode", "--version")
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", fmt.Errorf("opencode --version did not finish within %s (context: %w): %w", timeout, ctxErr, err)
-		}
 		return "", err
 	}
 	fields := strings.Fields(versionPrefix.ReplaceAllString(strings.TrimSpace(string(out)), ""))
@@ -124,53 +69,6 @@ func probeVersionWithin(timeout time.Duration) (string, error) {
 		return "", fmt.Errorf("opencode --version returned an invalid version")
 	}
 	return version, nil
-}
-
-// killProbeGroup kills the process group the probe leads, including
-// members that outlived the probe process itself. It is harmless if the
-// group is already gone.
-func killProbeGroup(cmd *exec.Cmd) error {
-	return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-}
-
-// cancelOnOperatorSignal calls cancel when an operator signal arrives.
-// The returned stop ends the watch and reports the signal that arrived,
-// if any. Signals the process ignores are not watched, so they stay
-// ignored.
-func cancelOnOperatorSignal(cancel context.CancelFunc) (stop func() os.Signal) {
-	var watched []os.Signal
-	for _, sig := range operatorSignals {
-		if !signal.Ignored(sig) {
-			watched = append(watched, sig)
-		}
-	}
-	if len(watched) == 0 {
-		return func() os.Signal { return nil }
-	}
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, watched...)
-	done, finished := make(chan struct{}), make(chan struct{})
-	var received os.Signal
-	go func() {
-		defer close(finished)
-		select {
-		case received = <-signals:
-			cancel()
-		case <-done:
-		}
-	}()
-	return func() os.Signal {
-		close(done)
-		<-finished
-		signal.Stop(signals)
-		if received == nil {
-			select {
-			case received = <-signals:
-			default:
-			}
-		}
-		return received
-	}
 }
 
 const versionNumber = `(0|[1-9][0-9]*)`
