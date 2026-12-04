@@ -86,6 +86,18 @@ func TestPresetMatrixHarness_GenericScaffolds(t *testing.T) {
 	t.Chdir(repoDir)
 	initRunIntegrationRepo(t, repoDir)
 
+	// `sandman init` follows the host's mise version when it can read one. Pin
+	// the host to the catalog version for this subprocess so the assertion
+	// below does not depend on the machine running the test. The stub lives
+	// outside the repository: a pre-existing `.sandman/` would make init ask
+	// before overwriting.
+	hostBin := t.TempDir()
+	hostMise := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(scaffold.DefaultMISEVersion, "v") + " linux-x64'\n"
+	if err := os.WriteFile(filepath.Join(hostBin, "mise"), []byte(hostMise), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", hostBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "generic")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools generic failed: %v\noutput:\n%s", err, out)

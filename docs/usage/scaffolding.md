@@ -129,6 +129,11 @@ patch version must be readable. A non-interactive init uses the detected host
 version; an explicit selection still takes
 precedence. Unrecognized version formats use the bundled fallback.
 
+Two toolchains are adjusted so a host version still produces a working image.
+Java builds are vendor-specific, so a host Java is pinned by its major version
+(`java@21`), as the bundled LTS already is. Node 25 and later no longer ship
+corepack, so the Dockerfile installs it with npm before `corepack enable`.
+
 Analyzer pins may follow a detected host patch release on the bundled
 major/minor compatibility line; otherwise Sandman keeps its bundled pin.
 Go analyzers require readable module build metadata; Crap4DotNet must be a

@@ -1682,7 +1682,16 @@ func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (
 			return v, nil
 		}
 	}
-	return s.resolveLanguageWithHost(javaResolver, repoRoot, selector, p)
+	version, hostSelected, err := s.resolveLanguageWithHostSelection(javaResolver, repoRoot, selector, p)
+	if err != nil {
+		return "", err
+	}
+	if hostSelected {
+		// Java builds are vendor-specific; an exact host patch release is not
+		// reliably installable, so pin the host's major version.
+		return strings.Split(version, ".")[0], nil
+	}
+	return version, nil
 }
 
 func (s *Scaffolder) resolveElixirVersion(repoRoot, selector string, p Prompter) (string, error) {
@@ -2839,7 +2848,11 @@ func renderRustInstallCommand(version string) string {
 }
 
 func renderJavaInstallCommand(version string) string {
-	return fmt.Sprintf("RUN mise use -g --pin java@%s\n", version)
+	installVersion := version
+	if ltsPin := bundledJavaVersionCatalog["lts"]; strings.HasPrefix(version, ltsPin) {
+		installVersion = strings.Split(ltsPin, ".")[0]
+	}
+	return fmt.Sprintf("RUN mise use -g --pin java@%s\n", installVersion)
 }
 
 func renderAgentInstallCommand(agent, version string) string {

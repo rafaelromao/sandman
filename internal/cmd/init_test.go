@@ -24,19 +24,13 @@ func installInitHostVersion(t *testing.T, output string) {
 	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "mise"), []byte("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf '%s\\n' '"+strings.TrimPrefix(scaffold.DefaultMISEVersion, "v")+" linux-x64'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "rtk"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Keep scaffold host probes independent of tools installed on the runner.
-	for _, tool := range []string{"go", "node", "dotnet", "python", "ruby", "rustc", "java", "elixir", "gocognit", "gocyclo", "dotnet-crap", "credo", "eslint", "radon", "flog", "pmd"} {
-		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Host probes for every other tool are injected, not stubbed on PATH: a
+	// fake `go` or `node` on PATH would shadow the real one for tests that
+	// build or run it, and the runner's own tools must not change the output.
+	previous := initHostVersion
+	initHostVersion = func(string) (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { initHostVersion = previous })
 }
 
 func newInitCommandForTest(t *testing.T) *cobra.Command {

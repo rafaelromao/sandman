@@ -163,11 +163,32 @@ func TestScaffoldHostNodeProvidesCorepack(t *testing.T) {
 	}
 }
 
+// mise's Java builds are vendor-specific, so exact patch releases are not
+// reliably installable. The bundled LTS pin installs by major version, and a
+// host-selected Java does the same.
+func TestScaffoldJavaLTSInstallsByMajor(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
+	if err := s.Scaffold(dir, Options{BuildTools: "java", ToolVersion: "lts"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "RUN mise use -g --pin java@17\n") {
+		t.Fatalf("LTS Java must install by major version:\n%s", data)
+	}
+	if strings.Contains(string(data), "java@17.0.10") {
+		t.Fatalf("mise cannot install java@17.0.10:\n%s", data)
+	}
+}
+
 func TestScaffoldHostJavaVersion(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
 		if tool == "java" {
-			return "17.0.10", nil
+			return "21.0.5", nil
 		}
 		return "", os.ErrNotExist
 	}}
@@ -178,7 +199,7 @@ func TestScaffoldHostJavaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# sandman java-version: 17.0.10", "mise use -g --pin java@17.0.10"} {
+	for _, want := range []string{"# sandman java-version: 21\n", "mise use -g --pin java@21\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated Dockerfile missing %q", want)
 		}

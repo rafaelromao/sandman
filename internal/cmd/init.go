@@ -45,6 +45,11 @@ func (c *cliPrompter) Select(msg string, options []string) (string, error) {
 	return options[n-1], nil
 }
 
+// initHostVersion overrides how `sandman init` reads host tool versions. Nil
+// uses the scaffold's real probes; tests set it so they never depend on, or
+// shadow on PATH, the tools installed on the machine running them.
+var initHostVersion func(tool string) (string, error)
+
 // NewInitCmd creates the init command.
 func NewInitCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -78,7 +83,7 @@ func NewInitCmd() *cobra.Command {
 				return err
 			}
 
-			s := &scaffold.Scaffolder{}
+			s := &scaffold.Scaffolder{HostVersion: initHostVersion}
 			prompter := &cliPrompter{
 				in:  bufio.NewReader(cmd.InOrStdin()),
 				out: cmd.OutOrStdout(),
