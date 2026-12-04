@@ -174,6 +174,9 @@ func TestScaffoldHostElixirOTPVersion(t *testing.T) {
 		if tool == "elixir" {
 			return "1.20.5-otp-29", nil
 		}
+		if tool == "erlang" {
+			return "29.1.2", nil
+		}
 		return "", os.ErrNotExist
 	}}
 	if err := s.Scaffold(dir, Options{BuildTools: "elixir"}, &fakePrompter{confirm: true}); err != nil {
@@ -183,7 +186,7 @@ func TestScaffoldHostElixirOTPVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# sandman elixir-version: 1.20.5-otp-29", "# sandman erlang-version: 29", "mise use -g --pin elixir@1.20.5-otp-29", "mise use -g --pin erlang@29"} {
+	for _, want := range []string{"# sandman elixir-version: 1.20.5-otp-29", "# sandman erlang-version: 29.1.2", "mise use -g --pin elixir@1.20.5-otp-29", "mise use -g --pin erlang@29.1.2"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated Dockerfile missing %q", want)
 		}
@@ -212,5 +215,41 @@ func TestProbeHostElixirOTPVersion(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProbeHostErlangPatchVersion(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "erl"), []byte("#!/bin/sh\nprintf '%s\\n' 29.1.2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got, err := probeHostLanguageVersion("erlang")
+	if err != nil || got != "29.1.2" {
+		t.Fatalf("got %q, %v; want 29.1.2", got, err)
+	}
+}
+
+func TestScaffoldHostElixirFallsBackOnOTPMismatch(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+		switch tool {
+		case "elixir":
+			return "1.20.5-otp-29", nil
+		case "erlang":
+			return "28.2.0", nil
+		default:
+			return "", os.ErrNotExist
+		}
+	}}
+	if err := s.Scaffold(dir, Options{BuildTools: "elixir"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "# sandman elixir-version: 1.20.5-otp-29") {
+		t.Fatal("selected host Elixir with mismatched OTP")
 	}
 }

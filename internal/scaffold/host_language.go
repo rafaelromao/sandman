@@ -32,32 +32,40 @@ func (p *hostLanguagePrompter) Select(message string, choices []string) (string,
 }
 
 func (s *Scaffolder) resolveLanguageWithHost(r versionResolver, root, selector string, p Prompter) (string, error) {
+	version, _, err := s.resolveLanguageWithHostSelection(r, root, selector, p)
+	return version, err
+}
+
+func (s *Scaffolder) resolveLanguageWithHostSelection(r versionResolver, root, selector string, p Prompter) (string, bool, error) {
 	if strings.TrimSpace(selector) != "" {
-		return resolveVersion(r, root, selector, p)
+		version, err := resolveVersion(r, root, selector, p)
+		return version, false, err
 	}
 	_, found, err := r.hintReader(root)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if found {
-		return resolveVersion(r, root, selector, p)
+		version, err := resolveVersion(r, root, selector, p)
+		return version, false, err
 	}
 	host, err := s.hostLanguageVersion(r.miseTool)
 	if err != nil {
-		return resolveVersion(r, root, selector, p)
+		version, err := resolveVersion(r, root, selector, p)
+		return version, false, err
 	}
 	if p == nil {
-		return host, nil
+		return host, true, nil
 	}
 	wrapped := &hostLanguagePrompter{Prompter: p}
 	resolved, err := resolveVersion(r, root, selector, wrapped)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if wrapped.selectedHost {
-		return host, nil
+		return host, true, nil
 	}
-	return resolved, nil
+	return resolved, false, nil
 }
 
 // hostLanguageVersion uses only unambiguous stable version strings. Project
@@ -86,6 +94,15 @@ func probeHostLanguageVersion(tool string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if tool == "erlang" {
+		const readOTPVersion = `case file:read_file(filename:join([code:root_dir(),"releases",erlang:system_info(otp_release),"OTP_VERSION"])) of {ok,V} -> io:put_chars(V); _ -> halt(1) end, halt().`
+		out, err := exec.CommandContext(ctx, "erl", "-noshell", "-eval", readOTPVersion).Output()
+		version := strings.TrimSpace(string(out))
+		if err != nil || !sharedVersionPattern.MatchString(version) {
+			return "", fmt.Errorf("host OTP patch version unavailable")
+		}
+		return version, nil
+	}
 	out, err := exec.CommandContext(ctx, command, "--version").CombinedOutput()
 	if err != nil {
 		return "", err

@@ -124,8 +124,9 @@ Supported selectors vary by preset, but the common choices are:
 If `--tool-version` is omitted, Sandman uses repository hints when possible, otherwise it picks the preset default.
 When no repository hint or explicit selector exists, init offers the host
 toolchain version when it can read an exact version. For Elixir, the running
-OTP version must match the version Elixir was compiled with. A non-interactive
-init uses the detected host version; an explicit selection still takes
+OTP version must match the version Elixir was compiled with, and its exact
+patch version must be readable. A non-interactive init uses the detected host
+version; an explicit selection still takes
 precedence. Unrecognized version formats use the bundled fallback.
 
 Analyzer pins may follow a detected host patch release on the bundled

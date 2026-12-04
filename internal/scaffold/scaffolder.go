@@ -782,13 +782,29 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 			return err
 		}
 	} else if preset.Name == elixirBuildToolsPreset {
-		elixirVersion, err = s.resolveElixirVersion(repoRoot, opts.ToolVersion, p)
+		var hostSelected bool
+		elixirVersion, hostSelected, err = s.resolveLanguageWithHostSelection(elixirResolver, repoRoot, opts.ToolVersion, p)
 		if err != nil {
 			return err
 		}
 		erlangVersion, err = deriveErlangOTPFromElixir(elixirVersion)
 		if err != nil {
 			return err
+		}
+		if hostSelected {
+			hostOTP, probeErr := s.hostLanguageVersion("erlang")
+			if probeErr == nil && strings.HasPrefix(hostOTP, erlangVersion+".") {
+				erlangVersion = hostOTP
+			} else {
+				elixirVersion, err = resolveVersion(elixirResolver, repoRoot, opts.ToolVersion, p)
+				if err != nil {
+					return err
+				}
+				erlangVersion, err = deriveErlangOTPFromElixir(elixirVersion)
+				if err != nil {
+					return err
+				}
+			}
 		}
 	} else if preset.Name == rubyBuildToolsPreset {
 		rubyVersion, err = s.resolveRubyVersion(repoRoot, opts.ToolVersion, p)
