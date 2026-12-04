@@ -341,13 +341,17 @@ func TestScaffoldHostRustBelowTheComponentFloorIsNeverOffered(t *testing.T) {
 
 // .NET Core 3.1 aborts at `dotnet --version` on Debian 12's ICU ("Couldn't find
 // a valid ICU package installed on the system"), so mise's own post-install
-// check fails the image build. 5.0.100, 6.0.100 and 7.0.100 install and run.
-func TestScaffoldHostDotnetBelowTheICUFloorIsNeverOffered(t *testing.T) {
+// check fails the image build. .NET 5 passes that check but aborts at
+// `dotnet new console` ("No usable version of libssl was found"), because the
+// image has OpenSSL 3 and .NET 5 needs 1.x. 6.0.100 and later create and build
+// a project.
+func TestScaffoldHostDotnetBelowTheBookwormFloorIsNeverOffered(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		offered bool
 	}{
-		{"2.1.818", false}, {"3.1.426", false}, {"5.0.100", true}, {"6.0.428", true}, {"8.0.404", true},
+		{"2.1.818", false}, {"3.1.426", false}, {"5.0.100", false}, {"5.0.408", false},
+		{"6.0.100", true}, {"6.0.428", true}, {"7.0.100", true}, {"8.0.404", true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			host := func(tool string) (string, error) {

@@ -121,12 +121,13 @@ const DefaultCrap4DotnetVersion = "0.1.1"
 const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
-	// First .NET SDK line that runs on the image's ICU. .NET Core 3.1 aborts at
-	// `dotnet --version` ("Couldn't find a valid ICU package installed on the
-	// system") on Debian 12's libicu72, so `mise use -g --pin dotnet@3.1.426`
-	// fails its own post-install check; 5.0.100, 6.0.100 and 7.0.100, the first
-	// release of each line, install and run.
-	minDotnetVersionForICU = "5.0"
+	// First .NET SDK line that works on the image (Debian 12: ICU 72, OpenSSL
+	// 3). .NET Core 3.1 aborts at `dotnet --version` ("Couldn't find a valid
+	// ICU package installed on the system"), and .NET 5 passes that but aborts
+	// at `dotnet new console` ("No usable version of libssl was found") because
+	// it needs OpenSSL 1.x. 6.0.100, the first release of its line, and later
+	// create, build and run a project.
+	minDotnetVersionOnBookworm = "6.0"
 	// First Erlang/OTP release whose TLS client accepts the certificate
 	// builds.hex.pm serves, so `mix local.hex` works. OTP 27.2.1 fails it
 	// (`unsupported_certificate`); 27.2.2 through 29.1.2 pass. mise's build

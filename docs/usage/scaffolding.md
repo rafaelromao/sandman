@@ -149,9 +149,12 @@ Each floor below was checked by installing the release the way the recipe does:
 - A host Rust older than 1.31 is not offered: the recipe runs
   `rustup component add rustfmt clippy`, and Rust 1.28 to 1.30 have no `rustfmt`
   component.
-- A host .NET SDK older than 5.0 is not offered: .NET Core 3.1 aborts at
-  `dotnet --version` on the image's ICU, so `mise use -g --pin dotnet@3.1.426`
-  fails its own post-install check.
+- A host .NET SDK older than 6.0 is not offered. The image is Debian 12 (ICU 72,
+  OpenSSL 3): .NET Core 3.1 aborts at `dotnet --version`, so
+  `mise use -g --pin dotnet@3.1.426` fails its own post-install check, and .NET 5
+  passes that but aborts at `dotnet new console` with "No usable version of
+  libssl was found" because it needs OpenSSL 1.x. 6.0.100 and later create, build
+  and run a project.
 - A host Elixir and OTP pair has the checks described below.
 - A host mise older than the bundled one is not used. Every preset installs its
   toolchain with mise, and older releases can lack a backend a recipe needs:

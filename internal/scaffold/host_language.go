@@ -136,8 +136,8 @@ func (s *Scaffolder) resolveLanguageWithHostCandidate(r versionResolver, root, s
 // and, before 14.19 and 16.9, ships no corepack, so `corepack enable` fails. Go
 // before 1.18 cannot `go install` the gocyclo analyzer the recipe always adds.
 // Rust before 1.31 has no rustfmt component, which the recipe always adds. .NET
-// before 5.0 cannot run on the image's ICU. OTP before 27.2.2 cannot reach Hex.
-var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo, "rust": minRustVersionForComponents, "dotnet": minDotnetVersionForICU, "erlang": minOTPVersionForHex}
+// before 6.0 cannot create a project on the image. OTP before 27.2.2 cannot reach Hex.
+var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo, "rust": minRustVersionForComponents, "dotnet": minDotnetVersionOnBookworm, "erlang": minOTPVersionForHex}
 
 // hostLanguageVersion uses only unambiguous stable version strings. Project
 // hints and explicit selectors take precedence at the call site.
