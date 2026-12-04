@@ -125,6 +125,20 @@ Manual fallback, for a hand-maintained Dockerfile:
 - A `.dockerignore` or `.containerignore` that excludes `.sandman/` breaks both the manual `COPY` and `--ca-cert`.
 - To run without the image while you fix it, use a worktree run, which uses the agent CLI installed on the host: `sandman run <issue> --sandbox worktree`. The `claude` preset also needs `--dangerously-skip-permissions` there; see [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
 
+## `sandman init` pinned a different version than the one on this machine
+
+Symptom: the generated `.sandman/Dockerfile` pins a bundled version, such as `# sandman rtk-version: v1.3.0` or an older `# sandman node-version:`, although another version is installed on this machine, and the interactive picker does not offer `host`.
+
+Cause: `init` uses a host version only when the image generated for it can build and run, and keeps the bundled pin otherwise. The usual reasons are:
+
+- A `--tool-version` or a repository version hint (such as `go.mod` or `.nvmrc`) takes precedence over the host.
+- The host version is below the floor for its toolchain (for example Rust before 1.31, .NET before 6.0, Node before 18), or is a pre-release or an unrecognized format.
+- The host RTK's Linux archive, or the Elixir/OTP build records mise needs, cannot be confirmed: the release is not published, or this machine is offline.
+- The host mise is older than the one bundled with your Sandman release.
+- The tool is Python, Ruby or Java, which never follow the host.
+
+First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image.
+
 ## Portal shows unknown rows after upgrading Sandman
 
 Sandman does not generally migrate on-disk state across version upgrades. Existing `.sandman/` state can contain identifiers the current portal does not understand. Runs waiting on a pull-request review are the exception: their complete, valid saved review state is carried forward (see [Upgrades](../architecture/disk-layout.md#upgrades)).
