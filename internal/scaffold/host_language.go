@@ -135,8 +135,9 @@ func (s *Scaffolder) resolveLanguageWithHostCandidate(r versionResolver, root, s
 // recipe generated for it must be able to build. Node before 18 is end of life
 // and, before 14.19 and 16.9, ships no corepack, so `corepack enable` fails. Go
 // before 1.18 cannot `go install` the gocyclo analyzer the recipe always adds.
-// Rust before 1.31 has no rustfmt component, which the recipe always adds.
-var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo, "rust": minRustVersionForComponents}
+// Rust before 1.31 has no rustfmt component, which the recipe always adds. .NET
+// before 5.0 cannot run on the image's ICU. OTP before 27.2.2 cannot reach Hex.
+var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo, "rust": minRustVersionForComponents, "dotnet": minDotnetVersionForICU, "erlang": minOTPVersionForHex}
 
 // hostLanguageVersion uses only unambiguous stable version strings. Project
 // hints and explicit selectors take precedence at the call site.
@@ -164,10 +165,12 @@ func (s *Scaffolder) hostLanguageVersion(tool string) (string, error) {
 // release it runs on, once, and returns both so the caller never has to probe
 // again after selection. The pair is returned only when the image generated for
 // it can be built: the OTP release matches the Elixir build, Elixir meets the
-// bundled Credo's floor, and both precompiled builds mise will download exist.
-// A matching major is not enough: mise has no Ubuntu 22.04 build for OTP before
-// 24.3 or for every later patch. Anything unconfirmed returns an error, so an
-// unusable pair is never offered and the bundled pair is kept.
+// bundled Credo's floor, and mise has a checksummed record for both precompiled
+// builds. A matching major is not enough: mise refuses an OTP build record that
+// has no checksum, and the Ubuntu 22.04 catalog has one only from OTP 27.2.1, so
+// a distribution's Erlang is usually not installable. Anything unconfirmed
+// returns an error, so an unusable pair is never offered and the bundled pair
+// is kept.
 func (s *Scaffolder) hostElixirPair() (elixir, otp string, err error) {
 	elixir, err = s.hostLanguageVersion("elixir")
 	if err != nil {
@@ -181,8 +184,8 @@ func (s *Scaffolder) hostElixirPair() (elixir, otp string, err error) {
 	if err != nil || !strings.HasPrefix(otp, match[2]+".") {
 		return "", "", fmt.Errorf("host Elixir %s requires a matching, readable OTP %s release", elixir, match[2])
 	}
-	if !s.assetAvailable(otpArchiveURL(otp)) || !s.assetAvailable(elixirArchiveURL(elixir)) {
-		return "", "", fmt.Errorf("host Elixir %s on OTP %s has no confirmed precompiled build", elixir, otp)
+	if !s.assetAvailable(otpBuildURL(otp)) || !s.assetAvailable(elixirBuildURL(elixir)) {
+		return "", "", fmt.Errorf("host Elixir %s on OTP %s has no checksummed precompiled build record", elixir, otp)
 	}
 	return elixir, otp, nil
 }

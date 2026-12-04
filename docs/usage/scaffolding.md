@@ -149,7 +149,14 @@ Each floor below was checked by installing the release the way the recipe does:
 - A host Rust older than 1.31 is not offered: the recipe runs
   `rustup component add rustfmt clippy`, and Rust 1.28 to 1.30 have no `rustfmt`
   component.
+- A host .NET SDK older than 5.0 is not offered: .NET Core 3.1 aborts at
+  `dotnet --version` on the image's ICU, so `mise use -g --pin dotnet@3.1.426`
+  fails its own post-install check.
 - A host Elixir and OTP pair has the checks described below.
+- A host mise older than the bundled one is not used. Every preset installs its
+  toolchain with mise, and older releases can lack a backend a recipe needs:
+  mise 2024.12.14 has no core `dotnet` backend, so it cannot install any SDK, an
+  explicitly selected one included. A newer host mise is used.
 
 An analyzer is provisioned only when the selected toolchain can run it, and the
 `# sandman analyzers:` line and the install command always agree. ESLint
@@ -169,17 +176,23 @@ host may have no published build for the image:
 - **Elixir and OTP.** The running OTP version must match the version Elixir was
   compiled with and its exact patch version must be readable. The pair is
   offered only when Elixir is at least `1.13.0` (the oldest the bundled Credo
-  supports) and both precompiled builds mise downloads exist: the Ubuntu 22.04
-  build of that exact OTP release and the Elixir build for it. mise has no such
-  OTP build before 24.3 or for every later patch, so a matching major version
-  alone is not enough.
+  supports), OTP is at least `27.2.2` (OTP 27.2.1's TLS client rejects the
+  certificate `builds.hex.pm` serves, so `mix local.hex` fails), and mise has a
+  **checksummed** record for both precompiled builds in the catalogs it reads
+  (`builds/otp/amd64/ubuntu-22.04/builds.txt` and `builds/elixir/builds.txt`).
+  The archive existing is not enough: mise refuses an OTP record without a
+  checksum ("Hex OTP build record for OTP-26.2.5 has no checksum"), and the
+  Ubuntu 22.04 catalog has checksummed records only from OTP 27.2.1. A
+  distribution's Erlang (Ubuntu 22.04 ships OTP 24, Debian 12 OTP 25) is
+  therefore not offered; a matching major version alone is never enough.
 
-Each lookup is one bounded `HEAD` request (5 seconds, redirects not followed,
-nothing downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
-published asset really gets confirms it: from GitHub a redirect to its release
-storage (an `https` URL on `githubusercontent.com` under
-`/github-production-release-asset`), from `builds.hex.pm` a `200` with an
-archive content type. A `404`, a login redirect, a `304`, an HTML page, any
+Each lookup is one bounded request (5 seconds, redirects not followed, no
+archive downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
+published asset really gets confirms it: from GitHub a `HEAD` answered by a
+redirect to its release storage (an `https` URL on `githubusercontent.com` under
+`/github-production-release-asset`); from `builds.hex.pm` a `GET` of the build
+catalog (at most 4 MiB) that contains the record with a SHA-256 checksum. A
+`404`, a login redirect, a `304`, an HTML page, a record without a checksum, any
 other status, a timeout and a host without a rule are all "not confirmed". If
 the host version equals the bundled pin, no lookup happens. When a lookup fails, for example
 offline, the version cannot be confirmed and init keeps the bundled pin. mise,

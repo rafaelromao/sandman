@@ -274,3 +274,47 @@ func TestScaffoldRTKUpgradePreservesConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every preset installs its toolchain with mise, so a host mise older than the
+// bundled one is never used: mise 2024.12.14 has no core dotnet backend, and
+// `mise use -g --pin dotnet@<any SDK>` fails with "asdf plugin dotnet is not
+// installed" even for an SDK the user selected explicitly.
+func TestScaffoldHostMiseBelowTheBundledVersionIsNotUsed(t *testing.T) {
+	bundled := DefaultMISEVersion
+	for _, tc := range []struct {
+		name, host, want string
+	}{
+		{"the reviewer's older mise", "2024.12.14", bundled},
+		{"one release before the bundled mise", "2026.5.7", bundled},
+		{"the bundled mise", strings.TrimPrefix(bundled, "v"), bundled},
+		{"a newer mise", "2026.11.8", "v2026.11.8"},
+	} {
+		for _, preset := range []struct{ name, toolVersion string }{
+			{"generic", ""},
+			{"dotnet", "latest"},
+		} {
+			t.Run(tc.name+"/"+preset.name, func(t *testing.T) {
+				host := func(tool string) (string, error) {
+					if tool == "mise" {
+						return tc.host, nil
+					}
+					return "", os.ErrNotExist
+				}
+				dir := t.TempDir()
+				s := &Scaffolder{HostVersion: host, AssetAvailable: assetsConfirmed}
+				if err := s.Scaffold(dir, Options{BuildTools: preset.name, ToolVersion: preset.toolVersion}, nil); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, line := range []string{"# sandman mise-version: " + tc.want + "\n", "MISE_VERSION=" + tc.want + " "} {
+					if !strings.Contains(string(data), line) {
+						t.Errorf("Dockerfile missing %q:\n%s", line, data)
+					}
+				}
+			})
+		}
+	}
+}

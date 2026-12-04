@@ -2,9 +2,10 @@ package scaffold
 
 import (
 	"fmt"
-	"mime"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -20,17 +21,20 @@ func rtkArchiveURL(version string) string {
 	return fmt.Sprintf("https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz", version)
 }
 
-// otpArchiveURL is the precompiled Erlang/OTP build mise downloads for
-// `ImageOS=ubuntu22 MISE_ERLANG_COMPILE=false mise use erlang@<otp>`. Builds
-// exist only for some releases: OTP 24.3 and later, and not every patch.
-func otpArchiveURL(otp string) string {
-	return fmt.Sprintf("https://builds.hex.pm/builds/otp/amd64/ubuntu-22.04/OTP-%s.tar.gz", otp)
+// otpBuildURL identifies the precompiled Erlang/OTP build record mise requires
+// for `ImageOS=ubuntu22 MISE_ERLANG_COMPILE=false mise use erlang@<otp>`: the
+// catalog mise reads, with the record's name as the fragment (never sent to the
+// server). The archive existing is not enough. mise refuses a record that has no
+// checksum ("Hex OTP build record for OTP-24.3.4 has no checksum"), and every
+// OTP release before 27.2.1, and most later patches, has none.
+func otpBuildURL(otp string) string {
+	return "https://builds.hex.pm/builds/otp/amd64/ubuntu-22.04/builds.txt#OTP-" + otp
 }
 
-// elixirArchiveURL is the precompiled Elixir build mise downloads for
-// `mise use elixir@<elixir>`, where elixir keeps its `-otp-<N>` suffix.
-func elixirArchiveURL(elixir string) string {
-	return fmt.Sprintf("https://builds.hex.pm/builds/elixir/v%s.zip", elixir)
+// elixirBuildURL identifies the precompiled Elixir build record mise installs
+// for `mise use elixir@<elixir>`, where elixir keeps its `-otp-<N>` suffix.
+func elixirBuildURL(elixir string) string {
+	return "https://builds.hex.pm/builds/elixir/builds.txt#v" + elixir
 }
 
 // assetLookupTimeout bounds one lookup, so an unreachable network can only
@@ -56,33 +60,32 @@ func (s *Scaffolder) assetAvailable(url string) bool {
 // server also answers a missing asset with a login redirect, a captive-portal
 // page or a "not modified", so "not an error" is never confirmation.
 type assetRule struct {
-	// directTypes: the asset is served at the URL itself, so HEAD must answer
-	// 200 with one of these archive content types. Empty when the host
-	// publishes through a redirect.
-	directTypes []string
 	// redirectHost and redirectPath: the asset is published through release
 	// storage, so HEAD must answer a redirect to an https URL on this host (or a
-	// subdomain) whose path starts with redirectPath. Empty when the host serves
-	// the archive directly.
+	// subdomain) whose path starts with redirectPath.
 	redirectHost string
 	redirectPath string
+	// catalog: the URL's fragment names a record in a build catalog served at
+	// the URL itself, and the record must carry a checksum.
+	catalog bool
 }
 
 // assetRules are the hosts whose answers the lookup knows how to read, with
 // the shape each really sends (checked by TestReleaseAssetLookupsAgainstTheRealServers):
 // GitHub answers an existing release asset with a 302 to its release storage
-// and a missing one with 404; builds.hex.pm answers 200 with the archive.
+// and a missing one with 404; builds.hex.pm publishes a catalog of lines
+// `<name> <sha> <date> [<checksum>]`.
 var assetRules = map[string]assetRule{
-	"github.com": {redirectHost: "githubusercontent.com", redirectPath: "/github-production-release-asset"},
-	"builds.hex.pm": {directTypes: []string{
-		"application/x-tar", "application/zip", "application/gzip", "application/x-gzip", "application/octet-stream",
-	}},
+	"github.com":    {redirectHost: "githubusercontent.com", redirectPath: "/github-production-release-asset"},
+	"builds.hex.pm": {catalog: true},
 }
 
-// probeAssetAvailable asks whether the asset at rawURL exists with one bounded
-// HEAD request, without downloading it. Redirects are not followed: the first
-// answer is read against the host's rule. A host without a rule, a missing
-// asset (404) and every other answer are "not confirmed".
+// maxCatalogBytes bounds a catalog read; the largest is about 100 KB.
+const maxCatalogBytes = 4 << 20
+
+// probeAssetAvailable asks whether the asset at rawURL is confirmed to exist
+// with one bounded request that downloads no archive. A host without a rule,
+// a missing asset and every other answer are "not confirmed".
 func probeAssetAvailable(rawURL string) (bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -99,6 +102,9 @@ func confirmAsset(base *http.Client, rawURL string, rule assetRule, timeout time
 	client := *base
 	client.Timeout = timeout
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if rule.catalog {
+		return confirmCatalogRecord(&client, rawURL)
+	}
 	req, err := http.NewRequest(http.MethodHead, rawURL, nil)
 	if err != nil {
 		return false, err
@@ -112,26 +118,58 @@ func confirmAsset(base *http.Client, rawURL string, rule assetRule, timeout time
 	if resp.StatusCode == http.StatusNotFound {
 		return false, nil
 	}
-	if rule.redirectHost != "" {
-		switch resp.StatusCode {
-		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-			target, err := resp.Location()
-			if err == nil && target.Scheme == "https" && hostIsOrUnder(target.Hostname(), rule.redirectHost) && strings.HasPrefix(target.Path, rule.redirectPath) {
-				return true, nil
-			}
-		}
-		return false, fmt.Errorf("unexpected answer %d (location %q) for %s", resp.StatusCode, resp.Header.Get("Location"), rawURL)
-	}
-	if resp.StatusCode == http.StatusOK {
-		mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		for _, want := range rule.directTypes {
-			if mediaType == want {
-				return true, nil
-			}
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		target, err := resp.Location()
+		if err == nil && target.Scheme == "https" && hostIsOrUnder(target.Hostname(), rule.redirectHost) && strings.HasPrefix(target.Path, rule.redirectPath) {
+			return true, nil
 		}
 	}
-	return false, fmt.Errorf("unexpected answer %d (%q) for %s", resp.StatusCode, resp.Header.Get("Content-Type"), rawURL)
+	return false, fmt.Errorf("unexpected answer %d (location %q) for %s", resp.StatusCode, resp.Header.Get("Location"), rawURL)
 }
+
+// confirmCatalogRecord reads the catalog at rawURL and reports whether it has
+// the record named by the URL's fragment with a checksum, which is what mise
+// requires before it installs a precompiled build. Only a 200 is read, the read
+// is bounded, and a page that is not a catalog simply has no such record.
+func confirmCatalogRecord(client *http.Client, rawURL string) (bool, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Fragment == "" {
+		return false, fmt.Errorf("no record named in %s", rawURL)
+	}
+	name := u.Fragment
+	u.Fragment = ""
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("User-Agent", "sandman-init")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("unexpected answer %d for %s", resp.StatusCode, u)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBytes+1))
+	if err != nil {
+		return false, err
+	}
+	if len(body) > maxCatalogBytes {
+		return false, fmt.Errorf("catalog %s is larger than %d bytes", u, maxCatalogBytes)
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 4 && fields[0] == name {
+			return catalogChecksum.MatchString(fields[3]), nil
+		}
+	}
+	return false, nil
+}
+
+// catalogChecksum is the SHA-256 a build record carries when mise can verify it.
+var catalogChecksum = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // hostIsOrUnder reports whether host is domain or one of its subdomains.
 func hostIsOrUnder(host, domain string) bool {

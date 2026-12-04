@@ -338,3 +338,105 @@ func TestScaffoldHostRustBelowTheComponentFloorIsNeverOffered(t *testing.T) {
 		})
 	}
 }
+
+// .NET Core 3.1 aborts at `dotnet --version` on Debian 12's ICU ("Couldn't find
+// a valid ICU package installed on the system"), so mise's own post-install
+// check fails the image build. 5.0.100, 6.0.100 and 7.0.100 install and run.
+func TestScaffoldHostDotnetBelowTheICUFloorIsNeverOffered(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		offered bool
+	}{
+		{"2.1.818", false}, {"3.1.426", false}, {"5.0.100", true}, {"6.0.428", true}, {"8.0.404", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			host := func(tool string) (string, error) {
+				if tool == "dotnet" {
+					return tc.version, nil
+				}
+				return "", os.ErrNotExist
+			}
+			p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+			scaffoldedDockerfile2(t, host, Options{BuildTools: "dotnet"}, p)
+			var sawHost bool
+			for _, offer := range p.offered {
+				for _, choice := range offer {
+					sawHost = sawHost || choice == "host"
+				}
+			}
+			if sawHost != tc.offered {
+				t.Fatalf("host offered = %v, want %v (picker: %v)", sawHost, tc.offered, p.offered)
+			}
+			unattended := scaffoldedDockerfile2(t, host, Options{BuildTools: "dotnet"}, nil)
+			if got := strings.Contains(unattended, "# sandman dotnet-version: "+tc.version+"\n"); got != tc.offered {
+				t.Fatalf("unattended init pinned host SDK %s = %v, want %v", tc.version, got, tc.offered)
+			}
+		})
+	}
+}
+
+// The mise a Dockerfile pins and the toolchain it installs are resolved against
+// the same recipe, so no host pairing yields an image that cannot build.
+func TestScaffoldDotnetResolvesHostMiseAndSDKTogether(t *testing.T) {
+	hostWith := func(mise, dotnet string) func(string) (string, error) {
+		return func(tool string) (string, error) {
+			switch tool {
+			case "mise":
+				return mise, nil
+			case "dotnet":
+				return dotnet, nil
+			}
+			return "", os.ErrNotExist
+		}
+	}
+	line := func(content, prefix string) string {
+		for _, l := range strings.Split(content, "\n") {
+			if strings.HasPrefix(l, prefix) {
+				return l
+			}
+		}
+		return ""
+	}
+	bundled := scaffoldedDockerfile2(t, hostWith("", ""), Options{BuildTools: "dotnet"}, nil)
+
+	t.Run("older host mise with an explicit SDK keeps the bundled mise and the chosen SDK", func(t *testing.T) {
+		// mise 2024.12.14 has no core dotnet backend: `mise use dotnet@<any SDK>`
+		// fails with "asdf plugin dotnet is not installed".
+		got := scaffoldedDockerfile2(t, hostWith("2024.12.14", "8.0.404"), Options{BuildTools: "dotnet", ToolVersion: "8.0"}, nil)
+		for _, want := range []string{"# sandman mise-version: " + DefaultMISEVersion + "\n", "MISE_VERSION=" + DefaultMISEVersion + " ", "# sandman dotnet-version: " + BundledDotnetVersion("8.0") + "\n"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("Dockerfile missing %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "2024.12.14") || strings.Contains(got, "dotnet-version: 8.0.404") {
+			t.Errorf("the host mise or SDK displaced an explicit selection:\n%s", got)
+		}
+	})
+	t.Run("an incompatible host SDK with no selector is not offered", func(t *testing.T) {
+		host := hostWith("2024.12.14", "3.1.426")
+		got := scaffoldedDockerfile2(t, host, Options{BuildTools: "dotnet"}, nil)
+		if line(got, "# sandman dotnet-version:") != line(bundled, "# sandman dotnet-version:") || strings.Contains(got, "3.1.426") {
+			t.Errorf("host SDK 3.1.426 reached the Dockerfile:\n%s", got)
+		}
+		if line(got, "# sandman mise-version:") != line(bundled, "# sandman mise-version:") {
+			t.Errorf("older host mise reached the Dockerfile:\n%s", got)
+		}
+		p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+		scaffoldedDockerfile2(t, host, Options{BuildTools: "dotnet"}, p)
+		for _, offer := range p.offered {
+			for _, choice := range offer {
+				if choice == "host" {
+					t.Fatalf("host offered for an SDK that cannot run: %v", p.offered)
+				}
+			}
+		}
+	})
+	t.Run("a compatible host mise and SDK keep both", func(t *testing.T) {
+		got := scaffoldedDockerfile2(t, hostWith("2026.11.8", "8.0.404"), Options{BuildTools: "dotnet"}, nil)
+		for _, want := range []string{"# sandman mise-version: v2026.11.8\n", "MISE_VERSION=v2026.11.8 ", "# sandman dotnet-version: 8.0.404\n", "mise use -g --pin dotnet@8.0.404\n"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("Dockerfile missing %q:\n%s", want, got)
+			}
+		}
+	})
+}

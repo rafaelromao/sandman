@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,34 +37,43 @@ func (f *fakeAssets) available(url string) (bool, error) {
 // The two shapes a host can publish an asset in. The rules mirror assetRules,
 // pointed at the local TLS server.
 var (
-	directRule   = assetRule{directTypes: []string{"application/x-tar", "application/zip"}}
+	catalogRule  = assetRule{catalog: true}
 	redirectRule = assetRule{redirectHost: "127.0.0.1", redirectPath: "/github-production-release-asset"}
 )
 
+const testChecksum = "98257c51bb8d0042c417638b4a109ce073b7044e60550887dfde5223cdea9c93"
+
 // "Not an error" is not confirmation: a missing archive can answer with a login
-// redirect, an HTML page or a 304. Only the shape the host really sends for a
-// published asset confirms it.
+// redirect, an HTML page or a 304, and mise refuses a build record without a
+// checksum even when the archive exists. Only the shape the host really sends
+// for an installable asset confirms it.
 func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 	var followed atomic.Int32
 	mux := http.NewServeMux()
-	archive := func(contentType string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodHead {
-				t.Errorf("lookup used %s, want a HEAD that downloads nothing", r.Method)
-			}
-			w.Header().Set("Content-Type", contentType)
-		}
-	}
 	redirect := func(location string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", location)
 			w.WriteHeader(http.StatusFound)
 		}
 	}
-	mux.HandleFunc("/tar", archive("application/x-tar"))
-	mux.HandleFunc("/zip-with-charset", archive("application/zip; charset=binary"))
-	mux.HandleFunc("/html", archive("text/html; charset=utf-8"))
-	mux.HandleFunc("/no-type", archive(""))
+	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("catalog read used %s", r.Method)
+		}
+		fmt.Fprintf(w, "OTP-26.2.5 412bff 2024-05-02T16:02:47Z \n")
+		fmt.Fprintf(w, "OTP-27.2.1 6bf99d 2024-12-11T10:17:42Z %s\n", testChecksum)
+		fmt.Fprintf(w, "OTP-27.9.9 6bf99d 2024-12-11T10:17:42Z not-a-checksum\n")
+		fmt.Fprintf(w, "OTP-28.0.1 6bf99d 2025-05-01T10:17:42Z %s\n", testChecksum)
+	})
+	mux.HandleFunc("/html", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<html><body>Sign in to continue OTP-27.2.1</body></html>")
+	})
+	mux.HandleFunc("/moved-catalog", redirect("/catalog"))
+	mux.HandleFunc("/big", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(make([]byte, maxCatalogBytes+10))
+	})
+	mux.HandleFunc("/ok200", func(w http.ResponseWriter, r *http.Request) {})
 	mux.HandleFunc("/published", redirect("/github-production-release-asset/1/asset"))
 	mux.HandleFunc("/login", redirect("/login?return_to=%2Fdownload"))
 	mux.HandleFunc("/other-path", redirect("/somewhere/else"))
@@ -93,25 +103,31 @@ func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
-		{"archive served directly", directRule, "/tar", true, false},
-		{"archive with a content-type parameter", directRule, "/zip-with-charset", true, false},
-		{"HTML 200 is not an archive", directRule, "/html", false, true},
-		{"200 without a content type", directRule, "/no-type", false, true},
-		{"redirect where the archive must be direct", directRule, "/published", false, true},
+		{"catalog record with a checksum", catalogRule, "/catalog#OTP-27.2.1", true, false},
+		{"another record with a checksum", catalogRule, "/catalog#OTP-28.0.1", true, false},
+		{"record without a checksum", catalogRule, "/catalog#OTP-26.2.5", false, false},
+		{"record with a malformed checksum", catalogRule, "/catalog#OTP-27.9.9", false, false},
+		{"record that is not in the catalog", catalogRule, "/catalog#OTP-23.3.4", false, false},
+		{"a name that only prefixes a record", catalogRule, "/catalog#OTP-27.2", false, false},
+		{"an HTML page is not a catalog", catalogRule, "/html#OTP-27.2.1", false, false},
+		{"no record named", catalogRule, "/catalog", false, true},
+		{"catalog not found", catalogRule, "/missing#OTP-27.2.1", false, true},
+		{"catalog behind a redirect", catalogRule, "/moved-catalog#OTP-27.2.1", false, true},
+		{"catalog larger than the bound", catalogRule, "/big#OTP-27.2.1", false, true},
+		{"catalog slower than the bound", catalogRule, "/slow#OTP-27.2.1", false, true},
+		{"catalog server error", catalogRule, "/broken#OTP-27.2.1", false, true},
 		{"release storage redirect", redirectRule, "/published", true, false},
 		{"login redirect", redirectRule, "/login", false, true},
 		{"redirect to another path", redirectRule, "/other-path", false, true},
 		{"redirect to a host that only ends like the storage host", redirectRule, "/lookalike-suffix", false, true},
 		{"redirect to a subdomain of an unrelated domain", redirectRule, "/lookalike-subdomain", false, true},
 		{"redirect without a location", redirectRule, "/no-location", false, true},
-		{"archive where a redirect is required", redirectRule, "/tar", false, true},
-		{"304 under a direct rule", directRule, "/not-modified", false, true},
+		{"a plain 200 where a redirect is required", redirectRule, "/ok200", false, true},
 		{"304 under a redirect rule", redirectRule, "/not-modified", false, true},
-		{"missing under a direct rule", directRule, "/missing", false, false},
 		{"missing under a redirect rule", redirectRule, "/missing", false, false},
 		{"throttled", redirectRule, "/limited", false, true},
-		{"server error", directRule, "/broken", false, true},
-		{"slower than the bound", directRule, "/slow", false, true},
+		{"redirect rule server error", redirectRule, "/broken", false, true},
+		{"redirect rule slower than the bound", redirectRule, "/slow", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := confirmAsset(srv.Client(), srv.URL+tc.path, tc.rule, 300*time.Millisecond)
@@ -131,9 +147,9 @@ func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 		}
 	})
 	t.Run("unreachable", func(t *testing.T) {
-		client, url := srv.Client(), srv.URL+"/tar"
+		client, url := srv.Client(), srv.URL+"/catalog#OTP-27.2.1"
 		srv.Close()
-		if got, err := confirmAsset(client, url, directRule, 300*time.Millisecond); got || err == nil {
+		if got, err := confirmAsset(client, url, catalogRule, 300*time.Millisecond); got || err == nil {
 			t.Fatalf("an unreachable host must not confirm an asset: got %v, %v", got, err)
 		}
 	})
@@ -145,8 +161,8 @@ func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 func TestEveryAssetURLHasAConfirmationRule(t *testing.T) {
 	for name, rawURL := range map[string]string{
 		"rtk":    rtkArchiveURL("v1.4.0"),
-		"otp":    otpArchiveURL("27.2.4"),
-		"elixir": elixirArchiveURL("1.18.4-otp-27"),
+		"otp":    otpBuildURL("27.2.4"),
+		"elixir": elixirBuildURL("1.18.4-otp-27"),
 	} {
 		u, err := url.Parse(rawURL)
 		if err != nil || u.Scheme != "https" {
@@ -232,7 +248,7 @@ func TestScaffoldHostElixirPairRequiresInstallableBuilds(t *testing.T) {
 		return strings.Join(lines, "\n")
 	}
 	exists := func(otp, elixir string) map[string]bool {
-		return map[string]bool{otpArchiveURL(otp): true, elixirArchiveURL(elixir): true}
+		return map[string]bool{otpBuildURL(otp): true, elixirBuildURL(elixir): true}
 	}
 
 	for _, tc := range []struct {
@@ -247,7 +263,7 @@ func TestScaffoldHostElixirPairRequiresInstallableBuilds(t *testing.T) {
 		{
 			name: "both builds exist", elixir: "1.18.4-otp-27", otp: "27.2.4",
 			exists: exists("27.2.4", "1.18.4-otp-27"), offered: true,
-			wantAsked: []string{otpArchiveURL("27.2.4"), elixirArchiveURL("1.18.4-otp-27")},
+			wantAsked: []string{otpBuildURL("27.2.4"), elixirBuildURL("1.18.4-otp-27")},
 		},
 		{
 			// The pair the reviewer reproduced: OTP 23.3.4 has no Ubuntu 22.04
@@ -257,23 +273,35 @@ func TestScaffoldHostElixirPairRequiresInstallableBuilds(t *testing.T) {
 			exists: exists("23.3.4", "1.11.4-otp-23"),
 		},
 		{
-			name: "OTP build missing", elixir: "1.18.4-otp-27", otp: "27.2.4",
-			exists:    map[string]bool{elixirArchiveURL("1.18.4-otp-27"): true},
-			wantAsked: []string{otpArchiveURL("27.2.4")},
+			name: "OTP build record missing or without a checksum", elixir: "1.18.4-otp-27", otp: "27.2.4",
+			exists:    map[string]bool{elixirBuildURL("1.18.4-otp-27"): true},
+			wantAsked: []string{otpBuildURL("27.2.4")},
 		},
 		{
-			name: "OTP 23 without a build on a supported Elixir", elixir: "1.13.4-otp-23", otp: "23.3.4",
-			exists:    map[string]bool{elixirArchiveURL("1.13.4-otp-23"): true},
-			wantAsked: []string{otpArchiveURL("23.3.4")},
+			// OTP 23 is below the OTP floor, so it is rejected before any lookup,
+			// even though its Elixir build exists.
+			name: "OTP 23 on a supported Elixir", elixir: "1.13.4-otp-23", otp: "23.3.4",
+			exists: map[string]bool{elixirBuildURL("1.13.4-otp-23"): true},
 		},
 		{
-			name: "Elixir build missing", elixir: "1.18.4-otp-27", otp: "27.2.4",
-			exists:    map[string]bool{otpArchiveURL("27.2.4"): true},
-			wantAsked: []string{otpArchiveURL("27.2.4"), elixirArchiveURL("1.18.4-otp-27")},
+			// 27.2.1 has a checksummed record, but its TLS client rejects the
+			// certificate builds.hex.pm serves, so `mix local.hex` fails.
+			name: "OTP 27.2.1 cannot reach Hex", elixir: "1.18.4-otp-27", otp: "27.2.1",
+			exists: exists("27.2.1", "1.18.4-otp-27"),
+		},
+		{
+			name: "OTP 27.2.2 is the first that can", elixir: "1.18.4-otp-27", otp: "27.2.2",
+			exists: exists("27.2.2", "1.18.4-otp-27"), offered: true,
+			wantAsked: []string{otpBuildURL("27.2.2"), elixirBuildURL("1.18.4-otp-27")},
+		},
+		{
+			name: "Elixir build record missing", elixir: "1.18.4-otp-27", otp: "27.2.4",
+			exists:    map[string]bool{otpBuildURL("27.2.4"): true},
+			wantAsked: []string{otpBuildURL("27.2.4"), elixirBuildURL("1.18.4-otp-27")},
 		},
 		{
 			name: "lookup fails", elixir: "1.18.4-otp-27", otp: "27.2.4",
-			err: errors.New("offline"), wantAsked: []string{otpArchiveURL("27.2.4")},
+			err: errors.New("offline"), wantAsked: []string{otpBuildURL("27.2.4")},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -349,11 +377,14 @@ func TestReleaseAssetLookupsAgainstTheRealServers(t *testing.T) {
 	}{
 		{"bundled RTK archive", rtkArchiveURL(DefaultRTKVersion), true},
 		{"RTK release that does not exist", rtkArchiveURL("v9.9.9"), false},
-		{"OTP 24.3.4 build", otpArchiveURL("24.3.4"), true},
-		{"OTP 26.2.5 build", otpArchiveURL("26.2.5"), true},
-		{"OTP 23.3.4 has no Ubuntu 22.04 build", otpArchiveURL("23.3.4"), false},
-		{"Elixir 1.18.4 on OTP 27 build", elixirArchiveURL("1.18.4-otp-27"), true},
-		{"Elixir release that does not exist", elixirArchiveURL("1.99.0-otp-27"), false},
+		{"OTP 27.2.1 has a checksummed build record", otpBuildURL("27.2.1"), true},
+		{"OTP 29.1.2 has a checksummed build record", otpBuildURL("29.1.2"), true},
+		{"OTP 26.2.5 has a record but no checksum", otpBuildURL("26.2.5"), false},
+		{"OTP 24.3.4 has a record but no checksum", otpBuildURL("24.3.4"), false},
+		{"OTP 23.3.4 has no Ubuntu 22.04 build", otpBuildURL("23.3.4"), false},
+		{"Elixir 1.18.4 on OTP 27 build", elixirBuildURL("1.18.4-otp-27"), true},
+		{"Elixir 1.13.4 on OTP 25 build", elixirBuildURL("1.13.4-otp-25"), true},
+		{"Elixir release that does not exist", elixirBuildURL("1.99.0-otp-27"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := probeAssetAvailable(tc.url)

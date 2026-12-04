@@ -48,6 +48,14 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	if tool == "rtk" && !versionAtLeast(version, "1.3.0") {
 		return fallback
 	}
+	// Every preset recipe installs its toolchain with mise, and the bundled mise
+	// is the release they were validated with. An older host mise can lack a
+	// backend a recipe uses: mise 2024.12.14 has no core dotnet backend, so
+	// `mise use -g --pin dotnet@<any SDK>` fails with "asdf plugin dotnet is not
+	// installed", whichever SDK was selected. A newer one is accepted.
+	if tool == "mise" && !versionAtLeast(version, strings.TrimPrefix(fallback, "v")) {
+		return fallback
+	}
 	pinned := "v" + version
 	// The hook check proves the host RTK can run the hook, not that a release
 	// archive exists for the Linux image: a build from source or a new version
@@ -113,6 +121,18 @@ const DefaultCrap4DotnetVersion = "0.1.1"
 const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
+	// First .NET SDK line that runs on the image's ICU. .NET Core 3.1 aborts at
+	// `dotnet --version` ("Couldn't find a valid ICU package installed on the
+	// system") on Debian 12's libicu72, so `mise use -g --pin dotnet@3.1.426`
+	// fails its own post-install check; 5.0.100, 6.0.100 and 7.0.100, the first
+	// release of each line, install and run.
+	minDotnetVersionForICU = "5.0"
+	// First Erlang/OTP release whose TLS client accepts the certificate
+	// builds.hex.pm serves, so `mix local.hex` works. OTP 27.2.1 fails it
+	// (`unsupported_certificate`); 27.2.2 through 29.1.2 pass. mise's build
+	// catalog has a checksummed record from 27.2.1, so the catalog alone does
+	// not exclude it.
+	minOTPVersionForHex = "27.2.2"
 	// First stable Rust whose toolchain ships both components the Rust recipe
 	// adds with `rustup component add rustfmt clippy`: 1.28 to 1.30 fail with
 	// "toolchain does not contain component 'rustfmt'" (checked with rustup).
