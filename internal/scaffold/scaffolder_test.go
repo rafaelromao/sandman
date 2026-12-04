@@ -3935,5 +3935,8 @@ func TestMain(m *testing.M) {
 		return "", errors.New("test env: opencode probe unavailable")
 	}
 	defer func() { probeOpencodeVersion = production }()
+	productionHostProbe := defaultHostVersionProbe
+	defaultHostVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
+	defer func() { defaultHostVersionProbe = productionHostProbe }()
 	m.Run()
 }

@@ -24,6 +24,9 @@ func installInitHostVersion(t *testing.T, output string) {
 	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(bin, "mise"), []byte("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf '%s\\n' '"+strings.TrimPrefix(scaffold.DefaultMISEVersion, "v")+" linux-x64'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

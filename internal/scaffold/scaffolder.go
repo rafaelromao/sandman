@@ -35,10 +35,12 @@ var probeOpencodeVersion = opencode.VersionProbe
 
 var sharedVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
+var defaultHostVersionProbe = probeSharedToolVersion
+
 func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	probe := s.HostVersion
 	if probe == nil {
-		probe = probeSharedToolVersion
+		probe = defaultHostVersionProbe
 	}
 	version, err := probe(tool)
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
@@ -73,13 +75,20 @@ func probeSharedToolVersion(tool string) (string, error) {
 			return "", fmt.Errorf("unrecognized mise version")
 		}
 		return fields[0], nil
-	case "claude":
+	}
+	if parser := hostAgentVersionParsers[tool]; parser != nil {
+		return parser(fields)
+	}
+	return "", fmt.Errorf("unsupported host tool %q", tool)
+}
+
+var hostAgentVersionParsers = map[string]func([]string) (string, error){
+	"claude": func(fields []string) (string, error) {
 		if len(fields) < 3 || fields[1] != "(Claude" || fields[2] != "Code)" {
 			return "", fmt.Errorf("unrecognized claude version")
 		}
 		return fields[0], nil
-	}
-	return "", fmt.Errorf("unsupported host tool %q", tool)
+	},
 }
 
 const defaultBuildToolsPreset = "generic"

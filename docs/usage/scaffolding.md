@@ -35,8 +35,10 @@ Review prompt files are write-if-missing: existing `.sandman/reviews/review-prom
 
 ### Upgrading RTK
 
-New Dockerfiles pin RTK v1.3.0, which supports the OpenCode v2
-`rtk hook opencode` integration. Existing Dockerfiles and images are not
+New Dockerfiles use the host RTK version when its executable supports the
+OpenCode hook and reports a supported version; otherwise they pin RTK v1.3.0.
+They also select the host mise version when it reports a valid release version.
+Existing Dockerfiles and images are not
 automatically upgraded. To regenerate, back up any edits to `.sandman/Dockerfile`
 and `.sandman/prompt.md`, run `sandman init` and accept the overwrite, then
 reapply those edits. Valid configuration is preserved except for the explicit

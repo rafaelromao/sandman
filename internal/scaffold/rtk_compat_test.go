@@ -105,7 +105,8 @@ func TestScaffoldRTKImage(t *testing.T) {
 		t.Skip("set SANDMAN_TEST_RTK_IMAGE=1 to build the sandbox image")
 	}
 	dir := t.TempDir()
-	if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
+	s := &Scaffolder{HostVersion: probeSharedToolVersion}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
