@@ -73,6 +73,11 @@ func probeSharedToolVersion(tool string) (string, error) {
 			return "", fmt.Errorf("unrecognized mise version")
 		}
 		return fields[0], nil
+	case "claude":
+		if len(fields) < 3 || fields[1] != "(Claude" || fields[2] != "Code)" {
+			return "", fmt.Errorf("unrecognized claude version")
+		}
+		return fields[0], nil
 	}
 	return "", fmt.Errorf("unsupported host tool %q", tool)
 }
@@ -306,6 +311,9 @@ type agentInstaller struct {
 	// is nil when init always pins the catalog head.
 	probeHostVersion func() (string, error)
 	validateVersion  func(string) error
+	hostTool         string
+	minHostVersion   string
+	hostMajor        string
 }
 
 // InstallCommand renders the Dockerfile instruction that installs version.
@@ -356,7 +364,10 @@ var agentInstallers = map[string]agentInstaller{
 	},
 
 	"claude": {
-		packageName: "@anthropic-ai/claude-code",
+		packageName:    "@anthropic-ai/claude-code",
+		hostTool:       "claude",
+		minHostVersion: "2.1.277",
+		hostMajor:      "2.",
 	},
 }
 
@@ -648,6 +659,12 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		return err
 	}
 	agentVersion := resolveAgentVersion(defaultAgent)
+	if installer := agentInstallers[defaultAgent]; installer.hostTool != "" {
+		hostVersion := strings.TrimPrefix(s.hostSharedVersion(installer.hostTool, "v"+agentVersion), "v")
+		if strings.HasPrefix(hostVersion, installer.hostMajor) && versionAtLeast(hostVersion, installer.minHostVersion) {
+			agentVersion = hostVersion
+		}
+	}
 	if validate := agentInstallers[defaultAgent].validateVersion; validate != nil {
 		if err := validate(agentVersion); err != nil {
 			return err

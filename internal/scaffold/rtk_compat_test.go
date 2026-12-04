@@ -43,6 +43,26 @@ func TestScaffoldHostSharedToolVersions(t *testing.T) {
 	}
 }
 
+func TestScaffoldHostClaudeVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+		if tool == "claude" {
+			return "2.2.10", nil
+		}
+		return "", os.ErrNotExist
+	}}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "claude"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "npm install -g @anthropic-ai/claude-code@2.2.10") {
+		t.Fatal("generated Dockerfile did not select host Claude version")
+	}
+}
+
 func TestScaffoldHostSharedToolFallback(t *testing.T) {
 	for _, version := range []string{"", "0.42.0", "1.3.0; touch /tmp/bad", "1.3.0-beta"} {
 		t.Run(version, func(t *testing.T) {
@@ -58,7 +78,8 @@ func TestScaffoldRTKOpenCodePin(t *testing.T) {
 	for _, preset := range KnownBuildToolsPresets {
 		t.Run(preset, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: preset}, &fakePrompter{confirm: true}); err != nil {
+			s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
+			if err := s.Scaffold(dir, Options{BuildTools: preset}, &fakePrompter{confirm: true}); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
