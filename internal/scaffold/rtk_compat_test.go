@@ -89,7 +89,10 @@ func TestScaffoldRTKUpgradePreservesConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config = append(config, []byte("# user customization\n")...)
+	config = []byte(strings.Replace(string(config), "retries: 3", "retries: 7", 1))
+	if !strings.Contains(string(config), "retries: 7") {
+		t.Fatal("could not customize retries")
+	}
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
