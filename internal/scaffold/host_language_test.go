@@ -37,7 +37,7 @@ func TestScaffoldHostLanguageRespectsExplicitVersion(t *testing.T) {
 		}
 		return "", os.ErrNotExist
 	}}
-	if err := s.Scaffold(dir, Options{BuildTools: "go", ToolVersion: "1.24.0"}, &fakePrompter{confirm: true}); err != nil {
+	if err := s.Scaffold(dir, Options{BuildTools: "go", ToolVersion: "1.24"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
@@ -51,7 +51,7 @@ func TestScaffoldHostLanguageRespectsExplicitVersion(t *testing.T) {
 
 func TestScaffoldHostLanguageRespectsRepositoryHint(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/project\n\ngo 1.24.0\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/project\n\ngo 1.24\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Scaffolder{HostVersion: func(tool string) (string, error) {

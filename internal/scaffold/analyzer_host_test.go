@@ -11,8 +11,8 @@ func TestScaffold_AnalyzerHostVersions(t *testing.T) {
 	cases := []struct {
 		preset, toolVersion, tool, host, metadata, install string
 	}{
-		{"go", "1.26.3", "gocognit", "1.2.2", "gocognit@v1.2.2", "gocognit@v1.2.2"},
-		{"go", "1.26.3", "gocyclo", "0.6.1", "gocyclo@v0.6.1", "gocyclo@v0.6.1"},
+		{"go", "latest", "gocognit", "1.2.2", "gocognit@v1.2.2", "gocognit@v1.2.2"},
+		{"go", "latest", "gocyclo", "0.6.1", "gocyclo@v0.6.1", "gocyclo@v0.6.1"},
 		{"dotnet", "8.0.100", "dotnet-crap", "0.1.2", "dotnet-crap@0.1.2", "Crap4DotNet --version 0.1.2"},
 		{"node", "24.2.0", "eslint", "10.8.1", "eslint@10.8.1", "eslint@10.8.1"},
 		{"python", "", "radon", "6.0.2", "radon@6.0.2", "radon==6.0.2"},
