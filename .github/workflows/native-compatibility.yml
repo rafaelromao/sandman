@@ -305,3 +305,73 @@ jobs:
           name: native-linux-amd64-${{ github.sha }}
           path: regression-artifacts/
           if-no-files-found: error
+
+  build-macos:
+    permissions:
+      contents: read
+      actions: read
+    name: build (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Test
+        id: race
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SANDMAN_TEST_PROVIDERS: ""
+          SANDMAN_RUN_SMOKE_E2E: "0"
+          SANDMAN_RUN_AGENT_E2E: "0"
+          SANDMAN_E2E_GATES: ""
+        run: bash scripts/ci_report.sh race-macos make build-check test-ci
+
+      - name: Report Go coverage and evaluate policy
+        if: ${{ always() && hashFiles('reports/coverage.out') != '' }}
+        env:
+          COVERAGE_TEST_RESULT: ${{ steps.race.outcome }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/coverage_report.py --platform macos
+
+      - name: Publish platform coverage baseline
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-macos
+          path: |
+            reports/coverage.json
+            reports/coverage.md
+            reports/coverage.out
+          if-no-files-found: warn
+
+      - name: Summarize interrupted race-macos validation
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p reports
+          if [ ! -f reports/race-macos.json ]; then
+            echo "## race-macos: $RESULT; validation did not complete" > reports/race-macos-setup.md
+            echo 'See setup/validation step logs; artifact: race-macos-${{ runner.os }}.' >> reports/race-macos-setup.md
+            cat reports/race-macos-setup.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish race-macos reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: race-macos-${{ runner.os }}
+          path: reports/
+          if-no-files-found: warn

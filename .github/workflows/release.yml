@@ -75,6 +75,9 @@ jobs:
     uses: ./.github/workflows/full-regression-linux.yml
 
   native:
+    permissions:
+      contents: read
+      actions: read
     needs: candidate
     if: needs.candidate.outputs.tag != ''
     uses: ./.github/workflows/native-compatibility.yml

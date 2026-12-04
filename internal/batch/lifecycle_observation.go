@@ -62,17 +62,33 @@ type lifecycleObserver struct {
 	*runSession
 	outcomes     continuityTable
 	ciRecoveryPR *github.PR
+	// managedCIShortage is the verified current-head runner shortage the
+	// latest decision observed; the runtime may recover it instead of
+	// relaunching the implementor.
+	managedCIShortage        *managedCIShortageCandidate
+	shortageCheckpoint       *ciShortageRecoveryState
+	shortageAnchor           *ciShortageRecoveryState
+	shortageProgress         bool
+	managedCIIdentityChanged bool
+	retiredShortageBindings  map[ciShortagePRBinding]time.Time
+	retiredAwaitCI           bool
 }
 
 type managedCIFailureObservation struct {
-	Repository          string
-	Source              *github.ManagedCIExecution
-	Replacement         *github.ManagedCIExecution
-	IndependentFailure  bool
-	Unknown             bool
-	ReplacementFailures []github.ManagedCIFailureEvidence
-	SourceFailures      []github.ManagedCIFailureEvidence
-	ConfirmedSourceJobs []github.ManagedCIFailureEvidence
+	Repository           string
+	Source               *github.ManagedCIExecution
+	Replacement          *github.ManagedCIExecution
+	IndependentFailure   bool
+	Unknown              bool
+	ReplacementFailures  []github.ManagedCIFailureEvidence
+	ReplacementShortages []github.ManagedCIFailureEvidence
+	SourceFailures       []github.ManagedCIFailureEvidence
+	ConfirmedSourceJobs  []github.ManagedCIFailureEvidence
+	// VerifiedShortage reports a verified hosted-runner shortage on the
+	// identity-checked Source, even when the replacement lookup failed.
+	// ShortageFailures are its shortage-classified jobs.
+	VerifiedShortage bool
+	ShortageFailures []github.ManagedCIFailureEvidence
 }
 
 type managedCILifecycleObservation struct {
@@ -106,30 +122,49 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		!ciActive(result.PR, headSHA)
 	if !authoritativeGreen {
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+		_, retainedReplacement := managedCIReplacementWait(retained)
+		anchoredReplacement := s.shortageAnchor != nil && s.shortageAnchor.matchesPR(result.PR, headSHA)
+		if result.PR != nil && strings.TrimSpace(result.PR.BaseRefOid) == "" && (retainedReplacement || anchoredReplacement) {
+			provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
+			if !ok {
+				result.Failure.Unknown = true
+			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
+				ctx, result.PR.Number,
+			); identityErr != nil ||
+				identity.PullRequest != result.PR.Number ||
+				identity.BaseRefName != result.PR.BaseRefName ||
+				!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
+				result.Failure.Repository != "" &&
+					!strings.EqualFold(identity.Repository, result.Failure.Repository) {
+				result.Failure.Unknown = true
+			} else {
+				resolvedPR := *result.PR
+				resolvedPR.BaseRefOid = identity.BaseSHA
+				result.PR = &resolvedPR
+			}
+		}
 		if established {
-			if _, retainedReplacement := managedCIReplacementWait(retained); result.PR != nil &&
-				strings.TrimSpace(result.PR.BaseRefOid) == "" && retainedReplacement {
-				provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
-				if !ok {
-					result.Failure.Unknown = true
-				} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
-					ctx, result.PR.Number,
-				); identityErr != nil ||
-					identity.PullRequest != result.PR.Number ||
-					identity.BaseRefName != result.PR.BaseRefName ||
-					!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
-					result.Failure.Repository != "" &&
-						!strings.EqualFold(identity.Repository, result.Failure.Repository) {
-					result.Failure.Unknown = true
-				} else {
-					resolvedPR := *result.PR
-					resolvedPR.BaseRefOid = identity.BaseSHA
-					result.PR = &resolvedPR
-				}
+			bindingPR := result.PR
+			if retainedReplacement && bindingPR != nil && bindingPR.BaseRefOid == "" {
+				// This only reconstructs the target of the identity-checked
+				// refresh. It does not establish the live PR's base.
+				actions, _ := managedCIReplacementWait(retained)
+				copy := *bindingPR
+				copy.BaseRefOid = stringEvidence(actions, "base_sha")
+				bindingPR = &copy
 			}
 			retainedExecution := managedCIReplacementExecutionForObservation(
-				retained, result.PR, result.Failure.Repository,
+				retained, bindingPR, result.Failure.Repository,
 			)
+			if actions, bound := managedCIReplacementWait(retained); bound && result.PR != nil &&
+				(result.PR.BaseRefName != "" && result.PR.BaseRefName != stringEvidence(actions, "base_ref_name") ||
+					result.PR.BaseRefOid != "" && !strings.EqualFold(result.PR.BaseRefOid, stringEvidence(actions, "base_sha"))) {
+				s.managedCIIdentityChanged = true
+				s.shortageProgress = true
+			}
+			if retainedExecution == nil && s.shortageAnchor != nil {
+				retainedExecution = s.shortageAnchor.replacementForPR(result.PR, headSHA)
+			}
 			if retainedExecution != nil && result.Failure.Replacement != nil {
 				listed := result.Failure.Replacement
 				if managedCIReplacementFollows(*retainedExecution, *listed) ||
@@ -148,6 +183,36 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 					// source failure is not proven current, so it cannot
 					// authorize repair; only a confirmed replacement failure can.
 					result.Failure.IndependentFailure = result.ReplacementFailure != nil
+				}
+			}
+		}
+		if !established && s.shortageAnchor != nil && result.Failure.Replacement == nil {
+			if replacement := s.shortageAnchor.replacementForPR(result.PR, headSHA); replacement != nil {
+				retainedExecutionRefreshed, _ = s.reconcileRetainedManagedCIExecution(ctx, &result, *replacement)
+			}
+		}
+		if s.shortageAnchor != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
+			s.shortageAnchor.matchesPR(result.PR, headSHA) {
+			lookup, ok := s.deps.githubClient.(managedCIReplacementLookup)
+			if ok {
+				source := s.shortageAnchor.Source.managed()
+				replacement, err := lookup.FindManagedCIReplacement(ctx, source)
+				if replacement != nil && managedCIReplacementFollows(source, *replacement) {
+					result.Failure.Repository = replacement.Repository
+					result.Failure.Replacement = replacement
+					if strings.TrimSpace(result.PR.BaseRefOid) == "" {
+						resolved := *result.PR
+						resolved.BaseRefOid = replacement.BaseSHA
+						result.PR = &resolved
+					}
+					if replacement.Status == "completed" && replacement.Conclusion != "success" {
+						s.applyRetainedManagedCIDiagnosis(ctx, &result, *replacement)
+					}
+					retainedExecutionRefreshed = true
+				} else if errors.Is(err, github.ErrManagedCIPullRequestChanged) {
+					s.invalidateManagedCIIdentity(&result, err)
+				} else if err != nil {
+					result.Failure.Unknown = true
 				}
 			}
 		}
@@ -231,6 +296,10 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		return false, false
 	}
 	current, refreshErr := refresher.RefreshManagedCIExecution(ctx, retained)
+	if errors.Is(refreshErr, github.ErrManagedCIPullRequestChanged) {
+		s.invalidateManagedCIIdentity(result, refreshErr)
+		return false, true
+	}
 	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
 		result.Failure.Unknown = true
 		return false, true
@@ -243,6 +312,23 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		return diagnosed, !diagnosed
 	}
 	return true, false
+}
+
+func (s *lifecycleObserver) invalidateManagedCIIdentity(result *managedCILifecycleObservation, err error) {
+	s.shortageProgress = true
+	s.managedCIIdentityChanged = true
+	s.shortageAnchor = nil
+	result.Failure.Replacement = nil
+	result.Failure.Unknown = true
+	var mismatch *github.ManagedCIPullRequestMismatch
+	if errors.As(err, &mismatch) && result.PR != nil &&
+		mismatch.Identity.PullRequest == result.PR.Number &&
+		strings.EqualFold(mismatch.Identity.HeadSHA, result.PR.HeadRefOid) {
+		pr := *result.PR
+		pr.BaseRefName, pr.BaseRefOid = mismatch.Identity.BaseRefName, mismatch.Identity.BaseSHA
+		result.PR = &pr
+		result.Failure.Unknown = false
+	}
 }
 
 // applyRetainedManagedCIDiagnosis evaluates a completed, non-successful
@@ -262,6 +348,7 @@ func (s *lifecycleObserver) applyRetainedManagedCIDiagnosis(
 	result.Failure.Repository = diagnosis.Repository
 	result.Failure.Replacement = diagnosis.Replacement
 	result.Failure.ReplacementFailures = diagnosis.ReplacementFailures
+	result.Failure.ReplacementShortages = diagnosis.ReplacementShortages
 	result.Failure.IndependentFailure = result.Failure.IndependentFailure || diagnosis.IndependentFailure
 	if diagnosis.IndependentFailure {
 		result.PR, result.ReplacementFailure = managedCIReplacementFailurePR(
@@ -405,13 +492,15 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 		return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
 	}
 	if !hasConfirmedFailure {
-		if !managedCIFailuresAreVerifiedShortage(failures) {
+		shortages := managedCIShortageFailures(failures)
+		_, canRerun := s.deps.githubClient.(github.ManagedCIRerunner)
+		if len(shortages) == 0 || !canRerun && !managedCIFailuresAreVerifiedShortage(failures) {
 			// An unexplained terminal failure stays inconclusive.
 			return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
 		}
 		// A verified hosted-runner shortage is a verified terminal state, not
 		// a lookup failure. It does not authorize code repair.
-		return managedCIFailureObservation{Repository: execution.Repository, Replacement: &execution}
+		return managedCIFailureObservation{Repository: execution.Repository, Replacement: &execution, ReplacementShortages: shortages}
 	}
 	return managedCIFailureObservation{
 		Repository: execution.Repository, Replacement: &execution,
@@ -518,6 +607,48 @@ func managedCIRequestForPR(pr *github.PR, headSHA, repository string) (github.Ma
 }
 
 func classifyManagedCIFailureObservation(
+	repository string,
+	request github.ManagedCIRequest,
+	observation github.ManagedCIObservation,
+	err error,
+) managedCIFailureObservation {
+	result := classifyManagedCIFailureEvidence(repository, request, observation, err)
+	if result.Source != nil && managedCIExecutionIdentityMatches(*result.Source, observation.Source) {
+		result.ShortageFailures, result.VerifiedShortage = managedCIVerifiedShortage(observation, request)
+	}
+	if err == nil && result.Replacement != nil && observation.Replacement != nil &&
+		managedCIExecutionIdentityMatches(*result.Replacement, *observation.Replacement) {
+		result.ReplacementShortages = managedCIShortageFailures(observation.ReplacementFailures)
+	}
+	return result
+}
+
+// managedCIVerifiedShortage returns the shortage-classified source jobs when
+// the source failure claims are bound to the request and to the complete
+// source job inventory.
+func managedCIVerifiedShortage(
+	observation github.ManagedCIObservation,
+	request github.ManagedCIRequest,
+) ([]github.ManagedCIFailureEvidence, bool) {
+	if !managedCISourceFailuresMatchRequest(observation, request) ||
+		!managedCISourceFailureClaimsMatchJobs(observation.Failures, observation.SourceJobs) {
+		return nil, false
+	}
+	shortages := managedCIShortageFailures(observation.Failures)
+	return shortages, len(shortages) > 0
+}
+
+func managedCIShortageFailures(failures []github.ManagedCIFailureEvidence) []github.ManagedCIFailureEvidence {
+	var shortages []github.ManagedCIFailureEvidence
+	for _, failure := range failures {
+		if failure.Classification == github.ManagedCIRunnerShortage {
+			shortages = append(shortages, failure)
+		}
+	}
+	return shortages
+}
+
+func classifyManagedCIFailureEvidence(
 	repository string,
 	request github.ManagedCIRequest,
 	observation github.ManagedCIObservation,
@@ -1182,6 +1313,29 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 			return verdict
 		}
 	}
+	shortageWindow, shortageBase, shortageWaiting, _ := o.openRecoveryWindow(ciShortageRecoverySpec, request.RunID)
+	o.shortageCheckpoint = nil
+	o.shortageAnchor = nil
+	o.retiredShortageBindings = nil
+	o.retiredAwaitCI = false
+	if _, capable := o.shortageRerunner(); capable &&
+		o.deps.eventLog != nil && request.RunID != "" {
+		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
+		if err != nil {
+			return o.ciShortageUnavailable(request.Branch, err)
+		}
+		o.retiredShortageBindings = fold.retired
+		if fold.open && fold.state.Branch == request.Branch {
+			o.shortageCheckpoint = &fold.state
+			o.shortageAnchor = o.shortageCheckpoint
+		}
+	}
+	if state, ok := ciShortageRecoveryFromEvidence(shortageBase); shortageWaiting && ok &&
+		!shortageBindingRetired(o.retiredShortageBindings, state.Source.prBinding(), state.Window.WindowStarted) {
+		if now := o.runtimeNow(); now.Before(shortageWindow.NextAttempt) && now.Before(state.bound()) {
+			return lifecycleVerdict{Action: lifecycleAwait, Evidence: shortageBase}
+		}
+	}
 	if request.OrdinaryRetry == nil {
 		// Capacity admission observes the still-unconsumed retry handoff before
 		// a new executor starts. Restore it here so an admission lookup outage
@@ -1211,6 +1365,62 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		request.AfterAgentAttempt,
 		request.CIRerunAction,
 	)
+	shortage := o.managedCIShortage
+	o.managedCIShortage = nil
+	if (o.managedCIIdentityChanged || o.retiredAwaitCI) && verdict.Action == lifecycleAwait {
+		if verdict.Evidence == nil {
+			verdict.Evidence = map[string]any{}
+		}
+		verdict.Evidence[ciWaitSupersededKey] = true
+	}
+	// A replacement already under observation owns its CI deadline even
+	// when the current read fails. Fresh shortage evidence can switch back.
+	_, replacementWait := managedCIReplacementWait(verdict.Evidence)
+	_, reviewWait := verdict.Evidence["review_request"].(map[string]any)
+	if state := o.shortageCheckpoint; state != nil && !o.shortageProgress && !replacementWait && !reviewWait && ctx.Err() == nil &&
+		state.LastOutcome == string(github.ManagedCIRerunRefused) {
+		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
+	}
+	if _, capable := o.shortageRerunner(); shortage != nil && capable && ctx.Err() == nil &&
+		shortageRecoveryEligible(verdict, shortage) {
+		// A verified runner shortage is not a code defect: the runtime reruns
+		// the failed jobs instead of spending implementor repair.
+		return o.observeShortageRecovery(ctx, request, *shortage, verdict)
+	}
+	if ctx.Err() == nil && o.shortageCheckpoint != nil && !o.shortageProgress && !replacementWait && !reviewWait &&
+		verdict.Action != lifecycleSuccess && verdict.Action != lifecycleAborted &&
+		verdict.Kind != lifecycleVerdictClosedPR && verdict.Kind != lifecycleVerdictCompletion {
+		state := *o.shortageCheckpoint
+		now := o.runtimeNow()
+		if state.Replacement != nil && state.ReplacementObserved > 0 {
+			replacement := state.Replacement.managed()
+			if managedCIExecutionIsActive(replacement) || replacement.Conclusion == "success" {
+				pr := &github.PR{Number: replacement.PullRequest, HeadRefOid: replacement.HeadSHA,
+					BaseRefName: replacement.BaseRefName, BaseRefOid: replacement.BaseSHA}
+				evidence, err := o.replacementCIWaitEvidence(ctx, request.WorkDir, pr, replacement.HeadSHA, &replacement)
+				if err != nil {
+					return o.ciShortageUnavailable(request.Branch, err)
+				}
+				evidence = mergeLifecycleDiagnostics(verdict.Evidence, evidence)
+				evidence["branch"] = request.Branch
+				evidence["gate"] = string(lifecycleGatePending)
+				evidence["await_reason"] = string(lifecycleGatePending)
+				if deadline, ok := lifecycleCIWaitDeadline(evidence); ok && !now.Before(deadline) {
+					evidence["reason"] = "CI_WAIT_TIMEOUT"
+					evidence["gate"] = gateCIWaitTimeout
+					return o.applyContinuityDisposition(
+						continuityRow{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeFailure},
+						lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}, lifecycleVerdict{})
+				}
+				return lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}
+			}
+		}
+		state.Window.LookupError = "current pull request or replacement lookup is inconclusive"
+		if !now.Before(state.bound()) {
+			return o.ciShortageExhausted(state)
+		}
+		return o.ciShortageAwait(verdict, state, now.Add(managedObservationInterval))
+	}
 	if recovering && request.OrdinaryRetry != nil && !request.UsageLimitReached && ordinaryRetryNoOp(verdict) {
 		return ordinaryRetryAfterGitHubRecovery(*request.OrdinaryRetry, request.Branch)
 	}

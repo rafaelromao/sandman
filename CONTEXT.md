@@ -247,6 +247,17 @@ evidence. A green result, new head or different failure returns to ordinary
 lifecycle selection; unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
 _See_: Recovery window, CI wait generation, ADR-0064.
 
+**Runner-shortage recovery**:
+A runtime-owned wait (`await_reason: ci-shortage-recovery`) for a verified
+GitHub-hosted runner shortage on the current head, entered without an
+implementor rerun receipt. Within a 24-hour window the runtime sends one
+"rerun failed jobs" request per workflow attempt: immediately at first, then
+hourly, and only for a newer execution. It records the intent first and never
+replays a possibly committed request. A verified replacement is followed under
+its ordinary CI wait. A definitive refusal finishes `CI_RERUN_REFUSED`;
+unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
+_See_: CI recovery window, Recovery window, ADR-0064.
+
 **Publication verdict**:
 The closed-set decision (`approved` or `changes_requested`) a review publication
 stamps as a trailer directly before the publication identity of its posted

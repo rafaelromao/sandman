@@ -159,9 +159,10 @@ The run timer pauses for every suspension, including ready-but-capacity-delayed 
 | Field | Description |
 |-------|-------------|
 | `await` | Always `true` |
-| `await_reason` | Lifecycle reason such as `"pending"`, `"failed"`, `"review-timeout"`, `"ready-to-merge"`, `"actionable-feedback"`, `"usage-limit"` (provider reset), `"ci-recovery"` (diagnosed transient CI repair stalled), or `"github-unavailable"` (PR lookup failed; see `github_recovery` for its hourly schedule and 24-hour bound) |
+| `await_reason` | Lifecycle reason such as `"pending"`, `"failed"`, `"review-timeout"`, `"ready-to-merge"`, `"actionable-feedback"`, `"usage-limit"` (provider reset), `"ci-recovery"` (diagnosed transient CI repair stalled), `"ci-shortage-recovery"` (the runtime reruns jobs a GitHub-hosted runner never picked up), or `"github-unavailable"` (PR lookup failed; see `github_recovery` for its hourly schedule and 24-hour bound) |
 | `gate` | Lifecycle state at await time |
 | `ci_recovery` | Present when `await_reason` is `"ci-recovery"`: a matching confirmed transient rerun qualified stalled CI repair for hourly runtime recovery. Records the window start, deadline, next attempt, status checks and rerun evidence. Unresolved recovery ends with `CI_RECOVERY_EXHAUSTED` after 24 hours. |
+| `ci_shortage_recovery` | Present when `await_reason` is `"ci-shortage-recovery"`: a verified GitHub-hosted runner shortage on the current head. Records the window start, deadline, next attempt, status checks, the source workflow attempt, its shortage checks, the rerun requests made and the last rerun outcome. A definitive refusal ends with `CI_RERUN_REFUSED`; unresolved recovery ends with `CI_RECOVERY_EXHAUSTED` after 24 hours. |
 | `branch` | Branch name |
 | `base_branch` | Base branch name |
 | `retries_total` | Total retry attempts configured |

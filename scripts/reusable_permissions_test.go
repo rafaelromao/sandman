@@ -49,6 +49,14 @@ func missingReusablePermissions(granted map[string]string, called permissionWork
 func TestReleaseCallerAllowsReusableCIPermissions(t *testing.T) {
 	release := readPermissionWorkflow(t, "../.github/workflows/release.yml")
 	ci := readPermissionWorkflow(t, "../.github/workflows/go.yml")
+	native := readPermissionWorkflow(t, "../.github/workflows/native-compatibility.yml")
+	nativeGrant := release.Jobs["native"].Permissions
+	if nativeGrant == nil {
+		nativeGrant = release.Permissions
+	}
+	if missing := missingReusablePermissions(nativeGrant, native); len(missing) != 0 {
+		t.Fatalf("Release cannot start Native Compatibility: missing permissions %v", missing)
+	}
 	granted := release.Jobs["quality"].Permissions
 	if granted == nil {
 		granted = release.Permissions

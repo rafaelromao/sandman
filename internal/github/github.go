@@ -299,6 +299,7 @@ type ManagedCIRequest struct {
 // ManagedCIPullRequestIdentity contains the provider-backed current PR/base
 // identity needed by managed CI when an older gh CLI cannot expose baseRefOid.
 type ManagedCIPullRequestIdentity struct {
+	State       string
 	Repository  string
 	PullRequest int
 	BaseRefName string

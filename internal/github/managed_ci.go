@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -11,6 +12,17 @@ import (
 )
 
 const managedCIPageSize = 100
+
+// ErrManagedCIPullRequestChanged means a successful identity read disproved
+// the binding of the retained execution.
+var ErrManagedCIPullRequestChanged = errors.New("managed CI refresh: pull request identity changed")
+
+type ManagedCIPullRequestMismatch struct {
+	Identity ManagedCIPullRequestIdentity
+}
+
+func (e *ManagedCIPullRequestMismatch) Error() string { return ErrManagedCIPullRequestChanged.Error() }
+func (e *ManagedCIPullRequestMismatch) Unwrap() error { return ErrManagedCIPullRequestChanged }
 
 var runnerAcquisitionAnnotation = regexp.MustCompile(
 	`(?i)^(?:the job was not acquired by runner of type hosted even after multiple attempts|` +
@@ -266,7 +278,7 @@ func (c *CLIClient) RefreshManagedCIExecution(
 	}
 	if prIdentity.PullRequest != execution.PullRequest ||
 		!managedCIPullRequestIdentityMatchesExecution(prIdentity, execution) {
-		return ManagedCIExecution{}, fmt.Errorf("managed CI refresh: pull request identity changed")
+		return ManagedCIExecution{}, &ManagedCIPullRequestMismatch{Identity: prIdentity}
 	}
 
 	run, err := c.fetchManagedWorkflowRun(ctx, owner, repo, execution.RunID)
@@ -382,7 +394,8 @@ func (c *CLIClient) fetchManagedCIPullRequestIdentity(
 		return ManagedCIPullRequestIdentity{}, err
 	}
 	var payload struct {
-		Number int `json:"number"`
+		Number int    `json:"number"`
+		State  string `json:"state"`
 		Base   struct {
 			Ref  string `json:"ref"`
 			SHA  string `json:"sha"`
@@ -399,7 +412,7 @@ func (c *CLIClient) fetchManagedCIPullRequestIdentity(
 	}
 	repository := owner + "/" + repo
 	identity := ManagedCIPullRequestIdentity{
-		Repository: repository, PullRequest: payload.Number,
+		Repository: repository, PullRequest: payload.Number, State: payload.State,
 		BaseRefName: strings.TrimSpace(payload.Base.Ref),
 		BaseSHA:     strings.TrimSpace(payload.Base.SHA),
 		HeadSHA:     strings.TrimSpace(payload.Head.SHA),

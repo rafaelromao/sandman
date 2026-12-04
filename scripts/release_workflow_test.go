@@ -249,7 +249,6 @@ func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) 
 		"  pull_request:",
 		"semantic-pull-request:",
 		"build-linux:",
-		"build-macos:",
 	} {
 		if !strings.Contains(ci, required) {
 			t.Errorf("CI workflow missing %q", required)
@@ -258,7 +257,6 @@ func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) 
 
 	for _, required := range []string{
 		`"context": "CI / build (ubuntu-latest)", "integration_id": 15368`,
-		`"context": "CI / build (macos-latest)"`,
 		`"context": "CI / portal-continuity-browser"`,
 		`"context": "CI / semantic-pull-request"`,
 	} {
@@ -523,7 +521,6 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 		`SANDMAN_REQUIRE_PORTAL_BROWSER: "1"`,
 		"SANDMAN_PORTAL_CHROMIUM: ${{ steps.setup-chrome.outputs.chrome-path }}",
 		"run: bash scripts/ci_report.sh portal-browser make test-browser",
-		"run: bash scripts/ci_report.sh race-macos make build-check test-ci",
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Errorf("CI workflow is missing required Portal browser gate contract %q", required)
@@ -564,9 +561,25 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 	linuxFull := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml") + readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
 	nativeCompat := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
 	goreleaser := readRepositoryFile(t, "../.goreleaser.yml")
+	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
+	if strings.Contains(ci, "build-macos") || strings.Contains(ci, "runs-on: macos") ||
+		strings.Contains(ruleset, "build (macos-latest)") {
+		t.Fatal("macOS validation must not run or be required in ordinary CI")
+	}
+	if !strings.Contains(nativeCompat, "branches: [release-please--branches--main]") ||
+		strings.Contains(nativeCompat, "\n  pull_request:") {
+		t.Fatal("native validation must run on release branches rather than pull requests")
+	}
+	if !strings.Contains(extractCIJob(t, nativeCompat, "build-macos"), "bash scripts/ci_report.sh race-macos make build-check test-ci") {
+		t.Fatal("release validation must retain the macOS build and race suite")
+	}
 
 	for job, runner := range map[string]string{"build-linux": "ubuntu-latest", "build-macos": "macos-latest"} {
-		block := extractCIJob(t, ci, job)
+		workflow := ci
+		if job == "build-macos" {
+			workflow = nativeCompat
+		}
+		block := extractCIJob(t, workflow, job)
 		for _, required := range []string{"name: build (" + runner + ")", "runs-on: " + runner} {
 			if !strings.Contains(block, required) {
 				t.Errorf("%s must preserve %q", job, required)
@@ -667,7 +680,7 @@ func readRepositoryFile(t *testing.T, path string) string {
 
 func TestQualityGateRejectsUnsuccessfulDependencies(t *testing.T) {
 	for _, event := range []string{"pull_request", "push"} {
-		base := map[string]string{"OPENCODE_RESULT": "success", "SECURITY_RESULT": "success", "WORKFLOW_RESULT": "success", "STATIC_RESULT": "success", "CONTRACT_RESULT": "success", "LINUX_BUILD_RESULT": "success", "MACOS_BUILD_RESULT": "success", "PORTAL_RESULT": "success", "PACKAGING_RESULT": "success", "TITLE_RESULT": "success"}
+		base := map[string]string{"OPENCODE_RESULT": "success", "SECURITY_RESULT": "success", "WORKFLOW_RESULT": "success", "STATIC_RESULT": "success", "CONTRACT_RESULT": "success", "LINUX_BUILD_RESULT": "success", "PORTAL_RESULT": "success", "PACKAGING_RESULT": "success", "TITLE_RESULT": "success"}
 		if event == "push" {
 			base["TITLE_RESULT"] = "skipped"
 		}
@@ -710,10 +723,9 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 		"types: [opened, synchronize, reopened, edited]",
 		"group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
 		"cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-		"needs: [opencode-canary, security, workflow-validation, static-analysis, contracts, build-linux, build-macos, portal-continuity-browser, goreleaser, semantic-pull-request]",
+		"needs: [opencode-canary, security, workflow-validation, static-analysis, contracts, build-linux, portal-continuity-browser, goreleaser, semantic-pull-request]",
 		"if: ${{ always() }}", "run: bash scripts/quality_gate.sh",
 		"LINUX_BUILD_RESULT: ${{ needs.build-linux.result }}",
-		"MACOS_BUILD_RESULT: ${{ needs.build-macos.result }}",
 		"PORTAL_RESULT: ${{ needs.portal-continuity-browser.result }}",
 		"PACKAGING_RESULT: ${{ needs.goreleaser.result }}",
 		"TITLE_RESULT: ${{ needs.semantic-pull-request.result }}",
@@ -725,7 +737,7 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 			t.Errorf("CI missing %q", required)
 		}
 	}
-	for job, minutes := range map[string]int{"static-analysis": 15, "contracts": 15, "build-linux": 25, "build-macos": 25, "goreleaser": 20, "portal-continuity-browser": 15, "semantic-pull-request": 5, "quality-gate": 2} {
+	for job, minutes := range map[string]int{"static-analysis": 15, "contracts": 15, "build-linux": 25, "goreleaser": 20, "portal-continuity-browser": 15, "semantic-pull-request": 5, "quality-gate": 2} {
 		block := extractCIJob(t, ci, job)
 		if !strings.Contains(block, fmt.Sprintf("timeout-minutes: %d", minutes)) {
 			t.Errorf("%s missing bounded timeout", job)
@@ -738,7 +750,7 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 		}
 	}
 	gate := extractCIJob(t, ci, "quality-gate")
-	if !strings.Contains(gate, "if: ${{ always() }}") || !strings.Contains(gate, "needs: [opencode-canary, security, workflow-validation, static-analysis, contracts, build-linux, build-macos, portal-continuity-browser, goreleaser, semantic-pull-request]") {
+	if !strings.Contains(gate, "if: ${{ always() }}") || !strings.Contains(gate, "needs: [opencode-canary, security, workflow-validation, static-analysis, contracts, build-linux, portal-continuity-browser, goreleaser, semantic-pull-request]") {
 		t.Fatal("aggregate must always evaluate all mandatory dependencies")
 	}
 	title := extractCIJob(t, ci, "semantic-pull-request")
@@ -747,11 +759,10 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 	}
 	// Independent jobs avoid GitHub's partial-rerun matrix aggregation limitation.
 	linux := extractCIJob(t, ci, "build-linux")
-	macos := extractCIJob(t, ci, "build-macos")
-	if strings.Contains(ci, "needs.build.result") || strings.Contains(linux, "matrix:") || strings.Contains(macos, "matrix:") {
+	if strings.Contains(ci, "needs.build.result") || strings.Contains(linux, "matrix:") {
 		t.Fatal("aggregate must use independent platform results")
 	}
-	for job, category := range map[string]string{"build-linux": "race-linux", "build-macos": "race-macos"} {
+	for job, category := range map[string]string{"build-linux": "race-linux"} {
 		block := extractCIJob(t, ci, job)
 		if !strings.Contains(block, "bash scripts/ci_report.sh "+category+" make build-check test-ci") {
 			t.Errorf("%s must use shared build/race validation", job)
@@ -787,17 +798,17 @@ func extractCIJob(t *testing.T, workflow, job string) string {
 
 func TestQualityGatePartialPlatformReruns(t *testing.T) {
 	for _, results := range []struct {
-		name, linux, macos string
-		pass               bool
+		name, linux, browser string
+		pass                 bool
 	}{
 		{"both-failed", "failure", "failure", false},
-		{"only-linux-rerun-passed", "success", "failure", false},
-		{"only-macos-rerun-passed", "failure", "success", false},
+		{"only-build-rerun-passed", "success", "failure", false},
+		{"only-browser-rerun-passed", "failure", "success", false},
 		{"both-passed", "success", "success", true},
 	} {
 		t.Run(results.name, func(t *testing.T) {
 			cmd := exec.Command("bash", "quality_gate.sh")
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "EVENT_NAME=pull_request", "LINUX_BUILD_RESULT=" + results.linux, "MACOS_BUILD_RESULT=" + results.macos, "OPENCODE_RESULT=success", "SECURITY_RESULT=success", "WORKFLOW_RESULT=success", "STATIC_RESULT=success", "CONTRACT_RESULT=success", "PORTAL_RESULT=success", "PACKAGING_RESULT=success", "TITLE_RESULT=success"}
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "EVENT_NAME=pull_request", "LINUX_BUILD_RESULT=" + results.linux, "PORTAL_RESULT=" + results.browser, "OPENCODE_RESULT=success", "SECURITY_RESULT=success", "WORKFLOW_RESULT=success", "STATIC_RESULT=success", "CONTRACT_RESULT=success", "PACKAGING_RESULT=success", "TITLE_RESULT=success"}
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != results.pass {
 				t.Fatalf("success=%t, want %t: %v\n%s", err == nil, results.pass, err, output)
@@ -822,7 +833,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 			t.Errorf("shared validation missing %q", required)
 		}
 	}
-	for job, command := range map[string]string{"static-analysis": "make fmt-check vet staticcheck", "contracts": "make contracts", "portal-continuity-browser": "make test-browser", "build-linux": "make build-check test-ci", "build-macos": "make build-check test-ci"} {
+	for job, command := range map[string]string{"static-analysis": "make fmt-check vet staticcheck", "contracts": "make contracts", "portal-continuity-browser": "make test-browser", "build-linux": "make build-check test-ci"} {
 		block := extractCIJob(t, ci, job)
 		for _, required := range []string{command, "bash scripts/ci_report.sh", "if: ${{ always() }}", "uses: actions/upload-artifact@", "path: reports/"} {
 			if !strings.Contains(block, required) {
@@ -833,7 +844,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 	if strings.Count(ci, "uses: browser-actions/setup-chrome@v2") != 1 {
 		t.Fatal("dedicated browser job must be the only Chromium owner")
 	}
-	for _, job := range []string{"build-linux", "build-macos"} {
+	for _, job := range []string{"build-linux"} {
 		if !strings.Contains(extractCIJob(t, ci, job), "uses: actions/setup-node@") {
 			t.Errorf("%s must preserve Node production-module coverage", job)
 		}
@@ -957,8 +968,9 @@ func TestSecurityWorkflowContract(t *testing.T) {
 
 func TestCoverageCollectionAndPolicyOwnership(t *testing.T) {
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	for _, platform := range []string{"linux", "macos"} {
-		job := extractCIJob(t, ci, "build-"+platform)
+	native := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
+	for platform, workflow := range map[string]string{"linux": ci, "macos": native} {
+		job := extractCIJob(t, workflow, "build-"+platform)
 		for _, required := range []string{"fetch-depth: 0", "COVERAGE_TEST_RESULT: ${{ steps.race.outcome }}", "python3 scripts/coverage_report.py --platform " + platform, "name: coverage-" + platform, "reports/coverage.out"} {
 			if !strings.Contains(job, required) {
 				t.Errorf("%s coverage contract missing %q", platform, required)
