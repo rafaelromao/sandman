@@ -227,7 +227,7 @@ func ciShortageRecoveryFromEvidence(evidence map[string]any) (ciShortageRecovery
 // ciShortageFold is the recovery state rebuilt from the Run's durable events,
 // whatever its current wait.
 type ciShortageFold struct {
-	retired     map[ciShortagePRBinding]bool
+	retired     map[ciShortagePRBinding]time.Time
 	state       ciShortageRecoveryState
 	predecessor *ciShortageRecoveryState
 	// open reports a window for the same pull request and head.
@@ -259,7 +259,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 	}
 	var fold ciShortageFold
 	visited := map[string]bool{}
-	retired := make(map[ciShortagePRBinding]bool)
+	retired := make(map[ciShortagePRBinding]time.Time)
 	fold.retired = retired
 	for current := runID; current != "" && !visited[current]; {
 		visited[current] = true
@@ -267,6 +267,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 		intents := map[string]int{}
 		var runIntents []ciShortageIntent
 		var lastMatching *ciShortageRecoveryState
+		var lastMatchingAt time.Time
 		for _, event := range history {
 			if event.RunID != current || event.Payload == nil {
 				continue
@@ -292,7 +293,10 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			}
 			switch event.Type {
 			case ciShortageRetiredEvent:
-				retired[state.Source.prBinding()] = true
+				binding := state.Source.prBinding()
+				if event.Timestamp.After(retired[binding]) {
+					retired[binding] = event.Timestamp
+				}
 			case ciShortageIntentEvent:
 				if state.Intent == nil || state.Intent.ID == "" {
 					return ciShortageFold{}, fmt.Errorf("runner-shortage rerun intent is invalid")
@@ -312,11 +316,13 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			}
 			if (pullRequest == 0 || state.PullRequest == pullRequest) &&
 				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) &&
-				!retired[state.Source.prBinding()] {
+				event.Type != ciShortageRetiredEvent &&
+				!shortageBindingRetired(retired, state.Source.prBinding(), state.Window.WindowStarted) {
 				lastMatching = &state
+				lastMatchingAt = state.Window.WindowStarted
 			}
 		}
-		if lastMatching != nil && retired[lastMatching.Source.prBinding()] {
+		if lastMatching != nil && shortageBindingRetired(retired, lastMatching.Source.prBinding(), lastMatchingAt) {
 			lastMatching = nil
 		}
 		if lastMatching != nil {
@@ -333,6 +339,11 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 		current = previous
 	}
 	return fold, nil
+}
+
+func shortageBindingRetired(retired map[ciShortagePRBinding]time.Time, binding ciShortagePRBinding, established time.Time) bool {
+	at, ok := retired[binding]
+	return ok && !established.After(at)
 }
 
 // managedCIShortageCandidate is a verified current-head shortage the runtime

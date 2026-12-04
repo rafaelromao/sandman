@@ -70,7 +70,7 @@ type lifecycleObserver struct {
 	shortageAnchor           *ciShortageRecoveryState
 	shortageProgress         bool
 	managedCIIdentityChanged bool
-	retiredShortageBindings  map[ciShortagePRBinding]bool
+	retiredShortageBindings  map[ciShortagePRBinding]time.Time
 	retiredAwaitCI           bool
 }
 
@@ -1331,7 +1331,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		}
 	}
 	if state, ok := ciShortageRecoveryFromEvidence(shortageBase); shortageWaiting && ok &&
-		!o.retiredShortageBindings[state.Source.prBinding()] {
+		!shortageBindingRetired(o.retiredShortageBindings, state.Source.prBinding(), state.Window.WindowStarted) {
 		if now := o.runtimeNow(); now.Before(shortageWindow.NextAttempt) && now.Before(state.bound()) {
 			return lifecycleVerdict{Action: lifecycleAwait, Evidence: shortageBase}
 		}

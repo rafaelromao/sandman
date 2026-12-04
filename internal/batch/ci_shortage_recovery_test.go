@@ -532,6 +532,33 @@ func TestShortageRecovery_RetainedReplacementOutlivesShortageDeadline(t *testing
 	}
 }
 
+func TestShortageRecovery_ReturnToRetiredBaseKeepsFreshWindow(t *testing.T) {
+	h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunAmbiguous})
+	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+	h.now = h.now.Add(time.Hour)
+	pr := h.client.prs[gateTestBranch]
+	pr.BaseRefOid, pr.CIFailedWorkflow, pr.StatusCheckRollup = "other-base", nil, "pending"
+	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+
+	h.now = h.now.Add(time.Minute)
+	start := h.now
+	h.client.prs[gateTestBranch] = shortagePR()
+	h.client.observation = shortageObservation(2)
+	h.client.err = errors.New("replacement lookup unavailable")
+	h.persist(t, h.observe(t, lifecycleObservationRequest{}))
+	h.now = start.Add(time.Minute)
+	wait := h.observe(t, lifecycleObservationRequest{})
+	if _, deadline, ok := ciRecoveryOperation(wait.Evidence); !ok || !deadline.Equal(start.Add(24*time.Hour)) {
+		t.Fatalf("fresh recovery deadline was lost: %+v", wait)
+	}
+	h.persist(t, wait)
+	h.now = start.Add(24 * time.Hour)
+	got := h.observe(t, lifecycleObservationRequest{})
+	if got.Action != lifecycleFailure || got.Evidence["reason"] != ciRecoveryExhaustedReason || len(h.client.reruns) != 1 {
+		t.Fatalf("fresh window did not exhaust without replay: %+v", got)
+	}
+}
+
 func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
 	for _, hydrate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hydrate=%t", hydrate), func(t *testing.T) {
