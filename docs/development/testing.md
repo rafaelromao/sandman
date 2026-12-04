@@ -31,6 +31,17 @@ export data.
 
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
 
+To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
+install Podman and allow image-build downloads, then run:
+
+```bash
+SANDMAN_TEST_RTK_IMAGE=1 go test ./internal/scaffold -run '^TestScaffoldRTKImage$' -count=1 -timeout 20m -v
+```
+
+This opt-in test builds the complete image and checks the RTK version, hook
+help, a permitted rewrite, and an unsupported-command control. It does not
+test host-specific OpenCode plugins or local AI interception.
+
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash

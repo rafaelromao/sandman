@@ -1,10 +1,14 @@
 package scaffold
 
 import (
+	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScaffoldRTKOpenCodePin(t *testing.T) {
@@ -27,6 +31,48 @@ func TestScaffoldRTKOpenCodePin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScaffoldRTKImage is opt-in because it builds the complete sandbox image
+// and downloads its pinned tools. It does not use the operator's agent config.
+func TestScaffoldRTKImage(t *testing.T) {
+	if os.Getenv("SANDMAN_TEST_RTK_IMAGE") != "1" {
+		t.Skip("set SANDMAN_TEST_RTK_IMAGE=1 to build the sandbox image")
+	}
+	dir := t.TempDir()
+	if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "podman", "build", "-q", "-f", filepath.Join(dir, ".sandman", "Dockerfile"), dir)
+	image, err := build.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build generated sandbox: %v\n%s", err, image)
+	}
+	id := strings.TrimSpace(string(image))
+	run := func(args ...string) string {
+		t.Helper()
+		command := append([]string{"run", "--rm", "--network", "none", "-e", "HOME=/tmp", id, "rtk"}, args...)
+		out, err := exec.CommandContext(ctx, "podman", command...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("rtk %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := run("--version"); got != "rtk 1.3.0" {
+		t.Fatalf("unexpected version: %s", got)
+	}
+	run("hook", "opencode", "--help")
+	var result struct {
+		Command string `json:"command"`
+	}
+	if out := run("hook", "opencode", "git status"); json.Unmarshal([]byte(out), &result) != nil || result.Command != "rtk git status" {
+		t.Fatalf("git status was not rewritten: %s", out)
+	}
+	if out := run("hook", "opencode", "echo hello"); out != "{}" {
+		t.Fatalf("unsupported command was rewritten: %s", out)
 	}
 }
 

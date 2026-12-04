@@ -33,6 +33,20 @@ Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` w
 
 Review prompt files are write-if-missing: existing `.sandman/reviews/review-prompt.md` and `.sandman/reviews/quality-rules.md` files are preserved so local edits survive re-initialization.
 
+### Upgrading RTK
+
+New Dockerfiles pin RTK v1.3.0, which supports the OpenCode v2
+`rtk hook opencode` integration. Existing Dockerfiles and images are not
+automatically upgraded. To regenerate, back up any edits to `.sandman/Dockerfile`
+and `.sandman/prompt.md`, run `sandman init` and accept the overwrite, then
+reapply those edits. Valid configuration is preserved except for the explicit
+overrides described above.
+
+Alternatively, update both the `# sandman rtk-version:` header and the RTK
+release URL in a customized Dockerfile to `v1.3.0`. Rebuild the image from the
+updated Dockerfile before using it; an existing image keeps its old binary.
+The generated download currently selects the x86_64 Linux musl archive.
+
 ## Trusted CA certificates
 
 Behind a TLS-inspection proxy, HTTPS downloads inside the image build fail with `curl: (60) SSL certificate problem: unable to get local issuer certificate`, because the Debian base image does not trust the proxy's certificate authority. `sandman init --ca-cert` bakes that authority into the image:
