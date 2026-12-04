@@ -186,6 +186,8 @@ const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
 	minNodeVersionForESLint       = "20.19"
+	// First Node release that no longer ships corepack.
+	minNodeVersionWithoutCorepack = "25"
 )
 
 // DefaultNodeLTSVersion returns the Node.js LTS version from the bundled version catalog.
@@ -2756,6 +2758,10 @@ func renderDotnetInstallCommand(version string) string {
 func renderNodeInstallCommand(version string) string {
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("RUN mise use -g --pin node@%s\n", version))
+	// Node 25 removed the bundled corepack; install it so the shim exists.
+	if versionAtLeast(version, minNodeVersionWithoutCorepack) {
+		out.WriteString("RUN npm install -g corepack && mise reshim\n")
+	}
 	out.WriteString("RUN corepack enable\n")
 	return out.String()
 }

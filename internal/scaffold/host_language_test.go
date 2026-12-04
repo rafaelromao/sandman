@@ -120,6 +120,49 @@ func TestScaffoldHostLanguagePresets(t *testing.T) {
 	}
 }
 
+// Node 25 and later no longer bundle corepack, so a host-selected newer Node
+// must install it before `corepack enable`; bundled-corepack lines must not.
+func TestScaffoldHostNodeProvidesCorepack(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		install bool
+	}{
+		{"22.16.0", false},
+		{"24.2.0", false},
+		{"25.0.0", true},
+		{"26.13.1", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			dir := t.TempDir()
+			s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+				if tool == "node" {
+					return tc.version, nil
+				}
+				return "", os.ErrNotExist
+			}}
+			if err := s.Scaffold(dir, Options{BuildTools: "node"}, &fakePrompter{confirm: true}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := string(data)
+			enable := strings.Index(content, "RUN corepack enable\n")
+			install := strings.Index(content, "RUN npm install -g corepack")
+			if enable < 0 {
+				t.Fatalf("Dockerfile missing corepack enable:\n%s", content)
+			}
+			if tc.install && (install < 0 || install > enable) {
+				t.Fatalf("node %s must install corepack before enabling it:\n%s", tc.version, content)
+			}
+			if !tc.install && install >= 0 {
+				t.Fatalf("node %s bundles corepack but Dockerfile installs it:\n%s", tc.version, content)
+			}
+		})
+	}
+}
+
 func TestScaffoldHostJavaVersion(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{HostVersion: func(tool string) (string, error) {
