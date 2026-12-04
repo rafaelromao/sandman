@@ -163,3 +163,43 @@ func scaffoldedDockerfile2(t *testing.T, host func(string) (string, error), opts
 	}
 	return string(data)
 }
+
+// The recipe installs gocyclo with `go install <module>@<version>` (Go 1.16+),
+// and gocyclo v0.6.0 itself needs Go 1.18. A host Go older than that must not
+// be offered: its image could not build.
+func TestScaffoldHostGoBelowTheRecipeFloorIsNeverOffered(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		offered bool
+	}{
+		{"1.15.15", false},
+		{"1.17.13", false},
+		{"1.18.0", true},
+		{"1.24.4", true},
+		{"1.26.11", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			host := func(tool string) (string, error) {
+				if tool == "go" {
+					return tc.version, nil
+				}
+				return "", os.ErrNotExist
+			}
+			p := &recordingPrompter{fakePrompter: fakePrompter{confirm: true}}
+			scaffoldedDockerfile2(t, host, Options{BuildTools: "go"}, p)
+			var sawHost bool
+			for _, offer := range p.offered {
+				for _, choice := range offer {
+					sawHost = sawHost || choice == "host"
+				}
+			}
+			if sawHost != tc.offered {
+				t.Fatalf("host offered = %v, want %v (picker: %v)", sawHost, tc.offered, p.offered)
+			}
+			unattended := scaffoldedDockerfile2(t, host, Options{BuildTools: "go"}, nil)
+			if got := strings.Contains(unattended, "go-version: "+tc.version+"\n"); got != tc.offered {
+				t.Fatalf("unattended init pinned host Go %s = %v, want %v", tc.version, got, tc.offered)
+			}
+		})
+	}
+}

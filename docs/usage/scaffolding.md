@@ -139,12 +139,16 @@ patch version must be readable. A non-interactive init uses the detected host
 version; an explicit selection still takes
 precedence. Unrecognized version formats use the bundled fallback.
 
-Two toolchains are adjusted so a host version still produces a working image.
-Java builds are vendor-specific, so a host Java is pinned by its major version
-(`java@21`), as the bundled LTS already is. Node 25 and later no longer ship
-corepack, so the Dockerfile installs the exact pinned release (`corepack@0.36.0`)
-with npm before `corepack enable`. A host Node older than 18 is not offered,
-because its recipe could not run `corepack enable`.
+A host version is offered only when the Dockerfile generated for it can build.
+A host Go older than 1.18 is not offered, because the recipe installs gocyclo
+with `go install <module>@<version>`. A host Node older than 18 is not offered,
+because its recipe could not run `corepack enable`; Node 25 and later no longer
+ship corepack, so the Dockerfile installs the exact pinned release
+(`corepack@0.36.0`) with npm before `corepack enable`.
+
+Java is never matched to the host. mise's Java builds are vendor-specific, so a
+host release cannot be pinned exactly, and the Dockerfile must record and
+install an exact release; Java keeps its bundled pin.
 
 Analyzer pins may follow a detected host patch release on the bundled
 major/minor compatibility line; otherwise Sandman keeps its bundled pin.

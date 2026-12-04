@@ -101,6 +101,9 @@ const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
 	minNodeVersionForESLint       = "20.19"
+	// The Go recipe always installs gocyclo with `go install <module>@<version>`
+	// (Go 1.16+), and gocyclo v0.6.0 itself declares Go 1.18.
+	minGoVersionForGocyclo = "1.18"
 	// First Node release that no longer ships corepack.
 	minNodeVersionWithoutCorepack = "25"
 )
@@ -1534,16 +1537,11 @@ func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (
 			return v, nil
 		}
 	}
-	version, hostSelected, err := s.resolveLanguageWithHostSelection(javaResolver, repoRoot, selector, p)
-	if err != nil {
-		return "", err
-	}
-	if hostSelected {
-		// Java builds are vendor-specific; an exact host patch release is not
-		// reliably installable, so pin the host's major version.
-		return strings.Split(version, ".")[0], nil
-	}
-	return version, nil
+	// Java is deliberately not matched to the host. mise's Java builds are
+	// vendor-specific, so a host release cannot be pinned exactly: `java@21`
+	// would resolve at image build time to whatever mise lists, and ADR-0007
+	// requires the Dockerfile to record and install an exact release.
+	return resolveVersion(javaResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveElixirVersion(repoRoot, selector string, p Prompter) (string, error) {

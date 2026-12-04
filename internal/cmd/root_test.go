@@ -41,6 +41,7 @@ func newTestDeps(t *testing.T) Dependencies {
 		Renderer:     &prompt.Engine{},
 		IssuePicker:  &fakeIssuePicker{},
 		IsTTY:        func() bool { return false },
+		HostVersion:  hermeticHostVersion,
 		RepoRoot:     ".",
 	}
 }

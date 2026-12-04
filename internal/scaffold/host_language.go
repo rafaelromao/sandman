@@ -131,10 +131,11 @@ func (s *Scaffolder) resolveLanguageWithHostCandidate(r versionResolver, root, s
 	return resolved, false, nil
 }
 
-// minHostLanguageVersion is the oldest host toolchain offered for pinning.
-// Node before 18 is end of life and, before 14.19 and 16.9, ships no corepack,
-// so a recipe built on it could not run `corepack enable`.
-var minHostLanguageVersion = map[string]string{"node": "18"}
+// minHostLanguageVersion is the oldest host toolchain offered for pinning: the
+// recipe generated for it must be able to build. Node before 18 is end of life
+// and, before 14.19 and 16.9, ships no corepack, so `corepack enable` fails. Go
+// before 1.18 cannot `go install` the gocyclo analyzer the recipe always adds.
+var minHostLanguageVersion = map[string]string{"node": "18", "go": minGoVersionForGocyclo}
 
 // hostLanguageVersion uses only unambiguous stable version strings. Project
 // hints and explicit selectors take precedence at the call site.
@@ -189,6 +190,8 @@ var languageVersionParsers = map[string]func(fields []string) string{
 	"python": namedVersionFold("python"),
 	"ruby":   namedVersionFold("ruby"),
 	"rust":   namedVersionFold("rustc"),
+	// Read for detection only: Java is never pinned from the host (ADR-0007;
+	// see resolveJavaVersion).
 	"java": func(fields []string) string {
 		if len(fields) >= 2 && (fields[0] == "openjdk" || fields[0] == "java") {
 			return strings.Trim(fields[1], `"`)

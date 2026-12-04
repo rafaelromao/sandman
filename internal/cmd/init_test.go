@@ -25,23 +25,58 @@ func installInitHostVersion(t *testing.T, output string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	// Host probes for every other tool are injected, not stubbed on PATH: a
-	// fake `go` or `node` on PATH would shadow the real one for tests that
-	// build or run it, and the runner's own tools must not change the output.
-	previous := initHostVersion
-	initHostVersion = func(string) (string, error) { return "", os.ErrNotExist }
-	t.Cleanup(func() { initHostVersion = previous })
 }
+
+// hermeticHostVersion reports no host tools, so init pins the bundled versions
+// whatever the machine running the test has installed.
+func hermeticHostVersion(string) (string, error) { return "", os.ErrNotExist }
 
 func newInitCommandForTest(t *testing.T) *cobra.Command {
 	t.Helper()
 	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
-	return NewInitCmd()
+	return NewInitCmd(WithHostVersion(hermeticHostVersion))
 }
 
 // initMiseInstall is the fail-fast mise install `sandman init` scaffolds.
 var initMiseInstall = "RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=" + scaffold.DefaultMISEVersion +
 	" MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version"
+
+// Host tool versions reach init through cmd.Dependencies, not package state.
+func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
+	installInitHostVersion(t, "2.1.2")
+	deps := newTestDeps(t)
+	deps.HostVersion = func(tool string) (string, error) {
+		switch tool {
+		case "rtk":
+			return "1.4.0", nil
+		case "mise":
+			return "2026.11.8", nil
+		}
+		return "", os.ErrNotExist
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	rootCmd := NewRootCmd(deps)
+	var buf bytes.Buffer
+	rootCmd.SetOut(&buf)
+	rootCmd.SetErr(&buf)
+	rootCmd.SetIn(strings.NewReader(""))
+	rootCmd.SetArgs([]string{"init", "--build-tools", "generic"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error: %v\n%s", err, buf.String())
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# sandman rtk-version: v1.4.0\n", "# sandman mise-version: v2026.11.8\n"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("Dockerfile missing %q:\n%s", want, data)
+		}
+	}
+}
 
 func TestInit_CreatesSandmanFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -99,7 +134,7 @@ func TestInit_OpenCodeGenerations(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, "opencode v"+tc.version)
-			cmd := NewInitCmd()
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", tc.preset})
 			err := cmd.Execute()
@@ -1382,7 +1417,7 @@ func TestInit_ModelSettingsForEveryBuiltInAgent(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-			cmd := NewInitCmd()
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(""))
 			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", agent, "--model", "implementation-model", "--variant", "high", "--review-model", "review-model", "--review-variant", "  low  "})
@@ -1409,7 +1444,7 @@ func TestInit_IndependentReviewSettings(t *testing.T) {
 			t.Run(agent+"/"+setting, func(t *testing.T) {
 				t.Chdir(t.TempDir())
 				installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-				cmd := NewInitCmd()
+				cmd := NewInitCmd(WithHostVersion(hermeticHostVersion))
 				cmd.SetOut(&bytes.Buffer{})
 				cmd.SetIn(strings.NewReader(""))
 				args := []string{"--build-tools", "generic", "--agent", agent}

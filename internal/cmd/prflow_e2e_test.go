@@ -2054,6 +2054,9 @@ func prFlowProviderNames() []string {
 func runRootCommand(t *testing.T, deps Dependencies, args ...string) (string, error) {
 	t.Helper()
 
+	if deps.HostVersion == nil {
+		deps.HostVersion = hermeticHostVersion
+	}
 	var buf bytes.Buffer
 	root := NewRootCmd(deps)
 	root.SetOut(&buf)

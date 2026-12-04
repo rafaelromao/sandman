@@ -334,10 +334,18 @@ func TestScaffoldHostJavaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# sandman java-version: 21\n", "mise use -g --pin java@21\n"} {
+	// ADR-0007: the Dockerfile records and installs an exact release. mise's
+	// Java builds are vendor-specific, so a host Java cannot be pinned exactly
+	// (`java@21` would resolve at image build time to some other release), and
+	// Java keeps the bundled exact pin.
+	bundled := BundledJavaVersion("latest")
+	for _, want := range []string{"# sandman java-version: " + bundled + "\n", "mise use -g --pin java@" + bundled + "\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated Dockerfile missing %q", want)
 		}
+	}
+	if strings.Contains(string(data), "java-version: 21\n") || strings.Contains(string(data), "java@21\n") {
+		t.Errorf("host Java was pinned by major version:\n%s", data)
 	}
 }
 
