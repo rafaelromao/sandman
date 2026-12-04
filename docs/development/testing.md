@@ -31,6 +31,35 @@ export data.
 
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
 
+To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
+install Podman and allow image-build downloads, then run:
+
+```bash
+SANDMAN_TEST_RTK_IMAGE=1 go test ./internal/scaffold -run '^TestScaffoldRTKImage$' -count=1 -timeout 20m -v
+```
+
+This opt-in test builds the complete image and checks the RTK version, hook
+help, a permitted rewrite, and an unsupported-command control.
+
+When the optional local-AI OpenCode plugin is installed, check the actual RTK
+rewrite and the plugin's shell-output policy together:
+
+```bash
+SANDMAN_LOCAL_AI_POLICY="$HOME/.config/opencode/lean-tools/lib/native-policy.mjs" \
+  go test ./internal/scaffold -run '^TestRTKLocalAIIntegration$' -count=1
+```
+
+This host-specific check requires Node, RTK and that plugin; it is not part of
+the default test suite or the sandbox-image test.
+
+To check that the release-archive lookups `sandman init` uses to confirm a host
+RTK or Elixir/OTP pair still match the real servers (they contact `github.com`
+and `builds.hex.pm`):
+
+```bash
+SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAssetLookupsAgainstTheRealServers$' -count=1 -v
+```
+
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash

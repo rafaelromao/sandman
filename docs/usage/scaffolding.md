@@ -33,6 +33,32 @@ Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` w
 
 Review prompt files are write-if-missing: existing `.sandman/reviews/review-prompt.md` and `.sandman/reviews/quality-rules.md` files are preserved so local edits survive re-initialization.
 
+### Upgrading RTK
+
+New Dockerfiles use the host RTK version when its executable supports the
+OpenCode hook and reports a supported version; otherwise they pin RTK v1.3.0.
+They also select the host mise version when it reports a valid release version.
+Existing Dockerfiles and images are not
+automatically upgraded. To regenerate, back up any edits to `.sandman/Dockerfile`
+and `.sandman/prompt.md`, then run `sandman init --build-tools <preset>` with the
+`build_tools` value from `.sandman/config.yaml`, accept the overwrite, and
+reapply those edits. Valid configuration is preserved except for the explicit
+overrides described above.
+
+Pass the configured preset explicitly. `init` keeps `build_tools` in
+`config.yaml` but renders the Dockerfile for the preset chosen on this run, and
+without `--build-tools` that is the repository's detected preset or the
+`generic` default. If it differs from the configured one, runs stop with
+`scaffold metadata drift: Dockerfile build-tools "generic" does not match
+expected "node"`. Language versions are resolved again too: pass
+`--tool-version` to keep a specific one.
+
+Alternatively, as the minimal upgrade for a customized Dockerfile, update both
+the `# sandman rtk-version:` header and the RTK release URL to `v1.3.0` and
+leave everything else alone. Rebuild the image from the updated Dockerfile
+before using it; an existing image keeps its old binary. The generated download
+currently selects the x86_64 Linux musl archive.
+
 ## Trusted CA certificates
 
 Behind a TLS-inspection proxy, HTTPS downloads inside the image build fail with `curl: (60) SSL certificate problem: unable to get local issuer certificate`, because the Debian base image does not trust the proxy's certificate authority. `sandman init --ca-cert` bakes that authority into the image:
@@ -106,6 +132,99 @@ Supported selectors vary by preset, but the common choices are:
 | Version shorthand | Use a version such as `20`, `22`, `3.12`, `1.24`, or `17` |
 
 If `--tool-version` is omitted, Sandman uses repository hints when possible, otherwise it picks the preset default.
+When no repository hint or explicit selector exists, init offers the host
+toolchain version when it can read an exact version. A non-interactive init uses
+the detected host version; an explicit selection still takes precedence.
+Unrecognized version formats use the bundled fallback.
+
+A host version is offered only when the Dockerfile generated for it can build.
+Each floor below was checked by installing the release the way the recipe does:
+
+- A host Go older than 1.18 is not offered, because the recipe installs gocyclo
+  with `go install <module>@<version>`.
+- A host Node older than 18 is not offered, because its recipe could not run
+  `corepack enable`; Node 25 and later no longer ship corepack, so the
+  Dockerfile installs the exact pinned release (`corepack@0.36.0`) with npm
+  before `corepack enable`.
+- A host Rust older than 1.31 is not offered: the recipe runs
+  `rustup component add rustfmt clippy`, and Rust 1.28 to 1.30 have no `rustfmt`
+  component.
+- A host .NET SDK older than 6.0 is not offered. The image is Debian 12 (ICU 72,
+  OpenSSL 3): .NET Core 3.1 aborts at `dotnet --version`, so
+  `mise use -g --pin dotnet@3.1.426` fails its own post-install check, and .NET 5
+  passes that but aborts at `dotnet new console` with "No usable version of
+  libssl was found" because it needs OpenSSL 1.x. 6.0.100 and later create, build
+  and run a project.
+- A host Elixir and OTP pair has the checks described below.
+- A host mise older than the bundled one is not used. Every preset installs its
+  toolchain with mise, and older releases can lack a backend a recipe needs:
+  mise 2024.12.14 has no core `dotnet` backend, so it cannot install any SDK, an
+  explicitly selected one included. A newer host mise is used.
+
+An analyzer is provisioned only when the selected toolchain can run it, and the
+`# sandman analyzers:` line and the install command always agree. ESLint
+declares `^20.19.0 || ^22.13.0 || >=24` for Node, which is not one minimum: Node
+21, 23 and 22.0 to 22.12 fall between its ranges. On those the toolchain is
+still pinned and the analyzers line reads `manual`, because ESLint would crash
+there.
+
+Two host versions are used only when the exact archive the Dockerfile
+downloads for them is confirmed to exist, because a version that runs on the
+host may have no published build for the image:
+
+- **RTK.** A host RTK is used when it supports `rtk hook opencode`, is at least
+  `1.3.0`, and its Linux archive
+  (`rtk-x86_64-unknown-linux-musl.tar.gz` for that release) answers a lookup.
+  A release without that archive keeps the bundled pin.
+- **Elixir and OTP.** The running OTP version must match the version Elixir was
+  compiled with and its exact patch version must be readable. The pair is
+  offered only when Elixir is at least `1.13.0` (the oldest the bundled Credo
+  supports), OTP is at least `27.2.2` (OTP 27.2.1's TLS client rejects the
+  certificate `builds.hex.pm` serves, so `mix local.hex` fails), and mise has a
+  **checksummed** record for both precompiled builds in the catalogs it reads
+  (`builds/otp/amd64/ubuntu-22.04/builds.txt` and `builds/elixir/builds.txt`).
+  The archive existing is not enough: mise refuses an OTP record without a
+  checksum ("Hex OTP build record for OTP-26.2.5 has no checksum"), and the
+  Ubuntu 22.04 catalog has checksummed records only from OTP 27.2.1. A
+  distribution's Erlang (Ubuntu 22.04 ships OTP 24, Debian 12 OTP 25) is
+  therefore not offered; a matching major version alone is never enough.
+
+Each lookup is one bounded request (5 seconds, redirects not followed, no
+archive downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
+published asset really gets confirms it: from GitHub a `HEAD` answered by a
+redirect to its release storage (an `https` URL on `githubusercontent.com` under
+`/github-production-release-asset`); from `builds.hex.pm` a `GET` of the build
+catalog (at most 4 MiB) that contains the record with a SHA-256 checksum. A
+`404`, a login redirect, a `304`, an HTML page, a record without a checksum, any
+other status, a timeout and a host without a rule are all "not confirmed". If
+the host version equals the bundled pin, no lookup happens. When a lookup fails, for example
+offline, the version cannot be confirmed and init keeps the bundled pin. mise,
+Claude Code and the analyzers are not looked up: init pins them from what the
+tool reports, and a host build that was never released is not detected.
+
+Python and Ruby are never matched to the host either. mise installs Python from
+python-build-standalone builds and verifies each one's GitHub attestation, so
+builds from before attestations existed fail (`python@3.10.2` and
+`python@3.12.1` do; Ubuntu 24.04 ships 3.12.3). The recipe installs Ruby with
+`MISE_RUBY_COMPILE=false`, which needs a precompiled build, and mise publishes
+those only for some releases (`ruby@3.1.0` and `ruby@2.7.8` fail). A distribution
+release of either could therefore break the image build, so both keep their
+bundled pins.
+
+Java is never matched to the host. mise's Java builds are vendor-specific, so a
+host release cannot be installed exactly, and Java keeps its bundled pin. That
+pin follows [ADR-0007](../adr/0007-buildtoolspreset-and-pinned-init-scaffolding.md)'s
+exact-pin rule with one existing exception: the bundled LTS pin is recorded
+exactly (`# sandman java-version: 17.0.10`) but installed by its major version
+(`mise use -g --pin java@17`), because mise cannot install that patch release.
+
+Analyzer pins may follow a detected host patch release on the bundled
+major/minor compatibility line; otherwise Sandman keeps its bundled pin.
+`init` reads each tool's own version output: ESLint, Radon and PMD report it
+with `--version`, and the Go analyzers (gocognit, gocyclo) through the module
+metadata that `go version -m` reads from their binaries. Crap4DotNet must be a
+global tool on `PATH`. Flog's `--version` does not report a version, so Flog
+keeps its bundled pin. Clippy follows the selected Rust toolchain.
 
 ## Non-interactive init
 

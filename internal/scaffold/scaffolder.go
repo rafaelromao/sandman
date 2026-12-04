@@ -31,6 +31,42 @@ import (
 // the user's actual installed opencode.
 var probeOpencodeVersion = opencode.VersionProbe
 
+var sharedVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+var defaultHostVersionProbe = probeSharedToolVersion
+
+func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
+	probe := s.HostVersion
+	if probe == nil {
+		probe = defaultHostVersionProbe
+	}
+	version, err := probe(tool)
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if err != nil || !sharedVersionPattern.MatchString(version) {
+		return fallback
+	}
+	if tool == "rtk" && !versionAtLeast(version, "1.3.0") {
+		return fallback
+	}
+	// Every preset recipe installs its toolchain with mise, and the bundled mise
+	// is the release they were validated with. An older host mise can lack a
+	// backend a recipe uses: mise 2024.12.14 has no core dotnet backend, so
+	// `mise use -g --pin dotnet@<any SDK>` fails with "asdf plugin dotnet is not
+	// installed", whichever SDK was selected. A newer one is accepted.
+	if tool == "mise" && !versionAtLeast(version, strings.TrimPrefix(fallback, "v")) {
+		return fallback
+	}
+	pinned := "v" + version
+	// The hook check proves the host RTK can run the hook, not that a release
+	// archive exists for the Linux image: a build from source or a new version
+	// may have no published asset. The bundled pin is known good, so it is
+	// never looked up.
+	if tool == "rtk" && pinned != fallback && !s.assetAvailable(rtkArchiveURL(pinned)) {
+		return fallback
+	}
+	return pinned
+}
+
 const defaultBuildToolsPreset = "generic"
 
 const goBuildToolsPreset = "go"
@@ -51,7 +87,11 @@ const javaBuildToolsPreset = "java"
 
 const DefaultMISEVersion = "v2026.5.8"
 
-const DefaultRTKVersion = "v0.42.0"
+const DefaultRTKVersion = "v1.3.0"
+
+// DefaultCorepackVersion is installed with npm on Node releases that no longer
+// bundle corepack, so the pin stays exact (ADR-0007).
+const DefaultCorepackVersion = "0.36.0"
 
 const DefaultGocognitVersion = "v1.2.1"
 
@@ -62,6 +102,11 @@ const DefaultRadonVersion = "6.0.1"
 const DefaultESLintVersion = "10.8.0"
 
 const DefaultCredoVersion = "1.7.19"
+
+// minElixirVersionForCredo is the oldest Elixir the bundled Credo supports: its
+// hex.pm release declares `elixir: ">= 1.13.0"`. A host Elixir below it would
+// build an image whose Credo install fails. Raise it with DefaultCredoVersion.
+const minElixirVersionForCredo = "1.13.0"
 
 const DefaultFlogVersion = "4.9.4"
 
@@ -76,7 +121,28 @@ const DefaultCrap4DotnetVersion = "0.1.1"
 const (
 	minGoVersionForGocognit       = "1.24.0"
 	minDotnetVersionForDotnetCrap = "8.0"
-	minNodeVersionForESLint       = "20.19"
+	// First .NET SDK line that works on the image (Debian 12: ICU 72, OpenSSL
+	// 3). .NET Core 3.1 aborts at `dotnet --version` ("Couldn't find a valid
+	// ICU package installed on the system"), and .NET 5 passes that but aborts
+	// at `dotnet new console` ("No usable version of libssl was found") because
+	// it needs OpenSSL 1.x. 6.0.100, the first release of its line, and later
+	// create, build and run a project.
+	minDotnetVersionOnBookworm = "6.0"
+	// First Erlang/OTP release whose TLS client accepts the certificate
+	// builds.hex.pm serves, so `mix local.hex` works. OTP 27.2.1 fails it
+	// (`unsupported_certificate`); 27.2.2 through 29.1.2 pass. mise's build
+	// catalog has a checksummed record from 27.2.1, so the catalog alone does
+	// not exclude it.
+	minOTPVersionForHex = "27.2.2"
+	// First stable Rust whose toolchain ships both components the Rust recipe
+	// adds with `rustup component add rustfmt clippy`: 1.28 to 1.30 fail with
+	// "toolchain does not contain component 'rustfmt'" (checked with rustup).
+	minRustVersionForComponents = "1.31.0"
+	// The Go recipe always installs gocyclo with `go install <module>@<version>`
+	// (Go 1.16+), and gocyclo v0.6.0 itself declares Go 1.18.
+	minGoVersionForGocyclo = "1.18"
+	// First Node release that no longer ships corepack.
+	minNodeVersionWithoutCorepack = "25"
 )
 
 // DefaultNodeLTSVersion returns the Node.js LTS version from the bundled version catalog.
@@ -120,6 +186,7 @@ type BuildToolsPreset struct {
 	SharedPackages []string
 	ExtraPackages  []string
 	MiseVersion    string
+	RTKVersion     string
 }
 
 // Prompter asks the user for confirmation or selection interactively.
@@ -259,6 +326,10 @@ type agentInstaller struct {
 	// is nil when init always pins the catalog head.
 	probeHostVersion func() (string, error)
 	validateVersion  func(string) error
+	hostTool         string
+	minHostVersion   string
+	hostMajor        string
+	parseHostVersion func([]string) (string, error)
 }
 
 // InstallCommand renders the Dockerfile instruction that installs version.
@@ -309,7 +380,16 @@ var agentInstallers = map[string]agentInstaller{
 	},
 
 	"claude": {
-		packageName: "@anthropic-ai/claude-code",
+		packageName:    "@anthropic-ai/claude-code",
+		hostTool:       "claude",
+		minHostVersion: "2.1.277",
+		hostMajor:      "2.",
+		parseHostVersion: func(fields []string) (string, error) {
+			if len(fields) < 3 || fields[1] != "(Claude" || fields[2] != "Code)" {
+				return "", fmt.Errorf("unrecognized claude version")
+			}
+			return fields[0], nil
+		},
 	},
 }
 
@@ -517,6 +597,13 @@ type Scaffolder struct {
 	// TLSTrust is the host trust seam for `--ca-cert auto`; the zero value
 	// probes the real download hosts with the host's trust store.
 	TLSTrust TLSTrust
+	// HostVersion returns a validated host tool version. Nil uses host probes.
+	HostVersion func(tool string) (string, error)
+	// AssetAvailable reports whether a release asset exists at a URL. A host
+	// tool version is used only when the asset the Dockerfile would download
+	// for it is confirmed; an error or false keeps the bundled pin. Nil asks
+	// the real server with one bounded request.
+	AssetAvailable func(url string) (bool, error)
 }
 
 // resolveGitignore returns the configured GitignoreRuleWriter, falling
@@ -599,6 +686,12 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		return err
 	}
 	agentVersion := resolveAgentVersion(defaultAgent)
+	if installer := agentInstallers[defaultAgent]; installer.hostTool != "" {
+		hostVersion := strings.TrimPrefix(s.hostSharedVersion(installer.hostTool, "v"+agentVersion), "v")
+		if strings.HasPrefix(hostVersion, installer.hostMajor) && versionAtLeast(hostVersion, installer.minHostVersion) {
+			agentVersion = hostVersion
+		}
+	}
 	if validate := agentInstallers[defaultAgent].validateVersion; validate != nil {
 		if err := validate(agentVersion); err != nil {
 			return err
@@ -618,61 +711,16 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if err != nil {
 		return err
 	}
+	preset.MiseVersion = s.hostSharedVersion("mise", DefaultMISEVersion)
+	preset.RTKVersion = s.hostSharedVersion("rtk", DefaultRTKVersion)
 
-	goVersion := ""
-	dotnetVersion := ""
-	nodeVersion := ""
-	pythonVersion := ""
-	elixirVersion := ""
-	erlangVersion := ""
-	rubyVersion := ""
-	rustVersion := ""
-	javaVersion := ""
-	if preset.Name == goBuildToolsPreset {
-		goVersion, err = s.resolveGoVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == dotnetBuildToolsPreset {
-		dotnetVersion, err = s.resolveDotnetVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == nodeBuildToolsPreset {
-		nodeVersion, err = s.resolveNodeVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == pythonBuildToolsPreset {
-		pythonVersion, err = s.resolvePythonVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == elixirBuildToolsPreset {
-		elixirVersion, err = s.resolveElixirVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-		erlangVersion, err = deriveErlangOTPFromElixir(elixirVersion)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == rubyBuildToolsPreset {
-		rubyVersion, err = s.resolveRubyVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == rustBuildToolsPreset {
-		rustVersion, err = s.resolveRustVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
-	} else if preset.Name == javaBuildToolsPreset {
-		javaVersion, err = s.resolveJavaVersion(repoRoot, opts.ToolVersion, p)
-		if err != nil {
-			return err
-		}
+	toolchain, err := s.resolveToolchainVersions(preset.Name, repoRoot, opts.ToolVersion, p)
+	if err != nil {
+		return err
 	}
+	goVersion, dotnetVersion, nodeVersion := toolchain.goVersion, toolchain.dotnetVersion, toolchain.nodeVersion
+	pythonVersion, elixirVersion, erlangVersion := toolchain.pythonVersion, toolchain.elixirVersion, toolchain.erlangVersion
+	rubyVersion, rustVersion, javaVersion := toolchain.rubyVersion, toolchain.rustVersion, toolchain.javaVersion
 
 	parallel := config.DefaultParallel
 	if opts.Parallel > 0 {
@@ -1506,23 +1554,29 @@ func elixirMixProjectValue(line string) string {
 }
 
 func (s *Scaffolder) resolveGoVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(goResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(goResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveDotnetVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(dotnetResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(dotnetResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveNodeVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(nodeResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(nodeResolver, repoRoot, selector, p)
 }
 
+// resolveRubyVersion never follows the host. The recipe installs Ruby with
+// `MISE_RUBY_COMPILE=false`, which needs a precompiled build, and mise publishes
+// those only for some releases: installing mise's `ruby@3.1.0` or `ruby@2.7.8`
+// fails with "no precompiled ruby found", and those are the releases a
+// distribution ships. A host release cannot be assumed installable, so Ruby
+// keeps its bundled pins (see resolveJavaVersion).
 func (s *Scaffolder) resolveRubyVersion(repoRoot, selector string, p Prompter) (string, error) {
 	return resolveVersion(rubyResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveRustVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(rustResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(rustResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (string, error) {
@@ -1531,11 +1585,18 @@ func (s *Scaffolder) resolveJavaVersion(repoRoot, selector string, p Prompter) (
 			return v, nil
 		}
 	}
+	// Java is deliberately not matched to the host. mise's Java builds are
+	// vendor-specific, so a host release cannot be installed exactly: a pin
+	// such as `java@21` resolves at image build time to whatever mise lists,
+	// which would break ADR-0007's exact-pin rule for every host-selected
+	// Java. The bundled pins stay. The one existing exception is the bundled
+	// LTS pin, which is recorded exactly but installed by its major version
+	// (see renderJavaInstallCommand).
 	return resolveVersion(javaResolver, repoRoot, selector, p)
 }
 
 func (s *Scaffolder) resolveElixirVersion(repoRoot, selector string, p Prompter) (string, error) {
-	return resolveVersion(elixirResolver, repoRoot, selector, p)
+	return s.resolveLanguageWithHost(elixirResolver, repoRoot, selector, p)
 }
 
 // versionResolver parameterises the shared tool-resolution algorithm with
@@ -2220,8 +2281,24 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 		fmt.Fprintf(&out, "# sandman java-version: %s\n", javaVersion)
 	}
 	fmt.Fprintf(&out, "# sandman mise-version: %s\n", preset.MiseVersion)
-	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", DefaultRTKVersion)
-	fmt.Fprintf(&out, "%s\n", renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion))
+	rtkVersion := preset.RTKVersion
+	if rtkVersion == "" {
+		rtkVersion = DefaultRTKVersion
+	}
+	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtkVersion)
+	analyzers := analyzerList(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
+	metadata := renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
+	install := renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion)
+	for _, analyzer := range analyzers {
+		name, fallback, ok := strings.Cut(analyzer, "@")
+		if !ok || name == "clippy" {
+			continue
+		}
+		version := s.hostAnalyzerVersion(name, fallback)
+		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
+		install = strings.ReplaceAll(install, fallback, version)
+	}
+	fmt.Fprintf(&out, "%s\n", metadata)
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
 	fmt.Fprintf(&out, "FROM %s\n", preset.BaseImage)
 	aptPackages := append([]string{}, preset.SharedPackages...)
@@ -2265,12 +2342,42 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 	if preset.Name == javaBuildToolsPreset {
 		out.WriteString(renderJavaInstallCommand(javaVersion))
 	}
-	out.WriteString(renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion))
+	out.WriteString(install)
 	out.WriteString(renderAgentInstallCommand(defaultAgent, agentVersion))
-	out.WriteString(renderRTKInstallCommand())
+	out.WriteString(renderRTKInstallCommand(rtkVersion))
 	return out.String()
 }
 
+// hostAnalyzerVersion accepts only patch releases on the bundled compatibility
+// line; other versions may require a newer language runtime or change CLI behavior.
+func (s *Scaffolder) hostAnalyzerVersion(tool, fallback string) string {
+	probe := s.HostVersion
+	if probe == nil {
+		probe = defaultHostVersionProbe
+	}
+	version, err := probe(tool)
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	base := strings.TrimPrefix(fallback, "v")
+	if err != nil || !sharedVersionPattern.MatchString(version) {
+		return fallback
+	}
+	parts := strings.Split(version, ".")
+	baseParts := strings.Split(base, ".")
+	if parts[0] != baseParts[0] || parts[1] != baseParts[1] {
+		return fallback
+	}
+	if strings.HasPrefix(fallback, "v") {
+		return "v" + version
+	}
+	return version
+}
+
+// resolvePythonVersion never follows the host. mise installs Python from
+// python-build-standalone builds and verifies each one's GitHub attestation, and
+// builds from before attestations existed fail ("No GitHub artifact attestations
+// found"): `python@3.10.2` and `python@3.12.1` do, and 3.12.3 is what Ubuntu 24.04
+// ships. A host release cannot be assumed installable, so Python keeps its
+// bundled pins (see resolveJavaVersion).
 func (s *Scaffolder) resolvePythonVersion(repoRoot, selector string, p Prompter) (string, error) {
 	return resolveVersion(pythonResolver, repoRoot, selector, p)
 }
@@ -2483,6 +2590,30 @@ func renderAnalyzerMetadataLine(preset, goVersion, nodeVersion, dotnetVersion, r
 	return "# sandman analyzers: " + strings.Join(analyzers, ",")
 }
 
+// nodeSupportsESLint reports whether the bundled ESLint runs on a Node release.
+// ESLint declares `engines.node: ^20.19.0 || ^22.13.0 || >=24`, which is not a
+// single minimum: Node 21, 23 and 22.0 to 22.12 fall between its ranges, and
+// ESLint crashes there (`util.styleText is not a function`). The metadata line
+// and the install command both ask this one predicate. Raise it with
+// DefaultESLintVersion.
+func nodeSupportsESLint(nodeVersion string) bool {
+	nodeVersion = strings.TrimPrefix(strings.TrimSpace(nodeVersion), "v")
+	major, err := strconv.Atoi(strings.SplitN(nodeVersion, ".", 2)[0])
+	if err != nil {
+		return false
+	}
+	// A bare major resolves to its newest release, which clears the minor floor.
+	exact := strings.Contains(nodeVersion, ".")
+	switch {
+	case major == 20:
+		return !exact || versionAtLeast(nodeVersion, "20.19")
+	case major == 22:
+		return !exact || versionAtLeast(nodeVersion, "22.13")
+	default:
+		return major >= 24
+	}
+}
+
 func analyzerList(preset, goVersion, nodeVersion, dotnetVersion, rustVersion string) []string {
 	switch preset {
 	case goBuildToolsPreset:
@@ -2498,7 +2629,7 @@ func analyzerList(preset, goVersion, nodeVersion, dotnetVersion, rustVersion str
 		}
 		return []string{"dotnet-crap@" + DefaultCrap4DotnetVersion}
 	case nodeBuildToolsPreset:
-		if !versionAtLeast(nodeVersion, minNodeVersionForESLint) {
+		if !nodeSupportsESLint(nodeVersion) {
 			return nil
 		}
 		return []string{"eslint@" + DefaultESLintVersion}
@@ -2534,7 +2665,7 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 		return "RUN dotnet tool install -g Crap4DotNet --version " + DefaultCrap4DotnetVersion + "\n" +
 			"ENV PATH=\"/root/.dotnet/tools:$PATH\"\n"
 	case nodeBuildToolsPreset:
-		if !versionAtLeast(nodeVersion, minNodeVersionForESLint) {
+		if !nodeSupportsESLint(nodeVersion) {
 			return ""
 		}
 		return "RUN npm install -g eslint@" + DefaultESLintVersion + "\n"
@@ -2550,7 +2681,7 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 	case rustBuildToolsPreset:
 		return ""
 	case javaBuildToolsPreset:
-		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F7.27.0/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion)
+		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F%s/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion, DefaultPMDVersion)
 	default:
 		return ""
 	}
@@ -2567,6 +2698,11 @@ func renderDotnetInstallCommand(version string) string {
 func renderNodeInstallCommand(version string) string {
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("RUN mise use -g --pin node@%s\n", version))
+	// Node 25 removed the bundled corepack; install an exact release so the
+	// shim exists and the pin stays reproducible (ADR-0007).
+	if versionAtLeast(version, minNodeVersionWithoutCorepack) {
+		out.WriteString(fmt.Sprintf("RUN npm install -g corepack@%s && mise reshim\n", DefaultCorepackVersion))
+	}
 	out.WriteString("RUN corepack enable\n")
 	return out.String()
 }
@@ -2667,8 +2803,8 @@ func agentInstallName(agent string) string {
 	return installer.InstallName()
 }
 
-func renderRTKInstallCommand() string {
-	return fmt.Sprintf("RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n", DefaultRTKVersion)
+func renderRTKInstallCommand(version string) string {
+	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
 }
 
 func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVersion string, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {

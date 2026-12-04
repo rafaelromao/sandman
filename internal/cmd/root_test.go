@@ -34,14 +34,16 @@ import (
 func newTestDeps(t *testing.T) Dependencies {
 	t.Helper()
 	return Dependencies{
-		BatchRunner:  &fakeBatchRunner{},
-		ConfigStore:  &fakeStore{config: &config.Config{Agent: "opencode", ReviewCommand: "/oc review"}},
-		EventLog:     &fakeEventLog{},
-		GitHubClient: &fakeGitHubClient{},
-		Renderer:     &prompt.Engine{},
-		IssuePicker:  &fakeIssuePicker{},
-		IsTTY:        func() bool { return false },
-		RepoRoot:     ".",
+		BatchRunner:    &fakeBatchRunner{},
+		ConfigStore:    &fakeStore{config: &config.Config{Agent: "opencode", ReviewCommand: "/oc review"}},
+		EventLog:       &fakeEventLog{},
+		GitHubClient:   &fakeGitHubClient{},
+		Renderer:       &prompt.Engine{},
+		IssuePicker:    &fakeIssuePicker{},
+		IsTTY:          func() bool { return false },
+		HostVersion:    hermeticHostVersion,
+		AssetAvailable: hermeticAssetAvailable,
+		RepoRoot:       ".",
 	}
 }
 
