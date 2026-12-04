@@ -76,19 +76,10 @@ func probeSharedToolVersion(tool string) (string, error) {
 		}
 		return fields[0], nil
 	}
-	if parser := hostAgentVersionParsers[tool]; parser != nil {
-		return parser(fields)
+	if installer, ok := agentInstallers[tool]; ok && installer.parseHostVersion != nil {
+		return installer.parseHostVersion(fields)
 	}
 	return "", fmt.Errorf("unsupported host tool %q", tool)
-}
-
-var hostAgentVersionParsers = map[string]func([]string) (string, error){
-	"claude": func(fields []string) (string, error) {
-		if len(fields) < 3 || fields[1] != "(Claude" || fields[2] != "Code)" {
-			return "", fmt.Errorf("unrecognized claude version")
-		}
-		return fields[0], nil
-	},
 }
 
 const defaultBuildToolsPreset = "generic"
@@ -323,6 +314,7 @@ type agentInstaller struct {
 	hostTool         string
 	minHostVersion   string
 	hostMajor        string
+	parseHostVersion func([]string) (string, error)
 }
 
 // InstallCommand renders the Dockerfile instruction that installs version.
@@ -377,6 +369,12 @@ var agentInstallers = map[string]agentInstaller{
 		hostTool:       "claude",
 		minHostVersion: "2.1.277",
 		hostMajor:      "2.",
+		parseHostVersion: func(fields []string) (string, error) {
+			if len(fields) < 3 || fields[1] != "(Claude" || fields[2] != "Code)" {
+				return "", fmt.Errorf("unrecognized claude version")
+			}
+			return fields[0], nil
+		},
 	},
 }
 

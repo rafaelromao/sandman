@@ -109,6 +109,10 @@ func TestScaffoldRTKImage(t *testing.T) {
 	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
+	meta, found, err := readDockerfileMetadata(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil || !found {
+		t.Fatalf("read generated metadata: found=%v err=%v", found, err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	build := exec.CommandContext(ctx, "podman", "build", "-q", "-f", filepath.Join(dir, ".sandman", "Dockerfile"), dir)
@@ -128,7 +132,7 @@ func TestScaffoldRTKImage(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if got := run("--version"); got != "rtk 1.3.0" {
+	if got := run("--version"); got != "rtk "+strings.TrimPrefix(meta.RtkVersion, "v") {
 		t.Fatalf("unexpected version: %s", got)
 	}
 	run("hook", "opencode", "--help")
