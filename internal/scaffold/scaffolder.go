@@ -51,7 +51,7 @@ const javaBuildToolsPreset = "java"
 
 const DefaultMISEVersion = "v2026.5.8"
 
-const DefaultRTKVersion = "v0.42.0"
+const DefaultRTKVersion = "v1.3.0"
 
 const DefaultGocognitVersion = "v1.2.1"
 
