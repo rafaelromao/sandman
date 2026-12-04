@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -89,9 +90,11 @@ func TestScaffoldRTKImage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	build := exec.CommandContext(ctx, "podman", "build", "-q", "-f", filepath.Join(dir, ".sandman", "Dockerfile"), dir)
-	image, err := build.CombinedOutput()
+	var stderr bytes.Buffer
+	build.Stderr = &stderr
+	image, err := build.Output()
 	if err != nil {
-		t.Fatalf("build generated sandbox: %v\n%s", err, image)
+		t.Fatalf("build generated sandbox: %v\n%s", err, stderr.String())
 	}
 	id := strings.TrimSpace(string(image))
 	run := func(args ...string) string {
