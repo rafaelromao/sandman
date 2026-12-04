@@ -993,6 +993,9 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 
 func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
 	s.decisionPRHead = ""
+	s.managedCIShortage = nil
+	s.shortageProgress = false
+	s.managedCIIdentityChanged = false
 	if s.deps.githubClient == nil {
 		return lifecycleVerdict{}
 	}
@@ -1112,6 +1115,17 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		gate = lifecycleGate(checkPRExternalGateForPR(pr, headSHA, true))
 	}
 	if err == nil && pr != nil && !pr.Merged && strings.EqualFold(strings.TrimSpace(pr.State), "open") {
+		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
+			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
+			if foldErr != nil {
+				return s.ciShortageUnavailable(branch, foldErr)
+			}
+			s.shortageAnchor = fold.predecessor
+			if fold.open {
+				s.shortageCheckpoint = &fold.state
+				s.shortageAnchor = s.shortageCheckpoint
+			}
+		}
 		managedCI := s.observeManagedCIFailureForAttempt(
 			ctx, pr, headSHA, repository, runID, branch, worktreeHeadSHA,
 		)
@@ -1124,9 +1138,51 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		confirmedIndependentCI = managedCI.Failure.IndependentFailure
 		managedCIObservationUnknown = managedCI.Failure.Unknown
 		managedCIReplacementFailure = managedCI.ReplacementFailure
+		s.managedCIShortage = managedCIShortageCandidateFor(managedCI.Failure, pr, headSHA)
+		if s.managedCIIdentityChanged {
+			s.managedCIShortage = nil
+			managedCISource = nil
+		}
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
 			err = managedCI.Error
 		}
+		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
+			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
+			managedCIReplacement == nil && !confirmedIndependentCI &&
+			!strings.EqualFold(pr.StatusCheckRollup, "success") && !ciRecoveryMergeConflict(pr) {
+			// The predecessor supplies identity and a replay fence, not the
+			// new Run's deadline. Persist this window before waiting on reads.
+			now := s.runtimeNow()
+			state := *s.shortageAnchor
+			state.Window = recoveryWindow{WindowStarted: now, NextAttempt: now}
+			state.Writes, state.LastWriteUnixSeconds, state.NotBeforeUnixSeconds = 0, 0, 0
+			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+			s.shortageCheckpoint = &state
+		}
+	}
+	if s.shortageCheckpoint != nil && pr != nil {
+		state := *s.shortageCheckpoint
+		baseChanged := pr.Number == state.PullRequest && strings.EqualFold(pr.HeadRefOid, state.HeadSHA) &&
+			(pr.BaseRefName != "" && pr.BaseRefName != state.Source.BaseRefName ||
+				pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, state.Source.BaseSHA))
+		if baseChanged || s.managedCIIdentityChanged {
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+		}
+		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
+			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
+			pr.Number != s.shortageCheckpoint.PullRequest ||
+			pr.BaseRefName != "" && pr.BaseRefName != s.shortageCheckpoint.Source.BaseRefName ||
+			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, s.shortageCheckpoint.Source.BaseSHA) ||
+			pr.HeadRefOid != "" && !strings.EqualFold(pr.HeadRefOid, s.shortageCheckpoint.HeadSHA) ||
+			strings.EqualFold(pr.StatusCheckRollup, "success") && !ciActive(pr, headSHA) ||
+			managedCIReplacement != nil || confirmedIndependentCI
 	}
 
 	if gate == lifecycleGateNone {
@@ -1177,6 +1233,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			lookupError = "refresh-failed"
 		}
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
 		if !established && usageLimitReached && attemptNeedsRetry(attemptStatus) {
 			// Provider quota recovery owns recognized usage-limit failures;
 			// do not replace that gate with a GitHub outage wait.
@@ -1248,6 +1307,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		evidence.payload = map[string]any{}
 	}
 	if retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA); established {
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
 		// This observation's managed review clock is authoritative; a quota
 		// overlay retained from an earlier await must not mask expiry.
 		evidence.payload = mergeLifecycleDiagnostics(withoutManagedReviewClock(retained), evidence.payload)
@@ -1298,7 +1360,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			switch strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup)) {
 			case "pending", "in_progress", "queued", "failure":
 				if waitExecution != nil {
-					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				} else {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
 				}
@@ -1307,7 +1369,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 				// execution binds or advances the CI wait; otherwise keep the
 				// ordinary conflicting-head registration below.
 				if waitExecution != nil {
-					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
 				} else if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
 					strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
 					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)

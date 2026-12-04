@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -458,7 +459,6 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 		}
 		return nil
 	}
-
 	holders, err := worktreePathsForBranch(repoPath, localRef)
 	if err != nil {
 		return fmt.Errorf("sync base branch %q: list worktrees: %w", sourceBranch, err)
@@ -612,6 +612,26 @@ func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
 	return paths, nil
 }
 
+func gitStatusLostWorktree(output []byte, checkout string) bool {
+	const prefix = "fatal: Invalid path '"
+	const suffix = "': No such file or directory"
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		path, ok := strings.CutPrefix(string(line), prefix)
+		if !ok {
+			continue
+		}
+		path, ok = strings.CutSuffix(path, suffix)
+		if ok && strings.HasSuffix(path, "/.git/worktrees") {
+			return true
+		}
+		root := filepath.Join(checkout, ".sandman", "worktrees")
+		if ok && filepath.IsAbs(path) && filepath.Dir(filepath.Clean(path)) == root {
+			return true
+		}
+	}
+	return false
+}
+
 func gitMergeBaseIsAncestor(dir, a, b string) (bool, error) {
 	cmd := exec.Command("git", "merge-base", "--is-ancestor", a, b)
 	cmd.Dir = dir
@@ -662,8 +682,7 @@ func readWorktreeGit(dir string, retryable func(string) bool, args ...string) ([
 
 func checkedOutWorktreeStatus(dir string) ([]byte, error) {
 	return readWorktreeGit(dir, func(line string) bool {
-		return strings.HasPrefix(line, "fatal: Invalid path '") &&
-			strings.HasSuffix(line, "/.git/worktrees': No such file or directory")
+		return gitStatusLostWorktree([]byte(line), dir)
 	}, "status", "--porcelain", "--untracked-files=normal")
 }
 

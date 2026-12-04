@@ -68,7 +68,10 @@ func (s *lifecycleObserver) priorOperationEvidence(runID, branch, head string) (
 		data, _ := json.Marshal(ci)
 		var registration ciWaitRegistration
 		if json.Unmarshal(data, &registration) == nil && strings.EqualFold(registration.HeadSHA, head) {
-			if _, validationErr := ciWaitEvidenceFromRegistration(registration, registration.PullRequest); validationErr == nil && registration.PullRequest > 0 {
+			retired := s.ciWaitBindingRetired(registration)
+			s.retiredAwaitCI = s.retiredAwaitCI || retired
+			if _, validationErr := ciWaitEvidenceFromRegistration(registration, registration.PullRequest); validationErr == nil &&
+				registration.PullRequest > 0 && !retired {
 				evidence["ci_wait"] = cloneLifecycleExtras(ci)
 				valid = true
 			}
@@ -89,6 +92,16 @@ func (s *lifecycleObserver) priorOperationEvidence(runID, branch, head string) (
 		return map[string]any{}, false
 	}
 	return evidence, true
+}
+
+func (s *lifecycleObserver) ciWaitBindingRetired(registration ciWaitRegistration) bool {
+	execution := registration.ActionsExecution
+	if execution == nil {
+		return false
+	}
+	binding := ciShortageExecution{Repository: execution.Repository, PullRequest: execution.PullRequest,
+		HeadSHA: execution.HeadSHA, BaseRefName: execution.BaseRefName, BaseSHA: execution.BaseSHA}
+	return shortageBindingRetired(s.retiredShortageBindings, binding.prBinding(), time.Unix(registration.StartedUnixSeconds, 0))
 }
 
 func (s *lifecycleObserver) retainedCIRerunEvidence(ctx context.Context, runID, branch, head string, prNumber int, workflowRunID, repository string, failedChecks []github.CIFailedCheck, workflowCheckNames []string) map[string]any {

@@ -20,8 +20,9 @@ const (
 	ciWaitProtocol = "ci-wait/v1"
 	// ciWaitTimeout is deliberately separate from review_timeout. CI has no
 	// reviewer request to supply a deadline, so the runtime owns this budget.
-	ciWaitTimeout     = 30 * time.Minute
-	gateCIWaitTimeout = "ci-wait-timeout"
+	ciWaitTimeout       = 30 * time.Minute
+	gateCIWaitTimeout   = "ci-wait-timeout"
+	ciWaitSupersededKey = "ci_wait_superseded"
 )
 
 type ciWaitRegistration struct {
@@ -64,6 +65,10 @@ type ciWaitCheckExecution struct {
 }
 
 func (s *runSession) ciWaitEvidence(ctx context.Context, workDir string, pr *github.PR, headSHA string, verified ...*github.ManagedCIExecution) (map[string]any, error) {
+	return s.ciWaitEvidenceAt(ctx, workDir, pr, headSHA, s.runtimeNow, verified...)
+}
+
+func (s *runSession) ciWaitEvidenceAt(ctx context.Context, workDir string, pr *github.PR, headSHA string, started func() time.Time, verified ...*github.ManagedCIExecution) (map[string]any, error) {
 	if pr == nil || pr.Number <= 0 || strings.TrimSpace(headSHA) == "" || !strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
 		return nil, nil
 	}
@@ -91,7 +96,7 @@ func (s *runSession) ciWaitEvidence(ctx context.Context, workDir string, pr *git
 			}
 		}
 		registration, writeReason, err := nextCIWaitRegistration(
-			registration, missing, candidate, pr, headSHA, s.runtimeNow,
+			registration, missing, candidate, pr, headSHA, started,
 		)
 		if err != nil {
 			return err
@@ -179,6 +184,14 @@ func selectCIWaitActions(
 		newHead: !missing && !strings.EqualFold(registration.HeadSHA, headSHA),
 	}
 	if selection.newHead {
+		return selection, nil
+	}
+	if retained := registration.ActionsExecution; retained != nil &&
+		(pr.BaseRefName != "" && pr.BaseRefName != retained.BaseRefName ||
+			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, retained.BaseSHA)) {
+		// A conclusive base change retires the old generation, even
+		// before GitHub exposes a verified execution for the new base.
+		selection.newExecution = true
 		return selection, nil
 	}
 	if candidate != nil && registration.ActionsExecution != nil {

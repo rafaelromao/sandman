@@ -163,16 +163,36 @@ func ciRecoveryPrerequisite(payload map[string]any) map[string]any {
 	}
 }
 
+// ciRecoverySpecs are the runtime-owned CI recovery windows. Both the
+// receipt-based recovery and the runner-shortage recovery schedule their
+// waits the same way: quiet until the next attempt, bounded by the window.
+var ciRecoverySpecs = []recoverySpec{ciRecoverySpec, ciShortageRecoverySpec}
+
 func ciRecoveryNextAttempt(evidence map[string]any) (time.Time, bool) {
-	return ciRecoverySpec.nextAttempt(evidence)
+	for _, spec := range ciRecoverySpecs {
+		if next, ok := spec.nextAttempt(evidence); ok {
+			return next, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func ciRecoveryOperation(evidence map[string]any) (string, time.Time, bool) {
-	return ciRecoverySpec.operation(evidence)
+	for _, spec := range ciRecoverySpecs {
+		if id, deadline, ok := spec.operation(evidence); ok {
+			return id, deadline, true
+		}
+	}
+	return "", time.Time{}, false
 }
 
 func ciRecoverySignature(evidence map[string]any) (string, bool) {
-	return ciRecoverySpec.signature(evidence)
+	for _, spec := range ciRecoverySpecs {
+		if signature, ok := spec.signature(evidence); ok {
+			return signature, true
+		}
+	}
+	return "", false
 }
 
 func (o *lifecycleObserver) ciRecoveryWindow(runID string) (ciRecoveryState, map[string]any, bool, bool) {

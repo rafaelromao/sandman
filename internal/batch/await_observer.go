@@ -157,6 +157,9 @@ func continuityLedgerChanged(previous, observed map[string]any) bool {
 func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]any {
 	payload := cloneLifecycleExtras(observed)
 	for _, operation := range []string{"ci_wait", "review_request"} {
+		if operation == "ci_wait" && payloadBoolValue(observed, ciWaitSupersededKey) {
+			continue
+		}
 		if operation == "ci_wait" && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
 			delete(payload, operation)
 			continue
@@ -183,6 +186,11 @@ func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]an
 }
 
 func awaitOperationChanged(previous, observed map[string]any) bool {
+	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, ciWaitSupersededKey) {
+		if _, replacementCI := observed["ci_wait"]; !replacementCI {
+			return true
+		}
+	}
 	previousCIRecovery, previousCIRecovering := ciRecoverySignature(previous)
 	observedCIRecovery, observedCIRecovering := ciRecoverySignature(observed)
 	if previousCIRecovering || observedCIRecovering {

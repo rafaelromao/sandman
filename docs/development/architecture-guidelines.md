@@ -39,6 +39,8 @@ Diagnosed CI recovery is separate from PR lookup recovery. Follow
 [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md): qualify from matching
 confirmed receipts, preserve the hourly schedule and hard bound on restart,
 and append intent before mutation. Unreadable history authorizes no rerun.
+Verified hosted-runner shortages qualify without a receipt under ADR-0064's
+shortage path. Its intent fence also applies across manual continuations.
 Tests must cover composed quota → recovery → CI/review and wait → restart/abort
 paths, including reset/fallback schedules, completed and interrupted waits,
 missing/stale checkpoints, reviewer cadence/scope, and concurrent launch-boundary
