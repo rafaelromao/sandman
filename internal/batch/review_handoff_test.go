@@ -9,11 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
+	"github.com/rafaelromao/sandman/internal/reviewquota"
+	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
 // delayedReviewRunLog exposes a matching review Run only once injectWhen
@@ -94,7 +97,8 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	}
 	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review", CreatedAt: triggeredAt}
 
-	workDir := t.TempDir()
+	// Some cases bind the review daemon socket under this layout.
+	workDir := testenv.MkdirShort(t, "sm-review-")
 	client := &sequencedReviewCommentsClient{
 		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
 		commentsFor: func(call int) []github.PRComment {
@@ -198,6 +202,10 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 		wantAction  lifecycleAction
 		wantReason  string
 		wantSavedID string
+		// wantRefresh is whether the terminal decision observes the request
+		// once more. Expiry cases must run it so their rejection of an ineligible
+		// response is not a vacuous pass.
+		wantRefresh bool
 	}{
 		{
 			name:        "late changes requested resumes implementation",
@@ -205,6 +213,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			wantAction:  lifecycleResume,
 			wantReason:  informalFeedbackReason,
 			wantSavedID: "publication-1",
+			wantRefresh: true,
 		},
 		{
 			name:        "late approval follows the merge gate",
@@ -212,6 +221,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			wantAction:  lifecycleResume,
 			wantReason:  "REVIEW_APPROVED",
 			wantSavedID: "publication-1",
+			wantRefresh: true,
 		},
 		{
 			name:        "late approval still waits on active CI",
@@ -227,17 +237,20 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			publication: lateTopLevelPublication(trigger, "Thanks for the update, I will take a look shortly.", head),
 			wantAction:  lifecycleFailure,
 			wantReason:  reviewRequestExpiredReason,
+			wantRefresh: true,
 		},
 		{
-			name:       "no response still expires",
-			wantAction: lifecycleFailure,
-			wantReason: reviewRequestExpiredReason,
+			name:        "no response still expires",
+			wantAction:  lifecycleFailure,
+			wantReason:  reviewRequestExpiredReason,
+			wantRefresh: true,
 		},
 		{
 			name:        "stale-head response does not resolve",
 			publication: lateTopLevelPublication(trigger, lateChangesRequestedBody, "stale-head"),
 			wantAction:  lifecycleFailure,
 			wantReason:  reviewRequestExpiredReason,
+			wantRefresh: true,
 		},
 		{
 			name: "different-trigger response does not resolve",
@@ -247,8 +260,9 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 					reviewpub.TriggerKey("trigger-9999", trigger.UpdatedAt), head)
 				return comment
 			}(),
-			wantAction: lifecycleFailure,
-			wantReason: reviewRequestExpiredReason,
+			wantAction:  lifecycleFailure,
+			wantReason:  reviewRequestExpiredReason,
+			wantRefresh: true,
 		},
 	}
 	for _, tc := range cases {
@@ -261,53 +275,110 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 				t.Fatalf("verdict = %s (%v), want %v/%s (calls=%d)",
 					verdict.status(), verdict.Evidence["reason"], tc.wantAction, tc.wantReason, fixture.client.calls)
 			}
-			if tc.wantSavedID != "" {
-				if fixture.client.calls <= lateHandoffInitialReads {
-					t.Fatalf("final refresh did not run (calls=%d), so the late response was never observed", fixture.client.calls)
-				}
-				if !strings.Contains(fixture.persistedClassification(t), tc.wantSavedID) {
-					t.Fatalf("eligible response was not saved before the terminal decision: %s", fixture.persistedClassification(t))
-				}
+			if refreshed := fixture.client.calls > lateHandoffInitialReads; refreshed != tc.wantRefresh {
+				t.Fatalf("final refresh ran = %t, want %t (calls=%d, initial reads=%d)",
+					refreshed, tc.wantRefresh, fixture.client.calls, lateHandoffInitialReads)
+			}
+			if tc.wantSavedID != "" && !strings.Contains(fixture.persistedClassification(t), tc.wantSavedID) {
+				t.Fatalf("eligible response was not saved before the terminal decision: %s", fixture.persistedClassification(t))
 			}
 		})
 	}
 }
 
-// A matching review Run can start while the terminal decision is refreshing
-// its retained evidence. The refreshed observation must revalidate the
-// resolver instead of expiring against the pre-refresh snapshot.
+// A resolver can appear while the terminal decision is refreshing its
+// retained evidence: a matching review Run starts, or the daemon's quota pause
+// completes and extends the request's budget. The refreshed observation must
+// revalidate the resolver instead of expiring against the pre-refresh snapshot.
 func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *testing.T) {
-	fixture := newLateReviewHandoffFixture(t, nil)
-	layout := fixture.session.deps.layout
-	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", layout.ReviewSocketPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-
 	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review"}
-	pr := fixture.client.prs[continuityBranch]
-	reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
-	fixture.session.deps.eventLog = &delayedReviewRunLog{
-		spyEventLog: &spyEventLog{},
-		// The final refresh is the first observation after the initial reads.
-		injectWhen: func() bool { return fixture.client.calls > lateHandoffInitialReads },
-		inject: events.Event{
-			Type: "run.started", RunID: "review-run", Timestamp: time.Date(2026, time.November, 25, 12, 50, 5, 0, time.UTC),
-			Payload: map[string]any{"review": true, "pr_number": pr.Number, "branch": reviewBranch},
-		},
+
+	// serveSocket makes the review daemon look live, as the real daemon does.
+	serveSocket := func(t *testing.T, fixture *lateReviewHandoffFixture) {
+		t.Helper()
+		layout := fixture.session.deps.layout
+		if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("unix", layout.ReviewSocketPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
 	}
 
-	verdict := fixture.decide(t)
-	if verdict.Action != lifecycleAwait {
-		t.Fatalf("resolver that appeared during the final refresh expired the request: %s (%s)",
-			verdict.status(), verdict.Evidence["reason"])
-	}
-	diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
-	if !payloadBoolValue(diagnostic, liveReviewResolverKey) {
-		t.Fatalf("refreshed resolver was not revalidated: %v", diagnostic)
-	}
+	t.Run("matching review run starts", func(t *testing.T) {
+		fixture := newLateReviewHandoffFixture(t, nil)
+		serveSocket(t, fixture)
+		pr := fixture.client.prs[continuityBranch]
+		reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
+		log := &delayedReviewRunLog{
+			spyEventLog: &spyEventLog{},
+			// The final refresh is the first observation after the initial reads.
+			injectWhen: func() bool { return fixture.client.calls > lateHandoffInitialReads },
+			inject: events.Event{
+				Type: "run.started", RunID: "review-run", Timestamp: time.Date(2026, time.November, 25, 12, 50, 5, 0, time.UTC),
+				Payload: map[string]any{"review": true, "pr_number": pr.Number, "branch": reviewBranch},
+			},
+		}
+		fixture.session.deps.eventLog = log
+
+		verdict := fixture.decide(t)
+
+		if !log.injected {
+			t.Fatalf("the review Run never became visible, so the refresh was not exercised (calls=%d)", fixture.client.calls)
+		}
+		if verdict.Action != lifecycleAwait {
+			t.Fatalf("resolver that appeared during the final refresh expired the request: %s (%s)",
+				verdict.status(), verdict.Evidence["reason"])
+		}
+		diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
+		if !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+			t.Fatalf("refreshed resolver was not revalidated: %v", diagnostic)
+		}
+	})
+
+	t.Run("quota pause completes", func(t *testing.T) {
+		fixture := newLateReviewHandoffFixture(t, nil)
+		serveSocket(t, fixture)
+		registration, err := readFileReviewRegistration(fixture.registrationPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseDeadline := time.Unix(int64(registration.Request.DeadlineUnixSeconds), 0).UTC()
+		// The pause lies inside the request window and ends before this poll, so
+		// it extends the budget past the poll time by the pause's own length.
+		pausedAt := baseDeadline.Add(-5 * time.Minute)
+		recoveredAt := pausedAt.Add(24 * time.Minute)
+		extended := baseDeadline.Add(recoveredAt.Sub(pausedAt))
+		recorded := false
+		scripted := fixture.client.commentsFor
+		fixture.client.commentsFor = func(call int) []github.PRComment {
+			// The pause is recorded just before the refresh reads its clock.
+			if call == lateHandoffInitialReads+1 && !recorded {
+				recorded = true
+				state := reviewquota.State{CompletedPauses: []reviewquota.Pause{{StartedAt: pausedAt, RecoveredAt: recoveredAt}}}
+				if err := atomicfs.WriteAtomicJSON(reviewquota.Path(fixture.session.deps.layout.ReviewsDir()), state, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return scripted(call)
+		}
+
+		verdict := fixture.decide(t)
+
+		if !recorded {
+			t.Fatalf("the quota pause was never recorded, so the refresh was not exercised (calls=%d)", fixture.client.calls)
+		}
+		if verdict.Action != lifecycleAwait {
+			t.Fatalf("quota pause that completed during the final refresh expired the request: %s (%s)",
+				verdict.status(), verdict.Evidence["reason"])
+		}
+		if deadline, gate, ok := lifecycleDeadline(verdict.Evidence); !ok || gate != gateReviewTimeout || !deadline.Equal(extended) {
+			t.Fatalf("handoff review deadline = (%v, %s, %t), want %v", deadline, gate, ok, extended)
+		}
+		if _, stale := verdict.Evidence["review_run_observed"]; stale {
+			t.Fatalf("expired-request observation leaked into a live wait: %v", verdict.Evidence)
+		}
+	})
 }

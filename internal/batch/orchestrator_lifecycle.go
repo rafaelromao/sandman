@@ -1466,9 +1466,6 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		// unanswered snapshot. ADR-0063 keeps eligible late feedback usable
 		// until the terminal decision.
 		refreshed := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
-		if s.blindReviewMode() {
-			refreshed = blindEvidence
-		}
 		if refreshed.diagnosticErr != nil {
 			// A failed refresh is diagnostics-only: the earlier observation
 			// stays authoritative and must not turn into a state error.
@@ -1486,6 +1483,10 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			reviewResolution = s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload, evidence.clock)
 			if reviewResolution.expired {
 				evidence.payload["review_run_observed"] = reviewResolution.reviewRunObserved
+			} else {
+				// The earlier snapshot's observation no longer describes an
+				// expired request; do not report it next to a live wait.
+				delete(evidence.payload, "review_run_observed")
 			}
 			markResolvedReviewRequest(&evidence)
 		}

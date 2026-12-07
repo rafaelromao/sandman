@@ -10,6 +10,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
+	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
 func TestExpiredReviewRequestResolutionUsesConfirmedTriggerWithoutClassification(t *testing.T) {
@@ -54,7 +55,7 @@ func TestExpiredReviewRequestResolutionUsesConfirmedTriggerWithoutClassification
 }
 
 func TestExpiredReviewRequestResolutionIgnoresAnotherTriggersReview(t *testing.T) {
-	layout := paths.NewLayout(nil, t.TempDir())
+	layout := paths.NewLayout(nil, testenv.MkdirShort(t, "sm-review-"))
 	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}

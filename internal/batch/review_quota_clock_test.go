@@ -386,7 +386,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
 		comments:         []github.PRComment{trigger},
 	}
-	workDir := t.TempDir()
+	workDir := testenv.MkdirShort(t, "sm-review-")
 	layout := paths.NewLayout(nil, workDir)
 	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -437,9 +437,17 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 		t.Fatalf("handoff review deadline = (%v, %s, %t), want %v", deadline, gate, ok, adjustedDeadline)
 	}
 
+	// A cleared pause with a live daemon is not a resolver by itself: once the
+	// adjusted deadline passes with no matching retry, the request expires.
+	now = adjustedDeadline.Add(time.Second)
+	verdict = observe()
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+		t.Fatalf("cleared pause past the adjusted deadline with no retry: got %s (%s), want REVIEW_REQUEST_EXPIRED",
+			verdict.status(), verdict.Evidence["reason"])
+	}
+
 	// The daemon launches the matching retry past the adjusted deadline. The
 	// live Run is a resolver; it does not grant a fresh response budget.
-	now = adjustedDeadline.Add(time.Second)
 	reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
 	if err := log.Log(events.Event{
 		Type: "run.started", RunID: "review-run", Timestamp: now,
