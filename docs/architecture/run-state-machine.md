@@ -508,7 +508,9 @@ actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED`; an eligible
 late response observed before that terminal decision still resolves the request.
 The runtime therefore observes the retained request once more at the terminal
 decision, so a response that becomes visible during the final diagnostics
-refresh is saved and used instead of the earlier unanswered snapshot.
+refresh is saved and used instead of the earlier unanswered snapshot. That
+refresh also revalidates the matching review Run and live-daemon quota pause,
+so a resolver that appeared during the refresh keeps the request waiting.
 CI expiry remains governed by its own deadline and `CI_WAIT_TIMEOUT` row. The
 historical in-session relaunch cap and ordinary retries bound owned work;
 persisted same-head remediation counts are diagnostic, not cumulative launch

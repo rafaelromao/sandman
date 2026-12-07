@@ -40,20 +40,15 @@ func mergeRefreshedReviewEvidence(current, refreshed retainedReviewEvidence) ret
 	if !refreshed.present {
 		return current
 	}
-	merged := current
-	merged.present = refreshed.present
-	merged.outcome = refreshed.outcome
-	merged.actionable = refreshed.actionable
-	merged.informalFeedback = refreshed.informalFeedback
-	merged.requestActive = refreshed.requestActive
-	merged.clock = refreshed.clock
-	merged.stateError = refreshed.stateError
-	merged.diagnosticErr = refreshed.diagnosticErr
-	merged.diagnostics = refreshed.diagnostics
-	if merged.payload == nil {
+	// The refreshed observation owns every review field, including fields
+	// added to retainedReviewEvidence later. Only the payload keeps the
+	// earlier observation as its base so independent CI and publication
+	// diagnostics survive.
+	merged := refreshed
+	if current.payload == nil {
 		merged.payload = map[string]any{}
 	} else {
-		merged.payload = cloneLifecycleExtras(merged.payload)
+		merged.payload = cloneLifecycleExtras(current.payload)
 	}
 	if request, ok := refreshed.payload["review_request"]; ok {
 		merged.payload["review_request"] = request
@@ -68,6 +63,21 @@ func mergeRefreshedReviewEvidence(current, refreshed retainedReviewEvidence) ret
 		}
 	}
 	return merged
+}
+
+// markResolvedReviewRequest records that a usable response settles the
+// retained request so later capacity latency cannot turn it into a timeout.
+func markResolvedReviewRequest(evidence *retainedReviewEvidence) {
+	if evidence.outcome != retainedReviewApproval && !evidence.actionable && len(evidence.informalFeedback) == 0 {
+		return
+	}
+	request, ok := evidence.payload["review_request"].(map[string]any)
+	if !ok {
+		return
+	}
+	resolved := cloneLifecycleExtras(request)
+	resolved["operation_resolved"] = true
+	evidence.payload["review_request"] = resolved
 }
 
 func (s *runSession) expiredReviewRequestResolution(ctx context.Context, prNumber int, headSHA string, evidence map[string]any, clock managedReviewDeadline) expiredReviewResolution {

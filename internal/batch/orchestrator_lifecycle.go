@@ -1458,13 +1458,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			}
 		}
 	}
-	if evidence.outcome == retainedReviewApproval || evidence.actionable || len(evidence.informalFeedback) > 0 {
-		if request, ok := evidence.payload["review_request"].(map[string]any); ok {
-			resolved := cloneLifecycleExtras(request)
-			resolved["operation_resolved"] = true
-			evidence.payload["review_request"] = resolved
-		}
-	}
+	markResolvedReviewRequest(&evidence)
 	if expiredReviewNeedsFinalRefresh(evidence, reviewResolution, pr, headSHA) {
 		// The earlier snapshot saw an unanswered expired request. A response
 		// that became visible while this decision was observing (or that the
@@ -1479,18 +1473,21 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// A failed refresh is diagnostics-only: the earlier observation
 			// stays authoritative and must not turn into a state error.
 			reviewDiagnostics = s.invalidRetainedReviewDiagnostic(branch, refreshed.diagnosticErr)
-		} else {
+		} else if refreshed.present {
 			evidence = mergeRefreshedReviewEvidence(evidence, refreshed)
 			if refreshed.diagnostics != nil {
 				reviewDiagnostics = refreshed.diagnostics
 			}
-			if evidence.outcome == retainedReviewApproval || evidence.actionable || len(evidence.informalFeedback) > 0 {
-				if request, ok := evidence.payload["review_request"].(map[string]any); ok {
-					resolved := cloneLifecycleExtras(request)
-					resolved["operation_resolved"] = true
-					evidence.payload["review_request"] = resolved
-				}
+			// The refreshed observation is authoritative for resolver and
+			// pause state too: a matching review Run or live-daemon quota
+			// pause that appeared while this decision was observing must keep
+			// the request waiting instead of expiring against the earlier
+			// snapshot.
+			reviewResolution = s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload, evidence.clock)
+			if reviewResolution.expired {
+				evidence.payload["review_run_observed"] = reviewResolution.reviewRunObserved
 			}
+			markResolvedReviewRequest(&evidence)
 		}
 	}
 	s.decisionPRHead = strings.TrimSpace(pr.HeadRefOid)

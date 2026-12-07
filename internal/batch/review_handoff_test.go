@@ -2,15 +2,41 @@ package batch
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
+
+// delayedReviewRunLog exposes a matching review Run only once injectWhen
+// reports true, so a test can make the resolver appear during the terminal
+// refresh rather than at a brittle read count. The Run is appended once.
+type delayedReviewRunLog struct {
+	*spyEventLog
+	injectWhen func() bool
+	inject     events.Event
+	injected   bool
+}
+
+func (l *delayedReviewRunLog) Read() ([]events.Event, error) {
+	out, err := l.spyEventLog.Read()
+	if err != nil || l.injected || !l.injectWhen() {
+		return out, err
+	}
+	l.injected = true
+	if logErr := l.spyEventLog.Log(l.inject); logErr != nil {
+		return out, err
+	}
+	return append(out, l.inject), nil
+}
 
 // sequencedReviewCommentsClient scripts the review response surfaces per
 // ListPRComments call so a test can expose a response only on a later
@@ -95,7 +121,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 		reviewRegistrationNow:  func() time.Time { return registeredAt },
 		reviewAttemptStartedAt: triggeredAt.Add(-time.Minute),
 	}
-	if err := session.registerReviewRequest(context.Background(), workDir, pr, pr.HeadRefOid); err != nil {
+	if err := session.registerReviewRequest(t.Context(), workDir, pr, pr.HeadRefOid); err != nil {
 		t.Fatalf("register canonical request: %v", err)
 	}
 	// Each observation after registration is newer so the canonical store
@@ -111,7 +137,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	if err != nil {
 		t.Fatalf("read canonical request: %v", err)
 	}
-	handoff, err := session.observeCurrentReviewEvidence(context.Background(), registration.Request, pr, []github.PRComment{trigger})
+	handoff, err := session.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, []github.PRComment{trigger})
 	if err != nil || handoff == nil || handoff.Outcome != retainedReviewTimeout {
 		t.Fatalf("observe expired canonical request = (%+v, %v), want retained timeout", handoff, err)
 	}
@@ -132,7 +158,7 @@ func (f *lateReviewHandoffFixture) decide(t *testing.T) lifecycleVerdict {
 	t.Helper()
 	observer := &lifecycleObserver{runSession: f.session, outcomes: continuityOutcomes}
 	return observer.decideLifecycleForAttempt(
-		context.Background(), f.workDir, continuityBranch, "run-late-handoff",
+		t.Context(), f.workDir, continuityBranch, "run-late-handoff",
 		true, "success", false, true, nil,
 	)
 }
@@ -235,9 +261,53 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 				t.Fatalf("verdict = %s (%v), want %v/%s (calls=%d)",
 					verdict.status(), verdict.Evidence["reason"], tc.wantAction, tc.wantReason, fixture.client.calls)
 			}
-			if tc.wantSavedID != "" && !strings.Contains(fixture.persistedClassification(t), tc.wantSavedID) {
-				t.Fatalf("eligible response was not saved before the terminal decision: %s", fixture.persistedClassification(t))
+			if tc.wantSavedID != "" {
+				if fixture.client.calls <= lateHandoffInitialReads {
+					t.Fatalf("final refresh did not run (calls=%d), so the late response was never observed", fixture.client.calls)
+				}
+				if !strings.Contains(fixture.persistedClassification(t), tc.wantSavedID) {
+					t.Fatalf("eligible response was not saved before the terminal decision: %s", fixture.persistedClassification(t))
+				}
 			}
 		})
+	}
+}
+
+// A matching review Run can start while the terminal decision is refreshing
+// its retained evidence. The refreshed observation must revalidate the
+// resolver instead of expiring against the pre-refresh snapshot.
+func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *testing.T) {
+	fixture := newLateReviewHandoffFixture(t, nil)
+	layout := fixture.session.deps.layout
+	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", layout.ReviewSocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review"}
+	pr := fixture.client.prs[continuityBranch]
+	reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
+	fixture.session.deps.eventLog = &delayedReviewRunLog{
+		spyEventLog: &spyEventLog{},
+		// The final refresh is the first observation after the initial reads.
+		injectWhen: func() bool { return fixture.client.calls > lateHandoffInitialReads },
+		inject: events.Event{
+			Type: "run.started", RunID: "review-run", Timestamp: time.Date(2026, time.November, 25, 12, 50, 5, 0, time.UTC),
+			Payload: map[string]any{"review": true, "pr_number": pr.Number, "branch": reviewBranch},
+		},
+	}
+
+	verdict := fixture.decide(t)
+	if verdict.Action != lifecycleAwait {
+		t.Fatalf("resolver that appeared during the final refresh expired the request: %s (%s)",
+			verdict.status(), verdict.Evidence["reason"])
+	}
+	diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
+	if !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		t.Fatalf("refreshed resolver was not revalidated: %v", diagnostic)
 	}
 }
