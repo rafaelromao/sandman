@@ -109,10 +109,14 @@ the superseded entries. Sandman does the same before it derives the rollup,
 the failing workflow, or the active checks: an entry is superseded only when a
 later entry of the same workflow and check name provably exists, ordered by
 Actions job id and then by a real start time. Only a completed entry can be
-superseded, so a still-running one keeps the rollup `pending`. Anything
-unproven (no workflow name, no job link or start time, entries from another
-repository, legacy status contexts) is kept, so the rollup is never greener
-than the evidence. A superseded cancellation therefore never enters the
+superseded, so a still-running one keeps the rollup `pending`. Entries from
+another repository are never compared by job id; they are ordered only by a
+real start time. Anything unproven is kept: an entry with no workflow or check
+name, a legacy status context, or entries with neither a comparable job id nor
+a real start time. When the order of one check's entries contradicts itself
+(job ids and start times disagree, so no entry is the latest), all of that
+check's entries are kept. The rollup is therefore never greener than the
+evidence. A superseded cancellation never enters the
 `ci-failure` gate; a cancellation with no later run of its check still does.
 This is independent of the same-head replacement rows above, which cover a
 replacement the rollup does not show yet.

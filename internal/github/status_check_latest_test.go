@@ -175,6 +175,69 @@ func TestLatestStatusChecks_KeepsEveryEntryWhenNothingIsSuperseded(t *testing.T)
 	}
 }
 
+// contradictoryTitleChecks is a group whose pairwise order is a cycle: B is
+// newer than A by job id (same repository), C is newer than B by start time
+// (different repository, so no job-id comparison), and A is newer than C by
+// start time. No entry can be called the latest.
+func contradictoryTitleChecks() []string {
+	return []string{
+		rollupCheck("pr-title", "title", "COMPLETED", "CANCELLED", "2026-12-06T23:00:00Z", 100, 10),
+		rollupCheck("pr-title", "title", "COMPLETED", "SUCCESS", "2026-12-06T21:00:00Z", 200, 20),
+		`{"__typename":"CheckRun","workflowName":"pr-title","name":"title","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-06T22:00:00Z","detailsUrl":"https://github.com/x/y/actions/runs/300/job/30"}`,
+	}
+}
+
+func TestLatestStatusChecks_ContradictoryOrderKeepsTheWholeGroup(t *testing.T) {
+	trio := contradictoryTitleChecks()
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		raw := rollupJSON(trio[order[0]], trio[order[1]], trio[order[2]])
+		var checks []statusCheckRun
+		if err := json.Unmarshal(raw, &checks); err != nil {
+			t.Fatal(err)
+		}
+		if got := latestStatusChecks(checks); len(got) != 3 {
+			t.Fatalf("order %v: latestStatusChecks() kept %d of 3 entries, want all: the order contradicts itself", order, len(got))
+		}
+		if got := rollupStateFromJSON(raw); got != "failure" {
+			t.Fatalf("order %v: rollupStateFromJSON() = %q, want failure: the cancelled entry may be the latest", order, got)
+		}
+	}
+}
+
+func TestLatestStatusChecks_ContradictoryOrderDoesNotSpreadToOtherChecks(t *testing.T) {
+	trio := contradictoryTitleChecks()
+	raw := rollupJSON(
+		trio[0], trio[1], trio[2],
+		rollupCheck("ci", "test", "COMPLETED", "FAILURE", "2026-12-06T21:01:42Z", 400, 40),
+		rollupCheck("ci", "test", "COMPLETED", "SUCCESS", "2026-12-06T21:30:00Z", 500, 50),
+	)
+	var checks []statusCheckRun
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		t.Fatal(err)
+	}
+	got := latestStatusChecks(checks)
+	if len(got) != 4 {
+		t.Fatalf("latestStatusChecks() kept %d entries, want the 3 contradictory titles and the latest ci test", len(got))
+	}
+	for _, check := range got {
+		if check.Name == "test" && check.Conclusion != "SUCCESS" {
+			t.Fatalf("ci test kept %q, want only its later SUCCESS", check.Conclusion)
+		}
+	}
+}
+
+func TestLatestStatusChecks_NeverDropsEveryEntryOfACheck(t *testing.T) {
+	trio := contradictoryTitleChecks()
+	raw := rollupJSON(trio[0], trio[1], trio[2])
+	var checks []statusCheckRun
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestStatusChecks(checks); len(got) == 0 {
+		t.Fatal("latestStatusChecks() dropped every entry, so an empty rollup would read as success")
+	}
+}
+
 func TestLatestStatusChecks_ConsumersIgnoreSupersededEntries(t *testing.T) {
 	raw := supersededTitleRollup()
 	if workflow, active, ambiguous := ciFailedWorkflowFromJSON(raw); workflow != nil || active || ambiguous {

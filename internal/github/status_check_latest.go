@@ -21,7 +21,10 @@ import (
 //     so a legacy StatusContext or an unnamed entry is always kept;
 //   - an entry is superseded only when another entry of the same workflow and
 //     check is provably newer (see statusCheckProvablyNewer); unproven order
-//     keeps both.
+//     keeps both;
+//   - when the pairwise order of a check's entries contradicts itself (job ids
+//     and start times disagree across entries, so no entry is the latest), none
+//     of that check's entries is dropped.
 func latestStatusChecks(checks []statusCheckRun) []statusCheckRun {
 	if len(checks) < 2 {
 		return checks
@@ -37,13 +40,17 @@ func latestStatusChecks(checks []statusCheckRun) []statusCheckRun {
 		if len(members) < 2 {
 			continue
 		}
-		for _, older := range members {
-			if !statusCheckCompleted(checks[older]) {
+		newer := statusCheckNewerMatrix(checks, members)
+		if statusCheckOrderContradicts(newer) {
+			continue
+		}
+		for older, member := range members {
+			if !statusCheckCompleted(checks[member]) {
 				continue
 			}
-			for _, newer := range members {
-				if newer != older && statusCheckProvablyNewer(checks[newer], checks[older]) {
-					superseded[older] = struct{}{}
+			for candidate := range members {
+				if newer[candidate][older] {
+					superseded[member] = struct{}{}
 					break
 				}
 			}
@@ -59,6 +66,50 @@ func latestStatusChecks(checks []statusCheckRun) []statusCheckRun {
 		}
 	}
 	return latest
+}
+
+// statusCheckNewerMatrix returns, for the entries at members, whether entry a
+// is provably newer than entry b as newer[a][b].
+func statusCheckNewerMatrix(checks []statusCheckRun, members []int) [][]bool {
+	newer := make([][]bool, len(members))
+	for a := range members {
+		newer[a] = make([]bool, len(members))
+		for b := range members {
+			newer[a][b] = a != b && statusCheckProvablyNewer(checks[members[a]], checks[members[b]])
+		}
+	}
+	return newer
+}
+
+// statusCheckOrderContradicts reports whether the pairwise order has a cycle.
+// statusCheckProvablyNewer picks job ids or start times pair by pair, and two
+// criteria need not agree across three entries, so A can be newer than B, B
+// than C and C than A. Every entry of such a cycle has a "newer" sibling, which
+// would drop them all and read as success. A cycle means no entry can be called
+// the latest, so the caller keeps them all.
+func statusCheckOrderContradicts(newer [][]bool) bool {
+	reach := make([][]bool, len(newer))
+	for a := range newer {
+		reach[a] = append([]bool(nil), newer[a]...)
+	}
+	for via := range reach {
+		for from := range reach {
+			if !reach[from][via] {
+				continue
+			}
+			for to := range reach {
+				if reach[via][to] {
+					reach[from][to] = true
+				}
+			}
+		}
+	}
+	for a := range reach {
+		if reach[a][a] {
+			return true
+		}
+	}
+	return false
 }
 
 func statusCheckIdentity(check statusCheckRun) (string, bool) {
