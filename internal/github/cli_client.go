@@ -230,11 +230,13 @@ type prPayload struct {
 // for statusCheckRollup. Older versions emit a flat string like
 // "success"; the helper below tolerates both.
 type statusCheckRun struct {
-	Conclusion string `json:"conclusion"`
-	Status     string `json:"status"`
-	State      string `json:"state"`
-	DetailsURL string `json:"detailsUrl"`
-	Name       string `json:"name"`
+	Conclusion   string `json:"conclusion"`
+	Status       string `json:"status"`
+	State        string `json:"state"`
+	DetailsURL   string `json:"detailsUrl"`
+	Name         string `json:"name"`
+	WorkflowName string `json:"workflowName"`
+	StartedAt    string `json:"startedAt"`
 }
 
 // ciExecutionIDFromJSON identifies the current check executions from their
@@ -286,7 +288,7 @@ func ciHasActiveChecksFromJSON(raw json.RawMessage) bool {
 	if err := json.Unmarshal(raw, &checks); err != nil || len(checks) == 0 || trimmed == "null" {
 		return false
 	}
-	for _, check := range checks {
+	for _, check := range latestStatusChecks(checks) {
 		status := strings.ToUpper(strings.TrimSpace(check.Status))
 		switch status {
 		case "QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED", "CANCEL_REQUESTED":
@@ -309,7 +311,7 @@ func ciActiveWorkflowChecksFromJSON(raw json.RawMessage) []CIWorkflowCheck {
 		return nil
 	}
 	active := make([]CIWorkflowCheck, 0)
-	for _, check := range checks {
+	for _, check := range latestStatusChecks(checks) {
 		status := strings.ToUpper(strings.TrimSpace(check.Status))
 		isActive := false
 		switch status {
@@ -354,7 +356,7 @@ func ciFailedWorkflowFromJSON(raw json.RawMessage) (*CIFailedWorkflow, bool, boo
 	}
 	runs := make(map[string]runState)
 	unidentifiedFailure := false
-	for _, check := range checks {
+	for _, check := range latestStatusChecks(checks) {
 		match := githubActionsJobURLPattern.FindStringSubmatch(strings.TrimSpace(check.DetailsURL))
 		status := strings.ToUpper(strings.TrimSpace(check.Status))
 		conclusion := strings.ToUpper(strings.TrimSpace(check.Conclusion))
@@ -459,7 +461,7 @@ func rollupStateFromJSON(raw json.RawMessage) string {
 	}
 	failure := false
 	pending := false
-	for _, run := range checks {
+	for _, run := range latestStatusChecks(checks) {
 		status := strings.ToUpper(strings.TrimSpace(run.Status))
 		if status != "" {
 			if status != "COMPLETED" {

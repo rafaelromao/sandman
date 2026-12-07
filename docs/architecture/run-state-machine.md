@@ -99,6 +99,24 @@ duration, abort fencing, or event-sourced lifecycle decisions.
 
 ## AFK continuity
 
+### CI rollup
+
+The PR's CI state is evaluated per **latest check**, not per historical entry
+(#3065). A workflow that re-runs for one head (a PR-title check that fires on
+every edit, a concurrency group with `cancel-in-progress`) leaves each earlier
+attempt in `statusCheckRollup` beside the newest one, and GitHub itself ignores
+the superseded entries. Sandman does the same before it derives the rollup,
+the failing workflow, or the active checks: an entry is superseded only when a
+later entry of the same workflow and check name provably exists, ordered by
+Actions job id and then by a real start time. Only a completed entry can be
+superseded, so a still-running one keeps the rollup `pending`. Anything
+unproven (no workflow name, no job link or start time, entries from another
+repository, legacy status contexts) is kept, so the rollup is never greener
+than the evidence. A superseded cancellation therefore never enters the
+`ci-failure` gate; a cancellation with no later run of its check still does.
+This is independent of the same-head replacement rows above, which cover a
+replacement the rollup does not show yet.
+
 ### Diagnosed CI recovery
 
 A qualified CI repair stall releases execution capacity into `ci-recovery`.
