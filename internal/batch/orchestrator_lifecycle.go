@@ -1465,6 +1465,34 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			evidence.payload["review_request"] = resolved
 		}
 	}
+	if expiredReviewNeedsFinalRefresh(evidence, reviewResolution, pr, headSHA) {
+		// The earlier snapshot saw an unanswered expired request. A response
+		// that became visible while this decision was observing (or that the
+		// refresh persists now) must drive the decision instead of the stale
+		// unanswered snapshot. ADR-0063 keeps eligible late feedback usable
+		// until the terminal decision.
+		refreshed := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
+		if s.blindReviewMode() {
+			refreshed = blindEvidence
+		}
+		if refreshed.diagnosticErr != nil {
+			// A failed refresh is diagnostics-only: the earlier observation
+			// stays authoritative and must not turn into a state error.
+			reviewDiagnostics = s.invalidRetainedReviewDiagnostic(branch, refreshed.diagnosticErr)
+		} else {
+			evidence = mergeRefreshedReviewEvidence(evidence, refreshed)
+			if refreshed.diagnostics != nil {
+				reviewDiagnostics = refreshed.diagnostics
+			}
+			if evidence.outcome == retainedReviewApproval || evidence.actionable || len(evidence.informalFeedback) > 0 {
+				if request, ok := evidence.payload["review_request"].(map[string]any); ok {
+					resolved := cloneLifecycleExtras(request)
+					resolved["operation_resolved"] = true
+					evidence.payload["review_request"] = resolved
+				}
+			}
+		}
+	}
 	s.decisionPRHead = strings.TrimSpace(pr.HeadRefOid)
 	decision = decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                 pr,

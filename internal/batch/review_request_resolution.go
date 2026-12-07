@@ -8,12 +8,66 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/github"
 )
 
 type expiredReviewResolution struct {
 	expired            bool
 	reviewRunObserved  bool
 	reviewResolverLive bool
+}
+
+// expiredReviewNeedsFinalRefresh reports whether the earlier snapshot still
+// treats an expired request as unanswered while no live resolver or active CI
+// keeps the run waiting. Only then can this decision reach the terminal
+// expiry, so only then can a final response refresh change its outcome.
+func expiredReviewNeedsFinalRefresh(evidence retainedReviewEvidence, resolution expiredReviewResolution, pr *github.PR, headSHA string) bool {
+	if !resolution.expired || resolution.reviewResolverLive || evidence.stateError ||
+		evidence.outcome != retainedReviewTimeout {
+		return false
+	}
+	if pr == nil || !strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
+		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
+		return false
+	}
+	return !ciActive(pr, headSHA)
+}
+
+// mergeRefreshedReviewEvidence replaces the review-owned fields of an earlier
+// observation with a newer one while retaining independent CI and publication
+// diagnostics gathered for the same decision.
+func mergeRefreshedReviewEvidence(current, refreshed retainedReviewEvidence) retainedReviewEvidence {
+	if !refreshed.present {
+		return current
+	}
+	merged := current
+	merged.present = refreshed.present
+	merged.outcome = refreshed.outcome
+	merged.actionable = refreshed.actionable
+	merged.informalFeedback = refreshed.informalFeedback
+	merged.requestActive = refreshed.requestActive
+	merged.clock = refreshed.clock
+	merged.stateError = refreshed.stateError
+	merged.diagnosticErr = refreshed.diagnosticErr
+	merged.diagnostics = refreshed.diagnostics
+	if merged.payload == nil {
+		merged.payload = map[string]any{}
+	} else {
+		merged.payload = cloneLifecycleExtras(merged.payload)
+	}
+	if request, ok := refreshed.payload["review_request"]; ok {
+		merged.payload["review_request"] = request
+	}
+	if refreshed.outcome == retainedReviewApproval || refreshed.actionable || len(refreshed.informalFeedback) > 0 {
+		// A resolving response owns the review gate and its instructions; the
+		// retained CI and publication diagnostics stay untouched.
+		for _, key := range []string{"gate", "reason", "next_action", "await"} {
+			if value, ok := refreshed.payload[key]; ok {
+				merged.payload[key] = value
+			}
+		}
+	}
+	return merged
 }
 
 func (s *runSession) expiredReviewRequestResolution(ctx context.Context, prNumber int, headSHA string, evidence map[string]any, clock managedReviewDeadline) expiredReviewResolution {
