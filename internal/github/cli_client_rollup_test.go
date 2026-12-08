@@ -223,6 +223,16 @@ func TestFindPRByBranch_RollupSupersession(t *testing.T) {
 			wantRollup: "failure",
 		},
 		{
+			// A run cancelled before it started carries the zero time, which
+			// must not count as an earlier real start.
+			name: "a zero start time is not older than a real one",
+			rollup: rollupOf(
+				checkRun("pr-title", "title", "COMPLETED", "CANCELLED", zeroStart, external1),
+				checkRun("pr-title", "title", "COMPLETED", "SUCCESS", "2026-12-06T21:06:44Z", external2),
+			),
+			wantRollup: "failure",
+		},
+		{
 			name: "a start time on only one entry proves nothing",
 			rollup: rollupOf(
 				checkRun("pr-title", "title", "COMPLETED", "CANCELLED", "2026-12-06T21:01:42Z", external1),
