@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +38,7 @@ func (l *delayedReviewRunLog) Read() ([]events.Event, error) {
 	}
 	l.injected = true
 	if logErr := l.spyEventLog.Log(l.inject); logErr != nil {
-		return out, err
+		return out, logErr
 	}
 	return append(out, l.inject), nil
 }
@@ -224,13 +226,29 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			wantRefresh: true,
 		},
 		{
-			name:        "late approval still waits on active CI",
+			// Active CI already authorizes waiting, so the terminal expiry is
+			// unreachable and the refresh is skipped on purpose.
+			name:        "active CI keeps waiting without a final refresh",
 			publication: lateTopLevelPublication(trigger, lateApprovedBody, head),
 			mutatePR: func(pr *github.PR) {
 				pr.StatusCheckRollup, pr.CIHasActiveChecks = "PENDING", true
 			},
 			wantAction: lifecycleAwait,
 			wantReason: "REVIEW_TIMEOUT",
+		},
+		{
+			// The refresh runs and saves the approval, but a failed current-head
+			// check stays implementor-owned CI repair: approval does not bypass
+			// the CI gate, and the request does not expire under it.
+			name:        "late approval on failed CI does not bypass the CI gate",
+			publication: lateTopLevelPublication(trigger, lateApprovedBody, head),
+			mutatePR: func(pr *github.PR) {
+				pr.StatusCheckRollup, pr.CIHasActiveChecks = "FAILURE", false
+			},
+			wantAction:  lifecycleResume,
+			wantReason:  "CI_FAILURE",
+			wantSavedID: "publication-1",
+			wantRefresh: true,
 		},
 		{
 			name:        "non-actionable acknowledgement still expires",
@@ -284,6 +302,71 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			}
 		})
 	}
+}
+
+// A response first visible on the final refresh must drive the decision exactly
+// as the same response does when it is visible from the first read. The refresh
+// may neither drop review-owned evidence nor leave the earlier unanswered
+// snapshot's fields beside the resolved verdict.
+func TestDecideLifecycleForAttempt_FinalRefreshMatchesEarlyObservation(t *testing.T) {
+	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review"}
+	cases := []struct {
+		name     string
+		body     string
+		mutatePR func(*github.PR)
+	}{
+		{name: "changes requested", body: lateChangesRequestedBody},
+		{name: "approved on a ready head", body: lateApprovedBody},
+		{name: "approved on failed CI", body: lateApprovedBody, mutatePR: func(pr *github.PR) {
+			pr.StatusCheckRollup, pr.CIHasActiveChecks = "FAILURE", false
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			publication := lateTopLevelPublication(trigger, tc.body, continuityProbeHead)
+
+			early := newLateReviewHandoffFixtureForPR(t, publication, tc.mutatePR)
+			early.client.commentsFor = func(int) []github.PRComment {
+				return []github.PRComment{trigger, *publication}
+			}
+			want := early.decide(t)
+
+			late := newLateReviewHandoffFixtureForPR(t, publication, tc.mutatePR)
+			got := late.decide(t)
+
+			if early.client.calls > lateHandoffInitialReads || late.client.calls <= lateHandoffInitialReads {
+				t.Fatalf("scenarios do not differ in when the response is first visible: early calls=%d, late calls=%d, initial reads=%d",
+					early.client.calls, late.client.calls, lateHandoffInitialReads)
+			}
+			if got.Action == lifecycleFailure || got.Action != want.Action {
+				t.Fatalf("final-refresh verdict = %s (%v), want the early-observation verdict %s (%v)",
+					got.status(), got.Evidence["reason"], want.status(), want.Evidence["reason"])
+			}
+			if !reflect.DeepEqual(got.Evidence, want.Evidence) {
+				t.Fatalf("final-refresh evidence differs from early observation in: %s", differingEvidenceKeys(got.Evidence, want.Evidence))
+			}
+		})
+	}
+}
+
+func differingEvidenceKeys(got, want map[string]any) string {
+	keys := map[string]bool{}
+	for key := range got {
+		keys[key] = true
+	}
+	for key := range want {
+		keys[key] = true
+	}
+	var differing []string
+	for key := range keys {
+		g, gotOK := got[key]
+		w, wantOK := want[key]
+		if gotOK != wantOK || !reflect.DeepEqual(g, w) {
+			differing = append(differing, fmt.Sprintf("%s (got %v, want %v)", key, g, w))
+		}
+	}
+	sort.Strings(differing)
+	return strings.Join(differing, "; ")
 }
 
 // A resolver can appear while the terminal decision is refreshing its
