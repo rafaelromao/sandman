@@ -2725,3 +2725,54 @@ func TestCLIClient_ZeroValueRemainsUsable(t *testing.T) {
 		t.Fatalf("RepoName = %q, want owner/repo", got)
 	}
 }
+
+// The repository default is whatever GitHub reports for the repository the
+// commands act on, never a local remote-tracking ref, which goes stale when
+// the default is renamed or changed.
+func TestCLIClient_FetchDefaultBranch_ReportsTheBranchGitHubNames(t *testing.T) {
+	runner := &fakeRunner{responses: []fakeResponse{{output: `{"defaultBranchRef":{"name":"trunk"}}`}}}
+	client := &CLIClient{runner: runner}
+
+	branch, err := client.FetchDefaultBranch(context.Background())
+	if err != nil {
+		t.Fatalf("FetchDefaultBranch: %v", err)
+	}
+	if branch != "trunk" {
+		t.Fatalf("default branch = %q, want trunk", branch)
+	}
+	wantArgs := []string{"repo", "view", "--json", "defaultBranchRef"}
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, wantArgs) {
+		t.Fatalf("calls = %+v, want one %v", runner.calls, wantArgs)
+	}
+}
+
+func TestCLIClient_FetchDefaultBranch_FailsClosedWhenGitHubNamesNone(t *testing.T) {
+	for name, output := range map[string]string{
+		"empty repository":   `{"defaultBranchRef":null}`,
+		"blank name":         `{"defaultBranchRef":{"name":"  "}}`,
+		"missing field":      `{}`,
+		"unparseable output": `not json`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &CLIClient{runner: &fakeRunner{responses: []fakeResponse{{output: output}}}}
+
+			branch, err := client.FetchDefaultBranch(context.Background())
+
+			if err == nil || branch != "" {
+				t.Fatalf("default branch = %q, err = %v, want an error and no guess", branch, err)
+			}
+		})
+	}
+}
+
+func TestCLIClient_FetchDefaultBranch_ReportsAFailedLookup(t *testing.T) {
+	client := &CLIClient{runner: &fakeRunner{responses: []fakeResponse{{output: "no auth", err: errors.New("exit status 1")}}}}
+
+	if branch, err := client.FetchDefaultBranch(context.Background()); err == nil || branch != "" {
+		t.Fatalf("default branch = %q, err = %v, want the lookup failure", branch, err)
+	}
+}
+
+func TestCLIClient_ImplementsTheDefaultBranchCapability(t *testing.T) {
+	var _ DefaultBranchFetcher = (*CLIClient)(nil)
+}
