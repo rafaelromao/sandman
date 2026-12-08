@@ -316,6 +316,9 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			}
 
 			var issues []int
+			// Explicit --continue issues whose preserved Run already merged: the
+			// lifecycle verifies that merge even after GitHub closed the issue.
+			var mergedContinuations []int
 			if overridePrompt && !issueSelectionProvided {
 				if promptNeedsIssueSelection {
 					return MarkUsage(fmt.Errorf("prompt requires issue selection but no issue selection was provided"))
@@ -331,6 +334,12 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						numbersForFilter := orderedIssues
 						if hasUnboundedEnd {
 							numbersForFilter = explicitIssueNumbers(selection)
+						}
+						if continueFlag {
+							mergedContinuations, numbersForFilter, err = splitMergedContinuations(cmd.Context(), githubClient, deps.EventLog, repoRoot, cfg.WorktreeDir, numbersForFilter)
+							if err != nil {
+								return err
+							}
 						}
 						issues, err = filterClosedIssues(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue, cmd.ErrOrStderr())
 						if err != nil {
@@ -429,7 +438,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			if compactFlag && overridePrompt && len(issues) == 0 && !(runID == "" && issueSelectionProvided && len(readyContinuations) > 0) {
 				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations"))
 			}
-			if len(issues) == 0 && (!overridePrompt || promptNeedsIssueSelection) && !(continueFlag && runID != "") && len(readyContinuations) == 0 {
+			if len(issues) == 0 && (!overridePrompt || promptNeedsIssueSelection) && !(continueFlag && runID != "") && len(readyContinuations) == 0 && len(mergedContinuations) == 0 {
 				return MarkUsage(fmt.Errorf("no issues selected"))
 			}
 
@@ -439,6 +448,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 					readyIssues = append(readyIssues, continuation.IssueNumber)
 				}
 			}
+			readyIssues = append(readyIssues, mergedContinuations...)
 
 			baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
 			baseBranch := strings.TrimSpace(baseBranchFlag)
