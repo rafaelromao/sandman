@@ -105,11 +105,16 @@ func checkMergedPRForIssue(ctx context.Context, client github.Client, branch str
 		}
 		return mergedPRIssueCheck{}
 	}
-	closesIssue := pr.ClosesIssue(issueNumber)
+	if !pr.ClosesIssue(issueNumber) {
+		// A merged pull request without the closing reference is not this
+		// issue's implementation; callers keep their own missing-reference
+		// handling for it.
+		return mergedPRIssueCheck{}
+	}
 	decision := decideImplementationPRLifecycle(implementationPRFacts{
 		pr:         pr,
 		baseBranch: expectedBase,
-		mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: closesIssue, mergedWithoutClosingRef: !closesIssue},
+		mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: true},
 	})
 	return mergedPRIssueCheck{decision: decision}
 }

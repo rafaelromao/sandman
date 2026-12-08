@@ -168,7 +168,8 @@ the Run after its bounded attempts; an expired review request ends the Run
 when no active resolver or usable response remains.
 
 Permanent outcomes remain terminal: a closed or merged-elsewhere pull request,
-explicit abort, a merged pull request without verifiable completion, genuine
+explicit abort, a merged pull request without verifiable completion (no
+closing intent, or a base other than the Run's Base branch), genuine
 requested changes (formal `CHANGES_REQUESTED`, the review daemon's
 `changes_requested` verdict, or a daemon approval its own verdict sections
 contradict) the implementor cannot address within its relaunch
@@ -451,10 +452,18 @@ dependent admission. Re-entry preserves the RunID and active duration; an
 explicit abort ends owned intent. Durable publication and canonical evidence
 are recovery inputs, not alternate lifecycle authorities.
 
-Verified merged completion wins over retained review or quota signals. A merged
-PR without required closing intent is a structured failure. The already-resolved
-exception requires the existing live verification path; Task prose is not an
-alternate lifecycle authority.
+Verified merged completion wins over retained review or quota signals. A Run
+succeeds only when its work item is Implemented: the merged PR carries the
+required closing intent and targets the Run's Base branch. A merged PR without
+closing intent is a structured failure
+(`merged-pr-missing-closing-reference`). A merged PR into any other base, or
+whose base cannot be read, is a permanent structured failure
+(`merged-pr-base-mismatch`) that names the PR, its base and the Base branch;
+the merge cannot be undone, so it never relaunches. Fresh attempts, `--continue`
+(whether or not GitHub already closed the issue), await observation and retry
+preparation all reach the same decision. The already-resolved exception requires
+the existing live verification path; Task prose is not an alternate lifecycle
+authority.
 
 See [AFK continuity](#afk-continuity) for how Sandman places a closed-unmerged PR
 in the Run's admission history and handles an unplaced closure.

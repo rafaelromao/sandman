@@ -54,6 +54,10 @@ func runLifecycleCaseForIssueWithAttemptStatus(t *testing.T, pr *github.PR, mode
 }
 
 func runLifecycleCaseForIssueWithAttemptStatusAndUsage(t *testing.T, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
+	return runLifecycleCaseWithIssueState(t, "open", pr, mode, prevRunID, attemptStatus, usageLimit)
+}
+
+func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
 	t.Helper()
 	if pr != nil && pr.HeadRefOid == "" {
 		pr.HeadRefOid = "current-sha"
@@ -87,7 +91,7 @@ func runLifecycleCaseForIssueWithAttemptStatusAndUsage(t *testing.T, pr *github.
 		{IssueNumber: 42, Status: attemptStatus, UsageLimitReached: usageLimit, Branch: gateTestBranch},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
 		prs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
@@ -220,6 +224,73 @@ func TestLifecycle_MergedWrongBaseFailsAcrossFreshAndContinue(t *testing.T) {
 				t.Fatalf("completion diagnostic = %#v, want PR 42 targeting release instead of main", finished.Payload["completion"])
 			}
 		})
+	}
+}
+
+// A whitespace-only base models a merged pull request whose base could not be
+// read: the lifecycle helpers only fill a literally empty base with main.
+func TestLifecycle_MergedUnreadableBaseFailsAcrossFreshAndContinue(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    IssueMode
+		priorID string
+		launch  int
+	}{
+		{name: "fresh", mode: ModeFresh, launch: 1},
+		{name: "continue", mode: ModeContinue, priorID: "prior-run", launch: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := &github.PR{
+				Number: 42, State: "merged", Merged: true, Body: "Closes #42",
+				HeadRefOid: "current-sha", HeadRefName: gateTestBranch, BaseRefName: "  ",
+			}
+			result, logs, launches := runLifecycleCaseForIssue(t, pr, tc.mode, tc.priorID)
+			if result.Status != "failure" || finishedStatus(t, logs) != "failure" {
+				t.Fatalf("run status = %q, finished = %q, want failure", result.Status, finishedStatus(t, logs))
+			}
+			if launches != tc.launch {
+				t.Fatalf("agent launches = %d, want %d (no relaunch)", launches, tc.launch)
+			}
+			completion, ok := findEvent(logs, "run.finished").Payload["completion"].(map[string]any)
+			if !ok || completion["reason"] != "merged-pr-base-mismatch" || completion["actual_base"] != "" || completion["expected_base"] != "main" {
+				t.Fatalf("completion diagnostic = %#v, want an unreadable base against main", completion)
+			}
+		})
+	}
+}
+
+// GitHub closes an issue when its pull request merges, so a continued Run sees
+// the same merged pull request whatever the issue state.
+func TestLifecycle_ContinueDecidesAMergedPullRequestWhateverTheIssueState(t *testing.T) {
+	for _, issueState := range []string{"open", "closed"} {
+		for _, tc := range []struct {
+			name       string
+			base       string
+			wantStatus string
+			wantReason string
+		}{
+			{name: "matching base", base: "main", wantStatus: "success"},
+			{name: "other base", base: "release", wantStatus: "failure", wantReason: "merged-pr-base-mismatch"},
+			{name: "unreadable base", base: "  ", wantStatus: "failure", wantReason: "merged-pr-base-mismatch"},
+		} {
+			t.Run(issueState+"/"+tc.name, func(t *testing.T) {
+				pr := &github.PR{
+					Number: 42, State: "merged", Merged: true, Body: "Closes #42",
+					HeadRefOid: "current-sha", HeadRefName: gateTestBranch, BaseRefName: tc.base,
+				}
+				result, logs, launches := runLifecycleCaseWithIssueState(t, issueState, pr, ModeContinue, "prior-run", "success", false)
+				if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
+					t.Fatalf("run status = %q, finished = %q, want %s", result.Status, finishedStatus(t, logs), tc.wantStatus)
+				}
+				if launches != 0 {
+					t.Fatalf("agent launches = %d, want 0", launches)
+				}
+				completion, _ := findEvent(logs, "run.finished").Payload["completion"].(map[string]any)
+				if got, _ := completion["reason"].(string); got != tc.wantReason {
+					t.Fatalf("completion reason = %q, want %q", got, tc.wantReason)
+				}
+			})
+		}
 	}
 }
 

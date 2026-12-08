@@ -271,14 +271,15 @@ func (f *fakeGitHubClient) FindPRByBranch(ctx context.Context, branch string) (*
 }
 
 // mainBaseForLegacyMergedFixture keeps older tests that predate PR.BaseRefName
-// explicit on the standard test Base branch. Tests for unreadable or alternate
-// bases use an explicit value or a client that returns the raw fixture.
+// explicit on the standard test Base branch. Only a literally empty base is
+// filled in: tests for alternate bases use an explicit branch, and tests for an
+// unreadable base use a whitespace-only value, which is passed through as is.
 func mainBaseForLegacyMergedFixture(pr *github.PR) *github.PR {
 	if pr == nil {
 		return nil
 	}
 	copy := *pr
-	if (copy.Merged || strings.EqualFold(strings.TrimSpace(copy.State), "merged")) && strings.TrimSpace(copy.BaseRefName) == "" {
+	if (copy.Merged || strings.EqualFold(strings.TrimSpace(copy.State), "merged")) && copy.BaseRefName == "" {
 		copy.BaseRefName = "main"
 	}
 	return &copy

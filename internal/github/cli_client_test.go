@@ -330,6 +330,9 @@ func TestCLIClient_FindPRByBranch_Success(t *testing.T) {
 	if pr.BaseRefName != "release" {
 		t.Fatalf("expected base ref name to round-trip, got %q", pr.BaseRefName)
 	}
+	if len(runner.calls) != 1 || !strings.Contains(strings.Join(runner.calls[0].args, " "), "baseRefName") {
+		t.Fatalf("branch lookup must request baseRefName, calls = %#v", runner.calls)
+	}
 	if got := pr.UpdatedAt.Format(time.RFC3339); got != "2026-08-01T12:00:00Z" {
 		t.Fatalf("UpdatedAt = %q", got)
 	}

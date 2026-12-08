@@ -4148,12 +4148,18 @@ loop:
 			break loop
 		}
 		if mergeRequired {
+			mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
 			if events.RunStatusFromPayload(result.Status).IsAborted() {
 				continue
 			}
-			mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
 			if mergeCheck.decision.action == lifecycleFailure {
 				terminalExtras = mergeLifecycleDiagnostics(terminalExtras, lifecycleFailureExtras(mergeCheck.decision, s.issueNumber))
+				s.lifecycleTerminal = true
+				result.Status = "failure"
+				break
+			}
+			if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+				terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 				s.lifecycleTerminal = true
 				result.Status = "failure"
 				break
@@ -4207,6 +4213,12 @@ loop:
 					mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
 					if mergeCheck.decision.action == lifecycleFailure {
 						terminalExtras = mergeLifecycleDiagnostics(terminalExtras, lifecycleFailureExtras(mergeCheck.decision, s.issueNumber))
+						s.lifecycleTerminal = true
+						result.Status = "failure"
+						break
+					}
+					if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+						terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 						s.lifecycleTerminal = true
 						result.Status = "failure"
 						break

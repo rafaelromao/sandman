@@ -166,9 +166,15 @@ own `--continue`.
 
 `git.base_branch` is the repository's base branch: every Run starts from it and
 opens its pull request against it, and the "already resolved" check compares
-against it. Set it once per repository, with `sandman init --base-branch <branch>`
-or `sandman config set git.base_branch <branch>`; without either, `sandman init`
-records the branch `origin/HEAD` points to, else `main`.
+against it. A Run succeeds only when its merged pull request targets this
+branch; a merge into any other base finishes as a terminal failure
+(`merged-pr-base-mismatch`). Set it once per repository, with
+`sandman init --base-branch <branch>` or `sandman config set git.base_branch <branch>`;
+without either, `sandman init` records the branch `origin/HEAD` points to, else
+`main`. A Run started with neither `git.base_branch` nor `--base-branch` uses the
+repository's default branch as GitHub reports it, and does not start when GitHub
+cannot report one. Resuming only ready continuations needs no default, because
+each keeps its saved base.
 
 Use `sandman run --base-branch` to override `git.base_branch` for a single invocation.
 Before each run, Sandman fetches `origin/<base>`, and new run worktrees start from
