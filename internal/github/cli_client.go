@@ -230,11 +230,121 @@ type prPayload struct {
 // for statusCheckRollup. Older versions emit a flat string like
 // "success"; the helper below tolerates both.
 type statusCheckRun struct {
-	Conclusion string `json:"conclusion"`
-	Status     string `json:"status"`
-	State      string `json:"state"`
-	DetailsURL string `json:"detailsUrl"`
-	Name       string `json:"name"`
+	TypeName     string `json:"__typename"`
+	Conclusion   string `json:"conclusion"`
+	Status       string `json:"status"`
+	State        string `json:"state"`
+	DetailsURL   string `json:"detailsUrl"`
+	Name         string `json:"name"`
+	WorkflowName string `json:"workflowName"`
+	StartedAt    string `json:"startedAt"`
+}
+
+// decodeLatestStatusChecks decodes an array-shaped statusCheckRollup and keeps
+// only the latest entry of each check, so every interpretation of the rollup
+// evaluates the per-check latest state instead of its history.
+func decodeLatestStatusChecks(raw json.RawMessage) ([]statusCheckRun, error) {
+	var checks []statusCheckRun
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		return nil, err
+	}
+	return latestStatusChecks(checks), nil
+}
+
+// latestStatusChecks drops completed check runs that a later run of the same
+// check (same workflow and name) provably supersedes, as GitHub does for a
+// cancel-in-progress workflow. It keeps the remaining entries in input order.
+func latestStatusChecks(checks []statusCheckRun) []statusCheckRun {
+	groups := make(map[string][]int)
+	for i, check := range checks {
+		if key, ok := check.supersessionKey(); ok {
+			groups[key] = append(groups[key], i)
+		}
+	}
+	dropped := make(map[int]struct{})
+	for _, group := range groups {
+		// Only a completed entry with a provably newer sibling is superseded.
+		// It is dropped only if one of those newer siblings is itself not
+		// superseded, so contradictory ordering evidence (for example a cycle
+		// mixing job ids and start times) can never empty a check.
+		hasNewer := func(i int, eligible func(j int) bool) bool {
+			for _, j := range group {
+				if j != i && eligible(j) && checks[j].newerThan(checks[i]) {
+					return true
+				}
+			}
+			return false
+		}
+		superseded := make(map[int]bool, len(group))
+		for _, i := range group {
+			superseded[i] = checks[i].completed() && hasNewer(i, func(int) bool { return true })
+		}
+		for _, i := range group {
+			if superseded[i] && hasNewer(i, func(j int) bool { return !superseded[j] }) {
+				dropped[i] = struct{}{}
+			}
+		}
+	}
+	kept := make([]statusCheckRun, 0, len(checks)-len(dropped))
+	for i, check := range checks {
+		if _, drop := dropped[i]; !drop {
+			kept = append(kept, check)
+		}
+	}
+	return kept
+}
+
+// supersessionKey identifies the check a CheckRun belongs to. Entries without a
+// workflow and a name (legacy status contexts, unnamed checks) have none.
+func (c statusCheckRun) supersessionKey() (string, bool) {
+	workflow := strings.TrimSpace(c.WorkflowName)
+	name := strings.TrimSpace(c.Name)
+	if c.TypeName != "CheckRun" || workflow == "" || name == "" {
+		return "", false
+	}
+	return workflow + "\x00" + name, true
+}
+
+func (c statusCheckRun) completed() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Status), "COMPLETED")
+}
+
+// newerThan reports whether c is provably a later run of the same check than
+// other. An Actions job id from the same repository decides first: ids grow
+// with creation, and a queued replacement already has one. Only when no job id
+// comparison applies does a real start time on both entries decide. Anything
+// else is unprovable, so the caller keeps both entries.
+func (c statusCheckRun) newerThan(other statusCheckRun) bool {
+	cRepository, cJob, cOK := c.actionsJob()
+	otherRepository, otherJob, otherOK := other.actionsJob()
+	if cOK && otherOK && strings.EqualFold(cRepository, otherRepository) {
+		return cJob > otherJob
+	}
+	cStart, cStarted := c.startTime()
+	otherStart, otherStarted := other.startTime()
+	return cStarted && otherStarted && cStart.After(otherStart)
+}
+
+// actionsJob returns the repository and Actions job id a check run links to.
+// A query or fragment is ignored, as it is when the run is linked to its
+// workflow run for failure diagnosis.
+func (c statusCheckRun) actionsJob() (string, int64, bool) {
+	link := strings.TrimSpace(c.DetailsURL)
+	if end := strings.IndexAny(link, "?#"); end >= 0 {
+		link = link[:end]
+	}
+	repository, job, ok := managedActionsJobURLIdentity(link)
+	return repository, job.JobID, ok
+}
+
+// startTime returns the time the check run started. A check that has not
+// started is reported with the zero time, which is not a real start.
+func (c statusCheckRun) startTime() (time.Time, bool) {
+	started, err := time.Parse(time.RFC3339, strings.TrimSpace(c.StartedAt))
+	if err != nil || started.IsZero() {
+		return time.Time{}, false
+	}
+	return started, true
 }
 
 // ciExecutionIDFromJSON identifies the current check executions from their
@@ -282,8 +392,8 @@ func ciHasActiveChecksFromJSON(raw json.RawMessage) bool {
 			return false
 		}
 	}
-	var checks []statusCheckRun
-	if err := json.Unmarshal(raw, &checks); err != nil || len(checks) == 0 || trimmed == "null" {
+	checks, err := decodeLatestStatusChecks(raw)
+	if err != nil || len(checks) == 0 || trimmed == "null" {
 		return false
 	}
 	for _, check := range checks {
@@ -304,8 +414,8 @@ func ciHasActiveChecksFromJSON(raw json.RawMessage) bool {
 }
 
 func ciActiveWorkflowChecksFromJSON(raw json.RawMessage) []CIWorkflowCheck {
-	var checks []statusCheckRun
-	if err := json.Unmarshal(raw, &checks); err != nil || len(checks) == 0 {
+	checks, err := decodeLatestStatusChecks(raw)
+	if err != nil || len(checks) == 0 {
 		return nil
 	}
 	active := make([]CIWorkflowCheck, 0)
@@ -342,8 +452,8 @@ type CIFailedWorkflow struct {
 // ciFailedWorkflowFromJSON identifies the sole failing workflow and reports
 // whether it still has active checks. Unlinked failures cannot qualify.
 func ciFailedWorkflowFromJSON(raw json.RawMessage) (*CIFailedWorkflow, bool, bool) {
-	var checks []statusCheckRun
-	if err := json.Unmarshal(raw, &checks); err != nil || len(checks) == 0 {
+	checks, err := decodeLatestStatusChecks(raw)
+	if err != nil || len(checks) == 0 {
 		return nil, false, false
 	}
 	type runState struct {
@@ -450,8 +560,8 @@ func rollupStateFromJSON(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &legacy); err == nil {
 		return legacy
 	}
-	var checks []statusCheckRun
-	if err := json.Unmarshal(raw, &checks); err != nil {
+	checks, err := decodeLatestStatusChecks(raw)
+	if err != nil {
 		return ""
 	}
 	if len(checks) == 0 {
