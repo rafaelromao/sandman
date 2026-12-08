@@ -508,10 +508,6 @@ func Load(path string) (*Config, error) {
 	if err := validateSandboxHostPortsSandbox(cfg.Sandbox, cfg.SandboxHostPorts); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
-	if cfg.Git.BaseBranch == "" {
-		cfg.Git.BaseBranch = "main"
-	}
-
 	if strings.TrimSpace(cfg.DefaultAgent) == "" {
 		cfg.DefaultAgent = DefaultAgent
 	}

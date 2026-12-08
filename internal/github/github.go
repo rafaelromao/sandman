@@ -477,6 +477,14 @@ type IssueContentFetcher interface {
 	FetchIssueContent(ctx context.Context, number int) (*Issue, error)
 }
 
+// DefaultBranchFetcher optionally reports the repository's default branch as
+// GitHub names it for the repository the client acts on. A Run with no
+// configured Base branch targets it, so callers must treat an error as an
+// unknown default rather than guess one.
+type DefaultBranchFetcher interface {
+	FetchDefaultBranch(ctx context.Context) (string, error)
+}
+
 // IssueStateFetcher optionally provides fresh state for a blocker recheck
 // without resolving its dependency graph.
 type IssueStateFetcher interface {

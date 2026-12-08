@@ -736,6 +736,28 @@ func (c *CLIClient) resolveRepo(ctx context.Context) (string, string, error) {
 	return c.repo.owner, c.repo.name, nil
 }
 
+// FetchDefaultBranch returns the default branch GitHub reports for the current
+// repository. A repository with no default branch (for example an empty one) or
+// an unreadable answer is an error, never an empty success.
+func (c *CLIClient) FetchDefaultBranch(ctx context.Context) (string, error) {
+	out, err := c.readCommand(ctx, "gh repo view", "repo", "view", "--json", "defaultBranchRef")
+	if err != nil {
+		return "", fmt.Errorf("gh repo view: %w", err)
+	}
+	var repo struct {
+		DefaultBranchRef *struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
+	}
+	if err := json.Unmarshal(out, &repo); err != nil {
+		return "", fmt.Errorf("parse default branch: %w", err)
+	}
+	if repo.DefaultBranchRef == nil || strings.TrimSpace(repo.DefaultBranchRef.Name) == "" {
+		return "", fmt.Errorf("repository reports no default branch")
+	}
+	return strings.TrimSpace(repo.DefaultBranchRef.Name), nil
+}
+
 // RepoName returns the current repo in owner/name format.
 func (c *CLIClient) RepoName(ctx context.Context) (string, error) {
 	owner, name, err := c.resolveRepo(ctx)
