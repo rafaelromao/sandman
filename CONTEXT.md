@@ -451,6 +451,13 @@ _Avoid_: cancelled, killed, terminated.
 A GitHub issue fetched via `gh` CLI. The unit of work delegated to an agent.
 _Avoid_: Ticket, story.
 
+**Implemented**:
+A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state.
+_Avoid_: completed, done, resolved, closed.
+
+**Base branch**:
+The branch an AgentRun's pull request targets; unset means the repository's default branch.
+
 **Prompt**:
 The instruction content passed to an Agent after template rendering. See `Task` for the on-disk file used for one AgentRun.
 _Avoid_: Instructions, query.

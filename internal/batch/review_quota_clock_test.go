@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/reviewpub"
 	"github.com/rafaelromao/sandman/internal/reviewquota"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
@@ -366,5 +368,111 @@ func TestManagedReviewClockIgnoresUnrelatedDaemonQuota(t *testing.T) {
 		if clock := session.managedReviewClock(request, now); clock.daemonPaused || clock.paused || !clock.deadline.Equal(deadline) {
 			t.Fatalf("unrelated review command %q used the daemon quota clock: %+v", prefix, clock)
 		}
+	}
+}
+
+// A successful quota probe closes the pause before the daemon launches the
+// matching retry. A parent poll in that handoff must keep the same request
+// resolving: first on the remaining budget, then on the confirmed matching
+// live retry, and only expire once that retry is no longer resolving.
+func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing.T) {
+	started := time.Date(2026, 11, 25, 11, 5, 0, 0, time.UTC)
+	pausedAt := started.Add(12 * time.Minute)
+	recoveredAt := pausedAt.Add(3 * time.Hour)
+	adjustedDeadline := started.Add(30 * time.Minute).Add(recoveredAt.Sub(pausedAt))
+	pr := continuityProbePR()
+	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review", CreatedAt: started.Add(-time.Minute)}
+	client := &registrationGitHubClient{
+		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		comments:         []github.PRComment{trigger},
+	}
+	workDir := testenv.MkdirShort(t, "sm-review-")
+	layout := paths.NewLayout(nil, workDir)
+	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", layout.ReviewSocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	log := &spyEventLog{}
+	now := started
+	newSession := func() *runSession {
+		return &runSession{
+			issueNumber: 42,
+			deps:        runDeps{githubClient: client, layout: layout, eventLog: log},
+			renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
+			opts: runSessionOptions{
+				now:         func() time.Time { return now },
+				currentHead: func(string) (string, error) { return pr.HeadRefOid, nil },
+			},
+			reviewRegistrationNow:  func() time.Time { return now },
+			reviewAttemptStartedAt: started.Add(-2 * time.Minute),
+		}
+	}
+	if err := newSession().registerReviewRequest(t.Context(), workDir, pr, pr.HeadRefOid); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfs.WriteAtomicJSON(reviewquota.Path(layout.ReviewsDir()), reviewquota.State{
+		CompletedPauses: []reviewquota.Pause{{StartedAt: pausedAt, RecoveredAt: recoveredAt}},
+	}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now = recoveredAt.Add(4 * time.Second)
+	observe := func() lifecycleVerdict {
+		t.Helper()
+		observer := &lifecycleObserver{runSession: newSession(), outcomes: continuityOutcomes}
+		return observer.decideLifecycleForAttempt(t.Context(), workDir, continuityBranch, "quota-handoff-run",
+			true, "success", false, true, nil)
+	}
+
+	// The probe cleared the pause and the reviewer has not relaunched yet.
+	verdict := observe()
+	if verdict.Action != lifecycleAwait {
+		t.Fatalf("between recovery and retry: got %s (%s), want the same request to keep waiting",
+			verdict.status(), verdict.Evidence["reason"])
+	}
+	if deadline, gate, ok := lifecycleDeadline(verdict.Evidence); !ok || gate != gateReviewTimeout || !deadline.Equal(adjustedDeadline) {
+		t.Fatalf("handoff review deadline = (%v, %s, %t), want %v", deadline, gate, ok, adjustedDeadline)
+	}
+
+	// A cleared pause with a live daemon is not a resolver by itself: once the
+	// adjusted deadline passes with no matching retry, the request expires.
+	now = adjustedDeadline.Add(time.Second)
+	verdict = observe()
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+		t.Fatalf("cleared pause past the adjusted deadline with no retry: got %s (%s), want REVIEW_REQUEST_EXPIRED",
+			verdict.status(), verdict.Evidence["reason"])
+	}
+
+	// The daemon launches the matching retry past the adjusted deadline. The
+	// live Run is a resolver; it does not grant a fresh response budget.
+	reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
+	if err := log.Log(events.Event{
+		Type: "run.started", RunID: "review-run", Timestamp: now,
+		Payload: map[string]any{"review": true, "pr_number": pr.Number, "branch": reviewBranch},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	verdict = observe()
+	diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
+	if verdict.Action != lifecycleAwait || !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		t.Fatalf("matching live retry past the adjusted deadline: got %s (%s), diagnostic %v", verdict.status(), verdict.Evidence["reason"], diagnostic)
+	}
+	request, _ := diagnostic["evidence"].(map[string]any)
+	if request["trigger_id"] != "trigger-1001" {
+		t.Fatalf("handoff lost its request identity: %v", diagnostic)
+	}
+
+	// A closed retry no longer resolves the request; the retained deadline
+	// and request identity are still the bound.
+	if err := log.Log(events.Event{Type: "run.finished", RunID: "review-run", Timestamp: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Second)
+	verdict = observe()
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+		t.Fatalf("finished retry: got %s (%s), want REVIEW_REQUEST_EXPIRED", verdict.status(), verdict.Evidence["reason"])
 	}
 }

@@ -172,6 +172,7 @@ func TestLifecycleObservation_VerifiedMergeWinsOverRetainedReview(t *testing.T) 
 	now := time.Unix(2_000, 0)
 	session := &runSession{
 		issueNumber: 42,
+		baseBranch:  "main",
 		deps: runDeps{
 			githubClient: &fakeGitHubClient{
 				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
@@ -3061,7 +3062,7 @@ func TestLifecycleObservation_VerifiedMergeSkipsRetainedActionsRefresh(t *testin
 		refreshErr: errors.New("Actions refresh unavailable"),
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{
+		issueNumber: 42, baseBranch: "main", deps: runDeps{
 			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
@@ -3304,6 +3305,7 @@ func TestLifecycleObservation_VerdictTable(t *testing.T) {
 			}
 			session := &runSession{
 				issueNumber: 42,
+				baseBranch:  "main",
 				deps: runDeps{
 					githubClient: &fakeGitHubClient{
 						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},

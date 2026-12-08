@@ -76,6 +76,27 @@ queued → running ⇄ waiting → success / failure / aborted
 | New RunID for a manual continuation | Start a fresh clock |
 | Linked reviewer active | Portal may show **reviewing**; underlying lifecycle remains inspectable |
 
+The pull request's check rollup is evaluated per latest check, not per
+historical entry. A workflow that cancels its in-progress run when it is
+triggered again (a PR-title check that re-runs on open, edit and synchronize)
+leaves the cancelled run in the rollup next to its later run, and GitHub itself
+ignores the cancelled one. Sandman does the same before it derives the rollup
+state, the failing workflow, the failed checks and the active checks: a
+**completed** check run is dropped only when a later run of the same check (same
+non-empty `workflowName` and `name`) is provably newer. The Actions job id of
+the details link decides first, within one repository, because ids grow with
+creation and a queued replacement already has one; a real `startedAt` on both
+entries decides only when no job id comparison applies (GitHub reports an
+unstarted check with the zero time). When the order cannot be proven, or the
+evidence contradicts itself, both entries are kept, so the result is never
+greener than the evidence. The latest entry then decides: a later failure or
+cancellation still fails the rollup, and a later queued or running entry keeps
+it pending. A still-running earlier entry is never dropped, entries without a
+workflow or name (legacy status contexts) are never collapsed, and the same
+check name in two workflows stays two checks. The CI execution identity still
+covers every link, superseded runs included, so an in-flight CI wait is not
+renewed by this reduction.
+
 ## Continuation Task ownership
 
 The Task in the preserved worktree is the agent-owned progress checkpoint.
@@ -168,7 +189,8 @@ the Run after its bounded attempts; an expired review request ends the Run
 when no active resolver or usable response remains.
 
 Permanent outcomes remain terminal: a closed or merged-elsewhere pull request,
-explicit abort, a merged pull request without verifiable completion, genuine
+explicit abort, a merged pull request without verifiable completion (no
+closing intent, or a base other than the Run's Base branch), genuine
 requested changes (formal `CHANGES_REQUESTED`, the review daemon's
 `changes_requested` verdict, or a daemon approval its own verdict sections
 contradict) the implementor cannot address within its relaunch
@@ -451,10 +473,18 @@ dependent admission. Re-entry preserves the RunID and active duration; an
 explicit abort ends owned intent. Durable publication and canonical evidence
 are recovery inputs, not alternate lifecycle authorities.
 
-Verified merged completion wins over retained review or quota signals. A merged
-PR without required closing intent is a structured failure. The already-resolved
-exception requires the existing live verification path; Task prose is not an
-alternate lifecycle authority.
+Verified merged completion wins over retained review or quota signals. A Run
+succeeds only when its work item is Implemented: the merged PR carries the
+required closing intent and targets the Run's Base branch. A merged PR without
+closing intent is a structured failure
+(`merged-pr-missing-closing-reference`). A merged PR into any other base, or
+whose base cannot be read, is a permanent structured failure
+(`merged-pr-base-mismatch`) that names the PR, its base and the Base branch;
+the merge cannot be undone, so it never relaunches. Fresh attempts, `--continue`
+(whether or not GitHub already closed the issue), await observation and retry
+preparation all reach the same decision. The already-resolved exception requires
+the existing live verification path; Task prose is not an alternate lifecycle
+authority.
 
 See [AFK continuity](#afk-continuity) for how Sandman places a closed-unmerged PR
 in the Run's admission history and handles an unplaced closure.
@@ -506,6 +536,12 @@ active with that daemon. A confirmed request alone is not a resolver beyond its
 deadline. If those guards clear without usable current-head approval or
 actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED`; an eligible
 late response observed before that terminal decision still resolves the request.
+The runtime therefore observes the retained request once more at the terminal
+decision, so an eligible approval or actionable response that becomes visible
+during the final diagnostics refresh is saved and used instead of the earlier
+unanswered snapshot. That
+refresh also revalidates the matching review Run and live-daemon quota pause,
+so a resolver that appeared during the refresh keeps the request waiting.
 CI expiry remains governed by its own deadline and `CI_WAIT_TIMEOUT` row. The
 historical in-session relaunch cap and ordinary retries bound owned work;
 persisted same-head remediation counts are diagnostic, not cumulative launch

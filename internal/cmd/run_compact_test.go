@@ -192,19 +192,20 @@ func TestRun_ContinueCompact_RefusesASelectionFilteredToNothing(t *testing.T) {
 	}
 }
 
-// A continuation the command refuses, such as one whose pull request already
-// merged, leaves the Task as it was.
+// A continuation the command refuses, such as one whose saved Run records no
+// Base branch, leaves the Task as it was. A merged pull request is no longer
+// refused here: the Run lifecycle resolves it against the saved Base.
 func TestRun_ContinueCompact_RefusedContinuationLeavesTheTaskAlone(t *testing.T) {
 	f := newCompactFixture(t, nil)
-	f.deps.GitHubClient = &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{"42-fix-bug": {Number: 9, State: "MERGED", Merged: true, HeadRefName: "42-fix-bug"}}}
+	f.deps.EventLog = &fakeEventLog{events: []events.Event{{Type: "run.started", RunID: testRunID42First, Issue: 42, Payload: map[string]any{"branch": "42-fix-bug", "agent": "opencode"}}}}
 
-	if _, err := f.run(t, "--continue", "--compact", "42"); err == nil {
-		t.Fatal("expected the merged pull request to refuse the continuation")
+	_, err := f.run(t, "--continue", "--compact", "42")
+	if err == nil || !strings.Contains(err.Error(), "missing base branch") {
+		t.Fatalf("err = %v, want the saved Run without a Base branch to refuse the continuation", err)
 	}
 
-	if got, _ := os.ReadFile(f.taskPath); string(got) != f.task {
-		t.Fatal("a refused continuation compacted the Task")
+	if got, _ := os.ReadFile(f.taskPath); string(got) != f.task || f.spy.called {
+		t.Fatal("a refused continuation compacted the Task or ran the batch")
 	}
 }
 

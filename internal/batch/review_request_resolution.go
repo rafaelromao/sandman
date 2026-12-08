@@ -4,16 +4,84 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/github"
 )
 
 type expiredReviewResolution struct {
 	expired            bool
 	reviewRunObserved  bool
 	reviewResolverLive bool
+}
+
+// expiredReviewNeedsFinalRefresh reports whether the earlier snapshot still
+// treats an expired request as unanswered while no live resolver or active CI
+// keeps the run waiting. Only then can this decision reach the terminal
+// expiry, so only then can a final response refresh change its outcome.
+// This predicate only gates one extra observation; the continuity outcome
+// table still owns the wait-or-terminal decision for the refreshed evidence.
+func expiredReviewNeedsFinalRefresh(evidence retainedReviewEvidence, resolution expiredReviewResolution, pr *github.PR, headSHA string) bool {
+	if !resolution.expired || resolution.reviewResolverLive || evidence.stateError ||
+		evidence.outcome != retainedReviewTimeout {
+		return false
+	}
+	if pr == nil || !strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
+		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
+		return false
+	}
+	return !ciActive(pr, headSHA)
+}
+
+// reviewOwnedPayloadKeys are the payload fields derived from the retained
+// review observation. A refreshed observation is authoritative for all of
+// them, so they are never carried over from an earlier snapshot; every other
+// field (CI waits, replacement diagnostics, publication identity) is
+// independent and survives the merge.
+var reviewOwnedPayloadKeys = []string{
+	"review_request", "gate", "reason", "next_action", "await", "review_run_observed",
+}
+
+// mergeRefreshedReviewEvidence replaces the review-owned fields of an earlier
+// observation with a newer one while retaining independent CI and publication
+// diagnostics gathered for the same decision.
+func mergeRefreshedReviewEvidence(current, refreshed retainedReviewEvidence) retainedReviewEvidence {
+	if !refreshed.present {
+		return current
+	}
+	// Start from the refreshed observation so every review-owned field,
+	// including fields added to retainedReviewEvidence later, comes from the
+	// newer snapshot instead of leaving stale values beside the verdict.
+	merged := refreshed
+	merged.payload = cloneLifecycleExtras(refreshed.payload)
+	if merged.payload == nil {
+		merged.payload = map[string]any{}
+	}
+	for key, value := range current.payload {
+		if slices.Contains(reviewOwnedPayloadKeys, key) {
+			continue
+		}
+		merged.payload[key] = value
+	}
+	return merged
+}
+
+// markResolvedReviewRequest records that a usable response settles the
+// retained request so later capacity latency cannot turn it into a timeout.
+func markResolvedReviewRequest(evidence *retainedReviewEvidence) {
+	if evidence.outcome != retainedReviewApproval && !evidence.actionable && len(evidence.informalFeedback) == 0 {
+		return
+	}
+	request, ok := evidence.payload["review_request"].(map[string]any)
+	if !ok {
+		return
+	}
+	resolved := cloneLifecycleExtras(request)
+	resolved["operation_resolved"] = true
+	evidence.payload["review_request"] = resolved
 }
 
 func (s *runSession) expiredReviewRequestResolution(ctx context.Context, prNumber int, headSHA string, evidence map[string]any, clock managedReviewDeadline) expiredReviewResolution {
