@@ -343,7 +343,9 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						}
 						issues, err = filterClosedIssues(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue, cmd.ErrOrStderr())
 						if err != nil {
-							if hasUnboundedEnd && errors.Is(err, errAllExplicitClosed) {
+							// A fully closed remainder is not an error while an unbounded
+							// range or a merged continuation still carries the selection.
+							if (hasUnboundedEnd || len(mergedContinuations) > 0) && errors.Is(err, errAllExplicitClosed) {
 								issues = nil
 							} else {
 								return err

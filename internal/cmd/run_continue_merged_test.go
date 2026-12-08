@@ -45,6 +45,34 @@ func TestRun_Continue_RoutesAMergedPullRequestOfAnAutoClosedIssueToTheLifecycle(
 	}
 }
 
+// The merged continuation must not depend on the rest of the selection: when
+// every other explicit issue is closed, the closed filter reports a fully
+// closed selection, which must not drop the merged continuation.
+func TestRun_Continue_KeepsAMergedContinuationWhenEveryOtherSelectedIssueIsClosed(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.GitHubClient = &fakeGitHubClient{
+		issues: map[int]*github.Issue{
+			42: {Number: 42, State: "closed"},
+			43: {Number: 43, State: "closed"},
+		},
+		prs: map[string]*github.PR{"42-fix-bug": {
+			Number: 9, State: "MERGED", Merged: true, Body: "Closes #42",
+			HeadRefName: "42-fix-bug", BaseRefName: "main",
+		}},
+	}
+
+	if _, err := f.run(t, "--continue", "42", "43"); err != nil {
+		t.Fatalf("run --continue 42 43: %v", err)
+	}
+
+	if !f.spy.called || len(f.spy.req.Issues) != 1 || f.spy.req.Issues[0] != 42 {
+		t.Fatalf("batch ran = %t with issues %v, want only the merged continuation #42", f.spy.called, f.spy.req.Issues)
+	}
+	if got := f.spy.req.Mode[42]; got != batch.ModeContinue {
+		t.Fatalf("mode = %v, want continue", got)
+	}
+}
+
 // Only a merged pull request earns the exemption: a closed issue with no
 // merged pull request is still skipped as closed.
 func TestRun_Continue_StillSkipsAClosedIssueWithoutAMergedPullRequest(t *testing.T) {
