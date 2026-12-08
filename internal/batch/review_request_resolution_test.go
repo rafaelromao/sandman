@@ -108,6 +108,8 @@ func TestExpiredReviewRequestResolutionScopesResolverToRequest(t *testing.T) {
 	}{
 		{name: "matching PR, head and trigger", runPR: 17, currentHead: "current-sha", wantExpired: true, wantObserved: true, wantLive: true},
 		{name: "review Run for another PR", runPR: 18, currentHead: "current-sha", wantExpired: true},
+		// A request bound to an older head is not expired for this head; head
+		// movement is handled by the request's own scope, not by this resolver.
 		{name: "request for a stale head", runPR: 17, currentHead: "newer-sha"},
 	}
 	for _, tc := range cases {

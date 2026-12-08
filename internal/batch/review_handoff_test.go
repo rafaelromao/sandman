@@ -320,6 +320,9 @@ func TestDecideLifecycleForAttempt_FinalRefreshMatchesEarlyObservation(t *testin
 		{name: "approved on failed CI", body: lateApprovedBody, mutatePR: func(pr *github.PR) {
 			pr.StatusCheckRollup, pr.CIHasActiveChecks = "FAILURE", false
 		}},
+		// A refreshed non-resolving observation must not leave the earlier
+		// unanswered snapshot's review-owned payload beside the verdict.
+		{name: "non-actionable acknowledgement", body: "Thanks for the update, I will take a look shortly."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,7 +341,7 @@ func TestDecideLifecycleForAttempt_FinalRefreshMatchesEarlyObservation(t *testin
 				t.Fatalf("scenarios do not differ in when the response is first visible: early calls=%d, late calls=%d, initial reads=%d",
 					early.client.calls, late.client.calls, lateHandoffInitialReads)
 			}
-			if got.Action == lifecycleFailure || got.Action != want.Action {
+			if got.Action != want.Action {
 				t.Fatalf("final-refresh verdict = %s (%v), want the early-observation verdict %s (%v)",
 					got.status(), got.Evidence["reason"], want.status(), want.Evidence["reason"])
 			}

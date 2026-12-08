@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ type expiredReviewResolution struct {
 // treats an expired request as unanswered while no live resolver or active CI
 // keeps the run waiting. Only then can this decision reach the terminal
 // expiry, so only then can a final response refresh change its outcome.
+// This predicate only gates one extra observation; the continuity outcome
+// table still owns the wait-or-terminal decision for the refreshed evidence.
 func expiredReviewNeedsFinalRefresh(evidence retainedReviewEvidence, resolution expiredReviewResolution, pr *github.PR, headSHA string) bool {
 	if !resolution.expired || resolution.reviewResolverLive || evidence.stateError ||
 		evidence.outcome != retainedReviewTimeout {
@@ -33,6 +36,15 @@ func expiredReviewNeedsFinalRefresh(evidence retainedReviewEvidence, resolution 
 	return !ciActive(pr, headSHA)
 }
 
+// reviewOwnedPayloadKeys are the payload fields derived from the retained
+// review observation. A refreshed observation is authoritative for all of
+// them, so they are never carried over from an earlier snapshot; every other
+// field (CI waits, replacement diagnostics, publication identity) is
+// independent and survives the merge.
+var reviewOwnedPayloadKeys = []string{
+	"review_request", "gate", "reason", "next_action", "await", "review_run_observed",
+}
+
 // mergeRefreshedReviewEvidence replaces the review-owned fields of an earlier
 // observation with a newer one while retaining independent CI and publication
 // diagnostics gathered for the same decision.
@@ -40,27 +52,19 @@ func mergeRefreshedReviewEvidence(current, refreshed retainedReviewEvidence) ret
 	if !refreshed.present {
 		return current
 	}
-	// The refreshed observation owns every review field, including fields
-	// added to retainedReviewEvidence later. Only the payload keeps the
-	// earlier observation as its base so independent CI and publication
-	// diagnostics survive.
+	// Start from the refreshed observation so every review-owned field,
+	// including fields added to retainedReviewEvidence later, comes from the
+	// newer snapshot instead of leaving stale values beside the verdict.
 	merged := refreshed
-	if current.payload == nil {
+	merged.payload = cloneLifecycleExtras(refreshed.payload)
+	if merged.payload == nil {
 		merged.payload = map[string]any{}
-	} else {
-		merged.payload = cloneLifecycleExtras(current.payload)
 	}
-	if request, ok := refreshed.payload["review_request"]; ok {
-		merged.payload["review_request"] = request
-	}
-	if refreshed.outcome == retainedReviewApproval || refreshed.actionable || len(refreshed.informalFeedback) > 0 {
-		// A resolving response owns the review gate and its instructions; the
-		// retained CI and publication diagnostics stay untouched.
-		for _, key := range []string{"gate", "reason", "next_action", "await"} {
-			if value, ok := refreshed.payload[key]; ok {
-				merged.payload[key] = value
-			}
+	for key, value := range current.payload {
+		if slices.Contains(reviewOwnedPayloadKeys, key) {
+			continue
 		}
+		merged.payload[key] = value
 	}
 	return merged
 }
