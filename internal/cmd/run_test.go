@@ -67,6 +67,24 @@ type fakeGitHubClient struct {
 	searchIssuesQuery  string
 	searchIssuesResult []github.Issue
 	searchIssuesError  error
+	// defaultBranch is what GitHub reports as the repository default; "main"
+	// when unset. defaultBranchErr makes the lookup fail instead.
+	defaultBranch      string
+	defaultBranchErr   error
+	defaultBranchCalls int
+}
+
+func (f *fakeGitHubClient) FetchDefaultBranch(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.defaultBranchCalls++
+	if f.defaultBranchErr != nil {
+		return "", f.defaultBranchErr
+	}
+	if f.defaultBranch == "" {
+		return "main", nil
+	}
+	return f.defaultBranch, nil
 }
 
 func (f *fakeGitHubClient) setIssueState(number int, state string) {
@@ -250,9 +268,6 @@ func newRunDeps(t *testing.T, runner batch.Runner) Dependencies {
 		EventLog:     &fakeEventLog{},
 		GitHubClient: &fakeGitHubClient{},
 		RepoRoot:     ".",
-		DefaultBranch: func(string) string {
-			return "main"
-		},
 	}
 }
 
@@ -2350,15 +2365,14 @@ func TestRun_ContinueFlag_MixedBatchResolvesPerIssueModes(t *testing.T) {
 			{Type: "run.started", RunID: testRunID42Prev, Issue: 42, Payload: map[string]any{"agent": "opencode", "branch": branches[42], "base_branch": "main"}},
 			{Type: "run.started", RunID: "prev-ts-abcd-43", Issue: 43, Payload: map[string]any{"agent": "opencode", "branch": branches[43], "base_branch": "main"}},
 		}},
-		GitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
-			42: {Number: 42, Title: "Fix bug", State: "open"},
-			43: {Number: 43, Title: "Broken worktree", State: "open"},
-		}},
-		RepoRoot: repoDir,
-		DefaultBranch: func(string) string {
-			t.Fatal("default branch resolver should not replace pinned continuation Base")
-			return ""
+		GitHubClient: &fakeGitHubClient{
+			issues: map[int]*github.Issue{
+				42: {Number: 42, Title: "Fix bug", State: "open"},
+				43: {Number: 43, Title: "Broken worktree", State: "open"},
+			},
+			defaultBranchErr: errors.New("the repository default must not replace a pinned continuation Base"),
 		},
+		RepoRoot: repoDir,
 	}
 
 	var output bytes.Buffer
@@ -2427,10 +2441,7 @@ func TestRun_ContinueFlagRoutesMergedPRThroughLifecycle(t *testing.T) {
 
 func TestRun_ContinueFlag_MissingRegistrationPromotesToOverride(t *testing.T) {
 	fixture := newContinuationRunFixture(t)
-	fixture.deps.DefaultBranch = func(string) string {
-		t.Fatal("default branch resolver should not replace pinned continuation Base")
-		return ""
-	}
+	fixture.deps.GitHubClient.(*fakeGitHubClient).defaultBranchErr = errors.New("the repository default must not replace a pinned continuation Base")
 	if err := os.RemoveAll(filepath.Join(fixture.repoDir, ".git", "worktrees", filepath.Base(fixture.worktreePath))); err != nil {
 		t.Fatalf("remove worktree registration: %v", err)
 	}
@@ -2463,17 +2474,12 @@ func TestRun_ContinueFlag_MissingRegistrationPromotesToOverride(t *testing.T) {
 
 func TestRun_ContinueFlagUsesRepositoryDefaultForFreshRows(t *testing.T) {
 	fixture := newContinuationRunFixture(t)
-	fixture.deps.DefaultBranch = func(repoRoot string) string {
-		if repoRoot != fixture.repoDir {
-			t.Fatalf("default branch resolver got repo root %q, want %q", repoRoot, fixture.repoDir)
-		}
-		return "trunk"
-	}
 	fixture.deps.GitHubClient = &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", State: "open"},
 			43: {Number: 43, Title: "New issue", State: "open"},
 		},
+		defaultBranch: "trunk",
 	}
 
 	var output bytes.Buffer
@@ -3504,43 +3510,6 @@ func TestRun_BaseBranchDefaultsToConfig(t *testing.T) {
 
 	if spy.req.BaseBranch != "trunk" {
 		t.Errorf("expected base_branch=trunk, got %q", spy.req.BaseBranch)
-	}
-}
-
-func TestRun_BaseBranchDefaultsToRepositoryDefaultWhenUnset(t *testing.T) {
-	spy := &spyBatchRunner{result: &batch.Result{}}
-	deps := newRunDeps(t, spy)
-	deps.ConfigStore = &fakeStore{config: &config.Config{Agent: "opencode", ReviewCommand: "/oc review"}}
-	deps.DefaultBranch = func(repoRoot string) string {
-		if repoRoot != deps.RepoRoot {
-			t.Fatalf("default branch resolver got repo root %q, want %q", repoRoot, deps.RepoRoot)
-		}
-		return "trunk"
-	}
-
-	cmd := NewRunCmd(deps)
-	cmd.SetArgs([]string{"42"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("execute run command: %v", err)
-	}
-	if spy.req.BaseBranch != "trunk" {
-		t.Fatalf("request base branch = %q, want repository default trunk", spy.req.BaseBranch)
-	}
-}
-
-func TestRun_UnsetBaseBranchFailsWhenRepositoryDefaultIsUnknown(t *testing.T) {
-	spy := &spyBatchRunner{result: &batch.Result{}}
-	deps := newRunDeps(t, spy)
-	deps.DefaultBranch = func(string) string { return "" }
-
-	cmd := NewRunCmd(deps)
-	cmd.SetArgs([]string{"42"})
-	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "repository default branch is unknown") {
-		t.Fatalf("execute run error = %v, want unknown repository default error", err)
-	}
-	if spy.called {
-		t.Fatal("batch runner was called without a resolvable Base branch")
 	}
 }
 

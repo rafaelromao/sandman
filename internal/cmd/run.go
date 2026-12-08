@@ -455,11 +455,6 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			if baseBranch == "" && !continueFlag {
 				baseBranch = strings.TrimSpace(cfg.Git.BaseBranch)
 			}
-			if baseBranch == "" && !continueFlag {
-				if deps.DefaultBranch != nil {
-					baseBranch = strings.TrimSpace(deps.DefaultBranch(repoRoot))
-				}
-			}
 
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
@@ -638,47 +633,6 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				}
 				hasContinuationReq = true
 			}
-			if baseBranch == "" && continueFlag && hasContinuationReq {
-				switch {
-				case runID != "" && len(resolvedBatch.Issues) == 0:
-					baseBranch = strings.TrimSpace(continuationReq.BaseBranch)
-				case len(continueIssues) == len(resolvedBatch.Issues):
-					baseBranch = strings.TrimSpace(continuationReq.BaseBranch)
-				}
-			}
-			if baseBranch == "" && continueFlag && len(resolvedBatch.Issues) > 0 {
-				// A promoted continuation may have no continuation request,
-				// but its rows still carry the original Base in their event
-				// identity. Reuse that Base only when every selected row is
-				// already pinned; fresh rows still require the repository
-				// default to be resolvable.
-				pinnedBase := ""
-				allPinned := true
-				for _, issue := range resolvedBatch.Issues {
-					issueBase := strings.TrimSpace(baseBranches[issue])
-					if issueBase == "" {
-						allPinned = false
-						break
-					}
-					if pinnedBase == "" {
-						pinnedBase = issueBase
-					}
-				}
-				if allPinned {
-					baseBranch = pinnedBase
-				}
-			}
-			if baseBranch == "" {
-				baseBranch = strings.TrimSpace(cfg.Git.BaseBranch)
-			}
-			if baseBranch == "" {
-				if deps.DefaultBranch != nil {
-					baseBranch = strings.TrimSpace(deps.DefaultBranch(repoRoot))
-				}
-			}
-			if baseBranch == "" {
-				return fmt.Errorf("repository default branch is unknown; set git.base_branch or pass --base-branch")
-			}
 			if overrideFlag {
 				modes = make(map[int]batch.IssueMode, len(resolvedBatch.Issues))
 				for _, num := range resolvedBatch.Issues {
@@ -772,6 +726,9 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				if err := batch.ApplyReadyContinuations(&req, readyContinuations, layout, continuationTimeout); err != nil {
 					return err
 				}
+			}
+			if err := resolveRequestBase(cmd.Context(), &req, cfg.Git.BaseBranch, liveGitHubClient); err != nil {
+				return err
 			}
 			// Specification expansion and closed-issue filtering can leave no
 			// issue, which the batch runner would launch as prompt-only.
