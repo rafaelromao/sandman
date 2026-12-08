@@ -3062,7 +3062,7 @@ func TestLifecycleObservation_VerifiedMergeSkipsRetainedActionsRefresh(t *testin
 		refreshErr: errors.New("Actions refresh unavailable"),
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{
+		issueNumber: 42, baseBranch: "main", deps: runDeps{
 			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
