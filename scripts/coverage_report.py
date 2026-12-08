@@ -23,6 +23,10 @@ def select_base(event, head):
     target = event.get('pull_request', {}).get('base', {}).get('sha')
     if target:
         return git('merge-base', target, head)
+    if 'before' in event and event.get('ref') == 'refs/heads/release-please--branches--main':
+        # Release Please regenerates a single release commit on main. Its
+        # previous branch tip may be unreachable and never owns a main artifact.
+        return git('rev-parse', head + '^')
     before = event.get('before', '')
     if before and set(before) != {'0'}:
         return before

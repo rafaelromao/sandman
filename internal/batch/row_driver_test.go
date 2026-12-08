@@ -12,6 +12,7 @@ import (
 type rowDriverExecutorFake struct {
 	gotRun            RunSpec
 	gotCursor         ContinuationCursor
+	cursors           []ContinuationCursor
 	result            AgentRunResult
 	started           bool
 	results           []AgentRunResult
@@ -25,6 +26,7 @@ type rowDriverExecutorFake struct {
 
 func (f *rowDriverExecutorFake) ExecuteRun(_ context.Context, run RunSpec, cursor ContinuationCursor) (AgentRunResult, bool) {
 	f.gotRun, f.gotCursor = run, cursor
+	f.cursors = append(f.cursors, cursor)
 	f.executeCalls++
 	f.record("execute")
 	if len(f.results) > 0 {
@@ -628,5 +630,49 @@ func TestRowDriverExplicitAbortAfterQuotaObservationPreventsFinish(t *testing.T)
 		if event == "finish" {
 			t.Fatal("finished an observed verdict after explicit cancellation")
 		}
+	}
+}
+
+func TestRowDriverShortageRecoveryWaitSleepsWithoutExecution(t *testing.T) {
+	now := &rowDriverClockFake{now: time.Date(2026, time.December, 1, 3, 0, 0, 0, time.UTC)}
+	state := ciShortageRecoveryState{Window: recoveryWindow{WindowStarted: now.now, NextAttempt: now.now}}
+	observer := &lifecycleObserver{runSession: &runSession{opts: runSessionOptions{now: func() time.Time { return now.now }}}}
+	wait := observer.ciShortageAwait(lifecycleVerdict{}, state, now.now.Add(time.Hour))
+	var waits []time.Duration
+	gates := &rowDriverGateFake{clock: now}
+	executor := &rowDriverExecutorFake{observations: []lifecycleVerdict{wait, {Action: lifecycleFailure}}}
+	run := RunSpec{RunID: "run-42", IssueNumber: 42, BatchID: "batch-a", Branch: "42-fix", BaseBranch: "main"}
+	recorder := &rowDriverWaitRecorder{rowDriverGateFake: gates, waits: &waits}
+	got := newRowDriver(executor, recorder, now).Drive(context.Background(), run, ContinuationCursor{}, rowDriverOptions{
+		Awaiting: true, ReleaseAwaitCapacity: true,
+		PollInterval: func(int) time.Duration { return time.Minute },
+	})
+	if got.Result.Status != "failure" || len(waits) != 1 || waits[0] != time.Hour {
+		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next runner-shortage request", got.Result, waits)
+	}
+	if gates.acquires != 0 || executor.executeCalls != 0 {
+		t.Fatalf("runner-shortage wait admitted execution: acquires=%d executions=%d", gates.acquires, executor.executeCalls)
+	}
+}
+
+func TestRowDriverAbortDuringShortageRecoveryLaunchesNothing(t *testing.T) {
+	var events []string
+	start := time.Date(2026, time.December, 1, 3, 0, 0, 0, time.UTC)
+	state := ciShortageRecoveryState{Window: recoveryWindow{WindowStarted: start, NextAttempt: start}}
+	observer := &lifecycleObserver{runSession: &runSession{opts: runSessionOptions{now: func() time.Time { return start }}}}
+	gates := &rowDriverGateFake{waitErr: errors.New("wait interrupted"), events: &events}
+	executor := &rowDriverExecutorFake{
+		events:       &events,
+		observations: []lifecycleVerdict{observer.ciShortageAwait(lifecycleVerdict{}, state, start.Add(time.Hour))},
+	}
+	abort := &rowDriverAbortFake{events: &events}
+	run := RunSpec{RunID: "run-42", IssueNumber: 42, BatchID: "batch-a", Branch: "42-fix", BaseBranch: "main"}
+	got := newRowDriver(executor, gates, &rowDriverClockFake{now: start}, abort).Drive(context.Background(), run, ContinuationCursor{}, rowDriverOptions{
+		Awaiting: true, ReleaseAwaitCapacity: true,
+		PollInterval: func(int) time.Duration { return time.Minute },
+	})
+	if got.Result.Status != "aborted" || executor.observeCalls != 1 || executor.executeCalls != 0 || gates.acquires != 0 {
+		t.Fatalf("Drive = %+v observations=%d executions=%d admissions=%d, want an abort without further work",
+			got.Result, executor.observeCalls, executor.executeCalls, gates.acquires)
 	}
 }

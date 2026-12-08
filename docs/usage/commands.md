@@ -35,7 +35,7 @@ sandman init [flags]
 | `--review-timeout` | omitted | Persist `review_timeout` (seconds) in scaffolded config. Default `1800`; values below `240` are invalid |
 | `--ca-cert` | omitted | Trust a CA certificate in the sandbox image (repeatable): a PEM file path, `auto` to capture a TLS-inspection proxy's root from this host, or `none` to remove trusted certificates. Omitted keeps the certificates already in `.sandman/certs/`. See [Scaffolding > Trusted CA certificates](scaffolding.md#trusted-ca-certificates) |
 
-When `--tool-version` is omitted, `init` uses the preset resolver's interactive defaults: repo hints are offered when present, otherwise `latest`/`lts` choices are prompted.
+When `--tool-version` is omitted, `init` uses a repository version hint when one exists, otherwise a host toolchain version that qualifies, otherwise the bundled default. Interactive runs let you choose among those. See [Scaffolding > Version selection](scaffolding.md#version-selection).
 
 ## `sandman run`
 
@@ -89,6 +89,7 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 | `--override` | `false` | Replace worktree and branch for a new attempt while retaining prior AgentRun events (append-only), batch artifacts, and logs; force-checkout worktree to expected branch on mismatch or detached HEAD |
 | `--continue` | `false` | Continue the latest AgentRun for selected issues by reusing the preserved worktree (branch, base branch, task file); the continued row gets a new Batch ID and RunID, with the prior RunID recorded as its predecessor; the agent starts a fresh conversation by default |
 | `--reuse-session` | `false` | Only with `--continue`: explicitly reuse each continued row's prior conversation. OpenCode selects the exact prior session, falling back once to OpenCode `--continue` if it is unavailable; Claude Code resumes the exact recorded session with `--resume`, starting fresh if it is unavailable |
+| `--compact` | `false` | Only with `--continue` for issues: the first launch of each continued issue you selected compacts its Task, even under `task_compact_bytes`, archiving the original under the worktree's `.sandman/task-history/`. It is also the only way to compact a Task created before Sandman marked Tasks. See [Task compaction](configuration.md#task-compaction) |
 | `--dangerously-skip-permissions` | `true` for container runs, `false` for worktree runs | Skip permission checks for agent runs |
 | `--include-dependencies` | `false` | Auto-expand batch with transitive blockers |
 | `--label` | — | Select issues by label |
@@ -101,7 +102,7 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 | `--agent` | `agent` from config (`opencode`) | Agent preset for this run (built-in `opencode`, `opencode-v2`, or `claude`, or a custom provider under `agents` in config); on `--continue` uses the current CLI/config value, not the prior run's stored agent |
 | `--run-id` | — | Batch-level identifier for prompt-only runs; must start with a letter and contain only alphanumeric characters, hyphens, and underscores; cannot be combined with issue selection |
 | `--run-idle-timeout` | config `run_idle_timeout` (`3600`) | Treat an AgentRun as stuck if it produces no output for N seconds; explicit `0` disables the timeout |
-| `--review-timeout` | config `review_timeout` (`1800`) | Override the absolute per-confirmed-request delegated review deadline in seconds; minimum `240`. Blind review has no timeout |
+| `--review-timeout` | config `review_timeout` (`1800`) | Override the per-confirmed-request delegated review budget in seconds; minimum `240`. Blind review has no timeout |
 | `--branch` | `""` | Branch name for prompt-only runs; overrides the default `<slug>-<timestamp>` shape (prompt-only mode only) |
 | `--reconcile-stranded` | `true` | Auto-recover stranded worktrees when the main repo is checked out on a `<n>-<slug>` branch |
 | `--no-reconcile-stranded` | `false` | Opt out of stranded-worktree auto-recovery (negative form of `--reconcile-stranded`) |
@@ -123,8 +124,9 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 - `--agent` selects the agent preset for this run (built-in `opencode`, `opencode-v2`, or `claude`, or a custom provider under `agents` in config); if omitted, Sandman uses `agent` from config. In container mode the Dockerfile's `installed-agents` header must list the agent's preset
 - `--continue` cannot be combined with `--override`
 - `--reuse-session` requires `--continue`; it applies independently to each continued row and never to promoted or fresh rows
+- `--compact` requires `--continue` and is refused with `--run-id`. It applies only to continued issues you selected (by number, label, query or picker), never promoted, fresh, dependency-added or automatically resumed rows, and prints one line per selected row. The row's first launch compacts the Task after the batch has admitted it and records the result in the run log; a start refused earlier changes no Task, and retries and later re-entries follow `task_compact_bytes`
 - Runtime-owned re-entry after an external pull-request wait reuses the prior conversation automatically (the exact OpenCode session, or Claude Code's `--continue`); ordinary retries and context-rollover retries remain fresh
-- `--review-timeout` uses explicit override > repository `review_timeout` > built-in default `1800`; each confirmed review trigger receives one full absolute deadline, while retries and continuations of that trigger keep the original deadline. Blind review has no delegated deadline.
+- `--review-timeout` uses explicit override > repository `review_timeout` > built-in default `1800`. Each confirmed review trigger receives a full budget; retries and continuations of the same trigger keep its remaining time. Recorded reviewer quota pauses do not count for managed Sandman-daemon requests. Blind review has no delegated deadline.
 - When `--max-containers` and `--container-capacity` together constrain concurrency below `--parallel`, the tighter limit wins
 - `--reconcile-stranded` auto-recovers stranded worktrees when the main repo is checked out on a `<n>-<slug>` branch; `--no-reconcile-stranded` opts out of this auto-recovery
 
@@ -166,7 +168,7 @@ Reuses the prior run's worktree identity: the existing branch, the stored base b
 | `--run-id` | — | Continue the most recent prompt-only run by its batch-level identifier; must start with a letter and contain only alphanumeric characters, hyphens, and underscores; cannot be combined with issue numbers. Reads the prior task file from the existing worktree and reuses the same branch for the continued run. When the most recent Issue-0 event is a review run (not a prompt-only run), `sandman run --continue` skips it and selects the prior prompt-only run instead — or errors if none exists. |
 | `--dangerously-skip-permissions` | `true` for container runs, `false` for worktree runs | Skip permission checks for the continued run |
 | `--run-idle-timeout` | config `run_idle_timeout` (`3600`) | Treat an AgentRun as stuck if it produces no output for N seconds; explicit `0` disables the timeout |
-| `--review-timeout` | config `review_timeout` (`1800`) | Override the absolute per-confirmed-request delegated review deadline in seconds; minimum `240`. Blind review has no timeout |
+| `--review-timeout` | config `review_timeout` (`1800`) | Override the per-confirmed-request delegated review budget in seconds; minimum `240`. Blind review has no timeout |
 
 ## `sandman clean`
 
@@ -256,7 +258,7 @@ Run the Sandman pull-request review daemon.
 sandman review
 ```
 
-The daemon polls open PRs every 30s for comments that begin with the `/sandman` command and launches review agents. It does not accept positional arguments. It is unchanged by blind review: a repository using the default blind path posts no trigger, while delegated review posts the configured command for the daemon to answer.
+The daemon polls open PRs every 30s for `/sandman` commands and launches review agents. It does not accept positional arguments. The default blind path posts no trigger. To have the daemon review implementation runs, configure delegated review with a `review_command` such as `/sandman review`. See [Review daemon](reviews.md) for setup and architectural escalation.
 
 The daemon's review path is **daemon-as-poster**: the reviewer agent writes its body to the review worktree's `decision.md`, and the daemon reads the file, runs it through the `RedactBody` redactor (`(?i)/sandman` → `sandman`) to strip every leading-slash `sandman` substring, and posts the redacted body via `gh pr comment`. The redactor is the load-bearing safety net for the no-self-loop invariant — it runs out-of-band of the LLM, so the bot's body can never contain the trigger substring regardless of what the prompt rule says. The `LooksLikeBotReviewBody` structural sniff is defence-in-depth: a body that structurally looks like a previous bot review is dropped before `ParseTrigger` runs.
 
@@ -301,6 +303,7 @@ sandman config set <key> <value>
 | `max_containers` | int | `0` |
 | `worktree_dir` | string | `.sandman/worktrees` |
 | `sandbox` | string | `podman` |
+| `sandbox_host_ports` | comma-separated ints | `18080,11435` (unset by default; podman only) |
 | `cleanup_worktrees` | bool | `true` |
 | `git.base_branch` | string | `main` |
 

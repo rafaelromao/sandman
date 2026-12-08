@@ -37,3 +37,17 @@ agent slot or suppressing repair of a different failure. Recovery depends on
 readable event history and current workflow identity; uncertainty may leave a
 Run waiting without another mutation. Standalone and ordinary CI observation
 keep their existing cadence and bounds.
+
+## Verified GitHub-hosted runner shortages
+
+A verified current-head runner acquisition failure qualifies independently of
+an implementor receipt. The runtime checks for a newer execution and confirmed
+code or test failures before sending one workflow-level failed-jobs rerun.
+The first request can run immediately; further requests are at least an hour
+apart and require fresh shortage evidence on a newer execution. The same
+24-hour bound and Actions outage gate apply.
+
+The runtime records intent before the request. A restart or manual continuation
+reconciles a possibly committed request by reading GitHub and cannot replay it.
+A verified replacement uses the existing CI wait and its own deadline. A
+definitive permission or eligibility refusal ends the Run as `CI_RERUN_REFUSED`.

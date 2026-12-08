@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -56,6 +57,10 @@ type retainedReviewEvidence struct {
 	informalFeedback []informalFeedbackEvidence
 	payload          map[string]any
 	stateError       bool
+	requestActive    bool
+	clock            managedReviewDeadline
+	diagnostics      map[string]any
+	diagnosticErr    error
 }
 
 // mergedMergeFacts holds the merge-intent facts the adapter gathers from the
@@ -375,7 +380,36 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 	if pr != nil && (strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING")) {
 		return lifecycleRemediationDecision("merge-conflict", "MERGE_CONFLICT", "rebase or merge the base branch, resolve conflicts, and push a new head", pr, evidence.payload)
 	}
-	if pr != nil && strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") {
+	rollup := ""
+	if pr != nil {
+		rollup = strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup))
+	}
+	if pr != nil && (rollup == "failure" || rollup == "") {
+		// The verified replacement, not the rollup string, authorizes this
+		// bounded wait: its jobs may not appear in the PR rollup yet.
+		if managedCIReplacementStillResolves(evidence.payload, pr, repository) {
+			extras := cloneLifecycleExtras(evidence.payload)
+			if extras == nil {
+				extras = map[string]any{}
+			}
+			extras["pull_request"] = pr.Number
+			extras["head_sha"] = pr.HeadRefOid
+			if rollup == "failure" {
+				extras["reason"] = "CI_FAILURE"
+			} else {
+				delete(extras, "reason")
+			}
+			extras["next_action"] = "wait for the verified newer current-head Actions execution to finish and for its required-check rollup to become authoritative"
+			extras["gate"] = string(lifecycleGatePending)
+			extras["await"] = true
+			return applyResolvingLifecycleOutcome(
+				outcomes, []continuityRow{{gate: continuityGateCurrentHeadCI, cause: causeResolving}},
+				lifecycleDecision{action: lifecycleAwait, gate: lifecycleGatePending, handled: true, extras: extras},
+				string(lifecycleGatePending), evidence.payload,
+			)
+		}
+	}
+	if pr != nil && rollup == "failure" {
 		prerequisite := ciRerunPrerequisiteFor(pr, headSHA, repository)
 		action, hasAction := ciRerunActionFromPayload(evidence.payload[ciRerunActionKey])
 		if prerequisite != nil && hasAction && action.matchesPrerequisite(prerequisite) &&
@@ -613,6 +647,308 @@ func activeWaitAuthorized(gate lifecycleGate, pr *github.PR, headSHA string, rev
 	return ciActive(pr, headSHA) || reviewRequested
 }
 
+func managedCIReplacementStillResolves(evidence map[string]any, pr *github.PR, repository string) bool {
+	if pr == nil || pr.Number <= 0 || pr.CIMultipleFailedWorkflows ||
+		strings.TrimSpace(pr.BaseRefName) == "" || strings.TrimSpace(pr.BaseRefOid) == "" ||
+		strings.TrimSpace(pr.HeadRefOid) == "" {
+		return false
+	}
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok || wait["protocol"] != ciWaitProtocol ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(wait, "head_sha")), strings.TrimSpace(pr.HeadRefOid)) {
+		return false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	if !ok {
+		return false
+	}
+	replacement, replacementOK := execution["replacement"].(bool)
+	executionPR, prOK := lifecycleDeadlineSeconds(execution["pull_request"])
+	workflowID, workflowOK := lifecycleDeadlineSeconds(execution["workflow_id"])
+	runID, runOK := lifecycleDeadlineSeconds(execution["run_id"])
+	runNumber, numberOK := lifecycleDeadlineSeconds(execution["run_number"])
+	attempt, attemptOK := lifecycleDeadlineSeconds(execution["attempt"])
+	executionRepository := strings.TrimSpace(stringEvidence(execution, "repository"))
+	expectedExecutionID := fmt.Sprintf("actions:%d:%d:%d", workflowID, runID, attempt)
+	if !replacementOK || !replacement ||
+		!prOK || executionPR != int64(pr.Number) || !workflowOK || !runOK || !numberOK || !attemptOK ||
+		workflowID <= 0 || runID <= 0 || runNumber <= 0 || attempt <= 0 ||
+		executionRepository == "" || strings.TrimSpace(repository) != "" &&
+		!strings.EqualFold(executionRepository, strings.TrimSpace(repository)) ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "event")), "pull_request") ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "head_sha")), strings.TrimSpace(pr.HeadRefOid)) ||
+		strings.TrimSpace(stringEvidence(execution, "base_ref_name")) != strings.TrimSpace(pr.BaseRefName) ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "base_sha")), strings.TrimSpace(pr.BaseRefOid)) ||
+		stringEvidence(wait, "execution_id") != expectedExecutionID ||
+		!validCIWaitActionsStatus(stringEvidence(execution, "status"), stringEvidence(execution, "conclusion")) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") {
+		// The current PR-head rollup is authoritative. A previously observed
+		// replacement cannot keep its CI deadline alive after required checks
+		// have turned green.
+		return false
+	}
+	sourceExecutionID := stringEvidence(wait, "source_execution_id")
+	if sourceExecutionID != strings.TrimSpace(pr.CIExecutionID) {
+		if strings.TrimSpace(pr.CIExecutionID) == "" {
+			// An incomplete rollup identity is not contradictory; retain the
+			// already bounded operation while GitHub's read catches up.
+		} else if failedRunID := managedCIFailedRunID(pr); failedRunID != "" &&
+			!managedCIWaitExecutionLinkedToPR(pr, execution, wait) {
+			return false
+		} else if failedRunID == "" {
+			if !ciActive(pr, pr.HeadRefOid) {
+				return false
+			}
+		}
+	}
+	status := strings.ToLower(strings.TrimSpace(stringEvidence(execution, "status")))
+	conclusion := strings.ToLower(strings.TrimSpace(stringEvidence(execution, "conclusion")))
+	switch status {
+	case "queued", "in_progress", "waiting", "requested", "pending":
+		return true
+	case "completed":
+		// A passing Actions run does not manufacture a green required-check
+		// rollup. Keep observing until the PR's authoritative rollup catches up.
+		// A completed failure must be diagnosed afresh; pending PR checks do
+		// not override the terminal conclusion of this exact execution.
+		return conclusion == "success"
+	default:
+		return false
+	}
+}
+
+func managedCIFailedRunID(pr *github.PR) string {
+	if pr == nil {
+		return ""
+	}
+	if pr.CIFailedWorkflow != nil {
+		return strings.TrimSpace(pr.CIFailedWorkflow.RunID)
+	}
+	return strings.TrimSpace(pr.CIActiveFailedWorkflowRunID)
+}
+
+func managedCIReplacementRollupIsStale(
+	evidence map[string]any,
+	pr *github.PR,
+	repository string,
+	source *github.ManagedCIExecution,
+) bool {
+	if pr == nil || !strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") ||
+		pr.Number <= 0 || strings.TrimSpace(pr.BaseRefName) == "" || strings.TrimSpace(pr.BaseRefOid) == "" ||
+		strings.TrimSpace(pr.HeadRefOid) == "" || strings.TrimSpace(repository) == "" {
+		return false
+	}
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok || wait["protocol"] != ciWaitProtocol ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(wait, "head_sha")), strings.TrimSpace(pr.HeadRefOid)) {
+		return false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	if !ok {
+		return false
+	}
+	replacement, _ := execution["replacement"].(bool)
+	executionPR, prOK := lifecycleDeadlineSeconds(execution["pull_request"])
+	workflowID, workflowOK := lifecycleDeadlineSeconds(execution["workflow_id"])
+	runID, runOK := lifecycleDeadlineSeconds(execution["run_id"])
+	runNumber, numberOK := lifecycleDeadlineSeconds(execution["run_number"])
+	attempt, attemptOK := lifecycleDeadlineSeconds(execution["attempt"])
+	if !replacement || !prOK || !workflowOK || !runOK || !numberOK || !attemptOK ||
+		executionPR != int64(pr.Number) || workflowID <= 0 || runID <= 0 || runNumber <= 0 || attempt <= 0 ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "repository")), strings.TrimSpace(repository)) ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "event")), "pull_request") ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "head_sha")), strings.TrimSpace(pr.HeadRefOid)) ||
+		strings.TrimSpace(stringEvidence(execution, "base_ref_name")) != strings.TrimSpace(pr.BaseRefName) ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "base_sha")), strings.TrimSpace(pr.BaseRefOid)) ||
+		stringEvidence(wait, "execution_id") != fmt.Sprintf("actions:%d:%d:%d", workflowID, runID, attempt) ||
+		!strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "status")), "completed") ||
+		strings.EqualFold(strings.TrimSpace(stringEvidence(execution, "conclusion")), "success") {
+		return false
+	}
+	currentFailedRunID := ""
+	if pr.CIFailedWorkflow != nil {
+		currentFailedRunID = strings.TrimSpace(pr.CIFailedWorkflow.RunID)
+	}
+	if currentFailedRunID == "" {
+		currentFailedRunID = strings.TrimSpace(pr.CIActiveFailedWorkflowRunID)
+	}
+	if currentFailedRunID != fmt.Sprint(runID) {
+		return true
+	}
+	if managedCIVisibleReplacementChecksPending(pr, execution) {
+		return false
+	}
+	return !managedCIWaitExecutionIdentityMatches(execution, source)
+}
+
+func managedCIWaitMatchesReplacement(evidence map[string]any, replacement *github.ManagedCIExecution) bool {
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok || replacement == nil {
+		return false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	if !ok || !managedCIWaitExecutionIdentityMatches(execution, replacement) {
+		return false
+	}
+	isReplacement, _ := execution["replacement"].(bool)
+	return isReplacement &&
+		strings.EqualFold(stringEvidence(execution, "status"), strings.TrimSpace(replacement.Status)) &&
+		strings.EqualFold(stringEvidence(execution, "conclusion"), strings.TrimSpace(replacement.Conclusion))
+}
+
+func managedCIWaitIncludesExecution(evidence map[string]any, candidate *github.ManagedCIExecution) bool {
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok || candidate == nil {
+		return false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	return ok && managedCIWaitExecutionIsReplacement(execution) &&
+		managedCIWaitExecutionIdentityMatches(execution, candidate)
+}
+
+func managedCIReplacementOutcomeConflicts(evidence map[string]any, candidate *github.ManagedCIExecution) bool {
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok || candidate == nil {
+		return false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	if !ok || !managedCIWaitExecutionIdentityMatches(execution, candidate) {
+		return false
+	}
+	retainedStatus := strings.ToLower(strings.TrimSpace(stringEvidence(execution, "status")))
+	candidateStatus := strings.ToLower(strings.TrimSpace(candidate.Status))
+	retainedConclusion := strings.ToLower(strings.TrimSpace(stringEvidence(execution, "conclusion")))
+	candidateConclusion := strings.ToLower(strings.TrimSpace(candidate.Conclusion))
+	return retainedStatus == "completed" && candidateStatus == "completed" &&
+		retainedConclusion != "" && candidateConclusion != "" && retainedConclusion != candidateConclusion
+}
+
+func ciWaitActionsExecutionFromEvidence(evidence map[string]any) (*ciWaitActionsExecution, bool) {
+	replacement, ok := evidence["replacement"].(bool)
+	if !ok || !replacement {
+		return nil, false
+	}
+	pullRequest, prOK := lifecycleDeadlineSeconds(evidence["pull_request"])
+	workflowID, workflowOK := lifecycleDeadlineSeconds(evidence["workflow_id"])
+	runID, runOK := lifecycleDeadlineSeconds(evidence["run_id"])
+	runNumber, runNumberOK := lifecycleDeadlineSeconds(evidence["run_number"])
+	attempt, attemptOK := lifecycleDeadlineSeconds(evidence["attempt"])
+	if !prOK || !workflowOK || !runOK || !runNumberOK || !attemptOK {
+		return nil, false
+	}
+	baseSHA := strings.TrimSpace(stringEvidence(evidence, "base_sha"))
+	if baseSHA == "" {
+		return nil, false
+	}
+	return &ciWaitActionsExecution{
+		Repository:  strings.TrimSpace(stringEvidence(evidence, "repository")),
+		PullRequest: int(pullRequest), BaseRefName: strings.TrimSpace(stringEvidence(evidence, "base_ref_name")),
+		BaseSHA: baseSHA, HeadSHA: strings.TrimSpace(stringEvidence(evidence, "head_sha")),
+		WorkflowID: workflowID, Event: strings.ToLower(strings.TrimSpace(stringEvidence(evidence, "event"))),
+		RunID: runID, RunNumber: runNumber, Attempt: int(attempt),
+		Status:      strings.ToLower(strings.TrimSpace(stringEvidence(evidence, "status"))),
+		Conclusion:  strings.ToLower(strings.TrimSpace(stringEvidence(evidence, "conclusion"))),
+		Replacement: true,
+	}, true
+}
+
+func managedCIWaitExecutionIsReplacement(execution map[string]any) bool {
+	replacement, ok := execution["replacement"].(bool)
+	return ok && replacement
+}
+
+func managedCIWaitExecutionIdentityMatches(execution map[string]any, candidate *github.ManagedCIExecution) bool {
+	if candidate == nil {
+		return false
+	}
+	pullRequest, prOK := lifecycleDeadlineSeconds(execution["pull_request"])
+	workflowID, workflowOK := lifecycleDeadlineSeconds(execution["workflow_id"])
+	runID, runOK := lifecycleDeadlineSeconds(execution["run_id"])
+	runNumber, runNumberOK := lifecycleDeadlineSeconds(execution["run_number"])
+	attempt, attemptOK := lifecycleDeadlineSeconds(execution["attempt"])
+	return prOK && workflowOK && runOK && runNumberOK && attemptOK &&
+		pullRequest == int64(candidate.PullRequest) && workflowID == candidate.WorkflowID &&
+		runID == candidate.RunID && runNumber == candidate.RunNumber && attempt == int64(candidate.Attempt) &&
+		strings.EqualFold(stringEvidence(execution, "repository"), strings.TrimSpace(candidate.Repository)) &&
+		strings.TrimSpace(stringEvidence(execution, "base_ref_name")) == strings.TrimSpace(candidate.BaseRefName) &&
+		strings.EqualFold(stringEvidence(execution, "base_sha"), strings.TrimSpace(candidate.BaseSHA)) &&
+		strings.EqualFold(stringEvidence(execution, "head_sha"), strings.TrimSpace(candidate.HeadSHA)) &&
+		strings.EqualFold(stringEvidence(execution, "event"), strings.TrimSpace(candidate.Event))
+}
+
+func managedCIVisibleReplacementChecksPending(pr *github.PR, execution map[string]any) bool {
+	if pr == nil || !ciActive(pr, pr.HeadRefOid) {
+		return false
+	}
+	runID, ok := lifecycleDeadlineSeconds(execution["run_id"])
+	if !ok || runID <= 0 {
+		return false
+	}
+	if managedCIFailedRunID(pr) == fmt.Sprint(runID) {
+		return true
+	}
+	repository := strings.TrimSpace(stringEvidence(execution, "repository"))
+	for _, check := range pr.CIActiveWorkflowChecks {
+		if check.RunID == runID && repository != "" &&
+			strings.EqualFold(strings.TrimSpace(check.Repository), repository) {
+			return true
+		}
+	}
+	return false
+}
+
+func managedCIReplacementWait(evidence map[string]any) (map[string]any, bool) {
+	wait, ok := evidence["ci_wait"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	execution, ok := wait["actions_execution"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	replacement, _ := execution["replacement"].(bool)
+	return execution, replacement
+}
+
+func managedCIWaitExecutionLinkedToPR(pr *github.PR, execution, wait map[string]any) bool {
+	if pr == nil {
+		return false
+	}
+	runID := strings.TrimSpace(fmt.Sprint(execution["run_id"]))
+	sourceRunID := strings.TrimSpace(fmt.Sprint(wait["source_workflow_run_id"]))
+	currentFailedRunID := ""
+	if pr.CIFailedWorkflow != nil {
+		currentFailedRunID = strings.TrimSpace(pr.CIFailedWorkflow.RunID)
+	}
+	if currentFailedRunID == "" {
+		currentFailedRunID = strings.TrimSpace(pr.CIActiveFailedWorkflowRunID)
+	}
+	if currentFailedRunID == "" {
+		return false
+	}
+	if currentFailedRunID == runID || sourceRunID != "" && currentFailedRunID == sourceRunID {
+		return true
+	}
+	switch runIDs := wait["source_workflow_run_ids"].(type) {
+	case []int64:
+		for _, id := range runIDs {
+			if currentFailedRunID == fmt.Sprint(id) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range runIDs {
+			id, ok := lifecycleDeadlineSeconds(value)
+			if ok && currentFailedRunID == fmt.Sprint(id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ciActive reports whether CI is currently resolving on the pull request:
 // checks are queued or running rather than absent or terminal.
 func ciActive(pr *github.PR, headSHA string) bool {
@@ -672,6 +1008,9 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 
 func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
 	s.decisionPRHead = ""
+	s.managedCIShortage = nil
+	s.shortageProgress = false
+	s.managedCIIdentityChanged = false
 	if s.deps.githubClient == nil {
 		return lifecycleVerdict{}
 	}
@@ -696,6 +1035,13 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		pr = nil
 	}
 	repository := ""
+	var managedCISource *github.ManagedCIExecution
+	var managedCIReplacement *github.ManagedCIExecution
+	var managedCIReplacementFailures []github.ManagedCIFailureEvidence
+	var managedCIReplacementFailure map[string]any
+	var managedCISourceFailure map[string]any
+	confirmedIndependentCI := false
+	managedCIObservationUnknown := false
 	gate := lifecycleGateNone
 	refreshUnavailable := false
 	reviewRegistrationFailure := false
@@ -739,12 +1085,11 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// worth evaluating. This is admission filtering only: it does not
 			// select an action; the full decision below remains authoritative
 			// whenever an active operation or retained evidence is present.
-			reviewRequested := s.confirmedReviewRequestActive(ctx, workDir, pr, headSHA)
 			evidence := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
 			if s.blindReviewMode() {
 				evidence = blindEvidence
 			}
-			if !reviewRequested && !ciActive(pr, headSHA) &&
+			if !evidence.requestActive && !ciActive(pr, headSHA) &&
 				!strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") &&
 				!strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") &&
 				!strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") &&
@@ -783,6 +1128,76 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	}
 	if err == nil && pr != nil {
 		gate = lifecycleGate(checkPRExternalGateForPR(pr, headSHA, true))
+	}
+	if err == nil && pr != nil && !pr.Merged && strings.EqualFold(strings.TrimSpace(pr.State), "open") {
+		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
+			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
+			if foldErr != nil {
+				return s.ciShortageUnavailable(branch, foldErr)
+			}
+			s.shortageAnchor = fold.predecessor
+			if fold.open {
+				s.shortageCheckpoint = &fold.state
+				s.shortageAnchor = s.shortageCheckpoint
+			}
+		}
+		managedCI := s.observeManagedCIFailureForAttempt(
+			ctx, pr, headSHA, repository, runID, branch, worktreeHeadSHA,
+		)
+		pr = managedCI.PR
+		repository = managedCI.Failure.Repository
+		managedCISource = managedCI.Failure.Source
+		managedCIReplacement = managedCI.Failure.Replacement
+		managedCIReplacementFailures = managedCI.Failure.ReplacementFailures
+		managedCISourceFailure = managedCI.SourceFailure
+		confirmedIndependentCI = managedCI.Failure.IndependentFailure
+		managedCIObservationUnknown = managedCI.Failure.Unknown
+		managedCIReplacementFailure = managedCI.ReplacementFailure
+		s.managedCIShortage = managedCIShortageCandidateFor(managedCI.Failure, pr, headSHA)
+		if s.managedCIIdentityChanged {
+			s.managedCIShortage = nil
+			managedCISource = nil
+		}
+		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
+			err = managedCI.Error
+		}
+		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
+			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
+			managedCIReplacement == nil && !confirmedIndependentCI &&
+			!strings.EqualFold(pr.StatusCheckRollup, "success") && !ciRecoveryMergeConflict(pr) {
+			// The predecessor supplies identity and a replay fence, not the
+			// new Run's deadline. Persist this window before waiting on reads.
+			now := s.runtimeNow()
+			state := *s.shortageAnchor
+			state.Window = recoveryWindow{WindowStarted: now, NextAttempt: now}
+			state.Writes, state.LastWriteUnixSeconds, state.NotBeforeUnixSeconds = 0, 0, 0
+			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+			s.shortageCheckpoint = &state
+		}
+	}
+	if s.shortageCheckpoint != nil && pr != nil {
+		state := *s.shortageCheckpoint
+		baseChanged := pr.Number == state.PullRequest && strings.EqualFold(pr.HeadRefOid, state.HeadSHA) &&
+			(pr.BaseRefName != "" && pr.BaseRefName != state.Source.BaseRefName ||
+				pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, state.Source.BaseSHA))
+		if baseChanged || s.managedCIIdentityChanged {
+			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
+			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
+				return s.ciShortageUnavailable(branch, logErr)
+			}
+		}
+		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
+			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
+			pr.Number != s.shortageCheckpoint.PullRequest ||
+			pr.BaseRefName != "" && pr.BaseRefName != s.shortageCheckpoint.Source.BaseRefName ||
+			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, s.shortageCheckpoint.Source.BaseSHA) ||
+			pr.HeadRefOid != "" && !strings.EqualFold(pr.HeadRefOid, s.shortageCheckpoint.HeadSHA) ||
+			strings.EqualFold(pr.StatusCheckRollup, "success") && !ciActive(pr, headSHA) ||
+			managedCIReplacement != nil || confirmedIndependentCI
 	}
 
 	if gate == lifecycleGateNone {
@@ -833,6 +1248,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			lookupError = "refresh-failed"
 		}
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
 		if !established && usageLimitReached && attemptNeedsRetry(attemptStatus) {
 			// Provider quota recovery owns recognized usage-limit failures;
 			// do not replace that gate with a GitHub outage wait.
@@ -894,15 +1312,26 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	// external operation even before the review run starts. Gather it here,
 	// after verified outcomes have resolved, so idle gates cannot borrow a
 	// wait from it and verified completion never pays for the lookup.
-	reviewRequested := s.confirmedReviewRequestActive(ctx, workDir, pr, headSHA)
 	evidence := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
 	if s.blindReviewMode() {
 		evidence = blindEvidence
 	}
+	reviewDiagnostics := evidence.diagnostics
+	if evidence.diagnosticErr != nil {
+		reviewDiagnostics = s.invalidRetainedReviewDiagnostic(branch, evidence.diagnosticErr)
+	}
 	if evidence.payload == nil {
 		evidence.payload = map[string]any{}
 	}
-	reviewResolution := s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload)
+	if retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA); established {
+		if s.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
+		// This observation's managed review clock is authoritative; a quota
+		// overlay retained from an earlier await must not mask expiry.
+		evidence.payload = mergeLifecycleDiagnostics(withoutManagedReviewClock(retained), evidence.payload)
+	}
+	reviewResolution := s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload, evidence.clock)
 	if reviewResolution.expired {
 		evidence.payload = cloneLifecycleExtras(evidence.payload)
 		evidence.payload["review_run_observed"] = reviewResolution.reviewRunObserved
@@ -935,13 +1364,38 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
 		var ciEvidence map[string]any
 		var ciErr error
-		switch strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup)) {
-		case "pending", "in_progress", "queued", "failure":
-			ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
-		default:
-			if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
-				strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
-				ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
+		waitExecution := managedCIReplacement
+		sourceIsRetainedExecution := waitExecution == nil &&
+			managedCIWaitIncludesExecution(evidence.payload, managedCISource)
+		if sourceIsRetainedExecution {
+			// The replacement may move from Replacement to Source once its jobs
+			// appear in the PR rollup. Reconcile its status without changing the
+			// bounded execution identity or deadline.
+			waitExecution = managedCISource
+		}
+		if !confirmedIndependentCI || waitExecution != nil {
+			switch strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup)) {
+			case "pending", "in_progress", "queued", "failure":
+				if waitExecution != nil {
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+				} else {
+					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
+				}
+			case "":
+				// No checks are in the rollup yet. A verified replacement
+				// execution binds or advances the CI wait; otherwise keep the
+				// ordinary conflicting-head registration below.
+				if waitExecution != nil {
+					ciEvidence, ciErr = s.replacementCIWaitEvidence(ctx, workDir, pr, headSHA, waitExecution)
+				} else if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
+					strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
+					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
+				}
+			default:
+				if strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") ||
+					strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") {
+					ciEvidence, ciErr = s.ciWaitEvidence(ctx, workDir, pr, headSHA)
+				}
 			}
 		}
 		if ctx.Err() != nil {
@@ -954,7 +1408,72 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 				"next_action": "inspect the persisted CI wait state and repair the current pull-request checks",
 			}}
 		}
+		if waitExecution != nil {
+			if managedCIReplacementOutcomeConflicts(ciEvidence, waitExecution) {
+				retained, _ := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+				retained["lookup_error"] = "contradictory-managed-ci-replacement-outcome"
+				return lifecycleVerdict{
+					Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
+				}
+			}
+			if !confirmedIndependentCI && managedCIReplacement != nil && managedCIWaitMatchesReplacement(ciEvidence, managedCIReplacement) &&
+				len(managedCIReplacementFailures) > 0 {
+				pr, managedCIReplacementFailure = managedCIReplacementFailurePR(
+					pr, managedCIReplacement, managedCIReplacementFailures,
+				)
+				confirmedIndependentCI = managedCIReplacementFailure != nil
+			}
+		}
+		if !confirmedIndependentCI && sourceIsRetainedExecution && managedCISource != nil &&
+			strings.EqualFold(strings.TrimSpace(managedCISource.Status), "completed") &&
+			!strings.EqualFold(strings.TrimSpace(managedCISource.Conclusion), "success") {
+			retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+			if !established {
+				retained = cloneLifecycleExtras(ciEvidence)
+			} else {
+				retained = mergeLifecycleDiagnostics(retained, ciEvidence)
+			}
+			retained["lookup_error"] = "current-replacement-source-failure-unclassified"
+			return lifecycleVerdict{
+				Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
+			}
+		}
+		if !confirmedIndependentCI &&
+			managedCIReplacementRollupIsStale(ciEvidence, pr, repository, managedCISource) {
+			retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+			if established {
+				retained = mergeLifecycleDiagnostics(retained, ciEvidence)
+			} else {
+				retained = cloneLifecycleExtras(ciEvidence)
+			}
+			if retained == nil {
+				retained = map[string]any{}
+			}
+			retained["lookup_error"] = "replacement-outcome-not-reflected-in-current-rollup"
+			return lifecycleVerdict{
+				Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
+			}
+		}
 		evidence.payload = mergeLifecycleDiagnostics(evidence.payload, ciEvidence)
+		if managedCISourceFailure != nil {
+			evidence.payload = mergeLifecycleDiagnostics(evidence.payload, map[string]any{
+				"managed_ci_source_failure": managedCISourceFailure,
+			})
+		}
+		if confirmedIndependentCI {
+			// A confirmed source or current replacement failure is actionable
+			// even when older lifecycle evidence retained a replacement wait.
+			// It cannot be hidden by unrelated hosted-runner evidence.
+			delete(evidence.payload, "ci_wait")
+			if managedCIReplacementFailure != nil {
+				evidence.payload = mergeLifecycleDiagnostics(evidence.payload, map[string]any{
+					"managed_ci_replacement_failure": managedCIReplacementFailure,
+				})
+				if prerequisite := ciRecoveryPrerequisiteFor(pr, headSHA, repository); prerequisite != nil {
+					evidence.payload[ciRecoveryPrerequisiteKey] = prerequisite
+				}
+			}
+		}
 	}
 	if evidence.outcome == retainedReviewApproval || evidence.actionable || len(evidence.informalFeedback) > 0 {
 		if request, ok := evidence.payload["review_request"].(map[string]any); ok {
@@ -970,7 +1489,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		repository:         repository,
 		mergeFacts:         mergeFacts,
 		retainedEvidence:   evidence,
-		reviewRequested:    reviewRequested,
+		reviewRequested:    evidence.requestActive,
 		reviewResolverLive: reviewResolution.reviewResolverLive,
 		attemptStatus:      attemptStatus,
 		afterAgentAttempt:  afterAgentAttempt,
@@ -982,9 +1501,17 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	deferredDeadlineEvidence := map[string]any(nil)
 	if strings.EqualFold(pr.State, "open") && !evidence.stateError {
 		deadlines := cloneLifecycleExtras(evidence.payload)
-		// A completed CI operation cannot time out unrelated review/merge work.
-		// Only currently resolving checks carry a CI wait deadline.
-		if !ciActive(pr, headSHA) {
+		// A replacement wait is authorized by its exact execution status,
+		// not by a stale rollup that still says some check is pending. A
+		// completed failure must be diagnosed afresh and cannot consume the
+		// replacement's old CI deadline.
+		if _, isReplacement := managedCIReplacementWait(evidence.payload); isReplacement {
+			if !managedCIReplacementStillResolves(evidence.payload, pr, repository) {
+				delete(deadlines, "ci_wait")
+			}
+		} else if !ciActive(pr, headSHA) {
+			// A completed ordinary CI operation cannot time out unrelated
+			// review or merge work.
 			delete(deadlines, "ci_wait")
 		}
 		// A timely response resolves its request lifetime. Capacity latency
@@ -997,7 +1524,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// CI repair or merge-conflict action. Its wait bound is diagnostic.
 			delete(deadlines, "review_request")
 		}
-		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !s.runtimeNow().Before(deadline) {
+		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !s.deadlineObservationTime(gate, evidence.clock).Before(deadline) {
 			expiredGate := gate
 			deferExpiredOperation := false
 			switch gate {
@@ -1014,6 +1541,27 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			case gateCIWaitTimeout:
 				// A current-head review does not extend CI's bounded operation.
 				// Apply CI_WAIT_TIMEOUT when CI expires first.
+			}
+			if gate == gateCIWaitTimeout && managedCIReplacementStillResolves(evidence.payload, pr, repository) {
+				if execution, isReplacement := managedCIReplacementWait(evidence.payload); isReplacement {
+					deadlineEvidence := cloneLifecycleExtras(deadlines)
+					deadlineEvidence["gate"] = gateCIWaitTimeout
+					deadlineEvidence["reason"] = "CI_WAIT_TIMEOUT"
+					deadlineEvidence["next_action"] = lifecycleDeadlineNextAction(gateCIWaitTimeout)
+					deadlineEvidence["pull_request"] = pr.Number
+					deadlineEvidence["head_sha"] = headSHA
+					switch {
+					case strings.EqualFold(stringEvidence(execution, "status"), "completed") &&
+						strings.EqualFold(stringEvidence(execution, "conclusion"), "success"):
+						deadlineEvidence["replacement_ci_outcome"] = "passed_required_check_rollup_stale"
+					default:
+						deadlineEvidence["replacement_ci_outcome"] = "pending_past_deadline"
+					}
+					return lifecycleVerdict{
+						Action:   lifecycleAwait,
+						Evidence: continuityHold(deadlineEvidence, gateCIWaitTimeout),
+					}
+				}
 			}
 			if deferExpiredOperation {
 				extras := cloneLifecycleExtras(decision.extras)
@@ -1040,7 +1588,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 				deadlines["next_action"] = lifecycleDeadlineNextAction(gate)
 				deadlines["pull_request"] = pr.Number
 				deadlines["head_sha"] = headSHA
-				deadlines = mergeLifecycleDiagnostics(deadlines, s.retainedReviewDiagnostics(ctx, workDir, branch, pr, headSHA))
+				deadlines = mergeLifecycleDiagnostics(deadlines, reviewDiagnostics)
 				deadlineVerdict := lifecycleVerdict{Action: lifecycleResume, Evidence: deadlines}
 				if gate == gateReviewTimeout {
 					// Only the terminal outcome is decided here; on a hold,
@@ -1074,9 +1622,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// Terminal failures keep the retained diagnostics as evidence.
 			// They never carry "gate" or "await", so a finished event
 			// cannot look like a wait.
-			if diagnostics := s.retainedReviewDiagnostics(ctx, workDir, branch, pr, headSHA); len(diagnostics) > 0 {
-				failureExtras = mergeLifecycleDiagnostics(failureExtras, diagnostics)
-			}
+			failureExtras = mergeLifecycleDiagnostics(failureExtras, reviewDiagnostics)
 			if decision.cause == causeExpired && decision.gate == lifecycleGate(gateReviewTimeout) {
 				if reviewResolution.expired {
 					failureExtras["review_run_observed"] = reviewResolution.reviewRunObserved
@@ -1103,21 +1649,28 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		return lifecycleVerdict{}
 	}
 	extras := decision.extras
-	if diagnostics := s.retainedReviewDiagnostics(ctx, workDir, branch, pr, headSHA); len(diagnostics) > 0 {
-		extras = mergeLifecycleDiagnostics(extras, diagnostics)
-	}
+	extras = mergeLifecycleDiagnostics(extras, reviewDiagnostics)
 	if extras == nil {
 		extras = map[string]any{"gate": string(decision.gate), "await": true}
 	}
 	if deferredDeadlineGate != "" {
 		diagnostic := map[string]any{"gate": deferredDeadlineGate}
-		if refreshed, ok := extras["review_request"]; ok {
-			diagnostic["evidence"] = refreshed
+		if request, ok := extras["review_request"].(map[string]any); ok {
+			retained := cloneLifecycleExtras(request)
+			for key, value := range deferredDeadlineEvidence {
+				retained[key] = value
+			}
+			diagnostic["evidence"] = retained
 			delete(extras, "review_request")
 		} else if deferredDeadlineEvidence != nil {
 			diagnostic["evidence"] = cloneLifecycleExtras(deferredDeadlineEvidence)
 		}
-		extras["expired_operation_diagnostic"] = diagnostic
+		// The live resolver authorizes observation, not another response
+		// budget. Keep it with the expired identity, outside deadline selection.
+		if reviewResolution.reviewResolverLive {
+			diagnostic[liveReviewResolverKey] = true
+		}
+		extras[expiredOperationKey] = diagnostic
 	}
 	if decision.action == lifecycleResume {
 		// Live typed remediation outranks retained review labels.
@@ -1139,6 +1692,15 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		}
 		extras["next_action"] = nextAction
 		return lifecycleVerdict{Action: lifecycleResume, Evidence: extras}
+	}
+	if decision.action == lifecycleAwait && unresolvedDaemonReviewRequest(extras) &&
+		strings.EqualFold(strings.TrimSpace(pr.State), "open") && strings.TrimSpace(headSHA) != "" &&
+		strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) &&
+		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") && !ciActive(pr, headSHA) {
+		// Distinguish a completed CI operation from an observation that
+		// could not refresh it. The durable await also retires its lease cap.
+		delete(extras, "ci_wait")
+		extras[daemon.CICompletedDuringReviewKey] = true
 	}
 	return lifecycleVerdict{
 		Action: decision.action, Evidence: extras,
@@ -1350,11 +1912,7 @@ func lifecycleReviewRequestDeadline(extras map[string]any) (time.Time, bool) {
 	if resolved {
 		return time.Time{}, false
 	}
-	seconds, ok := lifecycleDeadlineSeconds(request["deadline_unix_seconds"])
-	if !ok {
-		return time.Time{}, false
-	}
-	return time.Unix(seconds, 0), true
+	return reviewRequestOperationDeadline(request)
 }
 
 func lifecycleCIWaitDeadline(extras map[string]any) (time.Time, bool) {

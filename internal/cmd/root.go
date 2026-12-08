@@ -40,6 +40,17 @@ type Dependencies struct {
 	// the `version` subcommand. Production wires the three-layer fallback
 	// chain from cmd/sandman/main.go; tests inject a deterministic value.
 	Version func() string
+	// HostVersion reports the version of a tool installed on this machine
+	// (rtk, mise, claude, the language toolchains and analyzers) for
+	// `sandman init`, which pins the host's version when it can read a safe
+	// one. Nil uses the real probes; tests inject a deterministic one so
+	// the output never depends on what the machine has installed.
+	HostVersion func(tool string) (string, error)
+	// AssetAvailable reports whether a release asset exists at a URL, so
+	// `sandman init` pins a host RTK or Elixir/OTP pair only when the archive
+	// its Dockerfile downloads is confirmed. Nil asks the real servers; tests
+	// inject a deterministic one so nothing reaches the network.
+	AssetAvailable func(url string) (bool, error)
 	// RepoRoot is the repository root the CLI commands operate on. When
 	// empty, commands fall back to the current working directory, matching
 	// the pre-Layout behaviour for callers that have not migrated.
@@ -69,7 +80,7 @@ execution, and event logging for automated coding workflows.`,
 		return MarkUsage(err)
 	})
 
-	root.AddCommand(NewInitCmd())
+	root.AddCommand(NewInitCmd(WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable)))
 	root.AddCommand(NewRunCmd(deps))
 	root.AddCommand(NewStatusCmd(deps.EventLog))
 	root.AddCommand(NewHistoryCmd(deps.EventLog))

@@ -2455,6 +2455,7 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 	nonTerminal := map[string]bool{
 		"PULL_REQUEST_READY": true, "REVIEW_APPROVED": true,
 		informalFeedbackReason: true, resumeStalledReason: true, "CI_FAILURE": true, "MERGE_CONFLICT": true,
+		ciShortageRecoveryReason:     true, // the runner-shortage recovery wait, never a failure
 		"PR_HEAD_RECONCILE_REQUIRED": true, "AGENT_USAGE_LIMIT": true,
 		ownedWorkRetryReason: true, contextExhaustedRetryReason: true,
 		"AGENT_FAILED": true, "agent-failed": true,
@@ -2543,6 +2544,10 @@ var lifecycleReasonAssignmentSources = map[string]bool{
 	"recordGitHubLookupFailure:githubUnavailableReason":                                          true,
 	"ciRecoveryFailure:continuityRow.reason=ciRecoveryExhaustedReason":                           true,
 	"ciRecoveryUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
+	"ciShortageAwait:continuityRow.reason=ciShortageRecoveryReason":                              true, // the resolving runner-shortage wait
+	"ciShortageExhausted:continuityRow.reason=ciRecoveryExhaustedReason":                         true,
+	"ciShortageRefused:continuityRow.reason=ciRerunRefusedReason":                                true,
+	"ciShortageUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
 }
 
 func lifecycleReasonAssignmentClassified(expression string) bool {

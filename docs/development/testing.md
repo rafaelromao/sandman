@@ -12,13 +12,10 @@ Run the standard local gate before submitting a change:
 make check
 ```
 
-That runs:
+That runs the following Make targets without editing source:
 
 ```bash
-gofmt -w .
-go vet ./...
-GOTOOLCHAIN=go1.26.0 go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
-go test -race -v ./...
+make fmt-check build-check vet staticcheck contracts test
 ```
 
 Real OpenCode smoke and preset-matrix fixtures copy credentials into a test-owned
@@ -33,6 +30,36 @@ and runs with Go `1.26.0` so newer local toolchains do not provide incompatible
 export data.
 
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
+
+To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
+install Podman and allow image-build downloads, then run:
+
+```bash
+SANDMAN_TEST_RTK_IMAGE=1 go test ./internal/scaffold -run '^TestScaffoldRTKImage$' -count=1 -timeout 20m -v
+```
+
+This opt-in test builds the complete image from the bundled RTK pin, whatever
+RTK the machine has, and checks the RTK version, hook help, a permitted rewrite,
+and an unsupported-command control.
+
+When the optional local-AI OpenCode plugin is installed, check the actual RTK
+rewrite and the plugin's shell-output policy together:
+
+```bash
+SANDMAN_LOCAL_AI_POLICY="$HOME/.config/opencode/lean-tools/lib/native-policy.mjs" \
+  go test ./internal/scaffold -run '^TestRTKLocalAIIntegration$' -count=1
+```
+
+This host-specific check requires Node, RTK and that plugin; it is not part of
+the default test suite or the sandbox-image test.
+
+To check that the lookups `sandman init` uses to confirm a host RTK archive or
+Elixir/OTP build records still match the real servers (they contact `github.com`
+and `builds.hex.pm`; the default tests never reach the network):
+
+```bash
+SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAssetLookupsAgainstTheRealServers$' -count=1 -v
+```
 
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
@@ -91,12 +118,13 @@ for the staged policy and sibling-owned rows.
 For diagnosed CI recovery, run:
 
 ```bash
-go test ./internal/batch ./internal/github -run 'CIRerun|RowDriverCIRecovery|AFKContinuityContract' -count=1
+go test ./internal/batch ./internal/github -run 'CIRerun|RowDriverCIRecovery|AFKContinuityContract|ShortageRecovery|RerunFailedManagedCIJobs' -count=1
 ```
 
 The slice covers the stalled-rerun incident, receipt lineage, quiet until due,
 Actions outage gating, durable mutation intent, read-back reconciliation,
-restart, abort and expiry.
+restart, abort and expiry. It also covers runner-shortage recovery and the
+workflow-level failed-jobs request without live Actions mutations.
 
 For OpenCode context rollover changes, the hermetic production-path coverage is:
 
@@ -161,10 +189,10 @@ Sandman publishes four GoReleaser targets that match the four Unix platforms Ope
 |----------|---------------------|--------------------------|-------------------------------|
 | Linux amd64 | `CI / build (ubuntu-latest)` + `CI / portal-continuity-browser` (PR + push to `main`) | `Full Regression - Linux` (release-please branch + dispatch) | `Native Compatibility (linux/amd64)` on `ubuntu-latest` |
 | Linux arm64 | (no PR-time matrix entry today; covered by the released archive) | n/a | `Native Compatibility / (linux/arm64)` on `ubuntu-24.04-arm` (release-please branch + dispatch) |
-| macOS amd64 (Intel) | n/a (covered transitively by `CI / build (macos-latest)` arm64 today) | n/a — release-please does not run Podman on macOS after #2459 | `Native Compatibility / (darwin/amd64)` on `macos-15-intel` (release-please branch + dispatch) |
-| macOS arm64 (Apple Silicon) | `CI / build (macos-latest)` (PR + push to `main`) | n/a | `Native Compatibility / (darwin/arm64)` on `macos-15` (release-please branch + dispatch) |
+| macOS amd64 (Intel) | n/a (native release validation only) | n/a — release-please does not run Podman on macOS after #2459 | `Native Compatibility / (darwin/amd64)` on `macos-15-intel` (release-please branch + dispatch) |
+| macOS arm64 (Apple Silicon) | `Native Compatibility / build (macos-latest)` (release validation only) | n/a | `Native Compatibility / (darwin/arm64)` on `macos-15` (release-please branch + dispatch) |
 
-The ordinary `CI` workflow uses independent platform jobs to run the default untagged suite on the `ubuntu-latest` and `macos-latest` runners. It explicitly leaves `SANDMAN_TEST_PROVIDERS`, `SANDMAN_E2E_GATES`, `SANDMAN_RUN_SMOKE_E2E`, and `SANDMAN_RUN_AGENT_E2E` disabled, so pull requests do not run opt-in smoke or E2E scenarios.
+The ordinary `CI` workflow runs the default untagged suite on `ubuntu-latest`. The release-only Native Compatibility workflow runs the same build and race suite on `macos-latest`. It explicitly leaves `SANDMAN_TEST_PROVIDERS`, `SANDMAN_E2E_GATES`, `SANDMAN_RUN_SMOKE_E2E`, and `SANDMAN_RUN_AGENT_E2E` disabled, so pull requests do not run opt-in smoke or E2E scenarios.
 
 The required `CI / portal-continuity-browser` job provisions Node and Chromium on Linux and runs the actual-page Portal log continuity browser scenarios. Its separate required status keeps the browser gate visible in branch protection on pull requests and pushes to `main`.
 
@@ -176,6 +204,28 @@ Release Please branch updates add two release-validation workflows:
 The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
+
+When asked to “run full regression suite”, “run all tests”, “run the full
+suite”, or “run regression tests”, run every tier rather than `make check`:
+
+```bash
+# Unit + race (matches make test)
+SANDMAN_FULL_REGRESSION=1 go test -race -v ./...
+
+# Smoke — every provider and buildTools preset
+SANDMAN_FULL_REGRESSION=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_RUN_SMOKE_E2E=1 \
+  go test -tags smoke -timeout 60m ./internal/cmd -run Smoke
+
+# E2E — every scenario gate, including scripted OpenCode coverage
+SANDMAN_FULL_REGRESSION=1 SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
+  go test -tags e2e -timeout 90m ./...
+```
+
+Report PASS/FAIL/SKIP counts per tier and a final summary; never hide a failure.
+Do not lower the timeouts: under-budgeted subprocesses can falsely report
+`batch aborted by operator`. Live providers remain local opt-in even with
+`all` selected. The release manifest and `scripts/release_report.py` define
+required coverage; unexpected skips make release validation incomplete.
 
 Tests that are tagged for a container runtime or a real provider typically skip
 themselves when the generic `CI` env var is set (`os.Getenv("CI") != ""`), so
@@ -243,8 +293,8 @@ GITHUB_SHA=$(git rev-parse HEAD) python3 scripts/release_report.py \
 ```
 
 Run `python3 scripts/release_report_test.py` for hermetic accounting tests.
-Hosted live runs and native runners remain necessary to establish actual release
-evidence; local contract tests alone cannot certify a release. The main ruleset
+Hosted regression jobs and native runners remain necessary to establish actual
+release evidence; local contract tests alone cannot certify a release. The main ruleset
 keeps ordinary PR contexts because release-only contexts do not exist on other
 PRs; maintainers must inspect both release workflows at the exact release head
 before merging. Do not alter runtime check-rollup selection for these jobs.
@@ -297,14 +347,16 @@ Lifecycle regression coverage follows the canonical
 CI → review → approval → occupied slot → merge; quota → recovery → CI/review;
 deferred admission → explicit abort; and ownerless wait → different-batch
 rehydration inside fixed grace. Assert emitted events and their CLI/Portal folds,
-managed CI/review hard deadlines, session-local relaunch and invocation-local
+managed CI deadlines and review budgets, session-local relaunch and invocation-local
 standalone CI bounds, reset-aware and fallback quota schedules, variable
 completed-wait accounting, restart reconstruction, cancellation, cumulative
 RunID duration, exclusive claims, held dependencies, terminal preservation, and
 launch-boundary quota revalidation. Strategy tests cover authoritative reset
 sources, timezone/date interpretation, malformed and conflicting evidence, and
 the seven-day bound. Verify that reviewer quota recovery retains its separate
-daemon-wide fixed ten-minute cadence.
+daemon-wide fixed ten-minute cadence and that a managed parent observing between a
+successful probe and the next reviewer launch keeps the same request and its
+remaining budget. Check both restart during the pause and expiry after recovery.
 
 E2E tests exercise multi-session behavior such as continuing a previous run, batch orchestration, and subagent permission boundaries. They require the `e2e` build tag and are slower than smoke tests.
 
@@ -353,7 +405,8 @@ Quota coverage must include completed-poll accounting across executor/scheduler
 reconstruction, downtime/capacity clock jumps, the final boundary probe, zero and
 positive configured ordinary retries, invalid-accounting fallback, independent
 sibling outcomes, and cancellation. Quota estimate normalization must preserve
-existing recovery grace; CI/review hard deadlines remain enforced. Terminal
+existing recovery grace; CI deadlines and the remaining review budget remain
+enforced. Terminal
 failure payloads carry no active `await`, `await_reason`, or `gate` markers.
 
 ```bash
@@ -493,13 +546,12 @@ For hermetic `gh` shims, fast-mode blocking shims, short Unix-socket paths, cano
 
 ## Quality gate and protection migration
 
-`CI / quality-gate` runs with `always()` after `static-analysis`, `contracts`, `build-linux`, `build-macos`,
+`CI / quality-gate` runs with `always()` after `opencode-canary`, `security`,
+`workflow-validation`, `static-analysis`, `contracts`, `build-linux`,
 `portal-continuity-browser`, `goreleaser`, and `semantic-pull-request`.
 Only success is accepted, except the intentional skipped title check on a main
-push. The independent `build-linux` and `build-macos` jobs preserve the existing
-`build (ubuntu-latest)` and `build (macos-latest)` check names. Each is a direct
-gate dependency, so a partial rerun of one platform cannot hide the other
-platform's failure through GitHub's matrix-result aggregation. The snapshot uses
+push. The Linux build is a direct dependency. macOS runs only in Native
+Compatibility release validation and is not a required PR or main-push check. The snapshot uses
 Go from `go.mod` and GoReleaser v2.10.1 to package all four configured platforms
 on PRs and main pushes. It never publishes a release.
 
@@ -533,12 +585,12 @@ An authorized maintainer must perform the following migration:
    rule IDs, enforcement, required context names and check-source integration,
    bypass permissions, and any access limitations. A 403/404 is not verification.
 2. Observe a PR run and a main-push run of the new workflow. Confirm exact check
-   names from GitHub, both matrix entries, packaging, and the aggregate result;
+   names from GitHub, the Linux build, packaging, and the aggregate result;
    confirm title edits rerun validation and invalid titles block the gate.
 3. Add the observed `quality-gate` context to the existing active policy in the
-   UI, preserving every currently required context and restriction. The checked-in
-   JSON retains the previous four contexts plus `CI / quality-gate`; use the
-   actual emitted check context (and Actions integration) shown by GitHub.
+   UI, preserving every currently required context and restriction. Consult
+   the [checked-in ruleset](../../.github/rulesets/main.json) for required checks;
+   use the actual emitted check context (and Actions integration) shown by GitHub.
    Do not overwrite existing protection by blindly importing this JSON. If no
    policy exists, create an active ruleset for `refs/heads/main` using this file
    as the baseline and preserve any applicable organization requirements.
@@ -622,6 +674,7 @@ changed-line result, head/base SHA, and policy decision in JSON and Markdown.
 Profiles are never summed across platforms; duplicate blocks within a profile
 are counted once. These measurements do not measure Portal JavaScript or
 browser coverage. The dedicated browser gate and Node tests retain ownership.
+Preserve behavioral tests.
 
 `python3 scripts/coverage_report.py --platform linux` reproduces the report after
 `make test-ci`. Locally it compares HEAD with its parent; in PR CI it compares
@@ -731,5 +784,5 @@ subsequent layers, runtime environment, and image history.
 
 Maintainers can add the `release-validation` label to a same-repository PR to
 run the full Linux release regression tiers before merging a release repair.
-New commits rerun that opt-in validation. Fork PRs receive no provider secrets;
-Claude remains excluded and requires the existing manual workflow input.
+New commits rerun that opt-in validation. No test tier needs or receives
+provider credentials.

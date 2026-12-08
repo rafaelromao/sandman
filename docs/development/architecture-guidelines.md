@@ -39,6 +39,8 @@ Diagnosed CI recovery is separate from PR lookup recovery. Follow
 [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md): qualify from matching
 confirmed receipts, preserve the hourly schedule and hard bound on restart,
 and append intent before mutation. Unreadable history authorizes no rerun.
+Verified hosted-runner shortages qualify without a receipt under ADR-0064's
+shortage path. Its intent fence also applies across manual continuations.
 Tests must cover composed quota → recovery → CI/review and wait → restart/abort
 paths, including reset/fallback schedules, completed and interrupted waits,
 missing/stale checkpoints, reviewer cadence/scope, and concurrent launch-boundary
@@ -56,6 +58,22 @@ Command code should stay testable through explicit dependencies. `RunBatch` owns
 
 When writing tests, fake the documented boundary rather than mocking deep implementation details.
 
+Use `cmd.Dependencies` (`internal/cmd/root.go`) for top-level command injection.
+The per-run executor holds `runDeps`: `github.Client`, `prompt.IssueRenderer`,
+`events.EventLog`, `RunnableFactory`, `SandboxFactory`, `paths.Layout`,
+`heartbeatTickInterval`, `errorLog`, `runSessionOptions`, `verifyPath`, and
+`githubStatus`. Test the orchestrator through `OrchestratorOpt` options on
+`NewOrchestrator`: `WithRunnableFactory`, `WithSandboxFactory`,
+`WithContainerRuntimeFactory`, `WithErrorLog`, `WithRunSessionOpts`,
+`WithHeartbeatTickInterval`, and `WithVerifyPath`. Production also uses
+`WithBadgeHooker` and `WithGitHubStatus`; the latter injects the
+githubstatus.com checker into `runDeps.githubStatus` (nil = attempt).
+`batch.Request` carries the public batch inputs, not factories. Fake the
+row-driver, executor, and gate interfaces or the documented factory interfaces.
+`RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
+the per-Run `Sandbox`. New implementations plug in by satisfying those
+interfaces without changing the orchestrator.
+
 ## Keep agent-specific behaviour behind the agent strategy
 
 Sandman supports more than one agent CLI. Everything that differs between agents at run time (command flags, launch environment, session reuse, output parsing, context-limit and usage-limit handling) is a method on the agent strategy that `strategyFor(preset, command)` selects once per launch in `internal/batch/agent_strategy.go`. Per-agent data that other packages need lives in registries keyed by preset: `config.BuiltInAgentPresets` (command template, env, mounts, default model, and the model providers only that preset may run) and the scaffold's installer table (Dockerfile install). A provider whose models run a preset's own CLI, such as OpenCode v2's `claude-agent` (it starts Claude Code), is listed in that preset's `ExclusiveModelProviders`; `config.ValidateAgentModel` refuses it on any other agent wherever an agent and a model are paired.
@@ -64,6 +82,26 @@ Sandman supports more than one agent CLI. Everything that differs between agents
 - Adding an agent means a preset entry, an installer entry, and one strategy type.
 - OpenCode v1 (`opencode`) and v2 (`opencode-v2`) are separate presets. Share compatible JSON parsing and failure detectors, but keep command flags, installer pins, permission defaults and session identity generation-specific. Never choose the protocol from a host probe during launch.
 - Behaviour an agent does not support is documented as a limitation in `docs/usage/agent-compatibility.md`, not emulated with a special case.
+- Built-in commands read prompts on stdin, never as an argument. When changing a preset command, retain the previous command in `FormerCommands` so configurations that spell it out stay built-in ([ADR-0065](../adr/0065-deliver-prompts-on-stdin-and-bound-review-relaunch-loops.md)). OpenCode v2 folds the variant into the model selector and records its own session kind.
+- The OpenCode strategy detects repeated context-limit failure and stops only the active attempt, preserving the worktree and Task. Record `context-exhausted` on the ordinary retry path and start a clean session from the preserved Task. Do not add a nested retry loop or mutable run-state shortcut. The `claude` preset relies on Claude Code's automatic compaction; failed compaction follows the ordinary retry path.
+
+## Sandbox and shared worktrees
+
+`Sandbox` (`internal/sandbox/sandbox.go`) is the nine-method isolation interface
+implemented by `WorktreeSandbox` and `ContainerSandbox`. `Start(opts SandboxStart) error`
+is the only configuration entry point. `SandboxStart` carries `Override`,
+`Continue`, `StrandedReconcile`, and `Identity` (`SandboxIdentity{Name, Email}`);
+production builds it per row through `runSession.startOptsFor(branch)`.
+`RestoreHostPaths()` is a separate post-start protocol.
+
+Containers share the parent `.git` metadata but may not resolve sibling
+worktree paths. A repository-wide `git worktree prune` can erase live
+registrations, including from review and test sandboxes. Remove only your
+operation's exact temporary worktree or use Sandman's path-scoped recovery.
+The sandbox puts the Git guard first on `PATH`; never bypass it with an
+absolute Git executable. It sets `gc.worktreePruneExpire=never` on every command
+because `git gc`, including automatic GC, can prune outside `PATH`. Each guard
+removes its own directory from `PATH` before invoking Git, so guards nest.
 
 ## Preserve atomic filesystem writes
 
@@ -88,11 +126,16 @@ Pay special attention to:
 
 - Event definitions and run-state projection
 - Command dependency wiring
-- Batch and sandbox interfaces
+- Batch and sandbox interfaces, especially `rowDriver`, `RunExecutor`,
+  `RunSpec`/`ContinuationCursor`, `RowSpec`/`BatchConfig`, `runDeps` (including
+  `RunnableFactory`, `SandboxFactory`, and their implementations), and
+  `OrchestratorOpt`
 - Batch preparation (`internal/batch/preparation.go`), which owns Specification discovery and the dependency graph before execution
 - The per-batch coordination seam (`runCoordination`, implemented by `batchCoordinator`)
-- The agent strategy interface and its selector
-- Persistence helpers
+- The agent strategy interface, `strategyFor`, and the strategy registry;
+  `internal/batch/agent_strategy_test/opencode_launches.golden` must stay
+  byte-identical unless OpenCode behavior is meant to change
+- Persistence under `.sandman/`
 - IPC and socket lifecycle code
 
 ## Keep public behavior and internal mechanics separate

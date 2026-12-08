@@ -39,6 +39,7 @@ queued → running ⇄ waiting → success / failure / aborted
 | --- | --- |
 | Unstarted row awaiting first admission | Stay **queued**, unfinished and cancellation-aware |
 | Started run yields for current-head queued/running CI | **Running → waiting**; release execution capacity |
+| Verified same-head replacement is queued, running or has succeeded while the PR rollup still shows its superseded failure or has no checks yet | Stay **waiting** for authoritative required-check evidence under the replacement's already-bound CI deadline; expiry uses the existing `CI_WAIT_TIMEOUT` hold. The individual workflow does not make the PR green, and the wait is not renewed. |
 | Confirmed review request pending, reviewer not yet started | Stay **waiting** |
 | Pending review request, but aggregate PR looks clean | Stay **waiting**; no approval-based resume |
 | Current-request actionable feedback | Resume implementation when capacity permits |
@@ -50,6 +51,9 @@ queued → running ⇄ waiting → success / failure / aborted
 | Next action ready, capacity occupied | Stay **waiting**, reason capacity |
 | CI failure | Resume bounded repair; on stall or exhaustion, enter `ci-recovery` only with a matching confirmed transient rerun receipt, otherwise finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming `ci-failure` |
 | Diagnosed CI recovery reaches its bound without conclusive changed evidence | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with retained `ci_recovery` evidence |
+| Verified current-head GitHub-hosted runner shortage, no verified replacement and no confirmed code/test failure | Stay **waiting** (`ci-shortage-recovery`): the runtime reruns the attempt's failed jobs with one request, then follows the replacement under its ordinary CI wait; spend no implementor slot or repair allowance |
+| GitHub definitively refuses the runner-shortage rerun (permission or eligibility) | Finish **failure** (`CI_RERUN_REFUSED`) naming the workflow, run, attempt, cause and next action |
+| Runner-shortage recovery reaches its 24-hour bound unresolved | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with the shortage evidence and the last rerun or lookup outcome in `ci_shortage_recovery` |
 | Merge conflict | Resume bounded repair; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
 | Missing PR, or an undelivered review request when a review command is configured | Perform bounded owned-work remediation (`run.retry` reason `lifecycle-owned-work`), then failure; never invent external waiting |
 | Review request delivered by an attempt that exited non-success | Register it and stay **waiting**; spend no ordinary retry |
@@ -111,6 +115,46 @@ start at the bound. Restart restores the deadline and due time. Manual
 `--continue` can attempt immediately in a fresh window using a matching
 confirmed receipt from its continuation lineage. Abort prevents further work.
 See [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md).
+
+### Runner-shortage recovery
+
+A verified GitHub-hosted runner shortage (#3035) is not a code defect. It
+needs no implementor rerun receipt: once the implementor has yielded, the runtime
+owns the rerun. When the current-head workflow attempt has a verified shortage,
+no verified newer execution and no independently confirmed code/test failure,
+the Run waits on `ci-shortage-recovery` instead of resuming repair. Unexplained
+failures beside the shortage do not veto the rerun; a confirmed code/test
+failure resumes ordinary repair instead.
+
+A 24-hour window opens at the first verification. The first request is
+immediate unless githubstatus.com reports an Actions outage (an unreachable
+status page is not an outage). Immediately before each request the runtime
+re-reads the pull request, its head and the managed CI evidence. It sends no
+request when the CI is authoritatively green, a verified replacement exists,
+or the head or source attempt changed. It then records the intent tied to the
+source execution and sends one GitHub "rerun failed jobs" request for that
+workflow attempt, so every failed job retries together. It never sends
+per-job requests, a full-workflow rerun, a pull-request edit or a commit.
+
+A confirmed request is followed at the ordinary 30-second cadence. The
+replacement then binds its own 30-minute CI wait, and that wait's expiry uses
+the existing `CI_WAIT_TIMEOUT` hold. If the replacement lookup is
+inconclusive, the runtime only re-reads inside the window. The client reports
+`already-running`, `accepted-unconfirmed` and ambiguous transport results as
+possibly committed: the runtime looks for the replacement and never repeats
+the request for that source attempt. A further request is at most hourly and
+needs fresh shortage evidence on a newer execution. A definitive permission
+or eligibility refusal ends the Run with `CI_RERUN_REFUSED`.
+
+The window lives in durable `ci.shortage_recovery.*` events (window, status
+check, intent, outcome), so it survives the replacement's CI wait and restart.
+A replacement that also hits a shortage continues the same window. At the
+bound no request or status check starts. The runtime makes one read-only
+observation: it honors green CI, a verified replacement or any other
+definitive evidence, and otherwise finishes `CI_RECOVERY_EXHAUSTED`.
+`sandman run --continue` opens a fresh window, but it inherits its lineage's
+intents, so it cannot replay a possibly committed predecessor request. Abort
+stops further probes, requests and launches.
 
 ### Continuity outcomes
 
@@ -247,8 +291,9 @@ window and its next attempt from the event fold; the scheduler treats the
 is a new RunID: it attempts observation immediately and opens a fresh 24-hour
 window. Explicit abort ends the wait at once. The window, its hourly cadence,
 the 24-hour bound, the health gate and the restart rehydration are a reusable
-recovery window; GitHub recovery is its first user and judges health by the
-pull-request lookup components above. A non-success agent attempt with
+recovery window (`recovery_window.go`); each recovery supplies its spec,
+health-gate components and verdicts. GitHub recovery is its first user and
+judges health by the pull-request lookup components above. A non-success agent attempt with
 no established operation also waits when the PR lookup or refresh fails; it
 consumes no ordinary retry while GitHub is unavailable. The failed attempt and
 its remaining configured retry allowance survive scheduler re-entry; a retry
@@ -313,6 +358,12 @@ publishes the report on the pull request. The publication carries the shared
 verdict trailer and a fixed `blind-review` identity bound to the reviewed head;
 the newest current-head publication is the evidence. A configured review command
 ignores blind publications entirely.
+
+A managed sandbox host may append exactly one recognised host footer block
+(a separator and a known footer line) without invalidating the publication.
+Every other mutation stays unconfirmed and never triggers a replacement post.
+When GraphQL is unavailable, the helpers use REST equivalents selected by
+probing the capability, never by host.
 
 An `approved` blind verdict is current-head approval that selects `ready-to-merge`
 only when CI is green and the head is mergeable; `changes_requested` is
@@ -380,7 +431,8 @@ merge. Request-scoped informal approval is sufficient without a formal GitHub
 approval or a nonempty aggregate `reviewDecision`. A `COMMENTED` review without
 commit identity is eligible as an informal response inside the confirmed
 current-head request window; an explicitly stale `COMMENTED` review is not.
-An approving response's scope paths, metrics, or resolved history are not
+An approving response's scope paths, metrics, resolved history, scope tables,
+quality tags, no-change next steps and informational review prose are not
 actionable feedback. Eligible approval is checked before informal feedback from
 the same request, matching the standalone review loop; formal requested changes,
 current-head CI failures and merge conflicts remain blocking. Explicitly disabled
@@ -404,14 +456,8 @@ PR without required closing intent is a structured failure. The already-resolved
 exception requires the existing live verification path; Task prose is not an
 alternate lifecycle authority.
 
-A closed-unmerged PR on a reused branch is historical, not this Run's terminal
-outcome, only when its known head differs from the successfully observed local
-head and its last update predates the Run's original fresh admission. The
-comparison uses second precision: a PR updated within the admission second is
-not proven historical. The
-append-only admission evidence is required; the latest continuation timestamp
-cannot establish this distinction. Missing timestamps, heads, host-path
-restoration, or readable admission evidence retain the closed-PR decision.
+See [AFK continuity](#afk-continuity) for how Sandman places a closed-unmerged PR
+in the Run's admission history and handles an unplaced closure.
 Historical closures do not bypass the shared provider-quota wait or prevent its
 recovery probe from publishing a new PR. A PR closed during the current Run
 remains terminal even when local commits have not been pushed.
@@ -423,7 +469,7 @@ remains terminal even when local commits have not been pushed.
 | Managed CI | **30 minutes** per identified current-head check execution, durable hard deadline | New head or verified same-head CI rerun |
 | Standalone CI | **60 minutes** and at most **three fixes** per current head within an invocation | New head or fresh invocation |
 | Managed observation cadence | **30 seconds from the first poll** between observations of an ordinary external wait, in the batch and foreground paths; excludes API-call duration and execution-capacity admission delay; never renews a deadline or resets retry/relaunch accounting | Not a budget: polling never renews a deadline or resets retry/relaunch accounting |
-| Delegated review | Configured `review_timeout`; default 1,800 seconds, minimum 240 seconds; applies only when a review command is configured | New confirmed request |
+| Delegated review | Configured `review_timeout`; default 1,800 seconds, minimum 240 seconds; managed daemon-backed requests exclude recorded reviewer quota pauses | New confirmed request |
 | Blind review round | Synchronous implementor round; no `review_timeout`, trigger envelope, or polling window | New head or fresh cycle/relaunch round |
 | Implementation provider quota | **Five hours of accumulated completed scheduled waits**, at a trustworthy provider reset when available or ten-minute fallback intervals, then final boundary probe and configured ordinary retries | Verified recovery followed by a new quota episode; re-entry/restart preserves consumed polling |
 | Implementation lifecycle relaunch | Default **three in-session relaunches**, entry excluded; a feedback relaunch that changes nothing ends the allowance; exhaustion ends the Run for owned work (merge, CI repair, blind round, feedback) and waits for merge-conflict repair and the expired CI wait | Fresh executor session with a new resume signature |
@@ -450,7 +496,9 @@ returns immediately, without redundant verification or agent-side polling, and
 reports live or timestamped observations rather than stale CI/review statements.
 See [ADR-0060](../adr/0060-managed-handoff-boundary-and-thirty-second-observation.md).
 
-CI and review retain independent hard deadlines. At expiry, the runtime
+CI and review retain independent bounds. CI keeps its hard deadline; a managed
+daemon-backed review consumes its response budget only outside recorded reviewer
+quota pauses. At expiry, the runtime
 revalidates current-head operations: an expired review request cannot override
 CI that is still resolving. The request also stays waiting while its matching
 review Run is nonterminal and the daemon is live, or while a quota pause is
@@ -505,10 +553,28 @@ queued/await intent until admission is permitted.
 
 Reviewer quota recovery retains its daemon-wide fixed ten-minute schedule;
 implementation provider reset evidence does not affect reviewer scheduling.
-Reviewer launch failures retain the existing 10/20/40/60-second capped backoff,
+Reviewer launch failures back off from 10 seconds, doubling to a 10-minute cap,
+counted per request revision across Runs and daemon restarts, and keep
 request/head advisory artifact claims, and durable single-publication recovery,
 without a cumulative three-launch gate or a new reviewer request-age cutoff.
-The waiting parent's configured request deadline remains unchanged.
+The daemon records the start of a quota pause and closes it atomically on a
+successful probe, before another review launch. An overlapping managed request
+keeps the remaining budget across repeated pauses and restart; it cannot regain
+time after expiry. A pause without a trustworthy start supplies no time credit.
+Each observation uses the same validated request and quota snapshot for
+wait authorization, expiry, and retained evidence.
+After a backward clock correction, only time beyond the previous recorded
+recovery can be credited; the probe schedule itself does not change.
+The canonical request and response identity stay unchanged. The managed
+daemon-backed wait uses normal ownerless recovery grace rather than a fixed
+review deadline as its ownership cutoff, so a pause between observations cannot
+strand the Run. Any independent current-head CI cutoff is unchanged. Standalone
+review, blind review, and requests for external reviewers do not use this clock.
+Once current-head CI is observed green, the review wait drops that CI cutoff.
+This also applies when a live resolver keeps an expired request waiting; its
+expired deadline stays diagnostic-only.
+If the process stops before checkpointing the change, the observation anchors
+the ordinary ownerless grace without renewing it on discovery.
 Durable decision-publication recovery does not require a duplicate
 reviewer launch. Stopping the reviewer daemon preserves recoverable requests and
 publications. Implementation abort ends its own lifecycle without rewriting the
@@ -527,8 +593,9 @@ support recovery. A live owner renews the lease every 30 seconds; a transient
 renewal I/O failure is retried while the next renewal still falls within the
 last successful renewal's uncapped recovery grace (the held claim, not the
 lease, protects the live row), and invalid ownership aborts immediately.
-`sandman clean` reclaims claim files of event-terminal Runs while holding the
-claim; claimants revalidate the locked inode. Unclean exit releases the claim,
+`sandman clean --stale` and `sandman clean --all` reclaim claim files of
+event-terminal Runs while holding the claim; claimants revalidate the locked
+inode. Unclean exit releases the claim,
 but valid intent remains recoverable for five minutes, capped by its existing
 operation deadline. Repeated discovery does not extend grace.
 Quota diagnostic estimates do not cap grace. Legacy quota schedules normalize

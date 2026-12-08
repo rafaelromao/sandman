@@ -23,14 +23,14 @@ go mod download
 ## Common commands
 
 ```bash
-make check    # Format, vet, Staticcheck, and test
+make check    # Check formatting, build, vet, Staticcheck, contracts, and tests
 make build    # Build ./sandman
 make install  # Install to $GOPATH/bin
 make fmt      # Format Go files
 ```
 
-The default `make check` target runs `gofmt -w .`, `go vet ./...`, pinned
-Staticcheck (`v0.7.0` under Go `1.26.0`), and `go test -race -v ./...`.
+`make check` never edits source. See [Default check](testing.md#default-check)
+for its targets; use `make fmt` to format files.
 
 ## Change-request titles
 
@@ -38,7 +38,8 @@ Change-request titles against `main` are gated by the `CI / semantic-pull-reques
 
 ## Feature branches
 
-When several related issues ship together as one initiative, group them under a feature branch cut from `main`. Issue branches are cut from the feature branch, and the feature branch itself change-requests back to `main` once all issues land. The full rule and an example initiative tree live in the [Feature branches](../../AGENTS.md#feature-branches) subsection of `AGENTS.md`. To run an issue against a feature branch instead of `main`, pass `sandman run --base-branch <feature>` or set `git.base_branch` in `.sandman/config.yaml`.
+See [Feature branches](../../CONTRIBUTING.md#feature-branches) for branch bases,
+pull request targets, and an example initiative tree.
 
 ## Build locally
 

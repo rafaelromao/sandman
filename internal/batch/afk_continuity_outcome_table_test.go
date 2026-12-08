@@ -59,6 +59,7 @@ func continuityContractRows() []continuityContractRow {
 		// External operations that are still resolving keep waiting.
 		{continuityRow{gate: continuityGateCurrentHeadCI, cause: causeResolving}, outcomeWait, activeOperationProbe(true, false)},
 		{continuityRow{gate: continuityGateCIRecovery, cause: causeResolving}, outcomeWait, ciRecoveryResolvingProbe()},
+		{continuityRow{gate: continuityGateShortage, cause: causeResolving}, outcomeWait, ciShortageResolvingProbe()},
 		{continuityRow{gate: continuityGateReviewRequest, cause: causeResolving}, outcomeWait, activeOperationProbe(false, true)},
 		{continuityRow{gate: gateGitHubUnavailable, reason: githubUnavailableReason, cause: causeResolving}, outcomeWait, githubWindowProbe(false)},
 		{continuityRow{gate: continuityGateQuota, reason: "AGENT_USAGE_LIMIT", cause: causeResolving}, outcomeWait, quotaWaitProbe(TestUsageLimitDuringPRRemediationRetainsQuotaRecovery)},
@@ -75,6 +76,7 @@ func continuityContractRows() []continuityContractRow {
 		{continuityRow{reason: "CI_WAIT_STATE_ERROR", cause: causeFailure}, outcomeTerminal, failureReasonProbe("CI_WAIT_STATE_ERROR")},
 		{continuityRow{reason: ciRecoveryExhaustedReason, cause: causeFailure}, outcomeTerminal, failureReasonProbe(ciRecoveryExhaustedReason)},
 		{continuityRow{reason: ciRecoveryStateUnavailableReason, cause: causeFailure}, outcomeHold, failureReasonProbe(ciRecoveryStateUnavailableReason)},
+		{continuityRow{reason: ciRerunRefusedReason, cause: causeFailure}, outcomeTerminal, failureReasonProbe(ciRerunRefusedReason)},
 		{continuityRow{reason: stateErrorReason, cause: causeFailure}, outcomeTerminal, failureReasonProbe(stateErrorReason)},
 		{continuityRow{reason: lookupGateReason, cause: causeFailure}, outcomeTerminal, failureReasonProbe(lookupGateReason)},
 		{continuityRow{reason: githubUnavailableReason, cause: causeFailure}, outcomeHold, failureReasonProbe(githubUnavailableReason)},
@@ -200,6 +202,19 @@ func ciRecoveryResolvingProbe() continuityProbe {
 		row := continuityRow{gate: continuityGateCIRecovery, reason: "CI_FAILURE", cause: causeResolving}
 		wait := lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{"gate": ciRecoveryGate}}
 		verdict := observer.applyContinuityDisposition(row, wait, lifecycleVerdict{})
+		return probedOutcome(t, verdict)
+	}}
+}
+
+// ciShortageResolvingProbe observes the runner-shortage recovery wait through
+// its own decision site.
+func ciShortageResolvingProbe() continuityProbe {
+	return continuityProbe{consultsTable: true, observe: func(t *testing.T, table continuityTable) continuityOutcomeKind {
+		now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+		session := &runSession{opts: runSessionOptions{now: func() time.Time { return now }}}
+		observer := &lifecycleObserver{runSession: session, outcomes: table}
+		state := ciShortageRecoveryState{Window: recoveryWindow{WindowStarted: now, NextAttempt: now}}
+		verdict := observer.ciShortageAwait(lifecycleVerdict{}, state, now.Add(time.Minute))
 		return probedOutcome(t, verdict)
 	}}
 }

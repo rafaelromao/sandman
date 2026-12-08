@@ -3,6 +3,7 @@ package batch
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,7 +29,14 @@ const (
 	resumeStalledReason     = "RESUME_STALLED"
 	resumeStalledNextAction = "the last implementation relaunch produced no new pull-request head or review request; waiting for a new head, a new review response or request, or a resolved gate"
 	stalledResumesKey       = "stalled_resumes"
-	maxStalledResumes       = 16
+	// mergeConflictSignatureKey carries, on run.resumed, the resolved
+	// merge-conflict signature the relaunch acted on.
+	mergeConflictSignatureKey = "merge_conflict_signature"
+	// partialLedgerKey marks a wait whose stalled ledger was built without
+	// reading the Run's history; writers merge it into the retained ledger
+	// instead of replacing it, and never persist the marker.
+	partialLedgerKey  = "stalled_resumes_partial"
+	maxStalledResumes = 16
 
 	// reviewFeedbackStalledReason ends a Run whose informal review feedback
 	// relaunch left the head, the review request and its responses unchanged
@@ -47,7 +55,9 @@ const (
 // relevant) the review request and identities of its responses. A failed CI
 // repair is scoped to its check execution instead: review delivery or approval
 // does not advance that work. CI rollup and merge state are excluded so a
-// flapping check cannot make the same evidence look new.
+// flapping check cannot make the same evidence look new. A merge-conflict
+// observation without its review request is resolved to the last known
+// request by resolveMergeConflictSignature before it is compared.
 func resumeSignature(extras map[string]any, liveHead string) string {
 	gate, _ := extras["gate"].(string)
 	reason, _ := extras["reason"].(string)
@@ -226,23 +236,104 @@ func stalledResumes(payload map[string]any) []string {
 // fails closed: it keeps waiting rather than relaunching on evidence that may
 // already have stalled.
 func latestStalledResumes(log events.EventLog, runID string) ([]string, error) {
+	stalled, _, err := latestContinuityEvidence(log, runID)
+	return stalled, err
+}
+
+// latestContinuityEvidence also returns the newest merge-conflict review
+// identity the Run recorded. Waits and relaunches carry it; the newest event
+// in log order that carries it wins, so it survives later ordinary waits,
+// relaunches on other gates and entry resumes, and never depends on
+// timestamps (#3051).
+func latestContinuityEvidence(log events.EventLog, runID string) (stalled []string, known string, err error) {
 	if log == nil || strings.TrimSpace(runID) == "" {
-		return nil, nil
+		return nil, "", nil
 	}
-	states, err := events.ReadRunStates(log)
+	list, err := log.Read()
 	if err != nil {
-		return nil, err
+		return nil, "", fmt.Errorf("read run lifecycle: %w", err)
 	}
-	state, ok := states[runID]
-	if !ok || state.AwaitEvent == nil {
-		return nil, nil
+	found := false
+	for _, state := range events.ProjectRunStates(list) {
+		if state.RunID != runID {
+			continue
+		}
+		found = true
+		if state.AwaitEvent != nil {
+			stalled = stalledResumes(state.AwaitEvent.Payload)
+		}
 	}
-	return stalledResumes(state.AwaitEvent.Payload), nil
+	if !found {
+		return nil, "", nil
+	}
+	bindings := map[string]string{}
+	for _, event := range list {
+		if event.RunID != runID {
+			continue
+		}
+		if signature, ok := event.Payload[mergeConflictSignatureKey].(string); ok && signature != "" {
+			known = signature
+		} else if signature := legacyResumedRequestSignature(event); signature != "" {
+			known = signature
+		}
+		if event.Type == "run.await" {
+			bindRequestlessEntries(bindings, event.Payload, known)
+		}
+	}
+	return identifyRequestlessHold(stalled, bindings), known, nil
+}
+
+// bindRequestlessEntries records, for each request-less merge-conflict entry
+// a wait introduces into the stalled ledger, the request known at that point.
+// An entry is bound once, when it first enters the ledger: a later wait that
+// copies the ledger never rebinds it. A wait this binary wrote (it records
+// its identity) resolves its entries when it writes them, so its new
+// request-less entries had no known request and stay unbound.
+func bindRequestlessEntries(bindings map[string]string, payload map[string]any, known string) {
+	_, stamped := payload[mergeConflictSignatureKey]
+	entries := stalledResumes(payload)
+	// A binding lasts only while its entry stays in consecutive ledger
+	// snapshots: an evicted entry that returns is bound at re-entry.
+	for entry := range bindings {
+		if !slices.Contains(entries, entry) {
+			delete(bindings, entry)
+		}
+	}
+	for _, entry := range entries {
+		if _, seen := bindings[entry]; seen {
+			continue
+		}
+		bindings[entry] = ""
+		if held, ok := parseMergeConflictSignature(entry); ok && held.Trigger == nil && !stamped {
+			if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == mergeConflictKey(held) {
+				bindings[entry] = known
+			}
+		}
+	}
+}
+
+// identifyRequestlessHold replaces each request-less merge-conflict entry of
+// the current hold with the request it was bound to when it entered the
+// ledger, as a hold an earlier binary wrote may lack it. The identified entry
+// takes the original's slot, so the bounded ledger never grows and carrying
+// it forward evicts no other stall.
+func identifyRequestlessHold(stalled []string, bindings map[string]string) []string {
+	out := make([]string, 0, len(stalled))
+	for _, entry := range stalled {
+		if bound := bindings[entry]; bound != "" {
+			entry = bound
+		}
+		if !slices.Contains(out, entry) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // repairRound identifies the relaunch allowance in use, independently of
 // resumeSignature. A new request can change the feedback evidence, but only
-// a new head starts a fresh feedback allowance. Other gates use request and head.
+// a new head starts a fresh feedback allowance. Other gates use request and
+// head; sameRepairRound decides when two of those rounds are the same.
 func repairRound(evidence map[string]any, liveHead string) string {
 	head := strings.ToLower(strings.TrimSpace(liveHead))
 	if head == "" {
@@ -261,6 +352,129 @@ func repairRound(evidence map[string]any, liveHead string) string {
 		}
 	}
 	return fmt.Sprintf("%s|%v", head, trigger)
+}
+
+// legacyResumedRequestSignature identifies the delegated review request a
+// run.resumed written before merge_conflict_signature existed acted on, from
+// its review_request and that request's head, in merge-conflict form. It
+// returns "" when the event carries no such request.
+func legacyResumedRequestSignature(event events.Event) string {
+	if event.Type != "run.resumed" {
+		return ""
+	}
+	request, ok := event.Payload["review_request"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	head, _ := request["head_sha"].(string)
+	if strings.TrimSpace(head) == "" {
+		return ""
+	}
+	signature := resumeSignature(map[string]any{"gate": "merge-conflict", "reason": "MERGE_CONFLICT", "review_request": request}, head)
+	if parsed, ok := parseMergeConflictSignature(signature); !ok || parsed.Trigger == nil {
+		return ""
+	}
+	return signature
+}
+
+// knownRoundRequest resolves a request-less repair round to the request known
+// for its head, from the same ordered sources as the hold decision (this
+// session, the Run's recorded identity, then the recorded hold), so a
+// round charged while the request was omitted is that request's round and
+// only a round with no known identity adopts the first request seen.
+func (s *runSession) knownRoundRequest(round, recorded string, stalled []string) string {
+	// A head-only round is the feedback allowance, one per head whatever the
+	// request; it is never resolved to a request.
+	if !strings.Contains(round, "|") {
+		return round
+	}
+	head, trigger := splitRepairRound(round)
+	if trigger != noRoundTrigger {
+		return round
+	}
+	for _, candidate := range []string{s.latestMergeConflictSignature, recorded} {
+		if parsed, ok := parseMergeConflictSignature(candidate); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	for _, known := range s.knownMergeConflictRequests {
+		if parsed, ok := parseMergeConflictSignature(known); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	// Fallback, as for the hold decision: the newest identified entry of the
+	// recorded hold.
+	for i := len(stalled) - 1; i >= 0; i-- {
+		if parsed, ok := parseMergeConflictSignature(stalled[i]); ok && parsed.Trigger != nil && parsed.Head == head {
+			return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+		}
+	}
+	return round
+}
+
+// resolvedRepairRound keys a merge-conflict relaunch allowance by the same
+// resolved review request its stall decision uses, so relaunches on
+// request-less observations are charged to the request they stand for and a
+// replacement request starts a fresh round (#3051). Other rounds are returned
+// unchanged.
+func resolvedRepairRound(signature, round string) string {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return round
+	}
+	head, _ := splitRepairRound(round)
+	return fmt.Sprintf("%s|%v", head, parsed.Trigger)
+}
+
+// sameRepairRound reports whether two repair rounds share one relaunch
+// allowance. A round without a review request on the same head is the same
+// round as one with a request: the observer attaches the PR's request to some
+// observations and drops it at expiry boundaries on others, which is not new
+// work (#3051). A different request or a new head is a new round.
+func sameRepairRound(previous, current string) bool {
+	if previous == current {
+		return true
+	}
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	return previousHead == currentHead && (previousTrigger == noRoundTrigger || currentTrigger == noRoundTrigger)
+}
+
+// adoptedRepairRound returns the round to remember when an observation shows
+// the first request on a head whose round began without one: that request is
+// the round's request from now on, so a different one later is a new round.
+// It returns "" when nothing is adopted.
+func adoptedRepairRound(previous, current string) string {
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	if previous != "" && previousHead == currentHead && previousTrigger == noRoundTrigger && currentTrigger != noRoundTrigger {
+		return current
+	}
+	return ""
+}
+
+// specificRepairRound returns the round to remember after a relaunch: the
+// current one, unless it only lacks the review request the previous round on
+// the same head carried. Keeping that request lets a later different request
+// start a new round.
+func specificRepairRound(previous, current string) string {
+	previousHead, previousTrigger := splitRepairRound(previous)
+	currentHead, currentTrigger := splitRepairRound(current)
+	if previousHead == currentHead && currentTrigger == noRoundTrigger && previousTrigger != noRoundTrigger {
+		return previous
+	}
+	return current
+}
+
+// noRoundTrigger is how repairRound renders a round without a review request.
+const noRoundTrigger = "<nil>"
+
+func splitRepairRound(round string) (head, trigger string) {
+	head, trigger, found := strings.Cut(round, "|")
+	if !found {
+		return round, noRoundTrigger
+	}
+	return head, trigger
 }
 
 // reviewFeedbackAllowance is shared by the active row's sequential executor
@@ -316,11 +530,254 @@ func containsSignature(list []string, signature string) bool {
 	return false
 }
 
+// The observer attaches the PR's review request to some merge-conflict
+// observations and drops it at expiry boundaries on others (#3051). On an
+// unchanged head an observation without the request therefore means the last
+// request known for that head, not "no request": resolveMergeConflictSignature
+// fills it in before any stall, round or hold decision, so every recorded
+// signature carries the identity its round acted on and is compared strictly.
+// Blind publication identity is never filled in or relaxed.
+
+// mergeConflictKey groups merge-conflict signatures that differ only by their
+// delegated review request. The known request belongs to the pull-request
+// head (and blind publication), not to a gate.
+func mergeConflictKey(parsed mergeConflictSignature) string {
+	return fmt.Sprintf("%s|%v|%v", parsed.Head, parsed.BlindResponse, parsed.BlindVerdict)
+}
+
+// learnReviewRequest records the delegated review request a relaunch decision
+// on any other gate carries as the request known for its head. Only
+// relaunches define it: a wait acts on nothing, and may still carry a request
+// a newer one replaced. It is the request known for the head, so a later
+// merge-conflict observation that omits it, and the relaunch allowance that
+// gates share on the head, resolve to the same request (#3051). Merge-conflict
+// observations learn inside resolveMergeConflictSignature instead, after the
+// first-request check.
+func (s *runSession) learnReviewRequest(evidence map[string]any) {
+	if stringEvidence(evidence, "gate") == "merge-conflict" {
+		return
+	}
+	if _, ok := evidence["review_request"]; !ok {
+		return
+	}
+	asConflict := cloneLifecycleExtras(evidence)
+	asConflict["gate"] = "merge-conflict"
+	asConflict["reason"] = "MERGE_CONFLICT"
+	signature := resumeSignature(asConflict, s.decisionPRHead)
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return
+	}
+	if s.knownMergeConflictRequests == nil {
+		s.knownMergeConflictRequests = make(map[string]string)
+	}
+	s.knownMergeConflictRequests[mergeConflictKey(parsed)] = signature
+	s.latestMergeConflictSignature = signature
+}
+
+// resolveMergeConflictSignature returns the signature a merge-conflict
+// observation stands for, and whether its request is the first one ever known
+// for the head. A request-less observation takes the last known request: the
+// session's own, else (after a restart) the newest identity the Run recorded,
+// else the newest identified entry of the recorded hold. With no request ever known, the first one seen cannot be told
+// apart from the retained request returning, so firstIdentity lets it match a
+// request-less hold once; it is then recorded and compared strictly.
+func (s *runSession) resolveMergeConflictSignature(signature string, stalled []string, recorded string) (resolved string, firstIdentity bool) {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok {
+		return signature, false
+	}
+	key := mergeConflictKey(parsed)
+	known := s.knownMergeConflictRequests[key]
+	if known == "" {
+		if latest, ok := parseMergeConflictSignature(recorded); ok && latest.Trigger != nil && mergeConflictKey(latest) == key {
+			known = recorded
+		}
+	}
+	if known == "" {
+		for _, existing := range stalled {
+			held, ok := parseMergeConflictSignature(existing)
+			if ok && held.Trigger != nil && mergeConflictKey(held) == key {
+				known = existing
+			}
+		}
+	}
+	if parsed.Trigger == nil {
+		if known != "" {
+			s.latestMergeConflictSignature = known
+			return known, false
+		}
+		return signature, false
+	}
+	// The request is recorded as known only once the decision acts on it
+	// (commitMergeConflictRequest): an observation that merely matches a
+	// hold may carry a request a newer one replaced.
+	s.pendingMergeConflictRequest = signature
+	return signature, known == ""
+}
+
+// commitMergeConflictRequest records the merge-conflict request the decision
+// resolved as the request known for its head. It runs when the decision
+// relaunches on it, or when it is the first request ever known for the head,
+// which waits once but is recorded so a different one later is progress.
+func (s *runSession) commitMergeConflictRequest() {
+	signature := s.pendingMergeConflictRequest
+	s.pendingMergeConflictRequest = ""
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok || parsed.Trigger == nil {
+		return
+	}
+	if s.knownMergeConflictRequests == nil {
+		s.knownMergeConflictRequests = make(map[string]string)
+	}
+	s.knownMergeConflictRequests[mergeConflictKey(parsed)] = signature
+	s.latestMergeConflictSignature = signature
+}
+
+// mergePartialLedger applies the entries of a ledger built without the Run's
+// history to the resolved retained ledger (the one continuity decisions use,
+// where a legacy entry and its bound request are one stall), keeping its
+// order and bounds, and removes the partial marker. A ledger without the
+// marker is returned unchanged.
+func mergePartialLedger(resolved []string, known string, observed map[string]any) map[string]any {
+	if partial, _ := observed[partialLedgerKey].(bool); !partial {
+		return observed
+	}
+	merged := cloneLifecycleExtras(observed)
+	delete(merged, partialLedgerKey)
+	ledger := slices.Clone(resolved)
+	for _, entry := range stalledResumes(observed) {
+		entry = resolveRequestlessEntry(entry, known, ledger)
+		if isFirstRequestAlias(entry, known, ledger) {
+			// The same in-place adoption as a readable decision (#3051).
+			ledger = stalledResumes(map[string]any{stalledResumesKey: replaceRequestlessEntries(ledger, entry)})
+			continue
+		}
+		// The decision's own equivalence: evidence it already treats as
+		// stalled keeps its existing slot (#3051).
+		if !containsSignature(ledger, entry) {
+			ledger = stalledResumes(map[string]any{stalledResumesKey: appendStalledResume(ledger, entry)})
+		}
+	}
+	list := make([]any, len(ledger))
+	for i, entry := range ledger {
+		list[i] = entry
+	}
+	merged[stalledResumesKey] = list
+	return merged
+}
+
+// isFirstRequestAlias reports whether an explicit merge-conflict entry is the
+// first request ever known for its key while the ledger still holds that
+// key's request-less entry: it is that entry's identity, not a new stall.
+func isFirstRequestAlias(entry, known string, ledger []string) bool {
+	parsed, ok := parseMergeConflictSignature(entry)
+	if !ok || parsed.Trigger == nil || slices.Contains(ledger, entry) {
+		return false
+	}
+	key := mergeConflictKey(parsed)
+	if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == key {
+		return false
+	}
+	requestless := false
+	for _, existing := range ledger {
+		held, ok := parseMergeConflictSignature(existing)
+		if !ok || mergeConflictKey(held) != key {
+			continue
+		}
+		if held.Trigger != nil {
+			return false
+		}
+		requestless = true
+	}
+	return requestless
+}
+
+// resolveRequestlessEntry gives a request-less merge-conflict entry the
+// request it stands for, so it is compared with the stall it aliases rather
+// than taking a second slot: the Run's known request for the same key, else
+// the ledger's newest identified entry for that key. An explicit request, or
+// an entry with no known request, is returned unchanged.
+func resolveRequestlessEntry(entry, known string, ledger []string) string {
+	parsed, ok := parseMergeConflictSignature(entry)
+	if !ok || parsed.Trigger != nil {
+		return entry
+	}
+	key := mergeConflictKey(parsed)
+	if request, ok := parseMergeConflictSignature(known); ok && request.Trigger != nil && mergeConflictKey(request) == key {
+		return known
+	}
+	for i := len(ledger) - 1; i >= 0; i-- {
+		if held, ok := parseMergeConflictSignature(ledger[i]); ok && held.Trigger != nil && mergeConflictKey(held) == key {
+			return ledger[i]
+		}
+	}
+	return entry
+}
+
+// replaceRequestlessEntries returns the ledger with the request-less
+// merge-conflict entries a first request stands for replaced, in place, by
+// that request's signature. The ledger keeps its length and order.
+func replaceRequestlessEntries(stalled []string, signature string) []any {
+	parsed, ok := parseMergeConflictSignature(signature)
+	out := make([]any, 0, len(stalled))
+	replaced := false
+	for _, existing := range stalled {
+		if held, isConflict := parseMergeConflictSignature(existing); ok && isConflict && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
+			if replaced {
+				continue
+			}
+			existing, replaced = signature, true
+		}
+		out = append(out, existing)
+	}
+	if !replaced {
+		return appendStalledResume(stalled, signature)
+	}
+	return out
+}
+
+// firstIdentityMatchesHold reports whether a request-less hold exists for the
+// same merge-conflict evidence, which the first request ever known for the
+// head stands for.
+func firstIdentityMatchesHold(stalled []string, signature string) bool {
+	parsed, ok := parseMergeConflictSignature(signature)
+	if !ok {
+		return false
+	}
+	for _, existing := range stalled {
+		held, ok := parseMergeConflictSignature(existing)
+		if ok && held.Trigger == nil && mergeConflictKey(held) == mergeConflictKey(parsed) {
+			return true
+		}
+	}
+	return false
+}
+
+type mergeConflictSignature struct {
+	Gate          string `json:"gate"`
+	Reason        string `json:"reason"`
+	Head          string `json:"head"`
+	Trigger       any    `json:"trigger"`
+	BlindResponse any    `json:"blind_response"`
+	BlindVerdict  any    `json:"blind_verdict"`
+}
+
+func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool) {
+	var parsed mergeConflictSignature
+	if json.Unmarshal([]byte(signature), &parsed) != nil || parsed.Gate != "merge-conflict" {
+		return mergeConflictSignature{}, false
+	}
+	return parsed, true
+}
+
 // resumeSignaturesEquivalent preserves historical stalled signatures while
 // comparing failed-CI work by its actual identity. Older signatures included
 // review trigger/response identities; those fields never advance CI repair.
 // If an older signature has no CI execution identity, retain its hold
 // conservatively because there is no baseline from which to prove progress.
+// It is pairwise and strict for merge-conflict signatures, which are resolved
+// to their known review request first (resolveMergeConflictSignature).
 func resumeSignaturesEquivalent(left, right string) bool {
 	if left == right {
 		return true

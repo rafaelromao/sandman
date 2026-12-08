@@ -31,7 +31,17 @@ class CoverageTests(unittest.TestCase):
         with patch.object(c, 'git', return_value='ancestor') as git:
             self.assertEqual(c.select_base({'pull_request': {'base': {'sha': 'stack'}}}, 'head'), 'ancestor')
             git.assert_called_once_with('merge-base', 'stack', 'head')
-        self.assertEqual(c.select_base({'before': 'abc'}, 'head'), 'abc')
+        self.assertEqual(c.select_base({'before': 'abc', 'ref': 'refs/heads/main'}, 'head'), 'abc')
+
+    def test_generated_release_push_uses_its_own_main_parent(self):
+        with patch.object(c, 'git', return_value='parent-on-main') as git:
+            for previous in ('unreachable-release-tip', '0' * 40):
+                with self.subTest(previous=previous):
+                    event = {'before': previous, 'ref': 'refs/heads/release-please--branches--main'}
+                    self.assertEqual(c.select_base(event, 'release-head'), 'parent-on-main')
+                    git.assert_called_with('rev-parse', 'release-head^')
+            self.assertEqual(c.select_base({'before': 'abc', 'ref':
+                'refs/heads/release-please--branches--other'}, 'head'), 'abc')
 
     def test_renames_add_new_lines_deletions_excluded(self):
         diff = '+++ /dev/null\n@@ -1 +0,0 @@\n+++ b/new.go\n@@ -0,0 +2,2 @@\n'

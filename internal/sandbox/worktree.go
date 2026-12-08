@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -458,7 +459,6 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 		}
 		return nil
 	}
-
 	holders, err := worktreePathsForBranch(repoPath, localRef)
 	if err != nil {
 		return fmt.Errorf("sync base branch %q: list worktrees: %w", sourceBranch, err)
@@ -468,7 +468,7 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			warn("it is checked out in multiple worktrees")
 			return nil
 		}
-		status, err := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+		status, err := checkedOutWorktreeStatus(holders[0])
 		if err != nil {
 			return fmt.Errorf("sync base branch %q: inspect checked-out worktree: %w\n%s", sourceBranch, err, status)
 		}
@@ -499,7 +499,7 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			if revErr == nil && currentHash == remoteHash {
 				return nil
 			}
-			status, statusErr := runGitCommand(holders[0], "status", "--porcelain", "--untracked-files=normal")
+			status, statusErr := checkedOutWorktreeStatus(holders[0])
 			if statusErr == nil && strings.TrimSpace(string(status)) != "" {
 				warn("the checked-out worktree became dirty during synchronization")
 				return nil
@@ -594,7 +594,7 @@ func fastForwardUnheldBaseBranch(repoPath, sourceBranch, remoteRef string) error
 }
 
 func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
-	out, err := runGitCommand(repoPath, "worktree", "list", "--porcelain")
+	out, err := readWorktreeGit(repoPath, missingWorktreeLock, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list --porcelain: %w\n%s", err, out)
 	}
@@ -610,6 +610,26 @@ func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+func gitStatusLostWorktree(output []byte, checkout string) bool {
+	const prefix = "fatal: Invalid path '"
+	const suffix = "': No such file or directory"
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		path, ok := strings.CutPrefix(string(line), prefix)
+		if !ok {
+			continue
+		}
+		path, ok = strings.CutSuffix(path, suffix)
+		if ok && strings.HasSuffix(path, "/.git/worktrees") {
+			return true
+		}
+		root := filepath.Join(checkout, ".sandman", "worktrees")
+		if ok && filepath.IsAbs(path) && filepath.Dir(filepath.Clean(path)) == root {
+			return true
+		}
+	}
+	return false
 }
 
 func gitMergeBaseIsAncestor(dir, a, b string) (bool, error) {
@@ -640,6 +660,50 @@ func runGitCommand(dir string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// Git can lose its view of the worktree registry when a sibling cleans up
+// a linked worktree. Retry only the affected reads, never a mutating command.
+func readWorktreeGit(dir string, retryable func(string) bool, args ...string) ([]byte, error) {
+	read := func() ([]byte, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+		return cmd.CombinedOutput()
+	}
+	out, err := read()
+	if err != nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if retryable(strings.TrimSpace(line)) {
+				return read()
+			}
+		}
+	}
+	return out, err
+}
+
+func checkedOutWorktreeStatus(dir string) ([]byte, error) {
+	return readWorktreeGit(dir, func(line string) bool {
+		return gitStatusLostWorktree([]byte(line), dir)
+	}, "status", "--porcelain", "--untracked-files=normal")
+}
+
+// A list can print partial porcelain output before it reads a sibling's
+// disappearing lock file. The caller only parses the successful attempt.
+func missingWorktreeLock(line string) bool {
+	path, ok := strings.CutPrefix(line, "fatal: failed to read '")
+	if !ok {
+		return false
+	}
+	path, ok = strings.CutSuffix(path, "/locked': No such file or directory")
+	if !ok {
+		return false
+	}
+	entry, found := strings.CutPrefix(path, ".git/worktrees/")
+	if !found {
+		_, entry, found = strings.Cut(path, "/.git/worktrees/")
+	}
+	return found && entry != "" && !strings.Contains(entry, "/")
+}
+
 func gitRevParse(dir string, args ...string) (string, error) {
 	out, err := runGitCommand(dir, append([]string{"rev-parse"}, args...)...)
 	if err != nil {
@@ -664,9 +728,14 @@ func IsGitDir(path string) bool {
 
 // Exec runs a command in the worktree, writing stdout and stderr to the given writers.
 func (s *WorktreeSandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
+	return s.ExecWithStart(ctx, command, stdout, stderr, func() {})
+}
+
+// ExecWithStart notifies the caller once the local launcher has spawned.
+func (s *WorktreeSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
 	guardDir, err := s.AgentGitGuardPath()
 	if err != nil {
-		return fmt.Errorf("prepare agent Git guard: %w", err)
+		return fmt.Errorf("%w: prepare agent Git guard: %w", ErrExecNotStarted, err)
 	}
 	cmd := exec.Command("sh", "-c", guardedAgentShellCommand(guardDir), "_", command)
 	cmd.Dir = s.workDir
@@ -674,13 +743,18 @@ func (s *WorktreeSandbox) Exec(ctx context.Context, command string, stdout, stde
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
+	// Nothing is spawned for a caller that has already given up.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrExecNotStarted, err)
+	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("exec start: %w", err)
+		return fmt.Errorf("%w: %w", ErrExecNotStarted, err)
 	}
 	s.mu.Lock()
 	s.cmd = cmd
 	s.processWrapper = newProcessWrapper(cmd)
 	s.mu.Unlock()
+	started()
 
 	if contextErr, _ := waitCmd(ctx, cmd, s.processWrapper, nil); contextErr != nil {
 		return fmt.Errorf("exec: %w", contextErr)

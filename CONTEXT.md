@@ -25,7 +25,7 @@ A built-in command, config source, auth profile, and default model for a known A
 _Avoid_: Provider template, agent type.
 
 **AgentStrategy**:
-The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset, command)` in `internal/batch/agent_strategy.go`: command flags (model, variant), the launch environment, session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide fixed ten-minute quota recovery behavior. Implementations are OpenCode, Claude, and passthrough (custom commands and preset-less providers). A custom command under a built-in preset keeps that preset's failure classification and environment rules but receives no injected flags, session selection, or parsing. No agent-name comparison may appear outside the selector and the preset and installer registries.
+The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset, command)` in `internal/batch/agent_strategy.go`: command flags (model, variant), the launch environment, session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide fixed ten-minute quota recovery behavior. Implementations are OpenCode, Claude, and passthrough (custom commands and preset-less providers). Built-in commands read the prompt on stdin. A custom command under a built-in preset keeps that preset's failure classification and environment rules but receives no injected flags, session selection, or parsing; a former built-in command is not custom. Launches of a custom OpenCode command that serve no work item (reviews, the quota probe, other prompt-only runs) also classify the raw usage-limit record, whatever their exit status. No agent-name comparison may appear outside the selector and the preset and installer registries.
 _Avoid_: agent type switch, preset check.
 
 **Agent Provider**:
@@ -247,6 +247,17 @@ evidence. A green result, new head or different failure returns to ordinary
 lifecycle selection; unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
 _See_: Recovery window, CI wait generation, ADR-0064.
 
+**Runner-shortage recovery**:
+A runtime-owned wait (`await_reason: ci-shortage-recovery`) for a verified
+GitHub-hosted runner shortage on the current head, entered without an
+implementor rerun receipt. Within a 24-hour window the runtime sends one
+"rerun failed jobs" request per workflow attempt: immediately at first, then
+hourly, and only for a newer execution. It records the intent first and never
+replays a possibly committed request. A verified replacement is followed under
+its ordinary CI wait. A definitive refusal finishes `CI_RERUN_REFUSED`;
+unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
+_See_: CI recovery window, Recovery window, ADR-0064.
+
 **Publication verdict**:
 The closed-set decision (`approved` or `changes_requested`) a review publication
 stamps as a trailer directly before the publication identity of its posted
@@ -300,6 +311,14 @@ review daemon) answers on the pull request. Used only when a review command is
 configured.
 _Avoid_: daemon review (the reviewer need not be the daemon).
 _See_: Blind review, Review run.
+
+**Managed review response budget**:
+The time a confirmed delegated review request can spend awaiting a response.
+Recorded quota pauses of the daemon responsible for the request do not consume
+its remaining budget, even across restarts. Recovery resumes the same budget;
+only a new request gets a fresh one. Implementation quota and CI use separate
+clocks.
+_See_: Delegated review, Review run.
 
 **Blind review**:
 The default pull-request review when no review command is configured: the
@@ -444,8 +463,18 @@ The instruction content passed to an Agent after template rendering. See `Task` 
 _Avoid_: Instructions, query.
 
 **Task**:
-The generated instruction file (`.sandman/task.md`) passed to an Agent for one AgentRun. Its plan, checklist, and next action are agent-owned durable progress: runtime-owned re-entry rereads the latest worktree Task, never the batch-start snapshot. Missing or unreadable Tasks fail continuation before launch instead of falling back to stale or default instructions. Continuation refreshes the runtime-owned Review command, selected review mode, and effective timeout in Runtime Context from current settings while preserving the rest of the Task. It replaces `rendered-prompt.md` and subsumes the handoff document's role.
+The generated instruction file (`.sandman/task.md`) passed to an Agent for one AgentRun. Its plan, checklist, and next action are agent-owned durable progress: runtime-owned re-entry rereads the latest worktree Task, never the batch-start snapshot. Missing or unreadable Tasks fail continuation before launch instead of falling back to stale or default instructions. Continuation refreshes the runtime-owned Review command, selected review mode, and effective timeout in Runtime Context from current settings while preserving the rest of the Task, except what Task compaction moves into the Task history archive (ADR-0066). It replaces `rendered-prompt.md` and subsumes the handoff document's role.
 _Avoid_: Prompt file, handoff doc.
+
+**Task compaction**:
+Sandman's lossless shrinking of an oversized continuation Task (ADR-0066). Above `task_compact_bytes` (default 48 KiB), an implementation launch keeps the Task's recorded structure, plans, status lines and Sandman's sections, keeps the first 4 KiB of `## Next Step`, keeps the newest agent-written history that fits three quarters of the threshold, and moves the rest, finding sections as a CommonMark parser reads the Task. `sandman run --continue --compact` applies it on request.
+_Avoid_: Summarising the Task, trimming the Task.
+
+**Task history archive**:
+The complete Task as it was before a compaction, written as a new file, never replacing one, to `.sandman/task-history/<RunID>-<UTC timestamp>.md` in the worktree (`-2`, `-3`, ... for later compactions in the same second) before the compacted Task, and named in the Task's `## Sandman Task History` section.
+
+**Task anchors**:
+The comment markers a fresh implementation render writes into its Task, around the template's `## Next Step` and at the end of the template and issue content, carrying a nonce recorded in `.sandman/task-anchors`. Compaction keeps what precedes the end marker, caps only the marked Next Step, and treats what follows as history. A Task without markers is compacted only on request (`--continue --compact`), from the verified built-in layout.
 
 **Default Task Prompt**:
 The canonical bootstrap prompt template embedded in Sandman at `internal/prompt/default-task-prompt.md`.
@@ -463,7 +492,7 @@ _Avoid_: User prompt, custom prompt.
 The built-in substitution keys available in prompt templates: `{{ISSUE_NUMBER}}`, `{{ISSUE_TITLE}}`, `{{ISSUE_BODY}}`, `{{SOURCE_BRANCH}}`, `{{BASE_BRANCH}}`, `{{BRANCH}}`, `{{REVIEW_COMMAND}}`, `{{REVIEW_TIMEOUT}}`. `REVIEW_TIMEOUT` is the effective delegated review response budget in integer seconds for the current AgentRun. Custom keys are supported via the `--prompt-arg KEY=VALUE` CLI flag.
 
 **Command template key**:
-The substitution keys available in agent command templates: `{{.PromptFile}}` (relative path of `.sandman/task.md`), `{{.SessionName}}` (pre-formatted session display title), `{{.SessionFlag}}` (validated exact OpenCode session selector), `{{.ContinueFlag}}` (boolean: the narrow OpenCode continuation fallback, or Claude Code's `--continue` when session reuse is selected), `{{.ModelFlag}}` and `{{.VariantFlag}}` (the AgentStrategy's rendered model and variant selectors, for example `-m <model>`/`--variant '<v>'` for OpenCode and `--model '<model>'`/`--effort '<v>'` for Claude Code), and `{{.DangerouslySkipPermissions}}` (boolean; true by default for container runs). Session, model, and variant keys are populated only when the command is the preset's own template. `SessionName` must not contain single quotes — templates shell it as `--title '{{.SessionName}}'` (OpenCode) or `--name '{{.SessionName}}'` (Claude Code), and the renderer rejects any value containing `'` with an error. Templates that reference `{{.SessionName}}` should guard the substitution with `{{if .SessionName}}` to avoid emitting a bare empty flag when the field is empty.
+The substitution keys available in agent command templates: `{{.PromptFile}}` (relative path of `.sandman/task.md`), `{{.SessionName}}` (pre-formatted session display title), `{{.SessionFlag}}` (validated exact OpenCode session selector), `{{.ContinueFlag}}` (boolean: the narrow OpenCode continuation fallback; it renders nothing for Claude Code, which reuses an exact session with `--resume <uuid>`), `{{.ModelFlag}}` and `{{.VariantFlag}}` (the AgentStrategy's rendered model and variant selectors, for example `-m <model>`/`--variant '<v>'` for OpenCode and `--model '<model>'`/`--effort '<v>'` for Claude Code), and `{{.DangerouslySkipPermissions}}` (boolean; true by default for container runs). Session, model, and variant keys are populated only when the command is the preset's own template. `SessionName` must not contain single quotes — templates shell it as `--title '{{.SessionName}}'` (OpenCode) or `--name '{{.SessionName}}'` (Claude Code), and the renderer rejects any value containing `'` with an error. Templates that reference `{{.SessionName}}` should guard the substitution with `{{if .SessionName}}` to avoid emitting a bare empty flag when the field is empty.
 
 **ResolvedBatch**:
 A batch where all issues have been fetched, their BlockedBy relationships resolved, and the execution order topologically sorted. Ready for the Orchestrator.
@@ -646,52 +675,6 @@ Cause: the catalog head (`builtInAgentVersionCatalog["opencode"]` in `internal/s
 Resolution: run `sandman init` against the repo. The scaffolder probes the host's installed opencode (via the shared `opencode.VersionProbe` seam in `internal/opencode/probe.go`) and pins that version in the new Dockerfile when present; otherwise it falls back to the catalog head (a host `opencode --version` that does not answer within five seconds counts as absent) so CI agents and fresh containers still produce a valid install command. Once the sandbox pin matches the host, the warning goes silent. The catalog head bump is a separate concern for operators without `opencode` installed; see [ADR-0033](docs/adr/0033-opencode-host-sandbox-version-mismatch.md) for the warning + init contract.
 
 
-### Separate CI validation and reports
-
-`make check` never edits source; use `make fmt` explicitly. CI shares the
-`fmt-check`, `build-check`, `vet`, `staticcheck`, `contracts`, `test-ci`, and
-`test-browser` targets. The aggregate also requires static analysis and
-architecture/documentation contracts. Linux retains Podman coverage; Node tests
-remain on both race platforms, while the dedicated browser job owns actual-page
-scenarios listed in `scripts/portal_browser_tests.txt`, including subject switching
-and visual layout. Logs, structured reports, durations and failure summaries
-are uploaded even on failure. See `docs/development/testing.md` for job ownership,
-local commands, artifact names and hosted timing verification.
-
-Security and workflow validation are mandatory dependencies of `CI / quality-gate`.
-Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
-v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
-workflow also runs every Monday and manually; inspect Scheduled Security in
-Actions for failures. Scanner errors fail closed. Public output contains status
-only, never raw secret findings; reproduce locally to investigate. No scanner
-artifacts are uploaded. The reviewed baseline contains 28 exact historical false positives in Portal
-run/batch identifier fixtures (`.github/security-exceptions.json`), owned by
-rafaelromao and expiring 2027-01-16. No actual secrets are accepted. Never regenerate a baseline
-to accept new findings. Secret exceptions require an exact Gitleaks fingerprint,
-owner, rationale and ISO expiry date; expired entries fail validation. Reachable
-vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
-retains write permissions; validation defaults to contents read and semantic title
-validation gets pull-request read. Existing protection contexts remain in place.
-
-The Go language minimum is 1.26; `toolchain go1.26.11` selects a patched
-standard library for normal builds; `.go-version` selects the same patched
-toolchain explicitly in setup-go and security scans. Keep automatic
-toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
-for export-data compatibility; it does not build release binaries. The checked-in
-ruleset also requires workflow-validation explicitly; apply/verify live protection
-using the existing documented procedure.
-
-### Go coverage policy
-
-CI collects separate atomic profiles in the existing Linux/macOS race suites.
-Coverage starts advisory; thresholds require measured baselines and reviewed
-approval before enforcement. Do not combine platform statement totals or treat
-Go coverage as Portal JavaScript/browser coverage. Preserve behavioral tests.
-See `docs/development/testing.md` for base selection, artifacts, calibration and
-reviewed exemptions in `.github/coverage-policy.json`.
-
 ### Release scenario coverage
 
 A required release scenario is a package/test identity in
@@ -711,27 +694,3 @@ tag creation follows authorization; draft assets become public only after comple
 checksum verification. Release PR maintenance runs independently. See
 `docs/development/releasing.md` for safe reruns and `docs/development/testing.md`
 for strict main-protection setup and live verification limits.
-
-Hosted OpenCode and Claude tests are explicit local diagnostics. They do not
-run in Actions, are not release evidence, and do not gate publication.
-
-The required OpenCode canary is a credential-free CLI compatibility check.
-It runs the pinned CLI once against a scripted loopback model rather than
-testing whether a hosted model currently accepts that CLI.
-
-The regular Linux build also selects the credential-free fake subagent permission
-container scenario. Its image must expose the fake gh on the image PATH for
-pre-agent auth setup. Keep this selection narrow; it makes no provider requests.
-
-Python toolchain image builds mount an optional `github_token` build secret for
-mise downloads and artifact-attestation verification. Image builders share the
-same argument helper; token values never become build arguments or image ENV.
-The release runner supplies `MISE_GITHUB_TOKEN` independently of fake GitHub CLI
-credentials. Local builds without a token still work subject to GitHub API limits.
-Regular Linux CI tests the generated install instruction with a fake installer,
-both with and without authentication, and checks that the secret is absent from
-subsequent layers, runtime environment, and image history.
-
-Maintainers can add the `release-validation` label to a same-repository PR to
-run the full Linux release regression tiers before merging a release repair.
-New commits rerun that opt-in validation. No test tier receives provider secrets.

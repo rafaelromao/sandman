@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
@@ -54,6 +55,10 @@ type StartOptions struct {
 	PassEnv      []string
 	SSH          bool
 	RemoteScheme string
+	// HostPorts are host loopback TCP ports forwarded into the container
+	// (`sandbox_host_ports`), so agents reach services such as local model
+	// servers at 127.0.0.1:<port>. Only podman can forward them, via pasta.
+	HostPorts []int
 }
 
 // ContainerRuntime starts and manages containers.
@@ -75,6 +80,10 @@ func (r *ContainerRuntime) Start(ctx context.Context, image, repoPath string, op
 	absRepo, err := filepath.Abs(repoPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve repo path: %w", err)
+	}
+	networkArgs, err := hostPortNetworkArgs(r.binary, opts.HostPorts)
+	if err != nil {
+		return nil, err
 	}
 
 	// Reserve an identity before run: the daemon may create the container even
@@ -152,6 +161,7 @@ func (r *ContainerRuntime) Start(ctx context.Context, image, repoPath string, op
 		}
 		args = append(args, "--mount", "type=tmpfs,destination="+target)
 	}
+	args = append(args, networkArgs...)
 	args = append(args, "-v", absRepo+":/workspace", image, "tail", "-f", "/dev/null")
 
 	if err := ctx.Err(); err != nil {
@@ -176,6 +186,24 @@ func (r *ContainerRuntime) Start(ctx context.Context, image, repoPath string, op
 	}
 	published = true
 	return &runningContainer{id: id, binary: r.binary, execFn: r.execFn, cleanup: cleanup}, nil
+}
+
+// hostPortNetworkArgs returns the run options that forward host loopback TCP
+// ports into a container. Podman's pasta network forwards each port with -T
+// so 127.0.0.1:<port> inside the container reaches the host's loopback
+// service; other runtimes cannot, so ports are refused rather than ignored.
+func hostPortNetworkArgs(binary string, ports []int) ([]string, error) {
+	if len(ports) == 0 {
+		return nil, nil
+	}
+	if binary != "podman" {
+		return nil, fmt.Errorf("sandbox_host_ports requires the podman sandbox; %s cannot forward host loopback ports", binary)
+	}
+	opts := make([]string, 0, 2*len(ports))
+	for _, port := range ports {
+		opts = append(opts, "-T", strconv.Itoa(port))
+	}
+	return []string{"--network=pasta:" + strings.Join(opts, ",")}, nil
 }
 
 // BuildImage builds a container image from .sandman/Dockerfile.

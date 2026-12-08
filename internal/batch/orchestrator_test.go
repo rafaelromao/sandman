@@ -10998,7 +10998,9 @@ func TestRunBatch_LogsAbortedForQueuedRunOnCancel(t *testing.T) {
 			_, _ = o.RunBatch(ctx, Request{Issues: []int{42, 43}, Parallel: 1})
 		}()
 
-		time.Sleep(50 * time.Millisecond)
+		// Cancel only once issue 42 holds the single slot, so issue 43 is
+		// queued behind it; a fixed sleep raced batch startup on slow runners.
+		waitForSignal(t, blockRunnable.running, "first run started")
 		cancel()
 		waitForSignal(t, done, "expected batch to complete")
 
