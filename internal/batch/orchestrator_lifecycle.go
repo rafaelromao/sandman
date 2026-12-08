@@ -1486,6 +1486,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	decision = decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                 pr,
 		headSHA:            headSHA,
+		baseBranch:         s.baseBranch,
 		repository:         repository,
 		mergeFacts:         mergeFacts,
 		retainedEvidence:   evidence,
