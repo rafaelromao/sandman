@@ -88,8 +88,9 @@ the details link decides first, within one repository, because ids grow with
 creation and a queued replacement already has one; a real `startedAt` on both
 entries decides only when no job id comparison applies (GitHub reports an
 unstarted check with the zero time). When the order cannot be proven, or the
-evidence contradicts itself, both entries are kept, so the result is never
-greener than the evidence. The latest entry then decides: a later failure or
+evidence contradicts itself, entries are kept: a cycle in the pairwise order
+keeps the whole check group, even when another entry appears newer than the
+cycle. The result is never greener than the evidence. The latest entry then decides: a later failure or
 cancellation still fails the rollup, and a later queued or running entry keeps
 it pending. A still-running earlier entry is never dropped, entries without a
 workflow or name (legacy status contexts) are never collapsed, and the same
