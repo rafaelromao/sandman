@@ -5588,7 +5588,20 @@ func TestRunBatch_RechecksExternalBlockerStateBeforeDependentStart(t *testing.T)
 	assertNoSignal(t, dependentStarted, "dependent should wait for external blocker recheck")
 	client.issues[7].State = "closed"
 	close(releaseExternalFetch)
-	waitForSignal(t, dependentStarted, "expected dependent to start after external blocker closes")
+	// Starting the dependent includes real Git worktree setup. Give that
+	// subprocess-backed step its own budget on race-enabled CI runners.
+	select {
+	case <-dependentStarted:
+	case <-done:
+		select {
+		case <-dependentStarted:
+			// The start and completion signals may already both be ready.
+		default:
+			t.Fatalf("batch finished before dependent started after external blocker closed: result=%+v, err=%v", result, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected dependent to start after external blocker closes")
+	}
 	waitForSignal(t, done, "expected batch to finish")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
