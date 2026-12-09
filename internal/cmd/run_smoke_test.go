@@ -333,7 +333,7 @@ func runSmokeProvider(t *testing.T, tc smokeProviderCase) {
 }
 
 func mergedPR(branch string, issueNumber int) *github.PR {
-	return &github.PR{Number: issueNumber, State: "closed", Merged: true, HeadRefName: branch, Body: fmt.Sprintf("Fixes #%d", issueNumber)}
+	return &github.PR{Number: issueNumber, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: fmt.Sprintf("Fixes #%d", issueNumber)}
 }
 
 func runSmokeProviderTwice(t *testing.T, tc smokeProviderCase, secondArgs ...string) {
