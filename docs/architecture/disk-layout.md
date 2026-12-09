@@ -11,6 +11,7 @@ Every persisted Sandman artifact lives under `<repo>/.sandman/` (with two docume
 ├── Dockerfile                          # scaffold (init only)
 ├── config.yaml                         # scaffold (init only)
 ├── prompt.md                           # scaffold (init only)
+├── agent-quota.md                      # scaffold (init or first use): user-editable quota phrases
 ├── certs/<fingerprint>.crt             # scaffold (init --ca-cert): trusted CA certificates baked into the image
 ├── events.jsonl                        # runtime, multi-writer (O_APPEND)
 ├── events.jsonl.malformed              # runtime sidecar (quarantined torn lines)
@@ -37,7 +38,7 @@ Every persisted Sandman artifact lives under `<repo>/.sandman/` (with two docume
 ├── reviews/
 │   ├── review-prompt.md                # scaffold (init only)
 │   ├── quality-rules.md                # scaffold (init only)
-│   ├── quota-pause.json                # review quota gate and recorded pause intervals (atomic-rename)
+│   ├── quota-pause.json                # review quota gate, provider reset, and recorded pause intervals (atomic-rename)
 │   ├── health-repair.json              # health-repair episode evidence and budget (atomic-rename)
 │   ├── health-repair.json.lock         # serializes health-repair evidence updates
 │   ├── claims/                         # health-repair launch claim
@@ -96,9 +97,12 @@ validated one, and `usage_limit_deadline_unix_seconds`. The provider reset is
 authoritative scheduling evidence; the last field is a recomputed expected
 exhaustion estimate, not a hard deadline. A quota `wait.json` stores the next
 scheduled due instant in `NextPollAt`, uses stable `quota:<RunID>` operation
-identity, and has zero `OperationDeadline`. A valid checkpoint is preferred on
-restart; when it is missing, recovery reconstructs the due time from the current
-await event. Waited seconds increase only after a full scheduled wait succeeds,
+identity, and has zero `OperationDeadline`. Its `usage_limit_probe_first` flag
+marks a continuation that took over another batch's quota wait and probes once
+before `NextPollAt`; checkpoints drop it once that probe launches, and the
+recovered ownership `run.await` carries the same claim with its `batch_id`.
+Within the claiming batch a valid checkpoint is preferred on restart; when it is
+missing, recovery reconstructs the due time from the current await event. Waited seconds increase only after a full scheduled wait succeeds,
 capped at the remaining five-hour allowance. Legacy quota estimates normalize
 during reads and live-owner writes without extending existing ownerless grace.
 Missing/invalid accounting disables additional quota waits but allows configured
@@ -132,6 +136,7 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `Dockerfile` | scaffold | `sandman init` | container runtime | repo (manual) | init only |
 | `config.yaml` | scaffold | `sandman init` | Sandman (config load) | repo (manual) | init only |
 | `prompt.md` | scaffold | `sandman init` | prompt renderer | repo (manual) | init only |
+| `agent-quota.md` | scaffold, written only when missing (atomic-rename) | `sandman init`, or the first launch, review classification, `sandman run` or `sandman review` that finds it missing; never replaced | every agent launch and review quota classification (read again each time) | repo (manual; delete to restore the shipped phrases) | init or first use |
 | `certs/<fingerprint>.crt` | scaffold, atomic-rename | `sandman init --ca-cert` | container image build (`COPY`), Dockerfile drift check | `sandman init --ca-cert none` | init only |
 | `events.jsonl` | runtime, O_APPEND | orchestrator / run loop | `events.RunState` projection, portal, CLI status | never (append-only log) | continuous |
 | `events.jsonl.malformed` | runtime sidecar | event writer (on torn line) | human / log triage | `sandman clean` (optional) | per torn line |
@@ -159,7 +164,7 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `batches/<batchID>/runs/<runID>/config/` | runtime, container snapshot | `PrepareContainerConfigMounts` | container runtime (bind-mount) | `sandman clean` (retained with Run) | per AgentRun |
 | `reviews/review-prompt.md` | scaffold | `sandman init` | review daemon (materialization + live template render) | repo (manual) | init only |
 | `reviews/quality-rules.md` | scaffold | `sandman init` | review daemon (prompt materialization) | repo (manual) | init only |
-| `reviews/quota-pause.json` | runtime, atomic-rename | review daemon (usage-limit review failure / probe, for OpenCode and Claude Code review agents) | review daemon (startup / tick), managed review observer | active pause closes on a successful probe; completed intervals are retained | provider-wide quota recovery |
+| `reviews/quota-pause.json` | runtime, atomic-rename | review daemon (usage-limit review failure / probe, for OpenCode and Claude Code review agents): `paused_until` is the next probe (trusted provider reset or ten minutes), `provider_reset` the trusted reset itself | review daemon (startup / tick; a restarted daemon probes once before a future `paused_until`), managed review observer | active pause closes on a successful probe; completed intervals are retained | provider-wide quota recovery |
 | `reviews/health-repair.json` (+ `.lock`) | runtime, atomic-rename under a permanent lock file | review daemon health recovery | review daemon (repair admission, budget, paused outcome) | review daemon (record resets once every failed operation succeeds) | per failure episode; each repair itself is a modifying prompt-only Run on the host under `batches/<repair-run-id>/`, unlike read-only reviewers |
 | `reviews/claims/` | runtime, launch claim | review daemon health recovery | review daemon (one health repair at a time) | released when repair supervision ends | per health repair |
 | `reviews/review.sock` | runtime | review daemon on start | review daemon CLI | review daemon on stop | continuous |

@@ -353,10 +353,17 @@ completed-wait accounting, restart reconstruction, cancellation, cumulative
 RunID duration, exclusive claims, held dependencies, terminal preservation, and
 launch-boundary quota revalidation. Strategy tests cover authoritative reset
 sources, timezone/date interpretation, malformed and conflicting evidence, and
-the seven-day bound. Verify that reviewer quota recovery retains its separate
-daemon-wide fixed ten-minute cadence and that a managed parent observing between a
-successful probe and the next reviewer launch keeps the same request and its
-remaining budget. Check both restart during the pause and expiry after recovery.
+the seven-day bound, for Claude and OpenCode v1/v2. Every phrase in the shipped
+`internal/agentquota/default.md` must trigger every built-in preset, loaded from
+that file rather than a second copy, and a source scan keeps quota phrase
+literals out of Go code. Cover probe-first continuation: a new batch probes once
+before a future reset without charging the skipped wait or a retry, the claiming
+batch never probes twice, and a later batch probes again over a stale claim.
+Verify that reviewer quota recovery stays daemon-wide, schedules at the trusted
+reset or the ten-minute fallback, probes once after a daemon restart, and that a
+managed parent observing between a successful probe and the next reviewer launch
+keeps the same request and its remaining budget. Check both restart during the
+pause and expiry after recovery.
 
 E2E tests exercise multi-session behavior such as continuing a previous run, batch orchestration, and subagent permission boundaries. They require the `e2e` build tag and are slower than smoke tests.
 

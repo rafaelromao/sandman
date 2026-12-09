@@ -182,7 +182,15 @@ A failed launch is retried after 10 seconds, then 20, doubling up to 10 minutes.
 The count belongs to the request comment as it currently reads: it carries
 across launches and daemon restarts, and editing the comment starts it over.
 There is no attempt limit. A reviewer usage limit instead pauses all launches
-and probes every ten minutes without advancing the count.
+without advancing the count. The daemon probes the review agent again at the
+reset time the agent reported, when it is trustworthy, otherwise every ten
+minutes, and records the reset as `provider_reset` in
+`.sandman/reviews/quota-pause.json`. A daemon restarted during a pause probes
+once right away, so quota you restored meanwhile is used at once. The limit is
+recognised from the phrases in `.sandman/agent-quota.md`, read for every
+classification; see [Usage-limit phrases](agent-compatibility.md#usage-limit-phrases).
+If that file is invalid, the failed review is retried as an ordinary launch
+failure and the daemon logs the file's error.
 
 At start the daemon warns when the review agent runs a custom `command` under a
 built-in preset, because Sandman then adds no model flags and does not parse the

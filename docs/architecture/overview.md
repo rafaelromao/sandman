@@ -28,7 +28,12 @@ External-wait bounds and execution allowances are distinct. Managed CI/review
 keep hard deadlines; standalone CI retains its 60-minute/three-fix invocation-local
 bounds. Implementation relaunches are session-local, not cumulative repair
 reservations. Quota preserves completed polling across restart, with a diagnostic
-exhaustion estimate and unchanged ownerless grace. See the canonical state machine
+exhaustion estimate and unchanged ownerless grace. Quota limits are recognized
+from the user-editable `.sandman/agent-quota.md`, read before every launch and
+review classification. Implementation waits and the review daemon's pause
+schedule at a trusted provider reset, otherwise ten minutes out; a continuation
+that takes over another batch's quota wait, and a restarted review daemon, probe
+once before honoring the recorded schedule. See the canonical state machine
 and [AFK exit baseline](../development/afk-exit-regression-baseline.md).
 
 ## Top-down dependency injection at the command boundary

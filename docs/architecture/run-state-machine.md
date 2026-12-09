@@ -429,7 +429,11 @@ must not override a newer continuation's BatchID, branch, or artifact ownership.
 
 Admit waiting for current-head CI that is actually queued/running, a confirmed
 current-head delegated-review request within its deadline, or a supported
-recognized resettable provider limit. Successful review delivery establishes an
+recognized resettable provider limit. A built-in preset recognizes the limit
+from the phrases in the repository's `.sandman/agent-quota.md`, read before
+every launch and review classification, inside its own terminal error record;
+a phrase file that does not load starts no agent and ends an implementation
+Run with the operator stop `AGENT_QUOTA_PHRASES`. Successful review delivery establishes an
 external operation even before a reviewer starts. A generic pending/CLEAN label,
 absent checks, nonexistent publication, or stale evidence does not establish one.
 A failed lookup does not establish a CI/review operation; it authorizes only the
@@ -509,7 +513,8 @@ remains terminal even when local commits have not been pushed.
 
 Implementation quota waits use a validated provider reset time when the selected
 agent strategy supplies one; otherwise they retain ten-minute fallback polling.
-The review daemon keeps its separate fixed ten-minute quota schedule. Hourly
+The review daemon keeps its separate daemon-wide quota schedule, at the review
+agent's trusted provider reset or ten-minute fallback probes. Hourly
 GitHub recovery attempts with the outage gate and the standalone review cycle's
 own plan also keep their schedules; the 30-second cadence changes only the
 interval between ordinary managed observations. It applies to default and new
@@ -555,10 +560,20 @@ batch scheduler. A wait is scheduled at a validated provider reset when
 available, otherwise for ten minutes, and is capped by the remaining five-hour
 allowance. Its scheduled duration counts only after the wait returns
 successfully; cancellation or interruption charges zero. Capacity delay and
-process downtime do not count. On restart, the persisted `NextPollAt` checkpoint
-is honored; if it is missing, the due time is reconstructed from current event
-evidence, and only a successfully completed live remainder accrues. Re-entry
-cannot create another five-hour allowance. The provider reset is distinct from
+process downtime do not count. A continuation that takes over another batch's
+quota wait probes once immediately instead of honoring the recorded schedule,
+even a future provider reset, because the operator may have restored quota
+meanwhile. Its recovered ownership `run.await` carries
+`usage_limit_probe_first: true` with its `batch_id` as the claim, and its
+`wait.json` records `usage_limit_probe_first` until the probe launches. Only a
+Run whose latest lifecycle state belongs to a different batch probes first, so
+a re-entry within the claiming batch never probes twice. The probe spends no
+ordinary retry, keeps session reuse, and charges no skipped wait; a repeated
+limit re-arms from the probe's new trusted reset or ten minutes. Within the
+claiming batch the persisted `NextPollAt` checkpoint is honored; if it is
+missing, the due time is reconstructed from current event evidence, and only a
+successfully completed live remainder accrues. Re-entry cannot create another
+five-hour allowance. The provider reset is distinct from
 the recomputed expected exhaustion timestamp, which is diagnostic only: neither
 is an admission or ownership cutoff. Quota schedules use stable
 `quota:<RunID>` operation identity with no hard operation deadline.
@@ -588,8 +603,13 @@ owners still pause admission; siblings establish their own outcomes rather than
 inheriting failure from an exhausted probe. Yielding execution retains unfinished
 queued/await intent until admission is permitted.
 
-Reviewer quota recovery retains its daemon-wide fixed ten-minute schedule;
-implementation provider reset evidence does not affect reviewer scheduling.
+Reviewer quota recovery is daemon-wide. The daemon schedules its next probe
+(`PausedUntil`) at the trusted provider reset the failed review or probe
+reported, otherwise ten minutes out, and records that reset as
+`provider_reset` in `quota-pause.json`. A daemon that starts with a paused
+record probes once on its first scan before honoring a future `PausedUntil`.
+A request's own retry stamp stays at most ten minutes out.
+Implementation quota waits do not affect reviewer scheduling.
 Reviewer launch failures back off from 10 seconds, doubling to a 10-minute cap,
 counted per request revision across Runs and daemon restarts, and keep
 request/head advisory artifact claims, and durable single-publication recovery,

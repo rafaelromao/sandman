@@ -17,6 +17,7 @@ Creates or updates:
 | `.sandman/prompt.md` | Project Prompt Template used to render each agent task |
 | `.sandman/reviews/review-prompt.md` | Review-agent prompt template used by `sandman review` |
 | `.sandman/reviews/quality-rules.md` | Review quality rules used by the review prompt |
+| `.sandman/agent-quota.md` | [Usage-limit phrases](agent-compatibility.md#usage-limit-phrases) that make a run wait for a provider quota reset |
 | `.sandman/certs/*.crt` | Trusted CA certificates baked into the image; written only with `--ca-cert` |
 
 The scaffolded `.sandman/Dockerfile` is a **minimal BuildToolsPreset** for the detected project type. It includes the shared baseline packages and the preset-specific toolchain, but it is intentionally lightweight. Before starting work with Sandman, **review and extend `.sandman/Dockerfile`** with the project-specific tools, runtimes, and system packages you need — then rebuild the container image so the sandbox has everything your work requires.
@@ -31,7 +32,7 @@ A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an ex
 
 Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` without `--ca-cert` keeps them and renders them into the regenerated Dockerfile.
 
-Review prompt files are write-if-missing: existing `.sandman/reviews/review-prompt.md` and `.sandman/reviews/quality-rules.md` files are preserved so local edits survive re-initialization.
+Review prompt files and the quota phrase file are write-if-missing: existing `.sandman/reviews/review-prompt.md`, `.sandman/reviews/quality-rules.md`, and `.sandman/agent-quota.md` files are preserved so local edits survive re-initialization. Sandman also writes `.sandman/agent-quota.md` on first use when it is missing, so repositories initialized before it existed get the shipped phrases.
 
 ### Upgrading an existing Dockerfile
 
