@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/batchindex"
@@ -295,6 +296,10 @@ type Daemon struct {
 	quotaProbeInterval time.Duration
 	quotaMu            sync.Mutex
 	quota              reviewquota.State
+	// quotaRestartProbe is set when this process loads a paused record: its
+	// first scan probes once before honoring a future PausedUntil, because
+	// quota may have been restored while no daemon was running.
+	quotaRestartProbe bool
 	// Guarded by the health-state advisory lock; reused for restart lifecycle
 	// observation rather than opening a new event-log descriptor every tick.
 	healthEvents *events.JSONLLogger
@@ -357,6 +362,7 @@ func (d *Daemon) loadQuotaPause() error {
 	}
 	d.quotaMu.Lock()
 	d.quota = persisted
+	d.quotaRestartProbe = persisted.Paused
 	d.quotaMu.Unlock()
 	return nil
 }
@@ -367,16 +373,35 @@ func (d *Daemon) isQuotaPaused() bool {
 	return d.quota.Paused
 }
 
+// isQuotaProbeDue reports whether a paused daemon probes now: once after a
+// restart, then at PausedUntil. A record without PausedUntil probes ten
+// minutes after its last probe.
 func (d *Daemon) isQuotaProbeDue() bool {
 	d.quotaMu.Lock()
 	defer d.quotaMu.Unlock()
 	if !d.quota.Paused {
 		return false
 	}
+	if d.quotaRestartProbe {
+		return true
+	}
+	if !d.quota.PausedUntil.IsZero() {
+		return !d.now().Before(d.quota.PausedUntil)
+	}
 	if d.quota.LastProbeAt.IsZero() {
 		return true
 	}
 	return !d.now().Before(d.quota.LastProbeAt.Add(d.effectiveQuotaProbeInterval()))
+}
+
+// quotaPauseUntil schedules the next quota probe at a trusted provider reset,
+// else ten minutes from now. It also returns the reset to record, zero when
+// it is not trusted.
+func (d *Daemon) quotaPauseUntil(now, reset time.Time) (time.Time, time.Time) {
+	if batch.TrustedProviderReset(reset, now) {
+		return reset.UTC(), reset.UTC()
+	}
+	return now.Add(d.effectiveQuotaProbeInterval()), time.Time{}
 }
 
 // IsQuotaPaused reports whether the daemon is currently pausing review launches due to a review agent's usage-limit (quota) exhaustion. Exposed for tests. Issue #2699.
@@ -389,9 +414,17 @@ func (d *Daemon) QuotaPausedUntil() time.Time {
 	return d.quota.PausedUntil
 }
 
-func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewStateStore) {
+// enterQuotaPause pauses review launches until the review agent's quota
+// resets: at the trusted provider reset when reset is one, else ten minutes
+// from now. The request's own retry stamp is at most ten minutes out, so a
+// long provider reset never outlives an earlier recovery.
+func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewStateStore, reset time.Time) {
 	now := d.now()
-	until := now.Add(d.effectiveQuotaProbeInterval())
+	until, trusted := d.quotaPauseUntil(now, reset)
+	retryAt := until
+	if fallback := now.Add(d.effectiveQuotaProbeInterval()); fallback.Before(retryAt) {
+		retryAt = fallback
+	}
 	d.quotaMu.Lock()
 	if !d.quota.Paused {
 		d.quota.StartedAt = now
@@ -406,6 +439,7 @@ func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewSt
 	}
 	d.quota.Paused = true
 	d.quota.PausedUntil = until
+	d.quota.ProviderReset = trusted
 	d.quota.LastProbeAt = now
 	if err := d.saveQuotaPauseLocked(); err != nil {
 		d.logf("persist quota pause: %v", err)
@@ -414,9 +448,9 @@ func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewSt
 	if state != nil {
 		// A usage limit is not a launch failure of this request: it has its
 		// own schedule and does not advance the backoff count.
-		_ = state.MarkSeenWithBudget(commentID, "failure", d.carriedLaunchAttempts(commentID, state), until)
+		_ = state.MarkSeenWithBudget(commentID, "failure", d.carriedLaunchAttempts(commentID, state), retryAt)
 	}
-	d.SetNextAttemptAt(prNumber, commentID, until)
+	d.SetNextAttemptAt(prNumber, commentID, retryAt)
 }
 
 func (d *Daemon) clearQuotaPause() {
@@ -450,16 +484,34 @@ func (d *Daemon) clearQuotaPause() {
 	d.nextAttemptMu.Unlock()
 }
 
-func (d *Daemon) extendQuotaPauseForProbeFailure() {
+// extendQuotaPauseForProbeFailure re-arms the pause from the failed probe's
+// trusted reset, else ten minutes from now.
+func (d *Daemon) extendQuotaPauseForProbeFailure(reset time.Time) {
 	now := d.now()
+	until, trusted := d.quotaPauseUntil(now, reset)
 	d.quotaMu.Lock()
 	d.quota.Paused = true
-	d.quota.PausedUntil = now.Add(d.effectiveQuotaProbeInterval())
+	d.quota.PausedUntil = until
+	d.quota.ProviderReset = trusted
 	d.quota.LastProbeAt = now
 	if err := d.saveQuotaPauseLocked(); err != nil {
 		d.logf("persist quota probe pause: %v", err)
 	}
 	d.quotaMu.Unlock()
+}
+
+// resultUsageLimitResetAt returns the provider reset a usage-limited run of
+// result reported, or the zero time.
+func resultUsageLimitResetAt(result *batch.Result) time.Time {
+	if result == nil {
+		return time.Time{}
+	}
+	for _, run := range result.Runs {
+		if run.UsageLimitReached && !run.UsageLimitResetAt.IsZero() {
+			return run.UsageLimitResetAt
+		}
+	}
+	return time.Time{}
 }
 
 func resultReachedUsageLimit(result *batch.Result) bool {
@@ -476,8 +528,9 @@ func resultReachedUsageLimit(result *batch.Result) bool {
 
 // quotaProbeRecovered reports whether a prompt-only probe completed successfully
 // without a usage-limit result. Errors are inconclusive, so callers retain the
-// pause rather than reopening review launches.
-func (d *Daemon) quotaProbeRecovered(ctx context.Context) bool {
+// pause rather than reopening review launches. A probe that still hits the
+// limit also returns the provider reset it reported.
+func (d *Daemon) quotaProbeRecovered(ctx context.Context) (bool, time.Time) {
 	req := batch.Request{
 		Agent:   d.effectiveAgent(),
 		Model:   d.effectiveModel(),
@@ -492,14 +545,41 @@ func (d *Daemon) quotaProbeRecovered(ctx context.Context) bool {
 		PortalHidden: true,
 	}
 	result, err := d.Runner.RunBatch(ctx, req)
-	return !resultReachedUsageLimit(result) && err == nil
+	return !resultReachedUsageLimit(result) && err == nil, resultUsageLimitResetAt(result)
 }
 
+// isQuotaError reports whether err carries the review agent's usage-limit
+// response. An error that cannot be classified, because the phrase file does
+// not load, is not a quota limit.
 func (d *Daemon) isQuotaError(err error) bool {
+	quota, _ := d.classifyQuotaError(err)
+	return quota
+}
+
+// classifyQuotaError reads the phrase file and reports whether err carries
+// the review agent's usage-limit response. It returns the file's error when
+// the phrases do not load, so callers never guess.
+func (d *Daemon) classifyQuotaError(err error) (bool, error) {
 	if err == nil {
-		return false
+		return false, nil
 	}
-	return batch.IsUsageLimitOutput(d.reviewAgentPreset(), err.Error())
+	quota, loadErr := d.quotaVocabulary()
+	if loadErr != nil {
+		return false, loadErr
+	}
+	return batch.IsUsageLimitOutput(d.reviewAgentPreset(), err.Error(), quota), nil
+}
+
+// quotaVocabulary loads the repository's agent quota phrases for one
+// classification, so edits apply without restarting the daemon.
+func (d *Daemon) quotaVocabulary() (agentquota.Vocabulary, error) {
+	if d.Layout.SandmanDir != "" {
+		return batch.QuotaVocabularyLoader(d.Layout)()
+	}
+	if d.BaseDir != "" {
+		return agentquota.Load(filepath.Join(d.BaseDir, "agent-quota.md"))
+	}
+	return agentquota.Default(), nil
 }
 
 // reviewAwaitsUsageLimit reports whether the review agent's preset waits for
@@ -1585,16 +1665,17 @@ func (d *Daemon) tick(ctx context.Context) error {
 
 	if d.isQuotaPaused() {
 		if d.isQuotaProbeDue() {
-			if d.quotaProbeRecovered(ctx) {
+			recovered, reset := d.quotaProbeRecovered(ctx)
+			d.quotaMu.Lock()
+			d.quotaRestartProbe = false
+			d.quotaMu.Unlock()
+			if recovered {
 				d.clearQuotaPause()
-				return nil
 			} else {
-				d.extendQuotaPauseForProbeFailure()
-				return nil
+				d.extendQuotaPauseForProbeFailure(reset)
 			}
-		} else {
-			return nil
 		}
+		return nil
 	}
 	if err := d.refreshSeenCacheIfChanged(); err != nil {
 		d.observeHealthFailure(ctx, "scan-cache", "refresh review state cache", 0, err)
@@ -2413,12 +2494,22 @@ func (d *Daemon) launchReviewRevision(ctx context.Context, prNumber int, focus, 
 		QualityRulesFile: d.QualityRulesPath(),
 	}
 	result, err := d.Runner.RunBatch(ctx, req)
-	if d.reviewAwaitsUsageLimit() && (resultReachedUsageLimit(result) || d.isQuotaError(err)) {
-		d.enterQuotaPause(prNumber, triggerKey, state)
+	quotaErr, classifyErr := d.classifyQuotaError(err)
+	if d.reviewAwaitsUsageLimit() && classifyErr == nil && (resultReachedUsageLimit(result) || quotaErr) {
+		d.enterQuotaPause(prNumber, triggerKey, state, resultUsageLimitResetAt(result))
 		if err != nil {
 			return fmt.Errorf("quota exhausted: %w", err)
 		}
 		return errors.New("quota exhausted: usage limit reached")
+	}
+	if classifyErr != nil {
+		// The phrases needed to tell a usage limit from any other failure do
+		// not load: report the file's error with the ordinary launch failure.
+		if err == nil {
+			err = classifyErr
+		} else {
+			err = fmt.Errorf("%w (%w)", err, classifyErr)
+		}
 	}
 	if err != nil {
 		if result != nil {

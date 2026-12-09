@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
@@ -256,7 +257,7 @@ func TestRunBatch_MergedCompletionOutranksPermissionModeStop(t *testing.T) {
 // The stdout and stderr parsers share one session: a read-only mode seen on
 // both streams stops the launch once and is reported once.
 func TestClaudeOutput_ReadOnlyModeStopsOnceAcrossStreams(t *testing.T) {
-	stdout, stderr := strategyForPreset("claude").NewOutputParsers(io.Discard)
+	stdout, stderr := strategyForPreset("claude").NewOutputParsers(io.Discard, agentquota.Default())
 	var log bytes.Buffer
 	stops := 0
 	for _, parser := range []outputParser{stdout, stderr} {

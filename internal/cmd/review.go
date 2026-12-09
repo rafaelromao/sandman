@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/daemon"
 	ghcli "github.com/rafaelromao/sandman/internal/github"
@@ -71,6 +72,12 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 					return fmt.Errorf("resolve repo root: %w", err)
 				}
 				repoRoot = resolved
+			}
+			// Review classification reads the phrase file again on every
+			// launch; failing here reports an invalid file before the daemon
+			// starts.
+			if _, err := batch.QuotaVocabularyLoader(paths.NewLayout(cfg, repoRoot))(); err != nil {
+				return err
 			}
 
 			// Issue #2212: warn once at startup if the opencode version pinned

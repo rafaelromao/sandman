@@ -69,7 +69,7 @@ func TestDaemon_QuotaProbePreservesResolvedReviewVariant(t *testing.T) {
 					Config: &config.Config{DefaultReviewAgent: agent, DefaultReviewModel: "provider/reviewer", Variant: "implementation-only", ReviewVariant: tc.configured},
 					Runner: runner, Variant: tc.cli, VariantSet: tc.cliSet,
 				}
-				if !d.quotaProbeRecovered(context.Background()) {
+				if recovered, _ := d.quotaProbeRecovered(context.Background()); !recovered {
 					t.Fatal("successful probe did not recover")
 				}
 				if len(runner.requests) != 1 {

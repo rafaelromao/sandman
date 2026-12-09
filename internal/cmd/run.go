@@ -206,6 +206,11 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			}
 			layout := paths.NewLayout(cfg, repoRoot)
 			sandmanDir := layout.SandmanDir
+			// Every launch reads the phrase file again; failing here reports
+			// an invalid file before any Run starts.
+			if _, err := batch.QuotaVocabularyLoader(layout)(); err != nil {
+				return err
+			}
 
 			overrideFlag, _ := cmd.Flags().GetBool("override")
 			continueFlag, _ := cmd.Flags().GetBool("continue")

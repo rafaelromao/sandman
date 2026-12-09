@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/shellenv"
 )
 
@@ -119,11 +120,11 @@ func (s claudeStrategy) PersistSession(run *AgentRun, stdout, stderr outputParse
 
 // NewOutputParsers renders the built-in command's stream-json into readable
 // lines. Custom commands keep their own output untouched.
-func (s claudeStrategy) NewOutputParsers(io.Writer) (outputParser, outputParser) {
+func (s claudeStrategy) NewOutputParsers(_ io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
 	if !s.builtInCommand {
 		return nil, nil
 	}
-	return newClaudeOutputs(s.readOnlyModes...)
+	return newClaudeOutputs(quota, s.readOnlyModes...)
 }
 
 func (s claudeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActionEvidence {
@@ -137,10 +138,12 @@ func (claudeStrategy) ContextRolloverDetector([]string, func()) *contextRollover
 	return nil
 }
 
-func (claudeStrategy) UsageLimitRule() func(string) bool { return claudeUsageLimitLine }
+func (claudeStrategy) UsageLimitRule(quota agentquota.Vocabulary) func(string) bool {
+	return func(line string) bool { return claudeUsageLimitLine(quota, line) }
+}
 
 // UsageLimitRecordRule is nil: a custom command keeps the line rule only.
-func (claudeStrategy) UsageLimitRecordRule() func(string) bool { return nil }
+func (claudeStrategy) UsageLimitRecordRule(agentquota.Vocabulary) func(string) bool { return nil }
 
 func (s claudeStrategy) AwaitsUsageLimit() bool { return s.builtInCommand }
 
@@ -155,30 +158,16 @@ func (s claudeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time)
 	return parser.UsageLimitResetAt(now)
 }
 
-// claudeUsageLimitLiterals are the documented Claude Code messages for limits
-// that reset within Sandman's usage-limit waiting window. Spend and budget
-// limits ("monthly spend limit", "shared budget", ...) are deliberately
-// absent: they do not reset within that window.
-var claudeUsageLimitLiterals = []string{
-	// Claude Code 2.1.337 and later name the session limit by its window.
-	"hit your 5-hour limit",
-	"hit your session limit",
-	"hit your weekly limit",
-	"hit your opus limit",
-	"hit your sonnet limit",
-	"fable limit reached",
-	// Wording of earlier Claude Code releases, still seen on older installs.
-	"claude ai usage limit reached",
-}
-
-// claudeUsageLimitLine recognises Claude Code's usage-limit response. In print
-// mode Claude Code ends the run instead of waiting for the reset, and the
-// terminal stream-json record is a top-level `result` record with
-// `is_error: true`. Only that record qualifies: the agent's own text can echo
-// the same phrase, but stream-json carries it inside assistant records, which
-// never have a top-level `is_error: true`. The literal may sit in any field of
-// the result record.
-func claudeUsageLimitLine(line string) bool {
+// claudeUsageLimitLine recognises Claude Code's usage-limit response: a quota
+// phrase from the launch's vocabulary. In print mode Claude Code ends the run
+// instead of waiting for the reset, and the terminal stream-json record is a
+// top-level `result` record with `is_error: true`. Only that record
+// qualifies: the agent's own text can echo the same phrase, but stream-json
+// carries it inside assistant records, which never have a top-level
+// `is_error: true`. The phrase may sit in any field of the result record.
+// Spend and budget limits do not reset within the usage-limit waiting window
+// and are deliberately absent from the shipped vocabulary.
+func claudeUsageLimitLine(quota agentquota.Vocabulary, line string) bool {
 	line = normalizeContextRolloverLine(line)
 	if !strings.HasPrefix(line, "{") {
 		return false
@@ -193,18 +182,7 @@ func claudeUsageLimitLine(line string) bool {
 	if record.Type != "result" || !record.IsError {
 		return false
 	}
-	lower := strings.ToLower(line)
-	return claudeUsageLimitResultText(lower)
-}
-
-func claudeUsageLimitResultText(text string) bool {
-	lower := strings.ToLower(text)
-	for _, literal := range claudeUsageLimitLiterals {
-		if strings.Contains(lower, literal) {
-			return true
-		}
-	}
-	return false
+	return quota.Matches(line)
 }
 
 // claudeAuthFailureLiterals are Claude Code's messages for a session that

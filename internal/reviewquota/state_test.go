@@ -1,9 +1,43 @@
 package reviewquota
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestStatePersistsTheProviderResetApartFromTheSchedule(t *testing.T) {
+	dir := t.TempDir()
+	reset := time.Date(2026, 9, 6, 15, 0, 0, 0, time.UTC)
+	saved := State{Paused: true, PausedUntil: reset, LastProbeAt: reset.Add(-3 * time.Hour), ProviderReset: reset}
+	data, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"provider_reset"`) {
+		t.Fatalf("quota-pause.json = %s, want a provider_reset field", data)
+	}
+	if err := os.WriteFile(Path(dir), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(dir)
+	if err != nil || !got.ProviderReset.Equal(reset) || !got.PausedUntil.Equal(reset) {
+		t.Fatalf("Read = %+v (%v), want the provider reset kept", got, err)
+	}
+
+	if err := os.WriteFile(Path(dir), []byte(`{"paused":true,"paused_until":"2026-09-06T12:10:00Z","last_probe_at":"2026-09-06T12:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := Read(dir)
+	if err != nil || !legacy.ProviderReset.IsZero() || !legacy.Paused {
+		t.Fatalf("legacy record = %+v (%v), want a pause without a provider reset", legacy, err)
+	}
+	if data, _ := json.Marshal(State{Paused: true}); strings.Contains(string(data), "provider_reset") {
+		t.Fatalf("a pause without a trusted reset serialized one: %s", data)
+	}
+}
 
 func TestClockChargesOnlyTimeOutsideRecordedQuotaPauses(t *testing.T) {
 	start := time.Unix(1000, 0)

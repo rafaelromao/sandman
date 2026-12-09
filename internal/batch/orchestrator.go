@@ -2305,17 +2305,33 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			recovery, recovering := req.RecoveryWaits[issueNum]
 			if recovering && !recovery.InitialAdmission {
 				row.quotaAllowance = row.quotaAllowance.withProbe(recovery.UsageLimitProbe)
+				probeFirst := false
 				if recovery.UsageLimitProbe {
 					evidence := quotaPollingEvidence(claimedStates[runID])
 					row.quotaAllowance, _ = row.quotaAllowance.restoreCheckpoint(evidence, recovery.UsageLimitAccountingUnavailable)
 					row.ReuseSession = row.quotaAllowance.allowSessionReuse(row.ReuseSession)
+					// A continuation that takes over another batch's quota
+					// wait probes once before honoring its schedule; a
+					// re-entry within the batch that already owns the wait
+					// (its claim, its probe's outcome) does not.
+					probeFirst = !recovery.Ready && claimedStates[runID].BatchID() != issueBatchID
+					if probeFirst {
+						row.quotaAllowance = row.quotaAllowance.withProbeFirst()
+					}
+					recovery.UsageLimitProbeFirst = probeFirst
 				}
 				if !recovery.Ready && claimedStates[runID].AwaitEvent != nil && o.eventLog != nil {
 					payload := cloneLifecycleExtras(claimedStates[runID].AwaitEvent.Payload)
 					payload["batch_id"], payload["recovered"] = issueBatchID, true
+					delete(payload, "usage_limit_probe_first")
 					if quotaPollingEvidence(claimedStates[runID]) != nil {
 						payload["usage_limit_ownership_recovery"] = true
 						payload["usage_limit_wait_started_at"] = quotaWaitScheduleStartedAt(claimedStates[runID].AwaitEvent).Format(time.RFC3339Nano)
+						if probeFirst {
+							// The durable claim: this batch probes before the
+							// recorded schedule.
+							payload["usage_limit_probe_first"] = true
+						}
 					}
 					if err := o.eventLog.Log(events.Event{Type: "run.await", Timestamp: time.Now().UTC(), RunID: runID, Issue: issueNum, IssueRef: issueRef(issueNum), Payload: payload}); err != nil {
 						fmt.Fprintf(o.errorLog, "persist recovered wait ownership for run %s: %v\n", runID, err)
@@ -3982,6 +3998,7 @@ loop:
 				agentRun.preset = s.agentCfg.Preset
 				agentRun.now = s.runtimeNow
 				agentRun.contextRolloverLiterals = append([]string(nil), s.opts.contextRolloverLiterals...)
+				agentRun.quotaVocabulary = QuotaVocabularyLoader(s.deps.layout)
 				agentRun.taskCompactBytes = s.cfg.EffectiveTaskCompactBytes()
 				agentRun.forceTaskCompaction = s.compactTask
 				if s.opts.taskWriter != nil {
@@ -4312,6 +4329,11 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 		return &operatorStop{
 			reason:     "AGENT_PERMISSION_MODE",
 			nextAction: "set the agent's permission_mode to a mode the administrator allows, or change the agent settings that start sessions in a read-only mode, then rerun",
+		}
+	case errors.Is(result.OperationalError, ErrAgentQuotaVocabulary):
+		return &operatorStop{
+			reason:     "AGENT_QUOTA_PHRASES",
+			nextAction: "fix .sandman/agent-quota.md as the error describes, or delete it to restore the shipped phrases, then resume with sandman run --continue",
 		}
 	case errors.Is(result.OperationalError, ErrAgentAuthentication):
 		action := "sign the agent in again on the host"

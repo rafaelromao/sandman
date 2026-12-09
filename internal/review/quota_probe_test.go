@@ -53,9 +53,11 @@ func TestReviewQuotaPauseSetsTenMinuteGate(t *testing.T) {
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "T", Body: "B"}},
 	}
+	// Without trusted reset evidence the pause uses the ten-minute fallback;
+	// TestReviewQuotaProbeIsDueAtTheProviderReset covers a reported reset.
 	runner := &quotaProbeRunner{
 		reviewResult: &batch.Result{Runs: []batch.AgentRunResult{{
-			UsageLimitReached: true, UsageLimitResetAt: now.Add(37 * time.Minute), Status: "failure",
+			UsageLimitReached: true, Status: "failure",
 		}}},
 	}
 	cfg := &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "m"}
@@ -303,7 +305,7 @@ func TestReviewQuotaPauseSurvivesRestart(t *testing.T) {
 	}
 	nextPause := recoveredAt.Add(time.Minute)
 	restartedAgain.Clock = func() time.Time { return nextPause }
-	restartedAgain.enterQuotaPause(42, "c1", nil)
+	restartedAgain.enterQuotaPause(42, "c1", nil, time.Time{})
 	next, err := reviewquota.Read(restartedAgain.reviewsDir())
 	if err != nil || !next.Paused || !next.StartedAt.Equal(nextPause) || len(next.CompletedPauses) != 1 ||
 		!next.CompletedPauses[0].RecoveredAt.Equal(recoveredAt) {
@@ -319,7 +321,7 @@ func TestReviewQuotaClockRollbackDoesNotPoisonLaterRequests(t *testing.T) {
 	d.Clock = func() time.Time { return now }
 	recordPause := func(daemon *Daemon, from, to int) {
 		now = at(from)
-		daemon.enterQuotaPause(42, "c1", nil)
+		daemon.enterQuotaPause(42, "c1", nil, time.Time{})
 		now = at(to)
 		daemon.clearQuotaPause()
 	}

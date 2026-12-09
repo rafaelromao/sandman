@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
@@ -21,7 +22,7 @@ import (
 func renderClaudeStream(t *testing.T, stream string) (string, outputParser) {
 	t.Helper()
 	var out bytes.Buffer
-	stdout, _ := newClaudeOutputs()
+	stdout, _ := newClaudeOutputs(agentquota.Default())
 	stdout.setDestination(&out)
 	if _, err := stdout.Write([]byte(stream)); err != nil {
 		t.Fatalf("write: %v", err)
@@ -77,7 +78,7 @@ func TestClaudeOutput_RendersStreamJSONReadably(t *testing.T) {
 }
 
 func TestClaudeOutput_CapturesRerunEvidenceFromMatchedBashToolResult(t *testing.T) {
-	stdout, _ := newClaudeOutputs()
+	stdout, _ := newClaudeOutputs(agentquota.Default())
 	var parser outputParser = stdout
 	var output bytes.Buffer
 	parser.setDestination(&output)
@@ -150,7 +151,7 @@ func TestClaudeOutput_RecognisesUsageLimitBeforeRendering(t *testing.T) {
 func TestClaudeOutput_LongSessionLimitAfterWarnings(t *testing.T) {
 	for _, chunkSize := range []int{1, 17, 4096} {
 		t.Run(strconv.Itoa(chunkSize), func(t *testing.T) {
-			stdout, stderr := newClaudeOutputs()
+			stdout, stderr := newClaudeOutputs(agentquota.Default())
 			var out bytes.Buffer
 			stdout.setDestination(&out)
 			stderr.setDestination(&out)
@@ -210,7 +211,7 @@ func TestClaudeOutput_KeepsUnknownAndPartialLines(t *testing.T) {
 
 func TestClaudeOutput_DroppedRecordsReportProgress(t *testing.T) {
 	var out bytes.Buffer
-	stdout, _ := newClaudeOutputs()
+	stdout, _ := newClaudeOutputs(agentquota.Default())
 	stdout.setDestination(&out)
 	progress := 0
 	stdout.(progressObserver).setProgress(func() { progress++ })
@@ -228,7 +229,7 @@ func TestClaudeOutput_DroppedRecordsReportProgress(t *testing.T) {
 }
 
 func TestClaudeOutput_ModelProgressOnlyReportsPositiveAssistantText(t *testing.T) {
-	stdout, stderr := newClaudeOutputs()
+	stdout, stderr := newClaudeOutputs(agentquota.Default())
 	var out bytes.Buffer
 	stdout.setDestination(&out)
 	stderr.setDestination(&out)
