@@ -187,13 +187,16 @@ func publicationIdentity(triggerKey, head string) string {
 // Daemon polls the repo for /sandman review comments and launches review
 // agents up to the configured parallel_reviews limit.
 type Daemon struct {
-	BaseDir     string
-	Layout      paths.Layout
-	GitHub      GitHubClient
-	Prompts     Renderer
-	Runner      BatchRunner
-	Config      *config.Config
-	Broadcaster io.Writer
+	BaseDir string
+	Layout  paths.Layout
+	// QuotaVocabulary loads the agent quota phrases for each usage-limit
+	// classification; nil reads the daemon's own .sandman/agent-quota.md.
+	QuotaVocabulary func() (agentquota.Vocabulary, error)
+	GitHub          GitHubClient
+	Prompts         Renderer
+	Runner          BatchRunner
+	Config          *config.Config
+	Broadcaster     io.Writer
 	// Console is the terminal running the daemon. Daemon log lines go to it
 	// as well as to Broadcaster; agent transcripts do not, since agents
 	// print to the process stdout themselves. It must accept concurrent
@@ -571,15 +574,18 @@ func (d *Daemon) classifyQuotaError(err error) (bool, error) {
 }
 
 // quotaVocabulary loads the repository's agent quota phrases for one
-// classification, so edits apply without restarting the daemon.
+// classification, so edits apply without restarting the daemon. The command
+// layer wires QuotaVocabulary from the same layout it validates at startup;
+// otherwise the daemon's own .sandman directory is used.
 func (d *Daemon) quotaVocabulary() (agentquota.Vocabulary, error) {
-	if d.Layout.SandmanDir != "" {
-		return batch.QuotaVocabularyLoader(d.Layout)()
+	if d.QuotaVocabulary != nil {
+		return d.QuotaVocabulary()
 	}
-	if d.BaseDir != "" {
-		return agentquota.Load(filepath.Join(d.BaseDir, "agent-quota.md"))
+	layout := d.Layout
+	if layout.SandmanDir == "" {
+		layout = paths.Layout{SandmanDir: d.BaseDir}
 	}
-	return agentquota.Default(), nil
+	return batch.QuotaVocabularyLoader(layout)()
 }
 
 // reviewAwaitsUsageLimit reports whether the review agent's preset waits for

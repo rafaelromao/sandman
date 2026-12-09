@@ -82,7 +82,7 @@ Five hours of accumulated completed scheduled waits for a recognized implementat
 _Avoid_: absolute quota deadline, fresh allowance on re-entry.
 
 **Probe-first continuation**:
-A `sandman run` that takes over another batch's implementation quota wait launches the Run once immediately instead of honoring the recorded schedule, even a future provider reset, because quota may have been restored. Its recovered ownership `run.await` carries `usage_limit_probe_first: true` with its `batch_id` as the claim; only a Run whose latest lifecycle state belongs to a different batch probes first, so the claiming batch never probes twice. The probe spends no ordinary retry, keeps session reuse, and charges no skipped wait; a repeated limit re-arms from the probe's own reset or ten minutes. The review daemon's analogue is one probe after a restart.
+A `sandman run` that takes over another batch's implementation quota wait launches the Run once immediately instead of honoring the recorded schedule, even a future provider reset, because quota may have been restored. The batch that claims the probe never probes twice, and a later continuation probes again. The probe spends no ordinary retry, keeps session reuse, and charges no skipped wait; a repeated limit re-arms from the probe's own reset or ten minutes. The review daemon's analogue is one probe after a restart. See ADR-0068 for the durable claim.
 _Avoid_: blind quota wait on re-entry.
 
 **DependencyResolver**:

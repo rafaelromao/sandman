@@ -12,6 +12,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/paths"
 )
 
 func TestRun_InvalidPhraseFileFailsBeforeAnyBatch(t *testing.T) {
@@ -70,6 +71,27 @@ func TestReviewCmd_InvalidPhraseFileFailsBeforeTheDaemonStarts(t *testing.T) {
 	}
 	if reached {
 		t.Fatal("review daemon started with an invalid phrase file")
+	}
+}
+
+// The daemon classifies with the same phrase file `sandman review` validates.
+func TestReviewDaemonReadsThePhraseFileOfItsLayout(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{DefaultReviewAgent: "opencode"}
+	layout := paths.NewLayout(cfg, root)
+	d := newReviewDaemon(Dependencies{ConfigStore: &fakeStore{config: cfg}}, cfg, layout, reviewDaemonOptions{}, io.Discard)
+	if d.QuotaVocabulary == nil {
+		t.Fatal("review daemon has no phrase loader")
+	}
+	if err := os.MkdirAll(layout.SandmanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layout.AgentQuotaPath(), []byte("- review quota gone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	quota, err := d.QuotaVocabulary()
+	if err != nil || !quota.Matches("Error: Review quota gone") {
+		t.Fatalf("daemon loader = %v (%v), want the layout's phrase file", quota.Phrases(), err)
 	}
 }
 

@@ -159,6 +159,7 @@ func newReviewDaemon(deps Dependencies, cfg *config.Config, layout paths.Layout,
 	d := review.New(layout.SandmanDir, deps.GitHubClient, deps.Renderer, deps.BatchRunner, cfg, broadcaster, opts.Parallel, opts.ParallelSet, poster)
 	d.Console = stderr
 	d.Layout = layout
+	d.QuotaVocabulary = batch.QuotaVocabularyLoader(layout)
 	d.Sandbox = opts.Sandbox
 	d.ContainerCapacity = opts.ContainerCapacity
 	d.ContainerCapacitySet = opts.ContainerCapacitySet

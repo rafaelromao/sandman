@@ -58,21 +58,47 @@ func (v Vocabulary) Matches(text string) bool {
 }
 
 // Load reads the phrase file at path, first writing the shipped default when
-// no file exists. An existing file is never replaced.
+// no file exists. An existing file is never replaced: the default is published
+// without overwriting, so a file that appears meanwhile (an edit, another
+// launch, the review daemon) is read instead.
 func Load(path string) (Vocabulary, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return Vocabulary{}, fmt.Errorf("agent quota phrases: create %s: %w", filepath.Dir(path), err)
+		if err := materialize(path); err != nil {
+			return Vocabulary{}, err
 		}
-		if err := atomicfs.WriteAtomic(path, []byte(defaultMarkdown), 0o644); err != nil {
-			return Vocabulary{}, fmt.Errorf("agent quota phrases: write default %s: %w", path, err)
-		}
-		data = []byte(defaultMarkdown)
-	} else if err != nil {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
 		return Vocabulary{}, fmt.Errorf("agent quota phrases: read %s: %w", path, err)
 	}
 	return Parse(path, data)
+}
+
+// materialize writes the shipped default to path unless a file exists there.
+// The default appears complete or not at all. Where the file system cannot
+// hard-link, it falls back to an atomic rename after a fresh existence check.
+func materialize(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("agent quota phrases: create %s: %w", dir, err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("agent quota phrases: open %s: %w", dir, err)
+	}
+	defer root.Close()
+	err = atomicfs.WriteAtomicNew(root, filepath.Base(path), []byte(defaultMarkdown), 0o644)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		return nil
+	}
+	if err := atomicfs.WriteAtomic(path, []byte(defaultMarkdown), 0o644); err != nil {
+		return fmt.Errorf("agent quota phrases: write default %s: %w", path, err)
+	}
+	return nil
 }
 
 // Parse validates phrase file content. name identifies the source in errors.

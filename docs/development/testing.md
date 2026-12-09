@@ -162,6 +162,14 @@ go test -run 'Strategy|AgentSelection|Claude|UsageLimit|RenderCommand' ./interna
 go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd
 ```
 
+For quota phrase, provider reset, or probe-first changes:
+
+```bash
+go test ./internal/agentquota ./internal/reviewquota
+go test -run 'Quota|ProbeFirst|ProviderReset|UsageLimit|OpenCode' ./internal/batch
+go test -run 'Quota|PhraseFile|AgentQuota' ./internal/review ./internal/cmd ./internal/scaffold
+```
+
 `TestAgentStrategyGolden_OpenCodeLaunches` pins the rendered OpenCode commands,
 `session.json` writes, logs, and detector results captured before the agent
 strategy seam existed; regenerate its golden with

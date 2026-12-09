@@ -73,7 +73,9 @@ type AgentRun struct {
 	contextRolloverLiterals []string
 	// quotaVocabulary loads the usage-limit phrases for one launch. It runs
 	// before every launch so edits to the phrase file apply without a
-	// restart; nil uses the shipped default.
+	// restart. The orchestrator sets it from the batch layout on every
+	// *AgentRun, whichever RunnableFactory built it; only tests that run an
+	// AgentRun directly leave it nil, which uses the shipped default.
 	quotaVocabulary func() (agentquota.Vocabulary, error)
 	// taskCompactBytes is the size above which an implementation launch
 	// compacts its continuation Task; 0 disables compaction.
