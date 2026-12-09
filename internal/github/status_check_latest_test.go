@@ -308,3 +308,23 @@ func TestCLIClient_FindPRByBranch_IgnoresSupersededCancelledChecks(t *testing.T)
 			pr.CIHasActiveChecks, pr.CIActiveFailedWorkflowRunID, pr.CIActiveWorkflowChecks)
 	}
 }
+
+// A later entry outside a cycle cannot make the contradictory evidence safe
+// to discard. The entire group must stay visible to all rollup consumers.
+func TestLatestStatusChecks_ContradictoryOrderWithNewerSibling(t *testing.T) {
+	trio := contradictoryTitleChecks()
+	raw := rollupJSON(
+		trio[0], trio[1], trio[2],
+		rollupCheck("pr-title", "title", "COMPLETED", "SUCCESS", "2026-12-07T00:00:00Z", 400, 40),
+	)
+	var checks []statusCheckRun
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestStatusChecks(checks); !reflect.DeepEqual(got, checks) {
+		t.Fatalf("latestStatusChecks() = %+v, want all entries in the contradictory group", got)
+	}
+	if got := rollupStateFromJSON(raw); got != "failure" {
+		t.Fatalf("rollupStateFromJSON() = %q, want failure", got)
+	}
+}

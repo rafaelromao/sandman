@@ -82,7 +82,7 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 | `--parallel` | config default (1) | Maximum concurrent agent runs; unset → config default (1); `0` → unlimited / no cap |
 | `--start-delay` | config `start_delay` (0) | Wait this many seconds after any `AgentRun` finishes before starting the next one; `0` disables pacing |
 | `--sandbox` | config default (`podman`) | Sandbox mode: `podman`, `docker`, or `worktree` |
-| `--base-branch` | config `git.base_branch` (`main`) | Base branch to fetch from origin before each `AgentRun` starts |
+| `--base-branch` | config `git.base_branch`, else the repository's default branch | Base branch to fetch from origin before each `AgentRun` starts |
 | `--container-capacity` | config default (4) | Max concurrent agent runs per container; `0` = unlimited, `1` = one agent per container |
 | `--max-containers` | config default (0) | Max containers; `0` = no cap (unbounded pool growth) |
 | `--retries` | config `retries` (3) | Number of times to retry a failed run; omit to use `retries` from `.sandman/config.yaml` (default 3) |
@@ -305,7 +305,7 @@ sandman config set <key> <value>
 | `sandbox` | string | `podman` |
 | `sandbox_host_ports` | comma-separated ints | `18080,11435` (unset by default; podman only) |
 | `cleanup_worktrees` | bool | `true` |
-| `git.base_branch` | string | `main` |
+| `git.base_branch` | string | unset (`sandman init` records the repository's default branch; a Run with none uses the default branch GitHub reports) |
 
 `review_command` may be an empty string. An absent, empty, or whitespace-only
 value selects blind review; a non-empty value selects delegated review. Setting

@@ -54,9 +54,16 @@ func runLifecycleCaseForIssueWithAttemptStatus(t *testing.T, pr *github.PR, mode
 }
 
 func runLifecycleCaseForIssueWithAttemptStatusAndUsage(t *testing.T, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
+	return runLifecycleCaseWithIssueState(t, "open", pr, mode, prevRunID, attemptStatus, usageLimit)
+}
+
+func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
 	t.Helper()
 	if pr != nil && pr.HeadRefOid == "" {
 		pr.HeadRefOid = "current-sha"
+	}
+	if pr != nil && (pr.Merged || strings.EqualFold(pr.State, "merged")) && pr.BaseRefName == "" {
+		pr.BaseRefName = "main"
 	}
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	oldWD, err := os.Getwd()
@@ -84,7 +91,7 @@ func runLifecycleCaseForIssueWithAttemptStatusAndUsage(t *testing.T, pr *github.
 		{IssueNumber: 42, Status: attemptStatus, UsageLimitReached: usageLimit, Branch: gateTestBranch},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
 		prs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
@@ -177,6 +184,113 @@ func TestLifecycle_MergedWithoutClosingIntentFailsAfterFailedAgentAttempt(t *tes
 	completion, ok := finished.Payload["completion"].(map[string]any)
 	if !ok || completion["reason"] != "merged-pr-missing-closing-reference" {
 		t.Fatalf("completion diagnostic = %#v, want missing-closing-reference", finished.Payload["completion"])
+	}
+}
+
+func TestLifecycle_MergedWrongBaseFailsAcrossFreshAndContinue(t *testing.T) {
+	pr := &github.PR{
+		Number:      42,
+		State:       "merged",
+		Merged:      true,
+		Body:        "Closes #42",
+		HeadRefOid:  "current-sha",
+		HeadRefName: gateTestBranch,
+		BaseRefName: "release",
+	}
+	for _, tc := range []struct {
+		name    string
+		mode    IssueMode
+		priorID string
+		launch  int
+	}{
+		{name: "fresh", mode: ModeFresh, launch: 1},
+		{name: "continue", mode: ModeContinue, priorID: "prior-run", launch: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, logs, launches := runLifecycleCaseForIssue(t, pr, tc.mode, tc.priorID)
+			if result.Status != "failure" || finishedStatus(t, logs) != "failure" {
+				t.Fatalf("run status = %q, finished = %q, want failure", result.Status, finishedStatus(t, logs))
+			}
+			if launches != tc.launch {
+				t.Fatalf("agent launches = %d, want %d (no relaunch)", launches, tc.launch)
+			}
+			if got := countEventsByType(logs, "run.retry"); got != 0 {
+				t.Fatalf("run.retry events = %d, want 0", got)
+			}
+			finished := findEvent(logs, "run.finished")
+			completion, ok := finished.Payload["completion"].(map[string]any)
+			if !ok || completion["reason"] != "merged-pr-base-mismatch" ||
+				completion["pull_request"] != float64(42) || completion["actual_base"] != "release" || completion["expected_base"] != "main" {
+				t.Fatalf("completion diagnostic = %#v, want PR 42 targeting release instead of main", finished.Payload["completion"])
+			}
+		})
+	}
+}
+
+// A whitespace-only base models a merged pull request whose base could not be
+// read: the lifecycle helpers only fill a literally empty base with main.
+func TestLifecycle_MergedUnreadableBaseFailsAcrossFreshAndContinue(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    IssueMode
+		priorID string
+		launch  int
+	}{
+		{name: "fresh", mode: ModeFresh, launch: 1},
+		{name: "continue", mode: ModeContinue, priorID: "prior-run", launch: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := &github.PR{
+				Number: 42, State: "merged", Merged: true, Body: "Closes #42",
+				HeadRefOid: "current-sha", HeadRefName: gateTestBranch, BaseRefName: "  ",
+			}
+			result, logs, launches := runLifecycleCaseForIssue(t, pr, tc.mode, tc.priorID)
+			if result.Status != "failure" || finishedStatus(t, logs) != "failure" {
+				t.Fatalf("run status = %q, finished = %q, want failure", result.Status, finishedStatus(t, logs))
+			}
+			if launches != tc.launch {
+				t.Fatalf("agent launches = %d, want %d (no relaunch)", launches, tc.launch)
+			}
+			completion, ok := findEvent(logs, "run.finished").Payload["completion"].(map[string]any)
+			if !ok || completion["reason"] != "merged-pr-base-mismatch" || completion["actual_base"] != "" || completion["expected_base"] != "main" {
+				t.Fatalf("completion diagnostic = %#v, want an unreadable base against main", completion)
+			}
+		})
+	}
+}
+
+// GitHub closes an issue when its pull request merges, so a continued Run sees
+// the same merged pull request whatever the issue state.
+func TestLifecycle_ContinueDecidesAMergedPullRequestWhateverTheIssueState(t *testing.T) {
+	for _, issueState := range []string{"open", "closed"} {
+		for _, tc := range []struct {
+			name       string
+			base       string
+			wantStatus string
+			wantReason string
+		}{
+			{name: "matching base", base: "main", wantStatus: "success"},
+			{name: "other base", base: "release", wantStatus: "failure", wantReason: "merged-pr-base-mismatch"},
+			{name: "unreadable base", base: "  ", wantStatus: "failure", wantReason: "merged-pr-base-mismatch"},
+		} {
+			t.Run(issueState+"/"+tc.name, func(t *testing.T) {
+				pr := &github.PR{
+					Number: 42, State: "merged", Merged: true, Body: "Closes #42",
+					HeadRefOid: "current-sha", HeadRefName: gateTestBranch, BaseRefName: tc.base,
+				}
+				result, logs, launches := runLifecycleCaseWithIssueState(t, issueState, pr, ModeContinue, "prior-run", "success", false)
+				if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
+					t.Fatalf("run status = %q, finished = %q, want %s", result.Status, finishedStatus(t, logs), tc.wantStatus)
+				}
+				if launches != 0 {
+					t.Fatalf("agent launches = %d, want 0", launches)
+				}
+				completion, _ := findEvent(logs, "run.finished").Payload["completion"].(map[string]any)
+				if got, _ := completion["reason"].(string); got != tc.wantReason {
+					t.Fatalf("completion reason = %q, want %q", got, tc.wantReason)
+				}
+			})
+		}
 	}
 }
 
@@ -301,8 +415,9 @@ func finishedStatus(t *testing.T, logs []events.Event) string {
 
 func TestDecideImplementationPRLifecycle_MergedWithClosingIntent(t *testing.T) {
 	d := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:      &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42"},
-		headSHA: "current-sha",
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42", BaseRefName: "main"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
 		mergeFacts: &mergedMergeFacts{
 			mergedWithClosingIntent: true,
 		},
@@ -318,10 +433,45 @@ func TestDecideImplementationPRLifecycle_MergedWithClosingIntent(t *testing.T) {
 	}
 }
 
+func TestDecideImplementationPRLifecycle_MergedWrongBaseFailsBeforeClosingIntent(t *testing.T) {
+	d := decideImplementationPRLifecycle(implementationPRFacts{
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42", BaseRefName: "release"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
+	})
+	if d.action != lifecycleFailure || !d.handled || !d.completionFailure || d.needMergeFacts {
+		t.Fatalf("decision = %+v, want terminal base-mismatch failure without fetching closing facts", d)
+	}
+	extras := lifecycleFailureExtras(d, 42)
+	completion, ok := extras["completion"].(map[string]any)
+	if !ok || completion["reason"] != "merged-pr-base-mismatch" ||
+		completion["pull_request"] != 42 || completion["actual_base"] != "release" || completion["expected_base"] != "main" {
+		t.Fatalf("completion diagnostic = %#v, want PR 42 base release and expected base main", extras["completion"])
+	}
+}
+
+func TestDecideImplementationPRLifecycle_MergedUnreadableBaseFailsClosed(t *testing.T) {
+	d := decideImplementationPRLifecycle(implementationPRFacts{
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
+		mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: true},
+	})
+	if d.action != lifecycleFailure || !d.handled || !d.completionFailure {
+		t.Fatalf("decision = %+v, want terminal failure for unreadable PR base", d)
+	}
+	extras := lifecycleFailureExtras(d, 42)
+	completion, ok := extras["completion"].(map[string]any)
+	if !ok || completion["reason"] != "merged-pr-base-mismatch" || completion["actual_base"] != "" || completion["expected_base"] != "main" {
+		t.Fatalf("completion diagnostic = %#v, want unreadable actual base and expected main", extras["completion"])
+	}
+}
+
 func TestDecideImplementationPRLifecycle_MergedStateWithoutMergedFlag(t *testing.T) {
 	d := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:      &github.PR{Number: 42, State: "merged", Merged: false, Body: "Closes #42"},
-		headSHA: "current-sha",
+		pr:         &github.PR{Number: 42, State: "merged", Merged: false, Body: "Closes #42", BaseRefName: "main"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
 		mergeFacts: &mergedMergeFacts{
 			mergedWithClosingIntent: true,
 		},
@@ -333,16 +483,18 @@ func TestDecideImplementationPRLifecycle_MergedStateWithoutMergedFlag(t *testing
 
 func TestDecideImplementationPRLifecycle_MergedMissingClosingRefRequestsFacts(t *testing.T) {
 	d := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:      &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42"},
-		headSHA: "current-sha",
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42", BaseRefName: "main"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
 	})
 	if !d.needMergeFacts || d.handled {
 		t.Fatalf("decision = %+v, want needMergeFacts without a terminal action", d)
 	}
 
 	withRef := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:      &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42"},
-		headSHA: "current-sha",
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42", BaseRefName: "main"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
 		mergeFacts: &mergedMergeFacts{
 			mergedWithoutClosingRef: true,
 		},
@@ -359,8 +511,9 @@ func TestDecideImplementationPRLifecycle_MergedMissingClosingRefRequestsFacts(t 
 
 func TestDecideImplementationPRLifecycle_UnverifiableMergedFails(t *testing.T) {
 	d := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:      &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42"},
-		headSHA: "current-sha",
+		pr:         &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42", BaseRefName: "main"},
+		headSHA:    "current-sha",
+		baseBranch: "main",
 		mergeFacts: &mergedMergeFacts{
 			mergedWithClosingIntent: false,
 			mergedWithoutClosingRef: false,
@@ -871,7 +1024,7 @@ func TestLifecycle_VerifiedMergedCompletionSurvivesLaterLegacyLookup(t *testing.
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	client := &immutableMergedLookupClient{
 		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
-		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"},
+		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacyErr:        errors.New("legacy lookup unavailable"),
 	}
@@ -914,7 +1067,7 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
 		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
-		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"},
+		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}
@@ -985,7 +1138,7 @@ func TestLifecycle_FreshRunKeepsMergedFailureBeforeLegacyArbitration(t *testing.
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
 		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
-		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"},
+		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}
@@ -1041,7 +1194,7 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 	}{
 		{
 			name: "success",
-			pr:   &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"},
+			pr:   &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 			want: "success",
 		},
 		{
@@ -1085,6 +1238,7 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 					layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 				},
 				issueNumber: 42,
+				baseBranch:  "main",
 				mode:        ModeContinue,
 				opts:        gateTestRunOptions(),
 			}

@@ -67,6 +67,24 @@ type fakeGitHubClient struct {
 	searchIssuesQuery  string
 	searchIssuesResult []github.Issue
 	searchIssuesError  error
+	// defaultBranch is what GitHub reports as the repository default; "main"
+	// when unset. defaultBranchErr makes the lookup fail instead.
+	defaultBranch      string
+	defaultBranchErr   error
+	defaultBranchCalls int
+}
+
+func (f *fakeGitHubClient) FetchDefaultBranch(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.defaultBranchCalls++
+	if f.defaultBranchErr != nil {
+		return "", f.defaultBranchErr
+	}
+	if f.defaultBranch == "" {
+		return "main", nil
+	}
+	return f.defaultBranch, nil
 }
 
 func (f *fakeGitHubClient) setIssueState(number int, state string) {
@@ -160,7 +178,14 @@ func (f *fakeGitHubClient) FindPRByBranch(ctx context.Context, branch string) (*
 	}
 	if f.prs != nil {
 		if pr, ok := f.prs[branch]; ok {
-			return pr, nil
+			if pr == nil {
+				return nil, nil
+			}
+			copy := *pr
+			if (copy.Merged || strings.EqualFold(strings.TrimSpace(copy.State), "merged")) && strings.TrimSpace(copy.BaseRefName) == "" {
+				copy.BaseRefName = "main"
+			}
+			return &copy, nil
 		}
 		return nil, nil
 	}
@@ -235,6 +260,7 @@ func newRunDeps(t *testing.T, runner batch.Runner) Dependencies {
 	if out, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	t.Chdir(dir)
 	return Dependencies{
 		BatchRunner:  runner,
@@ -356,7 +382,7 @@ func newRunDepsInDir(t testing.TB, runner batch.Runner) (string, Dependencies) {
 	t.Chdir(dir)
 	return dir, Dependencies{
 		BatchRunner:  runner,
-		ConfigStore:  &fakeStore{config: &config.Config{Agent: "opencode"}},
+		ConfigStore:  &fakeStore{config: &config.Config{Agent: "opencode", Git: config.GitConfig{BaseBranch: "main"}}},
 		EventLog:     &fakeEventLog{},
 		GitHubClient: &fakeGitHubClient{},
 		RepoRoot:     ".",
@@ -2339,10 +2365,13 @@ func TestRun_ContinueFlag_MixedBatchResolvesPerIssueModes(t *testing.T) {
 			{Type: "run.started", RunID: testRunID42Prev, Issue: 42, Payload: map[string]any{"agent": "opencode", "branch": branches[42], "base_branch": "main"}},
 			{Type: "run.started", RunID: "prev-ts-abcd-43", Issue: 43, Payload: map[string]any{"agent": "opencode", "branch": branches[43], "base_branch": "main"}},
 		}},
-		GitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
-			42: {Number: 42, Title: "Fix bug", State: "open"},
-			43: {Number: 43, Title: "Broken worktree", State: "open"},
-		}},
+		GitHubClient: &fakeGitHubClient{
+			issues: map[int]*github.Issue{
+				42: {Number: 42, Title: "Fix bug", State: "open"},
+				43: {Number: 43, Title: "Broken worktree", State: "open"},
+			},
+			defaultBranchErr: errors.New("the repository default must not replace a pinned continuation Base"),
+		},
 		RepoRoot: repoDir,
 	}
 
@@ -2360,6 +2389,9 @@ func TestRun_ContinueFlag_MixedBatchResolvesPerIssueModes(t *testing.T) {
 	}
 	if got := spy.req.IssueMode(43); got != batch.ModeOverride {
 		t.Fatalf("expected issue 43 promoted override mode, got %v", got)
+	}
+	if got := spy.req.BaseBranch; got != "main" {
+		t.Fatalf("expected original Base for promoted continuation, got %q", got)
 	}
 	if got := spy.req.PreviousRunIDs[42]; got != testRunID42Prev {
 		t.Fatalf("expected issue 42 previous run replay, got %q", got)
@@ -2386,8 +2418,30 @@ func TestRun_ContinueFlag_MixedBatchResolvesPerIssueModes(t *testing.T) {
 	}
 }
 
+func TestRun_ContinueFlagRoutesMergedPRThroughLifecycle(t *testing.T) {
+	fixture := newContinuationRunFixture(t)
+	fixture.deps.GitHubClient = &fakeGitHubClient{
+		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "open"}},
+		prs: map[string]*github.PR{
+			fixture.branch: {
+				Number: 17, State: "merged", Merged: true, Body: "Closes #42",
+				HeadRefName: fixture.branch, HeadRefOid: "abc123", BaseRefName: "release",
+			},
+		},
+	}
+
+	fixture.execute(t)
+	if got := fixture.spy.req.IssueMode(42); got != batch.ModeContinue {
+		t.Fatalf("merged pull request continuation mode = %v, want ModeContinue", got)
+	}
+	if got := fixture.spy.req.BaseBranches[42]; got != "main" {
+		t.Fatalf("continued Run Base branch = %q, want pinned main", got)
+	}
+}
+
 func TestRun_ContinueFlag_MissingRegistrationPromotesToOverride(t *testing.T) {
 	fixture := newContinuationRunFixture(t)
+	fixture.deps.GitHubClient.(*fakeGitHubClient).defaultBranchErr = errors.New("the repository default must not replace a pinned continuation Base")
 	if err := os.RemoveAll(filepath.Join(fixture.repoDir, ".git", "worktrees", filepath.Base(fixture.worktreePath))); err != nil {
 		t.Fatalf("remove worktree registration: %v", err)
 	}
@@ -2402,6 +2456,9 @@ func TestRun_ContinueFlag_MissingRegistrationPromotesToOverride(t *testing.T) {
 	if got := fixture.spy.req.BaseBranches[42]; got != "main" {
 		t.Fatalf("expected promoted row base branch main, got %q", got)
 	}
+	if got := fixture.spy.req.BaseBranch; got != "main" {
+		t.Fatalf("expected saved Run Base branch to take precedence over changed repository default, got %q", got)
+	}
 	if _, ok := fixture.spy.req.PreviousRunIDs[42]; ok {
 		t.Fatalf("expected promoted row to omit previous run ID, got %q", fixture.spy.req.PreviousRunIDs[42])
 	}
@@ -2412,6 +2469,35 @@ func TestRun_ContinueFlag_MissingRegistrationPromotesToOverride(t *testing.T) {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected promotion output to contain %q, got:\n%s", want, output)
 		}
+	}
+}
+
+func TestRun_ContinueFlagUsesRepositoryDefaultForFreshRows(t *testing.T) {
+	fixture := newContinuationRunFixture(t)
+	fixture.deps.GitHubClient = &fakeGitHubClient{
+		issues: map[int]*github.Issue{
+			42: {Number: 42, Title: "Fix bug", State: "open"},
+			43: {Number: 43, Title: "New issue", State: "open"},
+		},
+		defaultBranch: "trunk",
+	}
+
+	var output bytes.Buffer
+	cmd := NewRunCmd(fixture.deps)
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetArgs([]string{"--continue", "42", "43"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute mixed continuation: %v\noutput:\n%s", err, output.String())
+	}
+	if got := fixture.spy.req.BaseBranches[42]; got != "main" {
+		t.Fatalf("continued issue Base = %q, want pinned main", got)
+	}
+	if got := fixture.spy.req.BaseBranch; got != "trunk" {
+		t.Fatalf("fresh issue Base = %q, want repository default trunk", got)
+	}
+	if got := fixture.spy.req.IssueMode(43); got != batch.ModeOverride {
+		t.Fatalf("fresh issue mode = %v, want ModeOverride", got)
 	}
 }
 

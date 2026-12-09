@@ -37,6 +37,7 @@ func TestRun_PathlenWorktreeAndReviewSockets(t *testing.T) {
 					State:       "closed",
 					Merged:      true,
 					HeadRefName: "42-pathlen-regression",
+					BaseRefName: "main",
 					Body:        "Fixes #42",
 				},
 			},
