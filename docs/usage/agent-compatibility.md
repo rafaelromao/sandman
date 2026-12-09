@@ -194,7 +194,8 @@ npm install -g @anthropic-ai/claude-code
 
 Then sign in once with `claude` and `/login`. `sandman init --agent claude`
 scaffolds a Dockerfile that installs the pinned `@anthropic-ai/claude-code`
-package. The package ships a native binary; on the base image's Node.js it prints
+package: the host's version when `claude --version` reports major version 2 at
+2.1.277 or later, otherwise the bundled pin. The package ships a native binary; on the base image's Node.js it prints
 an `EBADENGINE` warning at install time and still installs.
 
 ### Authentication

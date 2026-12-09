@@ -35,7 +35,7 @@ sandman init [flags]
 | `--review-timeout` | omitted | Persist `review_timeout` (seconds) in scaffolded config. Default `1800`; values below `240` are invalid |
 | `--ca-cert` | omitted | Trust a CA certificate in the sandbox image (repeatable): a PEM file path, `auto` to capture a TLS-inspection proxy's root from this host, or `none` to remove trusted certificates. Omitted keeps the certificates already in `.sandman/certs/`. See [Scaffolding > Trusted CA certificates](scaffolding.md#trusted-ca-certificates) |
 
-When `--tool-version` is omitted, `init` uses the preset resolver's interactive defaults: repo hints are offered when present, otherwise `latest`/`lts` choices are prompted.
+When `--tool-version` is omitted, `init` uses a repository version hint when one exists, otherwise a host toolchain version that qualifies, otherwise the bundled default. Interactive runs let you choose among those. See [Scaffolding > Version selection](scaffolding.md#version-selection).
 
 ## `sandman run`
 
