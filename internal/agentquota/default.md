@@ -3,8 +3,9 @@
 # Sandman reads this file before every agent launch and every review
 # classification, so edits take effect on the next launch without a restart.
 #
-# Each bullet line (`-`, `*` or `+`) is one phrase. A phrase is matched as a
-# literal, case-insensitive substring of a built-in agent's terminal error:
+# Each bullet line (`-`, `*` or `+`, then a space) is one phrase. A phrase is
+# matched as a literal, case-insensitive substring of a built-in agent's
+# terminal error:
 # Claude Code's final `result` record with `is_error: true`, and OpenCode's
 # `Error:` line or `error` record. Assistant text, tool output, and custom
 # agent commands are never classified.

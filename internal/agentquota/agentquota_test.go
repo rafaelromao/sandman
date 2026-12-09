@@ -43,6 +43,8 @@ func TestLoadRejectsAnInvalidPhraseFileWithAnActionableError(t *testing.T) {
 		{name: "duplicate phrase", content: "- Usage Limit\n\n- usage limit \n", want: []string{":3:", "duplicate phrase", `"usage limit"`, "line 1"}},
 		{name: "no phrases", content: "# only comments\n\n", want: []string{"no phrases"}},
 		{name: "unbulleted text", content: "- usage limit\nusage cap\n", want: []string{":2:", "bullet"}},
+		{name: "markdown rule line", content: "- usage limit\n---\n", want: []string{":2:", "bullet"}},
+		{name: "bullet without a space", content: "- usage limit\n*usage cap\n", want: []string{":2:", "bullet"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

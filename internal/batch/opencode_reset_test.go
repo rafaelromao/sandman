@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -82,6 +83,7 @@ func TestOpenCodeStrategiesExtractATrustedProviderReset(t *testing.T) {
 		{name: "relative retry_after_ms from the event timestamp", at: eventAt, extra: map[string]any{"retry_after_ms": (time.Hour).Milliseconds()}, want: eventAt.Add(time.Hour)},
 		{name: "relative retry-after header seconds", at: eventAt, extra: map[string]any{"responseHeaders": map[string]any{"retry-after": "3600"}}, want: eventAt.Add(time.Hour)},
 		{name: "relative retry-after without an event timestamp uses now", extra: map[string]any{"retry-after": 3600}, want: now.Add(time.Hour)},
+		{name: "absolute retry-after HTTP date", extra: map[string]any{"responseHeaders": map[string]any{"retry-after": reset.Format(http.TimeFormat)}}, want: reset},
 		{name: "provider pipe epoch in the error text", message: phrase + "|" + epoch, want: reset},
 		{name: "absolute evidence wins over relative", at: eventAt, extra: map[string]any{"resets_at": reset.Unix(), "retry_after_ms": 1000}, want: reset},
 		{name: "agreeing absolute candidates", message: phrase + "|" + epoch, extra: map[string]any{"resets_at": reset.Unix()}, want: reset},

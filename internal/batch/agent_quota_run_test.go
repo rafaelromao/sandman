@@ -117,6 +117,42 @@ func TestRunBatch_InvalidPhraseFileStopsTheRunWithoutRetry(t *testing.T) {
 	t.Fatalf("no terminal failure event in %#v", log.snapshot())
 }
 
+// Review and quota-probe launches are prompt-only Runs; they classify with
+// the repository's phrase file too, which the review daemon relies on.
+func TestRunBatch_PromptOnlyLaunchClassifiesWithTheRepositoryPhraseFile(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-quota-review-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+	quotaPath := filepath.Join(dir, ".sandman", "agent-quota.md")
+	if err := os.MkdirAll(filepath.Dir(quotaPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(quotaPath, []byte("- reviewer credits exhausted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sb := &fakeSandbox{
+		execStdout: `{"type":"result","subtype":"success","is_error":true,"result":"Reviewer credits exhausted for today"}` + "\n",
+		execError:  errors.New("exit status 1"),
+	}
+	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+		Agent: "claude", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees",
+		Git:            config.GitConfig{BaseBranch: "main"},
+		AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")},
+	}}, &spyEventLog{}, WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}))
+
+	result, _ := o.RunBatch(context.Background(), Request{
+		Agent: "claude", PromptConfig: prompt.RenderConfig{PromptFlag: "quota-probe"}, PortalHidden: true,
+		RunTS: orchTestRunTS, RunShortID: orchTestRunShortID,
+	})
+
+	if !sb.execCalled {
+		t.Fatal("prompt-only launch did not start the agent")
+	}
+	if result == nil || len(result.Runs) != 1 || !result.Runs[0].UsageLimitReached {
+		t.Fatalf("result = %+v, want the repository phrase to classify the usage limit", result)
+	}
+}
+
 // An invalid phrase file refuses the launch before the agent starts and
 // carries the file's actionable error.
 func TestAgentRunRefusesToLaunchWithAnInvalidPhraseFile(t *testing.T) {

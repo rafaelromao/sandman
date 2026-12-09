@@ -91,6 +91,50 @@ func TestRowDriverProbeFirstLaunchesBeforeAFutureProviderReset(t *testing.T) {
 	if !executor.cursors[0].ReuseSession {
 		t.Fatal("the probe-first launch dropped session reuse")
 	}
+	if got.Cursor.quotaAllowance.probing() || got.Cursor.quotaAllowance.waited != 0 {
+		t.Fatalf("allowance after a successful probe = %+v, want the quota wait cleared", got.Cursor.quotaAllowance)
+	}
+}
+
+// A successful probe-first launch releases the batch-wide quota gate the
+// recovered wait held, so siblings resume admission.
+func TestProbeFirstSuccessClearsTheBatchQuotaGate(t *testing.T) {
+	gate := newBatchQuotaGate()
+	gate.report(42, AgentRunResult{Status: "await", UsageLimitReached: true}, true)
+	if !gate.paused() {
+		t.Fatal("recovered quota wait did not hold the batch gate")
+	}
+	now := &rowDriverClockFake{now: time.Date(2026, time.October, 28, 12, 0, 0, 0, time.UTC)}
+	var waits []time.Duration
+	gates := &quotaGateRecorder{rowDriverWaitRecorder: &rowDriverWaitRecorder{rowDriverGateFake: &rowDriverGateFake{clock: now}, waits: &waits}, gate: gate}
+	executor := &rowDriverExecutorFake{
+		started:      true,
+		results:      []AgentRunResult{{IssueNumber: 42, RunID: "run-42", Branch: "42-fix", Status: "success"}},
+		observations: []lifecycleVerdict{{Action: lifecycleResume}},
+	}
+	run := RunSpec{RunID: "run-42", IssueNumber: 42, BatchID: "batch-b", Branch: "42-fix", BaseBranch: "main"}
+	newRowDriver(executor, gates, now).Drive(context.Background(), run, recoveredQuotaCursor(now.now, true), rowDriverOptions{
+		Awaiting: true, Recovering: true, NextPollAt: now.now.Add(3 * time.Hour), ReleaseAwaitCapacity: true,
+	})
+
+	if executor.executeCalls != 1 || len(waits) != 0 {
+		t.Fatalf("executions = %d waits = %v, want one immediate probe", executor.executeCalls, waits)
+	}
+	if gate.paused() {
+		t.Fatal("a successful probe-first launch left the batch quota gate closed")
+	}
+}
+
+// quotaGateRecorder reports launch results to a real batch quota gate.
+type quotaGateRecorder struct {
+	*rowDriverWaitRecorder
+	gate *batchQuotaGate
+}
+
+func (r *quotaGateRecorder) QuotaPaused() bool { return false }
+
+func (r *quotaGateRecorder) Report(result AgentRunResult, wasProbe bool) {
+	r.gate.report(42, result, wasProbe)
 }
 
 func TestRowDriverFailedProbeFirstRearmsFromTheNewProviderReset(t *testing.T) {

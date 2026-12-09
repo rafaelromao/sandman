@@ -23,7 +23,7 @@ daemon still waited for the recorded time, up to the provider's next reset.
 - Quota-limit phrases live in `.sandman/agent-quota.md`, one per repository.
   The binary embeds the shipped default and writes it only when the file is
   missing, at `sandman init` or on first use; an existing file is never
-  replaced. Bullet lines (`-`, `*`, `+`) are phrases, `#` lines are comments,
+  replaced. Bullet lines (`-`, `*`, `+` and a space) are phrases, `#` lines are comments,
   and blank lines are ignored. Phrases are trimmed, lowercased, and matched as
   literal case-insensitive substrings. Empty phrases, duplicates, unbulleted
   text, and a file without phrases are rejected with the file, line, and

@@ -58,7 +58,7 @@ defaults.
 * my provider's quota message
 ```
 
-Each bullet (`-`, `*` or `+`) is one phrase, matched as a literal,
+Each bullet (`-`, `*` or `+`, then a space) is one phrase, matched as a literal,
 case-insensitive substring. One list serves every built-in preset
 (`opencode`, `opencode-v2`, `claude`), but each preset only looks inside its own
 terminal error: Claude Code's final `result` record with `"is_error":true`, and
@@ -79,10 +79,11 @@ When the terminal error also says when the limit resets, recovery schedules at
 that time instead of the ten-minute fallback. Claude Code supplies it through a
 rejected `rate_limit_event`, a `resets <clock> (<zone>)` suffix, or a
 `<message>|<unix seconds>` suffix. OpenCode supplies it in its last `error`
-record as `resets_at` / `reset` (ISO-8601 or epoch seconds/milliseconds), as
-`retry_after_ms` / `retry-after` (counted from the record's timestamp), or as a
-`|<unix seconds>` suffix, including inside a JSON response body. Conflicting,
-malformed, past, or more-than-seven-days-out values are ignored.
+record as `resets_at` / `reset` (ISO-8601 or epoch seconds/milliseconds) or as
+`retry_after_ms` / `retry-after` (a delay counted from the record's timestamp,
+or an HTTP date), also inside a JSON response body, or as a `|<unix seconds>`
+suffix on the error message. Conflicting, malformed, past, or
+more-than-seven-days-out values are ignored.
 
 ## Model variants
 

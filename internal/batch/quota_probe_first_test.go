@@ -26,18 +26,30 @@ type probeFirstRecovery struct {
 	newBatchID          string
 }
 
+// Quota-wait histories a `sandman run` recovers. The Run always started in an
+// earlier batch; the scenarios differ in which batch owns its latest
+// lifecycle state.
+const (
+	// The latest await belongs to the earlier batch.
+	historyEarlierBatch = "earlier batch"
+	// An earlier continuation claimed the probe and stopped before it.
+	historyStaleClaim = "stale claim"
+	// The recovering batch already claimed the probe.
+	historyOwnClaim = "own claim"
+	// The recovering batch probed and re-armed the wait.
+	historyOwnRearmed = "own re-armed probe"
+	// The recovering batch probed, resumed the session, and re-armed.
+	historyOwnResumed = "own resumed probe"
+)
+
 // recoverQuotaWait seeds a Run waiting on a provider reset three hours away
-// after one hour of completed polling, recovers it in a `sandman run` whose
-// batch is minted from newRunTS and newShortID, and stops at the first
-// scheduled wait. The Run's latest await belongs to that same batch when
-// sameBatch is set, else to an earlier batch.
-func recoverQuotaWait(t *testing.T, sameBatch bool, newRunTS, newShortID string, staleClaim ...bool) probeFirstRecovery {
+// after one hour of completed polling, with the given history, recovers it in
+// a `sandman run` whose batch is minted from newRunTS and newShortID, and
+// stops at the first scheduled wait.
+func recoverQuotaWait(t *testing.T, history, newRunTS, newShortID string) probeFirstRecovery {
 	t.Helper()
 	newBatchID := BatchIDForIssue(42, 1, newRunTS, newShortID)
-	awaitBatch := "261109120000-old-42"
-	if sameBatch {
-		awaitBatch = newBatchID
-	}
+	const oldBatchID = "261109120000-old-42"
 	root := testenv.MkdirShort(t, "sm-probe-first-")
 	t.Chdir(root)
 	initGitRepo(t, root)
@@ -60,21 +72,46 @@ func recoverQuotaWait(t *testing.T, sameBatch bool, newRunTS, newShortID string,
 	awaitedAt := now.Add(-time.Minute)
 	log := &spyEventLog{events: []events.Event{
 		{Type: "run.started", Timestamp: now.Add(-2 * time.Hour), RunID: runID, Issue: 42, Payload: map[string]any{
-			"branch": continuityBranch, "base_branch": "main", "batch_id": awaitBatch,
+			"branch": continuityBranch, "base_branch": "main", "batch_id": oldBatchID,
 		}},
 		{Type: "run.await", Timestamp: awaitedAt, RunID: runID, Issue: 42, Payload: map[string]any{
 			"await": true, "await_reason": "usage-limit", "gate": "usage-limit", "branch": continuityBranch, "base_branch": "main",
-			"batch_id": awaitBatch, "usage_limit_poll_seconds": int(usageLimitPollInterval / time.Second),
+			"batch_id": oldBatchID, "usage_limit_poll_seconds": int(usageLimitPollInterval / time.Second),
 			"usage_limit_retry_window_seconds": int(usageLimitRetryWindow / time.Second), "usage_limit_waited_seconds": 3600,
 			"usage_limit_provider_reset_unix_seconds": reset.Unix(),
 		}},
 	}}
-	if len(staleClaim) > 0 && staleClaim[0] {
-		// An earlier continuation claimed the probe and stopped before it.
+	claim := func(batch string, at time.Time) events.Event {
 		payload := cloneLifecycleExtras(log.events[1].Payload)
-		payload["recovered"], payload["usage_limit_ownership_recovery"], payload["usage_limit_probe_first"] = true, true, true
+		payload["batch_id"], payload["recovered"], payload["usage_limit_ownership_recovery"], payload["usage_limit_probe_first"] = batch, true, true, true
 		payload["usage_limit_wait_started_at"] = awaitedAt.Format(time.RFC3339Nano)
-		log.events[1].Payload = payload
+		return events.Event{Type: "run.await", Timestamp: at, RunID: runID, Issue: 42, Payload: payload}
+	}
+	rearmed := func(at time.Time) events.Event {
+		payload := cloneLifecycleExtras(log.events[1].Payload)
+		delete(payload, "batch_id")
+		return events.Event{Type: "run.await", Timestamp: at, RunID: runID, Issue: 42, Payload: payload}
+	}
+	continued := events.Event{Type: "run.continued", Timestamp: now.Add(-40 * time.Second), RunID: runID, Issue: 42, Payload: map[string]any{
+		"branch": continuityBranch, "base_branch": "main", "batch_id": newBatchID, "previous_run_id": runID,
+	}}
+	awaitBatch := newBatchID
+	switch history {
+	case historyEarlierBatch:
+		awaitBatch = oldBatchID
+	case historyStaleClaim:
+		awaitBatch = oldBatchID
+		log.events[1] = claim(oldBatchID, awaitedAt)
+	case historyOwnClaim:
+		log.events = append(log.events, claim(newBatchID, now.Add(-50*time.Second)))
+	case historyOwnRearmed:
+		log.events = append(log.events, claim(newBatchID, now.Add(-50*time.Second)), continued, rearmed(now.Add(-20*time.Second)))
+	case historyOwnResumed:
+		log.events = append(log.events, claim(newBatchID, now.Add(-50*time.Second)), continued,
+			events.Event{Type: "run.resumed", Timestamp: now.Add(-30 * time.Second), RunID: runID, Issue: 42, Payload: map[string]any{"reason": "feedback"}},
+			rearmed(now.Add(-20*time.Second)))
+	default:
+		t.Fatalf("unknown history %q", history)
 	}
 	wait := daemon.RunWait{
 		Protocol: "run-wait/v1", RunID: runID, BatchID: awaitBatch, Issue: 42,
@@ -176,7 +213,7 @@ func TestQuotaWaitCheckpointDropsTheProbeFirstClaimOnceSpent(t *testing.T) {
 }
 
 func TestQuotaContinuationInANewBatchProbesBeforeTheRecordedReset(t *testing.T) {
-	recovery := recoverQuotaWait(t, false, "261109130000", "probefirst")
+	recovery := recoverQuotaWait(t, historyEarlierBatch, "261109130000", "probefirst")
 
 	if recovery.launchesAtFirstWait != 1 {
 		t.Fatalf("launches before the first wait = %d, want one immediate probe", recovery.launchesAtFirstWait)
@@ -217,25 +254,36 @@ func TestQuotaContinuationInANewBatchProbesBeforeTheRecordedReset(t *testing.T) 
 }
 
 func TestQuotaContinuationProbesAgainOverAnEarlierContinuationsStaleClaim(t *testing.T) {
-	recovery := recoverQuotaWait(t, false, "261109140000", "later", true)
+	recovery := recoverQuotaWait(t, historyStaleClaim, "261109140000", "later")
 
 	if recovery.launchesAtFirstWait != 1 {
 		t.Fatalf("launches before the first wait = %d, want a later continuation to probe again", recovery.launchesAtFirstWait)
 	}
 }
 
+// A re-entry within the batch that already claimed the probe honors the
+// recorded schedule, whatever that batch's latest outcome was: the Run started
+// in an earlier batch, so only its latest state identifies the claimer.
 func TestQuotaReentryInTheClaimingBatchHonorsTheRecordedReset(t *testing.T) {
-	recovery := recoverQuotaWait(t, true, "261109130000", "samebatch")
+	for _, history := range []string{historyOwnClaim, historyOwnRearmed, historyOwnResumed} {
+		t.Run(history, func(t *testing.T) {
+			recovery := recoverQuotaWait(t, history, "261109130000", "samebatch")
 
-	if recovery.launchesAtFirstWait != 0 {
-		t.Fatalf("launches before the first wait = %d, want none: the batch that owns the wait already probed", recovery.launchesAtFirstWait)
-	}
-	if recovery.firstWait < 2*time.Hour+59*time.Minute {
-		t.Fatalf("first wait = %v, want the recorded three-hour reset honored", recovery.firstWait)
-	}
-	for _, event := range recovery.history {
-		if event.Type == "run.await" && event.Payload["usage_limit_probe_first"] == true {
-			t.Fatalf("same-batch re-entry claimed a probe-first: %+v", event)
-		}
+			if recovery.launchesAtFirstWait != 0 {
+				t.Fatalf("launches before the first wait = %d, want none: the claiming batch already probed", recovery.launchesAtFirstWait)
+			}
+			if recovery.firstWait < 2*time.Hour+59*time.Minute {
+				t.Fatalf("first wait = %v, want the recorded three-hour reset honored", recovery.firstWait)
+			}
+			claims := 0
+			for _, event := range recovery.history {
+				if event.Type == "run.await" && event.Payload["usage_limit_probe_first"] == true {
+					claims++
+				}
+			}
+			if claims != 1 {
+				t.Fatalf("probe-first claims = %d, want only the seeded claim", claims)
+			}
+		})
 	}
 }

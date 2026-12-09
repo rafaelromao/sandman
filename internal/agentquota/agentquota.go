@@ -116,8 +116,11 @@ func Parse(name string, data []byte) (Vocabulary, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if !strings.ContainsRune("-*+", rune(trimmed[0])) {
-			return Vocabulary{}, invalid(name, number, "expected a bullet (`-`, `*` or `+`) followed by a phrase, or a `#` comment")
+		// A bullet is its marker followed by a space, so a markdown rule
+		// (`---`) or emphasis never becomes a short phrase that would match
+		// unrelated errors.
+		if !strings.ContainsRune("-*+", rune(trimmed[0])) || len(trimmed) > 1 && trimmed[1] != ' ' && trimmed[1] != '\t' {
+			return Vocabulary{}, invalid(name, number, "expected a bullet (`-`, `*` or `+`) and a space followed by a phrase, or a `#` comment")
 		}
 		phrase := strings.ToLower(strings.TrimSpace(trimmed[1:]))
 		if phrase == "" {
