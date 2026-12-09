@@ -2,12 +2,9 @@ package review
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
@@ -136,22 +133,28 @@ func TestReviewDaemonRestartProbesOnceBeforeAFuturePause(t *testing.T) {
 		{name: "still limited", probe: limitedResult(time.Time{}), wantPaused: true, wantUntil: now.Add(10 * time.Minute)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, baseDir := newDaemonForTest(t, quotaReviewGH(now), &quotaProbeRunner{}, cfg)
-			durable := reviewquota.State{
-				Paused: true, StartedAt: now.Add(-time.Hour), LastProbeAt: now.Add(-time.Minute),
-				PausedUntil: now.Add(3 * time.Hour), ProviderReset: now.Add(3 * time.Hour),
+			initial := now.Add(-2 * time.Minute)
+			gh := quotaReviewGH(initial)
+			gh.prs[0].UpdatedAt = initial
+			initialRunner := &quotaProbeRunner{reviewResult: limitedResult(now.Add(3 * time.Hour))}
+			d, _, baseDir := newDaemonForTest(t, gh, initialRunner, cfg)
+			d.Clock = func() time.Time { return initial }
+			d.authenticatedLogin = "sandman"
+			tickAndWait(t, d, context.Background())
+			if initialRunner.reviewCalls != 1 || !d.IsQuotaPaused() {
+				t.Fatal("initial review must enter a quota pause")
 			}
-			reviewsDir := filepath.Join(baseDir, "reviews")
-			if err := os.MkdirAll(reviewsDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := atomicfs.WriteAtomicJSON(reviewquota.Path(reviewsDir), durable, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			key := reviewTriggerKey(gh.comments[42][0])
+			retryAt := initial.Add(10 * time.Minute)
 			runner := &quotaProbeRunner{probeResult: tc.probe}
-			restarted := New(baseDir, quotaReviewGH(now), &prompt.Engine{}, runner, cfg, &lockedBuffer{}, 0, false, nil)
+			restarted := New(baseDir, gh, &prompt.Engine{}, runner, cfg, &lockedBuffer{}, 0, false, nil)
 			restarted.Clock = func() time.Time { return now }
 			restarted.authenticatedLogin = "sandman"
+			if got := restarted.NextAttemptAt(42, key); !got.Equal(retryAt) {
+				t.Fatalf("rehydrated request retry stamp = %v, want %v", got, retryAt)
+			}
+			// Even an ordinary backoff with the identical timestamp is unrelated.
+			restarted.SetNextAttemptAt(99, "ordinary", retryAt)
 
 			tickAndWait(t, restarted, context.Background())
 			if runner.probeCalls != 1 {
@@ -164,11 +167,35 @@ func TestReviewDaemonRestartProbesOnceBeforeAFuturePause(t *testing.T) {
 				t.Fatalf("paused until = %v, want %v", restarted.QuotaPausedUntil(), tc.wantUntil)
 			}
 
+			if runner.reviewCalls != 0 {
+				t.Fatal("restart probe tick must not launch reviews")
+			}
+			if got := restarted.NextAttemptAt(99, "ordinary"); !got.Equal(retryAt) {
+				t.Fatalf("ordinary retry stamp = %v, want %v", got, retryAt)
+			}
+			if !tc.wantPaused {
+				// A probe or another review may change the batches index. A
+				// cache reload must not resurrect the quota-owned retry gate.
+				if err := restarted.loadSeenCache(); err != nil {
+					t.Fatal(err)
+				}
+				if got := restarted.NextAttemptAt(42, key); !got.IsZero() {
+					t.Fatalf("recovered request still gated until %v", got)
+				}
+			}
+
 			later := now.Add(time.Minute)
 			restarted.Clock = func() time.Time { return later }
 			tickAndWait(t, restarted, context.Background())
 			if runner.probeCalls != 1 {
 				t.Fatalf("probe calls = %d, want the restart probe only once", runner.probeCalls)
+			}
+			wantReviews := 1
+			if tc.wantPaused {
+				wantReviews = 0
+			}
+			if runner.reviewCalls != wantReviews {
+				t.Fatalf("review calls on next tick = %d, want %d", runner.reviewCalls, wantReviews)
 			}
 		})
 	}

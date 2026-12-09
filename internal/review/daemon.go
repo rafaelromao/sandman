@@ -239,10 +239,13 @@ type Daemon struct {
 	// updated by recordLaunchFailure (write) and by MarkSeen
 	// "success" via the success-clears-stamp branch.
 	nextAttempt map[int]map[string]time.Time
+	// quotaRetry tracks which stamps are owned by the daemon-wide quota gate.
+	// Keep them indexed after recovery so unchanged PRs are scanned again.
+	quotaRetry map[reviewStateKey]bool
 	// launchAttempts is the failed-launch count per (prNumber, commentID).
 	// Every launch writes its own review-state.json, so the count that
 	// drives the backoff is carried here, across Runs. nextAttemptMu
-	// guards both maps.
+	// guards the retry maps.
 	launchAttempts map[int]map[string]int
 	nextAttemptMu  sync.RWMutex
 	slotTable      map[int]struct{}
@@ -451,9 +454,15 @@ func (d *Daemon) enterQuotaPause(prNumber int, commentID string, state *ReviewSt
 	if state != nil {
 		// A usage limit is not a launch failure of this request: it has its
 		// own schedule and does not advance the backoff count.
-		_ = state.MarkSeenWithBudget(commentID, "failure", d.carriedLaunchAttempts(commentID, state), retryAt)
+		_ = state.markSeenWithBudget(commentID, "failure", d.carriedLaunchAttempts(commentID, state), retryAt, true)
 	}
-	d.SetNextAttemptAt(prNumber, commentID, retryAt)
+	d.nextAttemptMu.Lock()
+	d.setNextAttemptAtLocked(prNumber, commentID, retryAt)
+	if d.quotaRetry == nil {
+		d.quotaRetry = map[reviewStateKey]bool{}
+	}
+	d.quotaRetry[reviewStateKey{prNumber: prNumber, commentID: commentID}] = true
+	d.nextAttemptMu.Unlock()
 }
 
 func (d *Daemon) clearQuotaPause() {
@@ -470,21 +479,8 @@ func (d *Daemon) clearQuotaPause() {
 		return
 	}
 	d.quotaMu.Unlock()
-	// Clear per-trigger quota gates so the next tick can retry immediately.
-	// Only gates that exactly match the quota pause are cleared; ordinary
-	// exponential backoff gates (10–60s) are left intact.
-	d.nextAttemptMu.Lock()
-	for pr, m := range d.nextAttempt {
-		for key, stamp := range m {
-			if !stamp.IsZero() && stamp.Equal(previous.PausedUntil) {
-				delete(m, key)
-			}
-		}
-		if len(m) == 0 {
-			delete(d.nextAttempt, pr)
-		}
-	}
-	d.nextAttemptMu.Unlock()
+	// NextAttemptAt now ignores quota-owned retry stamps. Keep the entries
+	// indexed for the next scan, and leave ordinary backoff stamps untouched.
 }
 
 // extendQuotaPauseForProbeFailure re-arms the pause from the failed probe's
@@ -856,6 +852,9 @@ func (d *Daemon) NextAttemptAt(prNumber int, commentID string) time.Time {
 	d.nextAttemptMu.RLock()
 	defer d.nextAttemptMu.RUnlock()
 	if m, ok := d.nextAttempt[prNumber]; ok {
+		if d.quotaRetry[reviewStateKey{prNumber: prNumber, commentID: commentID}] && !d.isQuotaPaused() {
+			return time.Time{}
+		}
 		return m[commentID]
 	}
 	return time.Time{}
@@ -873,6 +872,7 @@ func (d *Daemon) SetNextAttemptAt(prNumber int, commentID string, stamp time.Tim
 }
 
 func (d *Daemon) setNextAttemptAtLocked(prNumber int, commentID string, stamp time.Time) {
+	delete(d.quotaRetry, reviewStateKey{prNumber: prNumber, commentID: commentID})
 	if d.nextAttempt == nil {
 		d.nextAttempt = map[int]map[string]time.Time{}
 	}
@@ -905,14 +905,13 @@ func (d *Daemon) hydrateRetryLocked(prNumber int, sc batchindex.SeenComment) {
 	case !stamp.After(d.nextAttempt[prNumber][sc.CommentID]):
 		return
 	}
-	if stamp.IsZero() {
-		delete(d.nextAttempt[prNumber], sc.CommentID)
-		return
+	d.setNextAttemptAtLocked(prNumber, sc.CommentID, stamp)
+	if sc.QuotaRetry && !stamp.IsZero() {
+		if d.quotaRetry == nil {
+			d.quotaRetry = map[reviewStateKey]bool{}
+		}
+		d.quotaRetry[reviewStateKey{prNumber: prNumber, commentID: sc.CommentID}] = true
 	}
-	if d.nextAttempt[prNumber] == nil {
-		d.nextAttempt[prNumber] = map[string]time.Time{}
-	}
-	d.nextAttempt[prNumber][sc.CommentID] = stamp
 }
 
 func (d *Daemon) setLaunchAttemptsLocked(prNumber int, commentID string, attempts int) {
@@ -965,6 +964,7 @@ func (d *Daemon) loadSeenCache() error {
 	d.nextAttemptMu.Lock()
 	defer d.nextAttemptMu.Unlock()
 	d.nextAttempt = map[int]map[string]time.Time{}
+	d.quotaRetry = map[reviewStateKey]bool{}
 	d.launchAttempts = map[int]map[string]int{}
 
 	indexPath := daemon.BatchesIndexPath(d.BaseDir)
@@ -2057,10 +2057,19 @@ func (d *Daemon) reconcileCommentRevisionCache(prNumber int, commentID, key stri
 		if stamp, ok := attempts[commentID]; ok {
 			delete(attempts, commentID)
 			attempts[key] = stamp
+			oldKey := reviewStateKey{prNumber: prNumber, commentID: commentID}
+			newKey := reviewStateKey{prNumber: prNumber, commentID: key}
+			if d.quotaRetry[oldKey] {
+				d.quotaRetry[newKey] = true
+			} else {
+				delete(d.quotaRetry, newKey)
+			}
+			delete(d.quotaRetry, oldKey)
 		}
 		for candidate := range attempts {
 			if candidate != key && isCommentRevision(commentID, candidate) {
 				delete(attempts, candidate)
+				delete(d.quotaRetry, reviewStateKey{prNumber: prNumber, commentID: candidate})
 			}
 		}
 	}

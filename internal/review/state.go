@@ -257,6 +257,7 @@ func (s *ReviewStateStore) MarkSeen(commentID, status string) error {
 				if status == "success" {
 					s.state.SeenComments[i].Attempts = 0
 					s.state.SeenComments[i].NextAttemptAt = nil
+					s.state.SeenComments[i].QuotaRetry = false
 				}
 				break
 			}
@@ -392,6 +393,12 @@ func ReadNextAttemptAt(s *ReviewStateStore, commentID string) time.Time {
 // NextAttemptAt via the success-resets branch in MarkSeen — see
 // MarkSeen's "cleared on the next success" contract.
 func (s *ReviewStateStore) MarkSeenWithBudget(commentID, status string, attempts int, nextAttemptAt time.Time) error {
+	return s.markSeenWithBudget(commentID, status, attempts, nextAttemptAt, false)
+}
+
+// markSeenWithBudget records whether the retry stamp belongs to quota recovery
+// so hydration can distinguish it from ordinary launch backoff.
+func (s *ReviewStateStore) markSeenWithBudget(commentID, status string, attempts int, nextAttemptAt time.Time, quotaRetry bool) error {
 	commentID = strings.TrimSpace(commentID)
 	if commentID == "" {
 		return fmt.Errorf("empty comment id")
@@ -422,6 +429,7 @@ func (s *ReviewStateStore) MarkSeenWithBudget(commentID, status string, attempts
 			Timestamp:     now,
 			Attempts:      attempts,
 			NextAttemptAt: stampPtr,
+			QuotaRetry:    quotaRetry,
 		})
 	} else {
 		for i, sc := range s.state.SeenComments {
@@ -430,6 +438,7 @@ func (s *ReviewStateStore) MarkSeenWithBudget(commentID, status string, attempts
 				s.state.SeenComments[i].Timestamp = now
 				s.state.SeenComments[i].Attempts = attempts
 				s.state.SeenComments[i].NextAttemptAt = stampPtr
+				s.state.SeenComments[i].QuotaRetry = quotaRetry
 				break
 			}
 		}
@@ -482,6 +491,7 @@ func (s *ReviewStateStore) ReconcileCommentRevision(commentID, revision string) 
 		sc.Status = "superseded"
 		sc.Timestamp = time.Now()
 		sc.NextAttemptAt = nil
+		sc.QuotaRetry = false
 		delete(s.state.Claims, sc.CommentID)
 		changed = true
 	}
