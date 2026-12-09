@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
@@ -3650,6 +3651,34 @@ func TestScaffold_MaterializesReviewPromptAndQualityRules(t *testing.T) {
 	}
 }
 
+func TestScaffold_MaterializesAgentQuotaPhrasesAndPreservesEdits(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("scaffold: %v", err)
+	}
+
+	quotaPath := filepath.Join(dir, ".sandman", "agent-quota.md")
+	data, err := os.ReadFile(quotaPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", quotaPath, err)
+	}
+	if string(data) != agentquota.DefaultMarkdown() {
+		t.Fatalf("agent-quota.md should match the embedded default")
+	}
+
+	edited := []byte("- my provider is out of quota\n")
+	if err := os.WriteFile(quotaPath, edited, 0644); err != nil {
+		t.Fatalf("write user-edited phrases: %v", err)
+	}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic"}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("second scaffold: %v", err)
+	}
+	if data, _ := os.ReadFile(quotaPath); string(data) != string(edited) {
+		t.Fatalf("user-edited agent-quota.md was clobbered by re-init\ngot: %q\nwant: %q", data, edited)
+	}
+}
+
 func TestScaffold_ReInitPreservesUserEditedReviewFiles(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}
@@ -3790,6 +3819,7 @@ func TestScaffold_InitMessage_GenericPreset_AllFieldsPresent(t *testing.T) {
 		".sandman/prompt.md",
 		".sandman/reviews/review-prompt.md",
 		".sandman/reviews/quality-rules.md",
+		".sandman/agent-quota.md",
 	}
 	for _, f := range scaffoldedFiles {
 		if !strings.Contains(got, f) {

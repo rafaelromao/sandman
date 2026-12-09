@@ -166,20 +166,24 @@ func PruneRunClaims(sandmanDir string, states map[string]events.RunState) (int, 
 // RunWait carries ownership/schedule evidence only. Lifecycle and terminality
 // remain exclusively event-derived, including initial admission descriptors.
 type RunWait struct {
-	Protocol                        string    `json:"protocol"`
-	RunID                           string    `json:"run_id"`
-	BatchID                         string    `json:"batch_id"`
-	Issue                           int       `json:"issue"`
-	Branch                          string    `json:"branch"`
-	BaseBranch                      string    `json:"base_branch"`
-	PreviousRunID                   string    `json:"previous_run_id,omitempty"`
-	PreviousBatchID                 string    `json:"previous_batch_id,omitempty"`
-	InitialAdmission                bool      `json:"initial_admission"`
-	AdmissionMode                   int       `json:"admission_mode"`
-	Dependencies                    []int     `json:"dependencies,omitempty"`
-	ReuseSession                    bool      `json:"reuse_session,omitempty"`
-	Ready                           bool      `json:"ready"`
-	UsageLimitProbe                 bool      `json:"usage_limit_probe,omitempty"`
+	Protocol         string `json:"protocol"`
+	RunID            string `json:"run_id"`
+	BatchID          string `json:"batch_id"`
+	Issue            int    `json:"issue"`
+	Branch           string `json:"branch"`
+	BaseBranch       string `json:"base_branch"`
+	PreviousRunID    string `json:"previous_run_id,omitempty"`
+	PreviousBatchID  string `json:"previous_batch_id,omitempty"`
+	InitialAdmission bool   `json:"initial_admission"`
+	AdmissionMode    int    `json:"admission_mode"`
+	Dependencies     []int  `json:"dependencies,omitempty"`
+	ReuseSession     bool   `json:"reuse_session,omitempty"`
+	Ready            bool   `json:"ready"`
+	UsageLimitProbe  bool   `json:"usage_limit_probe,omitempty"`
+	// UsageLimitProbeFirst records that the owning continuation took over
+	// another batch's quota wait and probes once before honoring
+	// NextPollAt. Checkpoints clear it once that probe is launched.
+	UsageLimitProbeFirst            bool      `json:"usage_limit_probe_first,omitempty"`
 	UsageLimitAccountingUnavailable bool      `json:"usage_limit_accounting_unavailable,omitempty"`
 	OperationID                     string    `json:"operation_id"`
 	OperationDeadline               time.Time `json:"operation_deadline,omitempty"`

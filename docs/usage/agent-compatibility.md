@@ -43,6 +43,48 @@ command. The record must start its own line: in a container, whose terminal
 merges stdout and stderr, a custom command should end its own messages with a
 newline.
 
+## Usage-limit phrases
+
+Sandman recognises a provider usage limit (a quota that resets within hours or
+days) from the phrases in your repository's `.sandman/agent-quota.md`. `sandman
+init` writes the shipped default, and Sandman writes it again whenever the file
+is missing; it never replaces your edits. Delete the file to restore the
+defaults.
+
+```markdown
+# Lines starting with # are comments; blank lines are ignored.
+- hit your session limit
+- usage limit has been reached
+* my provider's quota message
+```
+
+Each bullet (`-`, `*` or `+`, then a space) is one phrase, matched as a literal,
+case-insensitive substring. One list serves every built-in preset
+(`opencode`, `opencode-v2`, `claude`), but each preset only looks inside its own
+terminal error: Claude Code's final `result` record with `"is_error":true`, and
+OpenCode's `Error:` line (or the raw `error` record of a custom command). Agent
+text and tool output that quote a phrase never count. List only limits that
+reset on their own; spend and budget limits are deliberately absent.
+
+Sandman reads the file before every agent launch and every review
+classification, so an edit applies to the next launch without restarting a run
+or the review daemon. `sandman run` and `sandman review` check it at startup.
+An empty phrase, a duplicate, an unbulleted line, or a file without phrases is
+rejected with the file, line, and fix. A launch that cannot load the file starts
+no agent: an implementation Run stops with `AGENT_QUOTA_PHRASES` (fix or delete
+the file, then `sandman run --continue`), and a review counts as an ordinary
+launch failure. Context-limit phrases stay in `context_error_phrases`.
+
+When the terminal error also says when the limit resets, recovery schedules at
+that time instead of the ten-minute fallback. Claude Code supplies it through a
+rejected `rate_limit_event`, a `resets <clock> (<zone>)` suffix, or a
+`<message>|<unix seconds>` suffix. OpenCode supplies it in its last `error`
+record as `resets_at` / `reset` (ISO-8601 or epoch seconds/milliseconds) or as
+`retry_after_ms` / `retry-after` (a delay counted from the record's timestamp,
+or an HTTP date), also inside a JSON response body, or as a `|<unix seconds>`
+suffix on the error message. Conflicting, malformed, past, or
+more-than-seven-days-out values are ignored.
+
 ## Model variants
 
 Sandman's public CLI is the same for every built-in agent: use `--variant`.
@@ -104,7 +146,8 @@ WAL/SHM sidecars and database replacements stay on the host after container clea
 supported; custom `OPENCODE_DB` and XDG overrides require matching manual mounts.
 V1 and v2 have separate session metadata; each reuses its own session, with one
 `--continue` fallback when an exact session is missing. JSON output, usage-limit
-waiting and context rollover share the OpenCode parser and detectors.
+waiting (with [phrases and reset times](#usage-limit-phrases)) and context
+rollover share the OpenCode parser and detectors.
 
 Both npm packages expose the executable `opencode`. Use separate images for v1
 and v2; installing both globally into one image overwrites that executable.
@@ -386,9 +429,8 @@ if you want reuse.
 In print mode Claude Code ends the run at a subscription limit instead of
 waiting for the reset. Sandman recognises the limit on the final stream-json
 `result` record (a top-level `"type":"result"` with `"is_error":true`) when it
-contains one of these messages: `hit your 5-hour limit`, `hit your session
-limit`, `hit your weekly limit`, `hit your Opus limit`, `hit your Sonnet limit`,
-or `Fable limit reached`.
+contains one of the [usage-limit phrases](#usage-limit-phrases); the shipped
+list covers Claude's 5-hour, session, weekly, Opus, Sonnet, and Fable limits.
 The run then emits `run.await` with `await_reason: usage-limit`. If Claude's
 authoritative provider output contains a validated reset time, implementation
 recovery schedules at that reset; otherwise Sandman uses ten-minute fallback
@@ -399,10 +441,12 @@ restart preserve completed waits and the due schedule, and resume the same
 conversation with `--resume`. After the final boundary probe, configured
 ordinary fresh-session retries remain available. The expected exhaustion
 timestamp is diagnostic and distinct from the provider reset, not a hard
-deadline. Spend and budget limits (`monthly spend limit`, `shared budget`, ...)
-are not awaited. The review daemon applies the same limit classification to
-`review_agent: claude` but retains its separate daemon-wide fixed ten-minute
-quota schedule.
+deadline. A later `sandman run --continue` probes once at once instead of
+honoring a recorded wait, in case quota was restored. Spend and budget limits
+(`monthly spend limit`, `shared budget`, ...) are not awaited. The review
+daemon applies the same limit classification to `review_agent: claude` and
+keeps its separate daemon-wide quota pause, scheduled at the trusted reset or
+ten minutes.
 
 ### Readable logs
 
@@ -443,7 +487,7 @@ A custom `command` under the `claude` preset keeps its own output unchanged.
 | Idle-timeout heartbeat | Supported (streams with `stream-json --verbose`) |
 | `--model`, per-preset default model, `variant` as `--effort` | Supported |
 | Session reuse on await re-entry and `--continue --reuse-session` | Supported through `--resume <session-id>` with the exact recorded session |
-| Implementation usage limits | Supported through usage-limit waiting (validated Claude reset time when available, otherwise ten-minute fallback; five hours of completed scheduled waits; same-session resume); the review daemon separately recovers reviewer quota on its fixed ten-minute schedule |
+| Implementation usage limits | Supported through usage-limit waiting ([phrases](#usage-limit-phrases); validated Claude reset time when available, otherwise ten-minute fallback; five hours of completed scheduled waits; same-session resume); the review daemon separately recovers reviewer quota at the trusted reset or ten-minute probes |
 | Scaffolded Dockerfile install and `installed-agents` pre-flight | Supported |
 | Skill discovery | Supported through `~/.claude/skills` links; see [Skills](skills.md) |
 | Exact-ID session identity (`session.json`), shown in Portal Run details | Supported |

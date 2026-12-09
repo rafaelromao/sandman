@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rafaelromao/sandman/internal/agentquota"
 )
 
 func ciRerunEvidenceForDiagnosis(state, diagnosis string) ciRerunActionEvidence {
@@ -125,7 +127,7 @@ func feedCompletedHelperInvocation(t *testing.T, claudeStream bool, parser outpu
 func capturedCIRerunEvidence(t *testing.T, preset string, claudeStream bool, command, output string) *ciRerunActionEvidence {
 	t.Helper()
 	strategy := strategyForPreset(preset)
-	stdout, stderr := strategy.NewOutputParsers(io.Discard)
+	stdout, stderr := strategy.NewOutputParsers(io.Discard, agentquota.Default())
 	if stdout == nil {
 		t.Fatalf("%s strategy has no structured output parser", preset)
 	}

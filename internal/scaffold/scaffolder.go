@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/opencode"
@@ -811,6 +812,9 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if err := s.materializeReviewPrompts(layout); err != nil {
 		return err
 	}
+	if err := writeIfMissing(layout.AgentQuotaPath(), []byte(agentquota.DefaultMarkdown())); err != nil {
+		return fmt.Errorf("write agent-quota.md: %w", err)
+	}
 
 	if err := s.resolveGitignore().EnsureRule(repoRoot, ".sandman/"); err != nil {
 		return fmt.Errorf("ensure .sandman/ in .gitignore: %w", err)
@@ -833,6 +837,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		".sandman/prompt.md",
 		".sandman/reviews/review-prompt.md",
 		".sandman/reviews/quality-rules.md",
+		".sandman/agent-quota.md",
 	}
 	if len(caCerts.certs) > 0 {
 		scaffoldedFiles = append(scaffoldedFiles, ".sandman/certs/")

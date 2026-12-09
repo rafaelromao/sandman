@@ -65,6 +65,12 @@ unchanged.
 > available, capped by the remaining five-hour completed-wait allowance; see
 > [ADR-0062](0062-provider-reset-aware-quota-recovery.md).
 
+> **Later change (annotated 2026-12-09, #3074):** The reviewer daemon no longer has
+> a fixed ten-minute schedule: it probes at the trusted provider reset when the
+> review agent reports one, otherwise after ten minutes, and probes once after
+> a restart. See
+> [ADR-0068](0068-user-editable-quota-phrases-and-probe-first-recovery.md).
+
 **No new controller.** One runtime-owned lifecycle decision-maker remains. Events
 stay the authority for lifecycle and terminality; no event schema, mutable
 status or merge-on-green shortcut is introduced. A ready CI or review result

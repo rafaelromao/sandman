@@ -225,6 +225,7 @@ func reconcileRecoveryWait(record daemon.RunWait, state events.RunState) (daemon
 	}
 	if evidence := quotaPollingEvidence(state); evidence != nil {
 		record.UsageLimitProbe = true
+		record.UsageLimitProbeFirst = probeFirstClaimedBy(state, record.BatchID)
 		record.OperationID, record.OperationDeadline = "quota:"+state.RunID, time.Time{}
 		if record.Ready {
 			record.NextPollAt = state.CapacityQueuedEvent.Timestamp
@@ -265,7 +266,7 @@ func reconcileRecoveryWait(record daemon.RunWait, state events.RunState) (daemon
 	if !record.OperationDeadline.IsZero() && record.OperationDeadline.Before(record.LeaseExpiresAt) {
 		record.LeaseExpiresAt = record.OperationDeadline
 	}
-	changed := previous.InitialAdmission || previous.Ready != record.Ready || previous.UsageLimitProbe != record.UsageLimitProbe || previous.OperationID != record.OperationID || !previous.OperationDeadline.Equal(record.OperationDeadline) || quotaScheduleChanged || recoveryScheduleChanged
+	changed := previous.InitialAdmission || previous.Ready != record.Ready || previous.UsageLimitProbe != record.UsageLimitProbe || previous.UsageLimitProbeFirst != record.UsageLimitProbeFirst || previous.OperationID != record.OperationID || !previous.OperationDeadline.Equal(record.OperationDeadline) || quotaScheduleChanged || recoveryScheduleChanged
 	if !changed {
 		record.NextPollAt = previous.NextPollAt
 	}
@@ -284,20 +285,34 @@ func quotaAwaitRecoveryWait(state events.RunState, evidence map[string]any) (dae
 		return daemon.RunWait{}, false
 	}
 	return daemon.RunWait{
-		Protocol:        "run-wait/v1",
-		RunID:           state.RunID,
-		BatchID:         batchID,
-		Issue:           state.IssueNumber(),
-		Branch:          branch,
-		BaseBranch:      baseBranch,
-		AdmissionMode:   int(ModeContinue),
-		ReuseSession:    true,
-		UsageLimitProbe: true,
-		OperationID:     "quota:" + state.RunID,
-		LeaseExpiresAt:  event.Timestamp.Add(daemon.RunRecoveryGrace),
-		NextPollAt:      quotaWaitDueAt(evidence, quotaWaitScheduleStartedAt(event)),
-		RecoveryEventAt: event.Timestamp,
+		Protocol:             "run-wait/v1",
+		RunID:                state.RunID,
+		BatchID:              batchID,
+		Issue:                state.IssueNumber(),
+		Branch:               branch,
+		BaseBranch:           baseBranch,
+		AdmissionMode:        int(ModeContinue),
+		ReuseSession:         true,
+		UsageLimitProbe:      true,
+		UsageLimitProbeFirst: probeFirstClaimedBy(state, batchID),
+		OperationID:          "quota:" + state.RunID,
+		LeaseExpiresAt:       event.Timestamp.Add(daemon.RunRecoveryGrace),
+		NextPollAt:           quotaWaitDueAt(evidence, quotaWaitScheduleStartedAt(event)),
+		RecoveryEventAt:      event.Timestamp,
 	}, true
+}
+
+// probeFirstClaimedBy reports whether the Run's latest await is the
+// probe-first claim batch made when it took over the quota wait. A claim by
+// another batch is stale: that continuation ended before its probe resolved,
+// and the next continuation claims afresh.
+func probeFirstClaimedBy(state events.RunState, batchID string) bool {
+	event := state.AwaitEvent
+	if event == nil || batchID == "" || !state.IsAwaiting() || state.IsCapacityQueued() {
+		return false
+	}
+	return payloadBoolValue(event.Payload, "usage_limit_probe_first") &&
+		strings.TrimSpace(payloadStringValue(event.Payload, "batch_id")) == batchID
 }
 
 func ciRecoveryAwaitWait(state events.RunState) (daemon.RunWait, bool) {

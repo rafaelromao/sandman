@@ -53,6 +53,18 @@ batch-local implementation admission and the review daemon's provider-wide gate.
   remains daemon-wide and keeps its fixed ten-minute schedule; implementation
   reset evidence does not alter reviewer policy.
 
+> **Later change (annotated 2026-12-09, #3074):**
+> [ADR-0068](0068-user-editable-quota-phrases-and-probe-first-recovery.md)
+> amends this decision. OpenCode v1/v2 now extract a trusted reset from their
+> terminal `error` record and Claude Code also accepts a pipe epoch, so every
+> built-in preset schedules at a trusted reset. Reviewer quota recovery now
+> schedules at the review agent's trusted reset (ten-minute fallback) instead
+> of a fixed ten-minute cadence, and a restarted daemon probes once first. A
+> continuation that takes over another batch's quota wait no longer honors the
+> durable `RunWait.NextPollAt` first: it probes once immediately, then the
+> probe's result schedules any next wait. Quota phrases moved to the
+> user-editable `.sandman/agent-quota.md`.
+
 ## Consequences
 
 ### Positive

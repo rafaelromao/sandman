@@ -131,6 +131,7 @@ func TestLayout_ScaffoldAndReviewPaths(t *testing.T) {
 		{"PromptPath", l.PromptPath(), filepath.Join(l.SandmanDir, "prompt.md")},
 		{"ReviewPromptPath", l.ReviewPromptPath(), filepath.Join(l.ReviewsDir(), "review-prompt.md")},
 		{"QualityRulesPath", l.QualityRulesPath(), filepath.Join(l.ReviewsDir(), "quality-rules.md")},
+		{"AgentQuotaPath", l.AgentQuotaPath(), filepath.Join(l.SandmanDir, "agent-quota.md")},
 		{"ReviewSocketPath", l.ReviewSocketPath(), filepath.Join(l.ReviewsDir(), "review.sock")},
 	}
 	for _, tc := range cases {

@@ -20,7 +20,7 @@ import (
 // The layout covers four groups:
 //
 //	(a) Scaffold state under SandmanDir: DockerfilePath, ConfigPath,
-//	    PromptPath.
+//	    PromptPath, AgentQuotaPath.
 //	(b) Repo-global state: BatchesIndexPath, EventsLogPath, plus StateDir
 //	    and its children (PromptVersionPath, BadgeControlFilePath,
 //	    PRHeadShaPath, PRReviewRegistrationPath, PRAddressedCommentsPath).
@@ -92,6 +92,12 @@ func (l Layout) DockerfilePath() string {
 // ConfigPath returns the sandman config file: <repo>/.sandman/config.yaml
 func (l Layout) ConfigPath() string {
 	return filepath.Join(l.SandmanDir, "config.yaml")
+}
+
+// AgentQuotaPath returns the user-editable quota phrase file:
+// <repo>/.sandman/agent-quota.md
+func (l Layout) AgentQuotaPath() string {
+	return filepath.Join(l.SandmanDir, "agent-quota.md")
 }
 
 // PromptPath returns the default task prompt file: <repo>/.sandman/prompt.md
