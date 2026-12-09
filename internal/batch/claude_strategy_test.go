@@ -253,6 +253,7 @@ func TestClaudeUsageLimitLine(t *testing.T) {
 		want bool
 	}{
 		{name: "session limit result", line: claudeUsageLimitResult, want: true},
+		{name: "5-hour limit result", line: `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your 5-hour limit · resets 2:50am (UTC)"}`, want: true},
 		{name: "weekly limit result", line: `{"type":"result","is_error":true,"result":"You've hit your weekly limit · resets Mon 9am"}`, want: true},
 		{name: "opus limit result", line: `{"type":"result","is_error":true,"result":"You've hit your Opus limit"}`, want: true},
 		{name: "sonnet limit result", line: `{"type":"result","is_error":true,"result":"You've hit your Sonnet limit"}`, want: true},

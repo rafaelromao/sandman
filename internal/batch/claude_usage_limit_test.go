@@ -29,11 +29,24 @@ func TestUsageLimitAwait_ClaudeSchedulesAtProviderReset(t *testing.T) {
 	testClaudeUsageLimitRecovery(t, false, now, now.Add(37*time.Minute))
 }
 
+// Claude Code 2.1.337 reports the session limit as the 5-hour limit. This is
+// the wording of a Run that spent its ordinary retries instead of waiting.
+func TestUsageLimitAwait_ClaudeFiveHourLimitSchedulesAtProviderReset(t *testing.T) {
+	now := time.Date(2026, time.December, 9, 0, 13, 25, 0, time.UTC)
+	reset := time.Date(2026, time.December, 9, 2, 50, 0, 0, time.UTC)
+	testClaudeUsageLimitRecoveryWithMessage(t, "You've hit your 5-hour limit · resets 2:50am (UTC)", false, now, reset)
+}
+
 func TestAFKContinuityContract_ClaudeLimitWithHistoricalClosedPR(t *testing.T) {
 	testClaudeUsageLimitRecovery(t, true)
 }
 
 func testClaudeUsageLimitRecovery(t *testing.T, historicalClosedPR bool, resetTimes ...time.Time) {
+	t.Helper()
+	testClaudeUsageLimitRecoveryWithMessage(t, "You've hit your session limit", historicalClosedPR, resetTimes...)
+}
+
+func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, historicalClosedPR bool, resetTimes ...time.Time) {
 	t.Helper()
 	root := t.TempDir()
 	t.Chdir(root)
@@ -52,7 +65,7 @@ func testClaudeUsageLimitRecovery(t *testing.T, historicalClosedPR bool, resetTi
 		sb.limitStream = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` +
 			strconv.FormatInt(resetAt.Unix(), 10) +
 			`}}` + "\n" +
-			`{"type":"result","subtype":"error","is_error":true,"result":"You've hit your session limit"}` + "\n"
+			`{"type":"result","subtype":"error","is_error":true,"result":"` + limitMessage + `"}` + "\n"
 	}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
 		issues: map[int]*github.Issue{42: {Number: 42, Title: "Claude usage limit", State: "closed"}},

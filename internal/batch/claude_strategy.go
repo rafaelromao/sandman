@@ -160,6 +160,8 @@ func (s claudeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time)
 // limits ("monthly spend limit", "shared budget", ...) are deliberately
 // absent: they do not reset within that window.
 var claudeUsageLimitLiterals = []string{
+	// Claude Code 2.1.337 and later name the session limit by its window.
+	"hit your 5-hour limit",
 	"hit your session limit",
 	"hit your weekly limit",
 	"hit your opus limit",

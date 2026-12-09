@@ -386,8 +386,9 @@ if you want reuse.
 In print mode Claude Code ends the run at a subscription limit instead of
 waiting for the reset. Sandman recognises the limit on the final stream-json
 `result` record (a top-level `"type":"result"` with `"is_error":true`) when it
-contains one of these messages: `hit your session limit`, `hit your weekly
-limit`, `hit your Opus limit`, `hit your Sonnet limit`, or `Fable limit reached`.
+contains one of these messages: `hit your 5-hour limit`, `hit your session
+limit`, `hit your weekly limit`, `hit your Opus limit`, `hit your Sonnet limit`,
+or `Fable limit reached`.
 The run then emits `run.await` with `await_reason: usage-limit`. If Claude's
 authoritative provider output contains a validated reset time, implementation
 recovery schedules at that reset; otherwise Sandman uses ten-minute fallback
