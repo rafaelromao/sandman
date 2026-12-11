@@ -48,6 +48,25 @@ func TestReviewCmd_RejectsPositionalArgumentsBeforeLoadingConfig(t *testing.T) {
 	}
 }
 
+func TestReviewCmd_RejectsAgentFlag(t *testing.T) {
+	deps := Dependencies{ConfigStore: &fakeStore{config: &config.Config{DefaultAgent: "opencode"}}}
+	prev := reviewDaemonRunner
+	reviewDaemonRunner = func(context.Context, Dependencies, *config.Config, reviewDaemonOptions, io.Writer) error {
+		return nil
+	}
+	t.Cleanup(func() { reviewDaemonRunner = prev })
+
+	cmd := NewReviewCmd(deps)
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--agent", "claude"})
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "unknown flag: --agent") {
+		t.Fatalf("review --agent error = %v, want unknown-flag error", err)
+	}
+}
+
 func TestReviewCmd_ForwardsDaemonOptions(t *testing.T) {
 	cfg := &config.Config{DefaultReviewAgent: "opencode"}
 	deps := Dependencies{ConfigStore: &fakeStore{config: cfg}, RepoRoot: t.TempDir()}
@@ -61,12 +80,12 @@ func TestReviewCmd_ForwardsDaemonOptions(t *testing.T) {
 	defer func() { reviewDaemonRunner = prev }()
 
 	cmd := NewReviewCmd(deps)
-	cmd.SetArgs([]string{"--sandbox", "worktree", "--container-capacity", "2", "--max-containers", "3", "--agent", "claude", "--model", "anthropic/claude", "--parallel", "4"})
+	cmd.SetArgs([]string{"--sandbox", "worktree", "--container-capacity", "2", "--max-containers", "3", "--model", "anthropic/claude", "--parallel", "4"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("execute daemon command: %v", err)
 	}
 	want := reviewDaemonOptions{Sandbox: "worktree", ContainerCapacity: 2, ContainerCapacitySet: true,
-		MaxContainers: 3, MaxContainersSet: true, Agent: "claude", Model: "anthropic/claude", Parallel: 4, ParallelSet: true}
+		MaxContainers: 3, MaxContainersSet: true, Model: "anthropic/claude", Parallel: 4, ParallelSet: true}
 	if got != want {
 		t.Fatalf("daemon options = %+v, want %+v", got, want)
 	}

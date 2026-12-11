@@ -22,7 +22,7 @@ func TestRun_RefusesClaudeAgentModelOnAnotherAgentBeforeAnyWork(t *testing.T) {
 			args:   []string{"--model", "claude-agent/sonnet", "42"},
 			wants: []string{
 				`--model "claude-agent/sonnet" cannot run on agent "opencode"`,
-				`set --agent to claude and --model to "sonnet"`,
+				`select the claude agent with ` + "`sandman init --agent claude`" + ` and retry with --model "sonnet"`,
 			},
 		},
 		{
@@ -31,12 +31,6 @@ func TestRun_RefusesClaudeAgentModelOnAnotherAgentBeforeAnyWork(t *testing.T) {
 			config: &config.Config{Agent: "opencode", ReviewCommand: "/oc review"},
 			args:   []string{"--continue", "--model", "claude-agent/sonnet", "42"},
 			wants:  []string{`--model "claude-agent/sonnet" cannot run on agent "opencode"`},
-		},
-		{
-			name:   "--agent and --model away from a claude default",
-			config: &config.Config{DefaultAgent: "claude", DefaultModel: "claude-agent/sonnet", ReviewCommand: "/oc review"},
-			args:   []string{"--agent", "opencode-v2", "--model", "claude-agent/sonnet", "42"},
-			wants:  []string{`--model "claude-agent/sonnet" cannot run on agent "opencode-v2"`},
 		},
 	}
 	for _, tc := range cases {
@@ -70,21 +64,35 @@ func TestRun_RefusesClaudeAgentModelOnAnotherAgentBeforeAnyWork(t *testing.T) {
 	}
 }
 
-// --agent alone never inherits another preset's model: the run gets the
-// agent's own preset default, so it is not refused.
-func TestRun_AgentFlagAloneDoesNotInheritAClaudeAgentModel(t *testing.T) {
+func TestRun_RejectsAgentFlag(t *testing.T) {
+	cmd := NewRunCmd(Dependencies{})
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--agent", "opencode-v2", "42"})
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "unknown flag: --agent") {
+		t.Fatalf("run --agent error = %v, want unknown-flag error", err)
+	}
+}
+
+// A model override remains validated against the agent selected in config.
+func TestRun_ModelOverrideUsesConfiguredAgent(t *testing.T) {
 	spy := &spyBatchRunner{result: &batch.Result{}}
 	deps := newRunDeps(t, spy)
-	deps.ConfigStore = &fakeStore{config: &config.Config{DefaultAgent: "claude", DefaultModel: "claude-agent/sonnet", ReviewCommand: "/oc review"}}
+	deps.ConfigStore = &fakeStore{config: &config.Config{DefaultAgent: "opencode-v2", DefaultModel: config.DefaultModelForAgent("opencode-v2")}}
 	cmd := NewRunCmd(deps)
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--agent", "opencode-v2", "42"})
+	cmd.SetArgs([]string{"--model", "openai/gpt-6.1-sol", "42"})
 
 	if err := cmd.Execute(); err != nil {
-		t.Fatalf("sandman run --agent opencode-v2: %v", err)
+		t.Fatalf("sandman run --model: %v", err)
 	}
-	if want := config.DefaultModelForAgent("opencode-v2"); spy.req.Model != want {
-		t.Fatalf("model = %q, want the opencode-v2 preset default %q", spy.req.Model, want)
+	if spy.req.Agent != "opencode-v2" {
+		t.Fatalf("agent = %q, want configured opencode-v2", spy.req.Agent)
+	}
+	if spy.req.Model != "openai/gpt-6.1-sol" {
+		t.Fatalf("model = %q, want explicit model override", spy.req.Model)
 	}
 }

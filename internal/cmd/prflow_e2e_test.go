@@ -171,7 +171,7 @@ func TestPRFlow_PodmanSandboxBinaryCommitsAndPushes(t *testing.T) {
 		writePRFlowPrompt(t, repoDir)
 
 		deps := prFlowSandboxDeps(repoDir, prFlowBranch, tc.name, prFlowIssueNumber)
-		out, err := runRootCommand(t, deps, "run", "--agent", tc.name, "--sandbox", "podman", strconv.Itoa(prFlowIssueNumber))
+		out, err := runRootCommand(t, deps, "run", "--sandbox", "podman", strconv.Itoa(prFlowIssueNumber))
 		t.Logf("sandman run returned err=%v output=%s", err, out)
 
 		logPath := filepath.Join(repoDir, ".sandman", "logs", fmt.Sprintf("%d.log", prFlowIssueNumber))
@@ -1273,7 +1273,6 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRuns(t *testing.T) {
 			{issue: parallelIssue151, branch: parallelBranch151, title: prFlowParallelTitle1, prBody: "Fixes #151", doubleReturn: "7"},
 		})
 		out, err = runRootCommand(t, deps, "run",
-			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "2",
 			"--container-capacity", "2",
@@ -1454,7 +1453,6 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRunsAutoCapacity(t *testing.T) {
 			{issue: parallelIssue151, branch: parallelBranch151, title: prFlowParallelTitle1, prBody: "Fixes #151", doubleReturn: "7"},
 		})
 		out, err = runRootCommand(t, deps, "run",
-			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "2",
 			"--container-capacity", "0",
@@ -1685,7 +1683,6 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 			{issue: parallelIssue152, branch: parallelBranch152, title: prFlowParallelTitle2, prBody: "Fixes #152", doubleReturn: "9", blockedBy: []int{parallelIssue150}},
 		})
 		out, err = runRootCommand(t, runDeps, "run",
-			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "1",
 			"--container-capacity", "1",

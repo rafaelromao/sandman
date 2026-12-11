@@ -844,7 +844,7 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	}
 	baseline := strings.TrimSpace(string(baselineOut))
 
-	runArgs := []string{"run", "--sandbox", "podman", "--agent", "opencode", "--template", taskTemplate, "1"}
+	runArgs := []string{"run", "--sandbox", "podman", "--template", taskTemplate, "1"}
 	out, err := runSandmanBinaryWithEnv(t, binPath, repoDir, ghShimDir, runArgs)
 	t.Logf("sandman run returned err=%v\noutput:\n%s", err, out)
 	if err != nil {

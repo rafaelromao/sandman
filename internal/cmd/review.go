@@ -45,7 +45,6 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 			ccSet := cmd.Flags().Changed("container-capacity")
 			mcFlag, _ := cmd.Flags().GetInt("max-containers")
 			mcSet := cmd.Flags().Changed("max-containers")
-			agentFlag, _ := cmd.Flags().GetString("agent")
 			modelFlag, _ := cmd.Flags().GetString("model")
 			variantFlag, _ := cmd.Flags().GetString("variant")
 			variantFlag = strings.TrimSpace(variantFlag)
@@ -58,11 +57,6 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 			}
 			if mcSet && mcFlag < 0 {
 				return MarkUsage(fmt.Errorf("max_containers must be 0 or greater"))
-			}
-
-			reviewAgentName := strings.TrimSpace(agentFlag)
-			if reviewAgentName == "" {
-				reviewAgentName = cfg.EffectiveReviewAgent()
 			}
 
 			repoRoot := deps.RepoRoot
@@ -85,17 +79,16 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 			// process startup, not per tick, because the
 			// existing `d.busy` serializes per-tick scans and the
 			// warning is informational.
-			warnOpencodeVersionMismatch(cmd, reviewAgentName, sandboxFlag, repoRoot, cfg)
+			warnOpencodeVersionMismatch(cmd, cfg.EffectiveReviewAgent(), sandboxFlag, repoRoot, cfg)
 
 			parallelSet := cmd.Flags().Changed("parallel")
 			opts := reviewDaemonOptions{Sandbox: sandboxFlag, ContainerCapacity: ccFlag, ContainerCapacitySet: ccSet,
-				MaxContainers: mcFlag, MaxContainersSet: mcSet, Agent: agentFlag, Model: modelFlag,
+				MaxContainers: mcFlag, MaxContainersSet: mcSet, Model: modelFlag,
 				Variant: variantFlag, VariantSet: cmd.Flags().Changed("variant"), Parallel: parallelFlag, ParallelSet: parallelSet}
 			return reviewDaemonRunner(cmd.Context(), deps, cfg, opts, cmd.ErrOrStderr())
 		},
 	}
 
-	cmd.Flags().String("agent", "", "Override default_review_agent for this run")
 	cmd.Flags().String("model", "", "Override default_review_model for this run")
 	cmd.Flags().String("variant", "", "Override review_variant for this run")
 	cmd.Flags().String("sandbox", "", "Sandbox mode: podman (default), docker, or worktree")
@@ -140,7 +133,7 @@ type reviewDaemonOptions struct {
 	Sandbox                                string
 	ContainerCapacity, MaxContainers       int
 	ContainerCapacitySet, MaxContainersSet bool
-	Agent, Model, Variant                  string
+	Model, Variant                         string
 	VariantSet                             bool
 	Parallel                               int
 	ParallelSet                            bool
@@ -165,7 +158,6 @@ func newReviewDaemon(deps Dependencies, cfg *config.Config, layout paths.Layout,
 	d.ContainerCapacitySet = opts.ContainerCapacitySet
 	d.MaxContainers = opts.MaxContainers
 	d.MaxContainersSet = opts.MaxContainersSet
-	d.Agent = opts.Agent
 	d.Model = opts.Model
 	d.Variant = opts.Variant
 	d.VariantSet = opts.VariantSet

@@ -18,7 +18,7 @@ Each blind round works as follows:
   general-purpose subagent in the implementation worktree. Its entire user
   message is the review prompt; it receives no implementation summary, plan,
   conversation history, or extra instructions. It uses the harness's default
-  model, not `review_agent`, `review_model`, or `review_variant`.
+  model, not `review_model` or `review_variant`.
 - **Exact daemon prompt.** One derivation shared with the review daemon renders
   the prompt for the same pull request and head: linked work item acceptance
   criteria, prior-review existence and context, formal reviews, inline comments,
@@ -426,7 +426,7 @@ Complexity analyzers are a **reviewer-only** capability. They are not invoked an
 ## See also
 
 - [Commands Reference](commands.md#sandman-review) — full `sandman review` flags
-- [Configuration](configuration.md) — `review_command`, `review_agent`, `review_model`, `review_variant`, and `parallel_reviews`
+- [Configuration](configuration.md) — `agent`, `review_command`, `review_model`, `review_variant`, and `parallel_reviews`
 - [Portal](portal.md) — watching review runs in the browser
 - [Sandman Skills](skills.md) — how skills resolve the review command and run a blind round
 - [ADR-0059](../adr/0059-blind-review-as-the-default-pull-request-review.md) — blind review as the default pull-request review

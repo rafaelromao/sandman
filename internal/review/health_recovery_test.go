@@ -107,7 +107,7 @@ func newClaudeRepairDaemon(t *testing.T, script string, review func(context.Cont
 	if err := os.MkdirAll(base, 0755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "sonnet", Sandbox: "podman", WorktreeDir: ".sandman/worktrees"}
+	cfg := &config.Config{DefaultAgent: "claude", DefaultReviewModel: "sonnet", Sandbox: "podman", WorktreeDir: ".sandman/worktrees"}
 	log := &events.JSONLLogger{Path: filepath.Join(base, "events.jsonl")}
 	orchestrator := batch.NewOrchestrator(nil, &prompt.Engine{}, healthConfigStore{cfg}, log, batch.WithErrorLog(io.Discard))
 	gh := &fakeGH{prs: []github.PR{{Number: 17, State: "open", UpdatedAt: time.Now()}},

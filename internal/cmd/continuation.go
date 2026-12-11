@@ -132,18 +132,15 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 
 	firstIssue := issues[0]
 
-	// Tunables (agent, model, parallel, retries, sandbox, container
-	// tunables, review command) are intentionally read from current
-	// CLI flags / config defaults only; the prior run's event payload
+	// Tunables (model, parallel, retries, sandbox, container tunables,
+	// review command) are intentionally read from current CLI flags /
+	// config defaults only; the prior run's event payload
 	// is not consulted. Worktree identity (branch, base_branch, task
 	// prompt, previous run id, issue mode) is still pinned to the
 	// preserved worktree via the per-issue maps above and the
 	// BaseBranch layering in run.go.
 
-	agentName := strings.TrimSpace(cmdFlag(cmd, "agent"))
-	if agentName == "" {
-		agentName = strings.TrimSpace(cfg.DefaultAgent)
-	}
+	agentName := strings.TrimSpace(cfg.DefaultAgent)
 	if agentName == "" {
 		agentName = strings.TrimSpace(cfg.Agent)
 	}

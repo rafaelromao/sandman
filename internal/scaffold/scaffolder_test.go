@@ -77,11 +77,11 @@ func TestScaffold_PersistsRuntimeDefaults(t *testing.T) {
 	if !strings.Contains(content, "model: opencode/big-pickle") {
 		t.Errorf("scaffolded config missing %q, got:\n%s", "model: opencode/big-pickle", content)
 	}
-	if !strings.Contains(content, "review_agent: opencode") {
-		t.Errorf("scaffolded config missing %q, got:\n%s", "review_agent: opencode", content)
+	if strings.Contains(content, "review_agent:") {
+		t.Errorf("scaffolded config persisted unsupported review_agent key:\n%s", content)
 	}
-	if !strings.Contains(content, "review_model: opencode/big-pickle") {
-		t.Errorf("scaffolded config missing %q, got:\n%s", "review_model: opencode/big-pickle", content)
+	if strings.Contains(content, "review_model:") {
+		t.Errorf("scaffolded config persisted a derived review_model:\n%s", content)
 	}
 }
 

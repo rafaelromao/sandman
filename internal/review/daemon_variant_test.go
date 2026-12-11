@@ -2,6 +2,8 @@ package review
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -30,7 +32,7 @@ func TestDaemon_ReviewVariantPrecedenceReachesBatchRequest(t *testing.T) {
 			}
 			runner := &capturedRequest{}
 			d, _, _ := newDaemonForTest(t, gh, runner, &config.Config{
-				DefaultReviewAgent: "opencode",
+				DefaultAgent:       "opencode",
 				DefaultReviewModel: "opencode/foo",
 				ReviewVariant:      test.configured,
 			})
@@ -66,7 +68,7 @@ func TestDaemon_QuotaProbePreservesResolvedReviewVariant(t *testing.T) {
 			t.Run(agent+"/"+tc.name, func(t *testing.T) {
 				runner := &quotaProbeRunner{}
 				d := &Daemon{
-					Config: &config.Config{DefaultReviewAgent: agent, DefaultReviewModel: "provider/reviewer", Variant: "implementation-only", ReviewVariant: tc.configured},
+					Config: &config.Config{DefaultAgent: agent, DefaultReviewModel: "provider/reviewer", Variant: "implementation-only", ReviewVariant: tc.configured},
 					Runner: runner, Variant: tc.cli, VariantSet: tc.cliSet,
 				}
 				if recovered, _ := d.quotaProbeRecovered(context.Background()); !recovered {
@@ -87,5 +89,81 @@ func TestDaemon_QuotaProbePreservesResolvedReviewVariant(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDaemon_UsesConfiguredAgentDespiteLegacyReviewAgent(t *testing.T) {
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte("agent: claude\nmodel: opus\nvariant: implementation-only\nreview_agent: opencode\nreview_model: openai/gpt-5\nreview_variant: reviewer-high\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+
+	gh := &fakeGH{
+		prs:      []github.PR{{Number: 42, State: "open"}},
+		comments: map[int][]github.PRComment{42: {{ID: "100", Body: "/sandman review", CreatedAt: now}}},
+		prFetch:  map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "body"}},
+	}
+	runner := &capturedRequest{}
+	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
+	d.Clock = func() time.Time { return now }
+
+	tickAndWait(t, d, context.Background())
+	if runner.calls != 1 {
+		t.Fatalf("expected one batch request, got %d", runner.calls)
+	}
+	if runner.last.Agent != "claude" {
+		t.Fatalf("review agent = %q, want configured agent %q", runner.last.Agent, "claude")
+	}
+	if runner.last.Model != "openai/gpt-5" {
+		t.Fatalf("review model = %q, want configured review model %q", runner.last.Model, "openai/gpt-5")
+	}
+	if runner.last.Variant != "reviewer-high" {
+		t.Fatalf("review variant = %q, want configured review variant %q", runner.last.Variant, "reviewer-high")
+	}
+}
+
+func TestDaemon_ReviewModelFollowsConfiguredAgentUnlessExplicitOverride(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		config string
+		model  string
+		want   string
+	}{
+		{
+			name:   "derived model follows configured agent preset",
+			config: "agent: claude\n",
+			want:   "sonnet",
+		},
+		{
+			name:   "explicit configured model remains independent",
+			config: "agent: claude\nreview_model: sonnet\n",
+			want:   "sonnet",
+		},
+		{
+			name:   "CLI model overrides explicit config",
+			config: "agent: claude\nreview_model: sonnet\n",
+			model:  "openai/gpt-5",
+			want:   "openai/gpt-5",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(test.config), 0600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			d := &Daemon{Config: cfg, Model: test.model}
+			if got := d.effectiveModel(); got != test.want {
+				t.Fatalf("effective model = %q, want %q", got, test.want)
+			}
+		})
 	}
 }

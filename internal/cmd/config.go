@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/spf13/cobra"
@@ -74,6 +75,9 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 		Args:               wrapArgs(cobra.ExactArgs(2)),
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.EqualFold(strings.TrimSpace(args[0]), "agent") {
+				return MarkUsage(fmt.Errorf("agent can only be changed with `sandman init --agent`"))
+			}
 			cfg, err := store.Load()
 			if err != nil {
 				return err

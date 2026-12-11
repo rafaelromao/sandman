@@ -9,8 +9,8 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 )
 
-// The review daemon refuses a claude-agent model on another agent at startup,
-// naming the flags, before it scans or launches anything.
+// The review daemon refuses a claude-agent model on the configured agent at
+// startup, before it scans or launches anything.
 func TestDaemon_RunFailsFastOnClaudeAgentModelForAnotherAgent(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -21,14 +21,7 @@ func TestDaemon_RunFailsFastOnClaudeAgentModelForAnotherAgent(t *testing.T) {
 	}{
 		{
 			name:   "--model on a configured opencode-v2 reviewer",
-			config: &config.Config{DefaultReviewAgent: "opencode-v2", DefaultReviewModel: "openai/gpt-6.1-sol"},
-			model:  "claude-agent/opus",
-			want:   `--model "claude-agent/opus" cannot run on agent "opencode-v2"`,
-		},
-		{
-			name:   "--agent and --model away from a configured claude reviewer",
-			config: &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "claude-agent/opus"},
-			agent:  "opencode-v2",
+			config: &config.Config{DefaultAgent: "opencode-v2", DefaultReviewModel: "openai/gpt-6.1-sol"},
 			model:  "claude-agent/opus",
 			want:   `--model "claude-agent/opus" cannot run on agent "opencode-v2"`,
 		},
@@ -37,7 +30,7 @@ func TestDaemon_RunFailsFastOnClaudeAgentModelForAnotherAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &capturedRequest{}
 			d, _, _ := newDaemonForTest(t, &fakeGH{}, runner, tc.config)
-			d.Agent, d.Model = tc.agent, tc.model
+			d.Model = tc.model
 			d.Trigger = make(chan struct{}, 1)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -49,8 +42,8 @@ func TestDaemon_RunFailsFastOnClaudeAgentModelForAnotherAgent(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("Run error = %v, want it to mention %q", err, tc.want)
 				}
-				if !strings.Contains(err.Error(), `set --agent to claude and --model to "opus"`) {
-					t.Errorf("Run error %q does not give the fix with the flags", err)
+				if !strings.Contains(err.Error(), `sandman init --agent claude`) {
+					t.Errorf("Run error %q does not give the init command to fix the agent", err)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("Run did not fail fast for a refused review pairing")
