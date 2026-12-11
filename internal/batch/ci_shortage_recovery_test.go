@@ -321,12 +321,12 @@ func (h *shortageHarness) persist(t *testing.T, verdict lifecycleVerdict) {
 
 func shortageFailure(jobID int64, attempt int, name string, classification github.ManagedCIFailureClassification, conclusion string) (github.ManagedCIFailureEvidence, github.ManagedCIJobEvidence) {
 	return github.ManagedCIFailureEvidence{
-		JobID: jobID, RunID: 101, Attempt: attempt, CheckName: name,
-		DetailsURL:     "https://github.com/owner/repo/actions/runs/101/job/" + strconv.FormatInt(jobID, 10),
-		Classification: classification,
-	}, github.ManagedCIJobEvidence{
-		JobID: jobID, RunID: 101, Attempt: attempt, Name: name, Status: "completed", Conclusion: conclusion,
-	}
+			JobID: jobID, RunID: 101, Attempt: attempt, CheckName: name,
+			DetailsURL:     "https://github.com/owner/repo/actions/runs/101/job/" + strconv.FormatInt(jobID, 10),
+			Classification: classification,
+		}, github.ManagedCIJobEvidence{
+			JobID: jobID, RunID: 101, Attempt: attempt, Name: name, Status: "completed", Conclusion: conclusion,
+		}
 }
 
 func TestShortageRecovery_RequestScope(t *testing.T) {
