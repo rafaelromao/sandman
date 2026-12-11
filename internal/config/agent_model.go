@@ -56,13 +56,13 @@ func exclusiveModelProviderOwner(model string) (string, AgentPreset, bool) {
 }
 
 // ValidateAgentModels checks every agent and model pairing the config makes:
-// model with agent, review_model (as stored) with the review agent, and each
-// agents.<name>.model with its agent, in name order.
+// model and review_model with agent, and each agents.<name>.model with its
+// agent, in name order.
 func (c *Config) ValidateAgentModels() error {
 	if err := c.validateAgentModel(AgentModelKeys{Agent: "agent", Model: "model"}, c.DefaultAgent, c.DefaultModel); err != nil {
 		return err
 	}
-	if err := c.validateAgentModel(AgentModelKeys{Agent: "review_agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.DefaultReviewModel); err != nil {
+	if err := c.validateAgentModel(AgentModelKeys{Agent: "agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.EffectiveReviewModel()); err != nil {
 		return err
 	}
 	names := make([]string, 0, len(c.Agents))

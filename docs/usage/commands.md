@@ -23,7 +23,7 @@ sandman init [flags]
 |------|---------|-------------|
 | `--build-tools` | `""` | Build tools preset (`generic`, `dotnet`, `go`, `node`, `python`, `rust`, `elixir`, `ruby`, `java`) |
 | `--tool-version` | `""` | Version selector (`latest`, `lts`, `repo`, or semver shorthand) |
-| `--agent` | `""` | Default built-in agent preset for `init` (`opencode`, `opencode-v2`, or `claude`); new projects default to `opencode-v2`, existing selections are preserved; also becomes `review_agent`, and the preset's default model becomes `model` and `review_model` |
+| `--agent` | `""` | Default built-in agent preset for `init` (`opencode`, `opencode-v2`, or `claude`); new projects default to `opencode-v2`, existing selections are preserved; the preset's default model becomes `model` and the unset review model follows that preset |
 | `--model` | `""` | Default model for the agent |
 | `--variant` | `""` | Default provider-specific implementation model variant |
 | `--parallel` | `-1` | Default parallel container count (`-1` = use config default 1) |
@@ -267,7 +267,7 @@ The daemon's review path is **daemon-as-poster**: the reviewer agent writes its 
 | `--parallel` | `0` | Override parallel_reviews for this run; `0` uses the configured value |
 | `--container-capacity` | `0` | Maximum concurrent agent runs per container; `0` means unlimited |
 | `--max-containers` | `0` | Maximum number of containers to run at once; `0` means no cap (unbounded pool) |
-| `--agent` | `""` | Override `review_agent` for this run; an agent on another preset needs `--model` unless `review_model` suits it |
+| `--agent` | `""` | Override configured `agent` for this daemon process; an explicit `review_model` from another preset is not carried over without `--model` |
 | `--model` | `""` | Override `review_model` for this run |
 | `--variant` | `""` | Override `review_variant` for this run; trimmed and forwarded as one argument only when non-empty |
 | `--sandbox` | `""` (config default: `podman`) | Sandbox mode for the review run |
@@ -288,7 +288,6 @@ sandman config set <key> <value>
 | `agent` | string | `opencode` |
 | `model` | string | `opencode/big-pickle` |
 | `variant` | string | `""` |
-| `review_agent` | string | `opencode` |
 | `review_model` | string | `opencode/big-pickle` |
 | `review_variant` | string | `""` |
 | `build_tools` | string | `node` |
@@ -310,6 +309,10 @@ sandman config set <key> <value>
 `review_command` may be an empty string. An absent, empty, or whitespace-only
 value selects blind review; a non-empty value selects delegated review. Setting
 it explicitly to `""` is a real selection, not a request to restore the default.
+
+The legacy `review_agent` key is ignored and dropped on config save. Delegated
+reviews use `agent` unless `sandman review --agent` overrides it for that
+daemon process.
 
 `sandman config set` only updates the project configuration. The shared `sandman` skill tree under `~/.agents/skills/sandman/` is the same for every repository and is not re-synced when `review_command`, `review_timeout`, or `git.base_branch` changes.
 

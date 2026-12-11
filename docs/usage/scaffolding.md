@@ -28,7 +28,7 @@ It also installs the shared Sandman skill folder into `~/.agents/skills/sandman/
 
 If `.sandman/` already exists, `sandman init` asks before overwriting in an interactive terminal.
 
-A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an explicit `--base-branch` replaces `git.base_branch`, and an explicit `--agent` switches the agent. `agent` becomes the new preset and `model` becomes `--model` or the preset's default model. A `review_agent` that followed the previous default agent moves too, with the new preset's default `review_model`; a separately chosen review agent is kept. `init` prints the keys it changed. Without `--agent`, re-running `init` keeps the configured built-in agent in the regenerated Dockerfile.
+A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an explicit `--base-branch` replaces `git.base_branch`, and an explicit `--agent` switches the agent. `agent` becomes the new preset and `model` becomes `--model` or the preset's default model. An unset `review_model` follows the new preset; an explicitly configured review model remains unchanged and is validated against it. `init` prints the keys it changed. Without `--agent`, re-running `init` keeps the configured built-in agent in the regenerated Dockerfile.
 
 Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` without `--ca-cert` keeps them and renders them into the regenerated Dockerfile.
 
@@ -304,7 +304,7 @@ Useful init flags:
 
 | Flag | Purpose |
 |------|---------|
-| `--agent` | Default built-in agent preset (`opencode`, `opencode-v2`, or `claude`); it is installed in the Dockerfile and written as `agent` and `review_agent`, with the preset's default model |
+| `--agent` | Default built-in agent preset (`opencode`, `opencode-v2`, or `claude`); it is installed in the Dockerfile and written as `agent`, with the preset's default model; an unset `review_model` follows it |
 | `--model` | Default agent model |
 | `--variant` | Default provider-specific implementation model variant |
 | `--build-tools` | Build-tools preset |

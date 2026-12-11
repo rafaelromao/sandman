@@ -18,8 +18,8 @@ func TestInitNewProjectDefaultsToOpenCodeV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "opencode-v2" || cfg.DefaultReviewAgent != "opencode-v2" {
-		t.Fatalf("agents = %q/%q; want opencode-v2 for implementation and review", cfg.DefaultAgent, cfg.DefaultReviewAgent)
+	if cfg.DefaultAgent != "opencode-v2" || cfg.EffectiveReviewAgent() != "opencode-v2" {
+		t.Fatalf("agents = %q/%q; want opencode-v2 for implementation and review", cfg.DefaultAgent, cfg.EffectiveReviewAgent())
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
 	if err != nil {

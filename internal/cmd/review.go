@@ -95,7 +95,7 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().String("agent", "", "Override default_review_agent for this run")
+	cmd.Flags().String("agent", "", "Override configured agent for this daemon process")
 	cmd.Flags().String("model", "", "Override default_review_model for this run")
 	cmd.Flags().String("variant", "", "Override review_variant for this run")
 	cmd.Flags().String("sandbox", "", "Sandbox mode: podman (default), docker, or worktree")

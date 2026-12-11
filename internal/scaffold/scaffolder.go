@@ -735,10 +735,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if model == "" {
 		model = config.DefaultModelForAgent(defaultAgent)
 	}
-	reviewModel := opts.ReviewModel
-	if reviewModel == "" {
-		reviewModel = config.DefaultModelForAgent(defaultAgent)
-	}
+	reviewModel := strings.TrimSpace(opts.ReviewModel)
 
 	retries, err := resolveRetries(opts.Retries)
 	if err != nil {
@@ -758,7 +755,6 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		DefaultAgent:          defaultAgent,
 		DefaultModel:          model,
 		Variant:               strings.TrimSpace(opts.Variant),
-		DefaultReviewAgent:    defaultAgent,
 		DefaultReviewModel:    reviewModel,
 		ReviewVariant:         strings.TrimSpace(opts.ReviewVariant),
 		BuildTools:            preset.Name,
@@ -776,6 +772,9 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		Git: config.GitConfig{
 			BaseBranch: s.resolveBaseBranch(repoRoot, opts),
 		},
+	}
+	if err := cfg.ValidateAgentModels(); err != nil {
+		return fmt.Errorf("validate config: %w", err)
 	}
 
 	configUpdate := ""
@@ -971,7 +970,7 @@ func (s *Scaffolder) resolveDefaultAgent(opts Options, preserved *config.Config)
 
 // validateInitAgentModels refuses a --model or --review-model the agent init
 // resolves may not run (config.ValidateAgentModel), before init writes
-// anything. Init records that agent for reviews too. On a re-init the agent
+// anything. Reviews use the same configured agent. On a re-init the agent
 // resolves through the preserved config, so an agents.<name>.preset override
 // decides its preset.
 func validateInitAgentModels(agent string, opts Options, preserved *config.Config) error {
@@ -1020,10 +1019,10 @@ func setPreservedBaseBranch(configPath string, cfg *config.Config, base string) 
 
 // switchPreservedAgent applies an explicit `init --agent` to a preserved
 // config.yaml: the default agent becomes agent, and the model becomes the
-// --model value or the agent's preset default. A review agent that followed
-// the previous default agent moves with it and gets the new agent's default
-// review model; a separately chosen review agent is kept. It returns a
-// one-line description of the change, or "" when nothing changed.
+// --model value or the agent's preset default. A derived review model follows
+// the new agent; an explicit review model remains unchanged and is validated
+// against the new agent. It returns a one-line description of the change, or
+// "" when nothing changed.
 func switchPreservedAgent(configPath string, cfg *config.Config, agent, model string) (string, error) {
 	previous := strings.TrimSpace(cfg.DefaultAgent)
 	model = strings.TrimSpace(model)
@@ -1034,15 +1033,15 @@ func switchPreservedAgent(configPath string, cfg *config.Config, agent, model st
 		model = config.DefaultModelForAgent(agent)
 	}
 	updates := [][2]string{{"agent", agent}, {"model", model}}
-	if review := strings.TrimSpace(cfg.DefaultReviewAgent); previous != agent && (review == "" || review == previous) {
-		updates = append(updates, [2]string{"review_agent", agent}, [2]string{"review_model", config.DefaultModelForAgent(agent)})
-	}
 	var changed []string
 	for _, update := range updates {
 		if err := cfg.SetValue(update[0], update[1]); err != nil {
 			return "", fmt.Errorf("update config %s: %w", update[0], err)
 		}
 		changed = append(changed, update[0]+"="+update[1])
+	}
+	if err := cfg.ValidateAgentModels(); err != nil {
+		return "", fmt.Errorf("validate config: %w", err)
 	}
 	if err := config.Save(configPath, cfg); err != nil {
 		return "", fmt.Errorf("save config: %w", err)

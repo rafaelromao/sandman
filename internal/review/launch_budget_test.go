@@ -101,22 +101,26 @@ func (launchBudgetRepoFailure) RepoName(context.Context) (string, error) {
 	return "", errors.New("repository lookup unavailable")
 }
 
-func TestReviewerPreparationFailuresRemainRetryable(t *testing.T) {
-	for _, failure := range []string{"agent", "model", "repository"} {
+func TestReviewerModelAndRepositoryPreparationFailuresRemainRetryable(t *testing.T) {
+	for _, failure := range []string{"model", "repository"} {
 		t.Run(failure, func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
 			gh := launchBudgetGitHub{&fakeGH{prFetch: map[int]*github.PR{17: {Number: 17, HeadRefOid: "head"}}}}
-			cfg := &config.Config{}
-			if failure != "agent" {
-				cfg.DefaultReviewAgent = "custom"
-			}
-			if failure == "repository" {
+			cfg := &config.Config{DefaultAgent: "opencode"}
+			switch failure {
+			case "model":
+				cfg.DefaultAgent = "claude"
+				cfg.DefaultReviewModel = "sonnet"
+			case "repository":
 				cfg.DefaultReviewModel = "model"
 			}
 			runner := &failureRunner{err: errors.New("agent must not launch")}
 			for attempt := 1; attempt <= 4; attempt++ {
 				d := New(root, gh, &prompt.Engine{}, runner, cfg, &lockedBuffer{}, 1, true, nil)
+				if failure == "model" {
+					d.Agent = "opencode"
+				}
 				if failure == "repository" {
 					d.GitHub = launchBudgetRepoFailure{gh}
 				}

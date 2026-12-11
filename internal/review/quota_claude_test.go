@@ -19,7 +19,7 @@ const claudeReviewUsageLimitResult = `{"duration_api_ms":0,"stop_reason":"stop_s
 
 func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 	cfg := &config.Config{
-		DefaultReviewAgent: "opencode",
+		DefaultAgent:       "opencode",
 		DefaultReviewModel: "m",
 		Agents: map[string]config.Agent{
 			"other":    {Preset: "custom", Command: "other"},
@@ -52,7 +52,7 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 
 func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 	cfg := &config.Config{
-		DefaultReviewAgent: "opencode",
+		DefaultAgent:       "opencode",
 		DefaultReviewModel: "opencode/big-pickle",
 		Agents:             map[string]config.Agent{"fast-review": {Preset: "opencode", Model: "opencode/fast"}},
 	}
@@ -77,6 +77,13 @@ func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 	}
 }
 
+func TestReviewEffectiveModelFollowsDifferentAgentWhenUnset(t *testing.T) {
+	d := &Daemon{Config: &config.Config{DefaultAgent: "opencode"}, Agent: "claude"}
+	if got := d.effectiveModel(); got != "sonnet" {
+		t.Fatalf("effectiveModel() = %q, want selected claude preset default %q", got, "sonnet")
+	}
+}
+
 func TestReviewClaudeQuotaPauseClearsAfterCleanProbe(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	gh := &fakeGH{
@@ -90,7 +97,7 @@ func TestReviewClaudeQuotaPauseClearsAfterCleanProbe(t *testing.T) {
 		reviewResult: &batch.Result{Runs: []batch.AgentRunResult{{UsageLimitReached: true, Status: "failure"}}},
 		probeResult:  &batch.Result{Runs: []batch.AgentRunResult{{UsageLimitReached: false, Status: "success"}}},
 	}
-	cfg := &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "sonnet"}
+	cfg := &config.Config{DefaultAgent: "claude", DefaultReviewModel: "sonnet"}
 	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
 	d.Clock = func() time.Time { return now }
 	d.quotaProbeInterval = 10 * time.Minute

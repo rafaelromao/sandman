@@ -444,7 +444,8 @@ timestamp is diagnostic and distinct from the provider reset, not a hard
 deadline. A later `sandman run --continue` probes once at once instead of
 honoring a recorded wait, in case quota was restored. Spend and budget limits
 (`monthly spend limit`, `shared budget`, ...) are not awaited. The review
-daemon applies the same limit classification to `review_agent: claude` and
+daemon applies the same limit classification when the configured `agent` uses
+the `claude` preset and
 keeps its separate daemon-wide quota pause, scheduled at the trusted reset or
 ten minutes.
 
@@ -527,8 +528,8 @@ signed in. Sandman therefore refuses a `claude-agent` model on any agent other
 than `claude`: `opencode`, `opencode-v2`, or an agent without a preset, in any
 sandbox. It checks every pairing before anything runs:
 
-- loading `.sandman/config.yaml`: `model` with `agent`, `review_model` with
-  `review_agent`, and each `agents.<name>.model` with its agent;
+- loading `.sandman/config.yaml`: `model` and `review_model` with `agent`, and
+  each `agents.<name>.model` with its agent;
 - `sandman config set`, which leaves the file unchanged;
 - `sandman run --agent` / `--model`, before any GitHub lookup or worktree work;
 - `sandman review --agent` / `--model`, at startup;

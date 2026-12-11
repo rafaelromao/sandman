@@ -259,7 +259,6 @@ git:
 		"agent: opencode",
 		"model: openai/gpt-4.1",
 		"variant: ",
-		"review_agent: opencode",
 		"review_model: opencode/big-pickle",
 		"review_variant: ",
 		"build_tools: go",
@@ -281,6 +280,9 @@ git:
 	}
 
 	got := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if strings.Contains(buf.String(), "review_agent") {
+		t.Fatalf("config list exposed unsupported review_agent key: %q", buf.String())
+	}
 	if len(got) != len(want) {
 		t.Fatalf("unexpected line count: got %d, want %d; output: %q", len(got), len(want), buf.String())
 	}

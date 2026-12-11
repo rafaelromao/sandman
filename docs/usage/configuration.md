@@ -22,14 +22,11 @@ model: opencode/big-pickle
 # a variant is set without a resolved model.
 variant: ""
 
-# Default agent preset used for delegated review runs when `--agent` is omitted
-# in `sandman review`. Blind review uses the harness's default model instead.
-review_agent: opencode
-
-# Default model passed to the delegated review agent when `--model` is omitted
-# in `sandman review`. Defaults to the review agent's preset default model when
-# unset. Blind review does not use it.
-review_model: opencode/big-pickle
+# Optional model passed to the delegated review agent when `--model` is omitted
+# in `sandman review`. Defaults to the configured agent preset's model when
+# unset; preset-less custom agents keep the historical fallback.
+# Blind review does not use it.
+# review_model: openai/gpt-5
 
 # Optional provider-specific delegated review model variant. Empty disables
 # forwarding it to the built-in review command. Blind review does not use it.
@@ -118,13 +115,15 @@ git:
 
 ## Built-in presets
 
-Sandman has three built-in presets: `opencode` (OpenCode v1), `opencode-v2`, and `claude`. New `sandman init` projects default to `opencode-v2`; reinitialization preserves an existing agent selection. The runtime fallback for configs without an agent remains `opencode` for compatibility. `sandman init --agent <preset>` installs the chosen preset into the scaffolded Dockerfile and writes it as both `agent` and `review_agent`, with the preset's default model as `model` and `review_model`.
+Sandman has three built-in presets: `opencode` (OpenCode v1), `opencode-v2`, and `claude`. New `sandman init` projects default to `opencode-v2`; reinitialization preserves an existing agent selection. The runtime fallback for configs without an agent remains `opencode` for compatibility. `sandman init --agent <preset>` installs the chosen preset into the scaffolded Dockerfile and writes it as `agent`, with the preset's default model as `model`. Delegated review uses the same `agent`; an unset `review_model` follows that preset's default, while an explicitly configured review model remains independent.
 
 When you use the `opencode` preset, install the `opencode-shell-strategy` plugin first. Sandman runs OpenCode without a TTY/PTY, so this plugin prevents interactive shell commands from hanging during runs. OpenCode subagents inherit the same instructions.
 
 The `claude` preset (experimental in v1) runs the unmodified Claude Code CLI in print mode and is how you use a Claude subscription with Sandman. See [Agent Compatibility](agent-compatibility.md#claude-code) for authentication, permissions, and its limitations.
 
-A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `review_agent`, and `agents.<name>.model`, and in the `--agent` / `--model` flags of `run`, `review` and `init` (and `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
+A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `agent`, and `agents.<name>.model`, and in the `--agent` / `--model` flags of `run`, `review` and `init` (and `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
+
+The legacy `review_agent` YAML key is ignored and is not supported by `sandman config get/set/list`. Saving a config drops it. Use `agent` to select the shared implementation and delegated-review preset; `sandman review --agent` remains a per-process override.
 
 For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the preset passes it to containers by name only, so the value stays off command lines and out of `.sandman/`. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
 
@@ -343,10 +342,10 @@ round-trips through configuration, `config get`, the scaffold, the Run's Task,
 and `run.started` / `run.continued` events. Setting it to an empty string
 (`sandman config set review_command ""`) selects blind review explicitly.
 
-Blind review uses the harness's default model, not `review_agent`,
-`review_model`, or `review_variant`. Those values configure the review daemon
-and delegated review runs. `review_timeout` and its polling plan also apply only
-to delegated review. See [Reviews](reviews.md#blind-review-default).
+Blind review uses the harness's default model, not `review_model` or
+`review_variant`. Those values configure delegated review runs.
+`review_timeout` and its polling plan also apply only to delegated review. See
+[Reviews](reviews.md#blind-review-default).
 
 ## Delegated review timeout
 

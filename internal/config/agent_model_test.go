@@ -48,17 +48,12 @@ func TestLoad_RefusesClaudeAgentModelsOnEveryPairingAndOtherAgent(t *testing.T) 
 		wants   []string
 	}{
 		{
-			name:    "review_model on the review agent",
-			content: "agent: claude\nmodel: sonnet\nreview_agent: opencode-v2\nreview_model: claude-agent/opus\n",
+			name:    "legacy review_agent cannot change review model validation",
+			content: "agent: opencode-v2\nreview_agent: claude\nreview_model: claude-agent/opus\n",
 			wants: []string{
 				`review_model "claude-agent/opus" cannot run on agent "opencode-v2"`,
-				`set review_agent to claude and review_model to "opus"`,
+				`set agent to claude and review_model to "opus"`,
 			},
-		},
-		{
-			name:    "review_model on the default review agent",
-			content: "agent: claude\nmodel: sonnet\nreview_model: claude-agent/opus\n",
-			wants:   []string{`review_model "claude-agent/opus" cannot run on agent "opencode"`},
 		},
 		{
 			name:    "model on the default agent",
@@ -113,9 +108,10 @@ func TestLoad_RefusesClaudeAgentModelsOnEveryPairingAndOtherAgent(t *testing.T) 
 
 func TestLoad_AcceptsPairingsOutsideTheClaudeAgentRule(t *testing.T) {
 	cases := map[string]string{
-		"opencode-v2 with another provider": "agent: opencode-v2\nmodel: openai/gpt-6-luna\nreview_agent: opencode-v2\nreview_model: openai/gpt-6.1-sol\n",
-		"claude with its own model":         "agent: claude\nmodel: sonnet\n",
-		"a model naming no provider":        "agent: opencode\nmodel: gpt-4.1\n",
+		"opencode-v2 with another provider":                 "agent: opencode-v2\nmodel: openai/gpt-6-luna\nreview_agent: opencode-v2\nreview_model: openai/gpt-6.1-sol\n",
+		"claude with its own model":                         "agent: claude\nmodel: sonnet\n",
+		"legacy review_agent does not affect model pairing": "agent: claude\nmodel: sonnet\nreview_agent: opencode-v2\nreview_model: claude-agent/opus\n",
+		"a model naming no provider":                        "agent: opencode\nmodel: gpt-4.1\n",
 		"claude-agent models on the claude preset": "agent: claude\nmodel: claude-agent/sonnet\nreview_agent: claude\nreview_model: claude-agent/opus\n" +
 			"agents:\n  mine:\n    preset: claude\n    model: claude-agent/sonnet\n",
 		"an unused agent entry that does not resolve": "agent: opencode-v2\nmodel: openai/gpt-6-luna\nagents:\n  unused:\n    model: openai/gpt-6-luna\n",
