@@ -73,6 +73,9 @@ type Config struct {
 	Sandbox               string   `yaml:"sandbox"`
 	SandboxHostPorts      []int    `yaml:"sandbox_host_ports,omitempty"`
 	CleanupWorktrees      *bool    `yaml:"cleanup_worktrees,omitempty"`
+	// StatusLabels opts in to the informational GitHub status labels the
+	// runtime projects from Run outcomes; nil means off.
+	StatusLabels *bool `yaml:"status_labels,omitempty"`
 	// TaskCompactBytes is the continuation Task size above which a launch
 	// compacts it; nil means the default and 0 disables compaction.
 	TaskCompactBytes *int             `yaml:"task_compact_bytes,omitempty"`
@@ -353,6 +356,7 @@ func SupportedKeys() []string {
 		"sandbox",
 		"sandbox_host_ports",
 		"cleanup_worktrees",
+		"status_labels",
 		"task_compact_bytes",
 		"git.base_branch",
 	}
@@ -386,6 +390,7 @@ func Load(path string) (*Config, error) {
 		Sandbox               string           `yaml:"sandbox"`
 		SandboxHostPorts      yaml.Node        `yaml:"sandbox_host_ports"`
 		CleanupWorktrees      *bool            `yaml:"cleanup_worktrees"`
+		StatusLabels          yaml.Node        `yaml:"status_labels"`
 		TaskCompactBytes      yaml.Node        `yaml:"task_compact_bytes"`
 		Agents                map[string]Agent `yaml:"agents"`
 		Git                   struct {
@@ -445,6 +450,13 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("validate config: %w", err)
 		}
 		cfg.TaskCompactBytes = &value
+	}
+	if node := raw.StatusLabels; node.Kind != 0 && node.Tag != "!!null" {
+		enabled, err := strconv.ParseBool(node.Value)
+		if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" || err != nil {
+			return nil, fmt.Errorf("validate config: status_labels must be a boolean")
+		}
+		cfg.StatusLabels = &enabled
 	}
 	if raw.RunIdleTimeout == nil {
 		cfg.RunIdleTimeout = DefaultRunIdleTimeout
@@ -795,6 +807,8 @@ func (c *Config) GetValue(key string) (string, error) {
 		return formatSandboxHostPorts(c.SandboxHostPorts), nil
 	case "cleanup_worktrees":
 		return strconv.FormatBool(c.EffectiveCleanupWorktrees()), nil
+	case "status_labels":
+		return strconv.FormatBool(c.EffectiveStatusLabels()), nil
 	case "task_compact_bytes":
 		return strconv.Itoa(c.EffectiveTaskCompactBytes()), nil
 	case "git.base_branch":
@@ -880,6 +894,12 @@ func (c *Config) SetValue(key, value string) error {
 			return fmt.Errorf("invalid value for cleanup_worktrees: %w", err)
 		}
 		c.CleanupWorktrees = &cleanup
+	case "status_labels":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("invalid value for status_labels: %w", err)
+		}
+		c.StatusLabels = &enabled
 	case "task_compact_bytes":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil {
@@ -915,6 +935,12 @@ func (c *Config) EffectiveTaskCompactBytes() int {
 		return DefaultTaskCompactBytes
 	}
 	return *c.TaskCompactBytes
+}
+
+// EffectiveStatusLabels reports whether the runtime writes the informational
+// status labels. They are opt-in, so an unset key means off.
+func (c *Config) EffectiveStatusLabels() bool {
+	return c != nil && c.StatusLabels != nil && *c.StatusLabels
 }
 
 // EffectiveCleanupWorktrees returns whether successful implementation worktrees

@@ -20,6 +20,8 @@ Artifact state is independent: indexes record location/availability; socket and 
 
 `run.json` is an atomically replaced artifact manifest: identity, branch, worktree, kind, and creation metadata support artifact lookup and ownership validation. Its legacy `status` field is a best-effort execution snapshot written on start/finish/recovery for compatibility and inspection. It may lag events, disagree after interruption, or be missing; it is never a fallback lifecycle authority and never authorizes archiving or reclamation. No schema migration is required. Missing events mean unknown lifecycle and cannot authorize terminal-only operations; event-read failures fail closed. Missing manifests may prevent age/ownership-dependent operations without changing lifecycle.
 
+The opt-in `status_labels` GitHub labels are one more projection of the event log: they are written best-effort after the event they reflect, never read back, and never evidence. See [Status labels](run-state-machine.md#status-labels).
+
 Individual archive moves only an event-terminal Run. Whole-batch archive additionally requires a dead batch daemon and terminal projections for all members known from Run directories, index records, and event batch identity. Cleanup retains its manifest/path ownership checks in addition to event terminality. If a run's displayed status looks wrong, start by tracing its events.
 
 The event types are documented in [Monitoring](../usage/monitoring.md#event-log).

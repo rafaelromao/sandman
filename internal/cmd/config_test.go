@@ -275,6 +275,7 @@ git:
 		"sandbox: worktree",
 		"sandbox_host_ports: 18080,11435",
 		"cleanup_worktrees: true",
+		"status_labels: false",
 		"task_compact_bytes: 49152",
 		"git.base_branch: trunk",
 	}
@@ -417,6 +418,43 @@ func TestConfigSet_StartDelay_UpdatesFile(t *testing.T) {
 	}
 	if cfg.StartDelay != 9 {
 		t.Errorf("start_delay: got %d, want %d", cfg.StartDelay, 9)
+	}
+}
+
+func TestConfigSet_StatusLabels_UpdatesFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	store := &config.FileStore{Path: path}
+	cmd := NewConfigSetCmd(store)
+	cmd.SetArgs([]string{"status_labels", "true"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if !cfg.EffectiveStatusLabels() {
+		t.Error("status_labels: got false after config set status_labels true")
+	}
+
+	cmd = NewConfigSetCmd(store)
+	cmd.SetArgs([]string{"status_labels", "sometimes"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("config set accepted status_labels=sometimes")
+	}
+	cfg, err = config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config after refused set: %v", err)
+	}
+	if !cfg.EffectiveStatusLabels() {
+		t.Error("a refused config set changed status_labels")
 	}
 }
 
