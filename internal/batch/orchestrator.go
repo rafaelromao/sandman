@@ -3531,6 +3531,9 @@ func (s *runSession) emitNormalizedTerminal(ctx context.Context, runID string, r
 		terminalEventType, terminalStatus = "run.aborted", "aborted"
 	}
 	s.updateRunManifestStatus(runID, batchindex.RunManifestStatus(terminalStatus))
+	// The label follows the normalized terminal status, after the event: it
+	// projects the transition and never gates it.
+	defer s.projectTerminalLabels(ctx, terminalStatus)
 	if s.deps.eventLog == nil {
 		return terminalStatus
 	}
