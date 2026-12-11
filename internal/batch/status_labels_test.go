@@ -151,7 +151,7 @@ type labelRunSpec struct {
 
 func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelRecordingClient, *spyEventLog) {
 	t.Helper()
-	dir := testenv.MkdirShort(t, "sm-labels-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
@@ -216,14 +216,8 @@ func TestStatusLabels_TerminalSuccessMarksImplementedAndClearsNeedsAttention(t *
 		t.Fatalf("RunBatch: %v", err)
 	}
 
-	got := client.callNames()
 	want := []string{ensureImplemented, addImplemented(42), removeNeedsAttention(42)}
-	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
-		t.Fatalf("label calls = %v, want a terminal tail of %v", got, want)
-	}
-	if slices.Contains(got, removeImplemented(42)) {
-		t.Fatalf("Sandman removed %s: it never does", "sandman:implemented")
-	}
+	wantTail(t, client, want...)
 	terminal := client.calls[len(client.calls)-len(want):]
 	for _, call := range terminal {
 		if !call.afterTerminal {
@@ -316,7 +310,7 @@ func TestStatusLabels_SuccessFlippedToFailureByConflictingPRNeedsAttention(t *te
 }
 
 func TestStatusLabels_BlockedByInBatchBlockerNeedsAttention(t *testing.T) {
-	dir := testenv.MkdirShort(t, "sm-labels-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
@@ -353,7 +347,7 @@ func TestStatusLabels_BlockedByInBatchBlockerNeedsAttention(t *testing.T) {
 }
 
 func TestStatusLabels_BlockedByExternalBlockerNeedsAttention(t *testing.T) {
-	dir := testenv.MkdirShort(t, "sm-labels-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
@@ -414,7 +408,7 @@ func TestStatusLabels_AdmissionClearsNeedsAttention(t *testing.T) {
 // A continued Run is a new Run on the work item: admitting it clears the label
 // the previous Run left, even though the earlier attempt's worktree is kept.
 func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
-	dir := testenv.MkdirShort(t, "sm-labels-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
@@ -601,7 +595,8 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 	wantOnlyCallAfterTerminal(t, client, 42, removeNeedsAttention(42))
 }
 
-// holdPayloads are the two ways a Run parks in an AFK-continuity wait.
+// stalledHoldExtras and continuityHoldExtras are the two ways a Run parks in
+// an AFK-continuity wait.
 func stalledHoldExtras() map[string]any {
 	return map[string]any{"gate": gateActionableFeedback, "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
 }
@@ -712,6 +707,23 @@ func TestStatusLabels_BatchObservedHoldNeedsAttention(t *testing.T) {
 
 func TestStatusLabels_HoldRecoveredByResumeClearsNeedsAttention(t *testing.T) {
 	f := newHeldRunFixture(t, stalledHoldExtras())
+
+	f.session.emitResume(context.Background(), "run", "42-fix-bug", gateReadyToMerge, nil)
+
+	wantOnlyCallAfterLastEvent(t, f, removeNeedsAttention(42))
+}
+
+// A recovered hold can pass through the capacity queue before its Run resumes.
+// The log then reads capacity-queued rather than awaiting, but the hold is
+// still the wait that ended, so its needs-attention label must still clear.
+func TestStatusLabels_HoldRecoveredThroughTheCapacityQueueClearsNeedsAttention(t *testing.T) {
+	f := newHeldRunFixture(t, continuityHoldExtras())
+	if err := f.log.Log(events.Event{
+		Type: "run.capacity_queued", RunID: "run", Issue: 42,
+		Payload: map[string]any{"ready_continuation": true, "branch": "42-fix-bug", "batch_id": "batch"},
+	}); err != nil {
+		t.Fatalf("log capacity_queued: %v", err)
+	}
 
 	f.session.emitResume(context.Background(), "run", "42-fix-bug", gateReadyToMerge, nil)
 
@@ -919,7 +931,7 @@ func TestStatusLabels_PromptOnlyAndReviewRunsMakeNoLabelCalls(t *testing.T) {
 	}
 	for name, request := range requests {
 		t.Run(name, func(t *testing.T) {
-			dir := testenv.MkdirShort(t, "sm-labels-")
+			dir := testenv.MkdirShort(t, "sm-orch-")
 			t.Chdir(dir)
 			initGitRepo(t, dir)
 			spyLog := &spyEventLog{}
@@ -952,7 +964,7 @@ func TestStatusLabels_ClientWithoutLabelCapabilityIsANoOp(t *testing.T) {
 		t.Fatalf("a client that cannot write labels got a writer: %+v", w)
 	}
 
-	dir := testenv.MkdirShort(t, "sm-labels-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 	errorLog := &lockedBuffer{}

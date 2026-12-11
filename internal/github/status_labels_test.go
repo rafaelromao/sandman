@@ -127,6 +127,24 @@ func TestCLIClient_RemoveIssueLabel_SurfacesOtherFailures(t *testing.T) {
 	}
 }
 
+// Only GitHub's own 404 means "nothing to remove". A missing gh binary or any
+// other "not found" is a real failure and must reach the error log.
+func TestCLIClient_RemoveIssueLabel_SurfacesNotFoundThatIsNotAnHTTP404(t *testing.T) {
+	for _, stderr := range []string{
+		`exec: "gh": executable file not found in $PATH`,
+		"gh: repository not found",
+	} {
+		t.Run(stderr, func(t *testing.T) {
+			runner := &labelRunner{results: []labelResult{{stdout: labelRepoView}, {fail: true, stderr: stderr}}}
+			client := &CLIClient{runner: runner}
+
+			if err := client.RemoveIssueLabel(context.Background(), 7, "sandman:needs-attention"); err == nil {
+				t.Fatalf("a %q failure was swallowed as if the label were absent", stderr)
+			}
+		})
+	}
+}
+
 func TestCLIClient_EnsureLabel(t *testing.T) {
 	runner := &labelRunner{results: []labelResult{{stdout: "created"}}}
 	client := &CLIClient{runner: runner}

@@ -11,9 +11,10 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
-// statusLabelTimeout bounds one label write. Label writes are a best-effort
-// projection of a transition that already happened, so they must never hold
-// the Run up.
+// statusLabelTimeout bounds one label write. A write is a best-effort
+// projection of a transition that already happened: it runs synchronously, so
+// the bound keeps a slow GitHub from stalling the Run, and a failure or timeout
+// never fails it.
 const statusLabelTimeout = 15 * time.Second
 
 // statusLabelWriter projects Run transitions onto the two informational
@@ -70,9 +71,10 @@ func (e *runExecutor) issueStatusLabels(row RowSpec) *statusLabelWriter {
 
 // waitWasHold reports whether the Run's current wait, as the event log shows
 // it, is an AFK-continuity hold. It is read before the next event is logged,
-// never from a mutable field: labels follow events. An unreadable log reads as
-// no hold, so a failed read can only leave a label stale until the next
-// transition.
+// never from a mutable field: labels follow events. A hold that has resolved
+// into the capacity queue is still that wait: the queue event leaves the hold's
+// await as the Run's last wait. An unreadable log reads as no hold, so a failed
+// read can only leave a label stale until the next transition.
 func waitWasHold(log events.EventLog, runID string) bool {
 	if log == nil {
 		return false
@@ -82,7 +84,10 @@ func waitWasHold(log events.EventLog, runID string) bool {
 		return false
 	}
 	state, ok := states[runID]
-	return ok && state.IsAwaiting() && state.AwaitEvent != nil && continuityHoldPayload(state.AwaitEvent.Payload)
+	if !ok || !(state.IsAwaiting() || state.IsCapacityQueued()) || state.AwaitEvent == nil {
+		return false
+	}
+	return continuityHoldPayload(state.AwaitEvent.Payload)
 }
 
 // statusLabels builds the writer for orchestrator-level transitions that have

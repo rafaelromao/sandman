@@ -695,7 +695,8 @@ Rules:
 
 - The label follows the normalized terminal status, so a Run that the lifecycle
   flips from `success` to `failure` is labelled `failure`. It is written after
-  the event is logged, never before.
+  the attempt to log the event, never before, and whether or not that log
+  attempt succeeded.
 - A hold writes only when the hold state changes: a repeated or refreshed hold
   writes nothing, and a non-hold wait writes nothing unless it replaces a hold.
 - Every explicit abort (batch cascade, queued, per-row, started or unstarted)
@@ -708,8 +709,10 @@ Rules:
   while the batch context is already cancelled.
 - Prompt-only Runs, review rows, the review daemon and the standalone skills
   write no labels. A GitHub client without the label capability means no labels.
-- Orphan recovery by a daemon and the republish of a recovered wait write no
-  label; the next transition corrects any resulting staleness.
+- Orphan recovery by a daemon only appends `run.aborted` (never a failure) and
+  writes no label, and neither does the republish of a recovered wait. A Run
+  stopped by a plain context cancellation is not an explicit abort either. In
+  those cases a label can be stale until the Run's next transition corrects it.
 
 ## Duration and dependencies
 

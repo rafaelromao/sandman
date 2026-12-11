@@ -133,9 +133,11 @@ func validateLabelCall(issueNumber int, name string) error {
 	return nil
 }
 
+// isLabelNotFound reports GitHub's own 404, the only answer that means the
+// label is already absent. A bare "not found" is not enough: a missing gh
+// binary says that too.
 func isLabelNotFound(err error) bool {
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "http 404") || strings.Contains(message, "not found")
+	return strings.Contains(strings.ToLower(err.Error()), "http 404")
 }
 
 // Ensure CLIClient keeps the optional status-label capability the runtime

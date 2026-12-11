@@ -2637,7 +2637,10 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 			extras = map[string]any{"aborted_by": abortedBy}
 		}
 		res = executor.abortObserved(ctx, row, extras)
-		clearAttentionOnAbort(ctx, executor, row)
+		// An explicit abort is not a stall: it hands the work item back to its
+		// operator, so needs-attention no longer holds. This runs after the
+		// abort's event, started or not.
+		executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
 		return res
 	}
 	o.logAborted(row.IssueNumber, row.RunID, abortedBy)
@@ -2645,19 +2648,8 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 	if res.Branch == "" {
 		res.Branch = row.Branches[row.IssueNumber]
 	}
-	clearAttentionOnAbort(ctx, executor, row)
+	executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
 	return res
-}
-
-// clearAttentionOnAbort hands an explicitly aborted work item back to its
-// operator: an abort is not a stall, so needs-attention no longer holds. It
-// runs after the abort's event, started or not, and applies to issue-driven
-// rows only.
-func clearAttentionOnAbort(ctx context.Context, executor *runExecutor, row RowSpec) {
-	if row.IssueNumber <= 0 || row.Review {
-		return
-	}
-	executor.statusLabels().clearAttention(ctx, row.IssueNumber)
 }
 
 // mapRetryReason picks the closed-vocabulary reason for a run.retry emit
