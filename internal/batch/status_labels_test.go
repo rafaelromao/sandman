@@ -68,6 +68,8 @@ type labelRecordingClient struct {
 	calls []labelCall
 	// failOn makes every call whose description it contains fail.
 	failOn string
+	// failAll makes every call fail.
+	failAll bool
 }
 
 func (c *labelRecordingClient) record(ctx context.Context, call string) error {
@@ -87,7 +89,7 @@ func (c *labelRecordingClient) record(ctx context.Context, call string) error {
 		}
 	}
 	c.calls = append(c.calls, labelCall{call: call, ctxErr: ctx.Err(), afterTerminal: afterTerminal, startedCount: startedCount, eventCount: eventCount})
-	if c.failOn != "" && call == c.failOn {
+	if c.failAll || (c.failOn != "" && call == c.failOn) {
 		return fmt.Errorf("simulated label failure: %s", call)
 	}
 	return nil
@@ -792,4 +794,234 @@ func TestStatusLabels_TerminalFailureAfterHoldKeepsNeedsAttention(t *testing.T) 
 
 	wantTail(t, f.client, ensureNeedsAttention, addNeedsAttention(42))
 	wantNoCall(t, f.client, removeNeedsAttention(42))
+}
+
+// lockedBuffer is an error log the orchestrator's goroutines can share.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// eventShape reduces the event log to what a label write must never change:
+// the ordered event types and the statuses they carry.
+func eventShape(logged []events.Event) []string {
+	shape := make([]string, 0, len(logged))
+	for _, event := range logged {
+		status, _ := event.Payload["status"].(string)
+		shape = append(shape, event.Type+":"+status)
+	}
+	return shape
+}
+
+func TestStatusLabels_FailingWritesNeverChangeTheRun(t *testing.T) {
+	scenarios := map[string]labelRunSpec{
+		"success": {},
+		"failure": {command: "exit 1", noPR: true},
+	}
+	for name, spec := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			runOnce := func(statusLabels *bool, failAll bool) (*Result, []string, *labelRecordingClient, string, error) {
+				errorLog := &lockedBuffer{}
+				spec := spec
+				spec.statusLabels = statusLabels
+				spec.opts = []OrchestratorOpt{WithErrorLog(errorLog)}
+				o, client, spyLog := newLabelRunWith(t, spec)
+				client.failAll = failAll
+				result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Retries: 1})
+				return result, eventShape(spyLog.snapshot()), client, errorLog.String(), err
+			}
+
+			baseResult, baseShape, baseClient, baseLog, baseErr := runOnce(nil, false)
+			result, shape, client, errorLog, err := runOnce(statusLabelsOn(), true)
+
+			if len(baseClient.callNames()) != 0 {
+				t.Fatalf("baseline Run made label calls: %v", baseClient.callNames())
+			}
+			if strings.Contains(baseLog, "status label") {
+				t.Fatalf("baseline error log mentions labels: %q", baseLog)
+			}
+			if !slices.Equal(shape, baseShape) {
+				t.Fatalf("event sequence changed by failing label writes:\n got  %v\n want %v", shape, baseShape)
+			}
+			if (err == nil) != (baseErr == nil) {
+				t.Fatalf("batch error = %v, want the labels-off outcome %v", err, baseErr)
+			}
+			if got, want := result.Runs[0].Status, baseResult.Runs[0].Status; got != want {
+				t.Fatalf("Run status = %q, want %q", got, want)
+			}
+			if got, want := result.Runs[0].RetriesTotal, baseResult.Runs[0].RetriesTotal; got != want {
+				t.Fatalf("Run retries = %d, want %d", got, want)
+			}
+
+			// Every ensure fails, so every add is skipped; nothing else changes
+			// and nothing is attempted twice. The reference is the same Run with
+			// working writes.
+			_, _, healthy, _, _ := runOnce(statusLabelsOn(), false)
+			var want []string
+			for _, call := range healthy.callNames() {
+				if !strings.HasPrefix(call, "add ") {
+					want = append(want, call)
+				}
+			}
+			if got := client.callNames(); len(got) == 0 || !slices.Equal(got, want) {
+				t.Fatalf("label calls under failure = %v, want the healthy Run's calls without the skipped adds %v: a failed write is never retried", got, want)
+			}
+			if !strings.Contains(errorLog, "status label") {
+				t.Fatalf("a failed label write left no trace in the error log: %q", errorLog)
+			}
+		})
+	}
+}
+
+func TestStatusLabels_FailedEnsureSkipsTheAddAndNeverRetries(t *testing.T) {
+	o, client, _ := newLabelRun(t, statusLabelsOn())
+	client.failOn = ensureImplemented
+
+	if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}}); err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+
+	wantNoCall(t, client, addImplemented(42))
+	if got := countOf(client.callNames(), ensureImplemented); got != 1 {
+		t.Fatalf("ensure attempted %d times, want once", got)
+	}
+}
+
+func countOf(calls []string, call string) int {
+	count := 0
+	for _, c := range calls {
+		if c == call {
+			count++
+		}
+	}
+	return count
+}
+
+func TestStatusLabels_PromptOnlyAndReviewRunsMakeNoLabelCalls(t *testing.T) {
+	requests := map[string]Request{
+		"prompt-only": {PromptConfig: prompt.RenderConfig{PromptFlag: "Do the thing."}},
+		"review":      {PromptConfig: prompt.RenderConfig{PromptFlag: "Review the PR."}, Review: true, PRNumber: 17, RunID: "PR17"},
+		// A review row linked to an issue carries its number, yet it
+		// implements nothing: only an implementation Run marks a work item.
+		"review with issue": {PromptConfig: prompt.RenderConfig{PromptFlag: "Review the PR."}, Review: true, PRNumber: 17, IssueNumber: 42, RunID: "PR17"},
+	}
+	for name, request := range requests {
+		t.Run(name, func(t *testing.T) {
+			dir := testenv.MkdirShort(t, "sm-labels-")
+			t.Chdir(dir)
+			initGitRepo(t, dir)
+			spyLog := &spyEventLog{}
+			client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: spyLog}
+			sb := &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "prompt-only")}
+			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
+				WithErrorLog(io.Discard),
+				WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
+				WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(_ *github.Issue, branch string) AgentRunResult {
+					return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
+				}}),
+			)
+
+			if _, err := o.RunBatch(context.Background(), request); err != nil {
+				t.Fatalf("RunBatch: %v", err)
+			}
+			if len(spyLog.snapshot()) == 0 {
+				t.Fatal("the Run logged nothing: the scenario did not run")
+			}
+			if got := client.callNames(); len(got) != 0 {
+				t.Fatalf("%s Run made label calls: %v", name, got)
+			}
+		})
+	}
+}
+
+func TestStatusLabels_ClientWithoutLabelCapabilityIsANoOp(t *testing.T) {
+	cfg := statusLabelsConfig(statusLabelsOn())
+	if w := newStatusLabelWriter(cfg, &fakeGitHubClient{}, io.Discard); w != nil {
+		t.Fatalf("a client that cannot write labels got a writer: %+v", w)
+	}
+
+	dir := testenv.MkdirShort(t, "sm-labels-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+	errorLog := &lockedBuffer{}
+	client := &fakeGitHubClient{
+		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+	}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(errorLog))
+
+	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
+	if err != nil || result.Runs[0].Status != "success" {
+		t.Fatalf("RunBatch = %+v, %v; want an ordinary success", result, err)
+	}
+	if strings.Contains(errorLog.String(), "status label") {
+		t.Fatalf("a client without the capability logged label errors: %q", errorLog.String())
+	}
+}
+
+// Labels are a projection of Sandman's transitions and never evidence: an
+// open work item that already carries sandman:implemented but has no merged
+// implementation is still run and still blocks its dependents, and
+// sandman:needs-attention never keeps a work item from running.
+func TestStatusLabels_AreNeverReadAsEvidence(t *testing.T) {
+	t.Run("implemented label without a merged implementation", func(t *testing.T) {
+		o, _, spyLog := newLabelRunWith(t, labelRunSpec{
+			statusLabels: statusLabelsOn(),
+			noPR:         true,
+			command:      "exit 1",
+			issues: map[int]*github.Issue{
+				42:  {Number: 42, Title: "Fix bug", Labels: []string{"sandman:implemented"}},
+				100: {Number: 100, Title: "Dependent", BlockedBy: []int{42}},
+			},
+		})
+
+		_, _ = o.RunBatch(context.Background(), Request{Issues: []int{42, 100}, Dependencies: map[int][]int{100: {42}}, Parallel: 1})
+
+		logged := spyLog.snapshot()
+		if findEventForIssue(logged, "run.started", 42) == nil {
+			t.Fatal("the labelled work item was not run: a label must not select or skip it")
+		}
+		if findEventForIssue(logged, "run.blocked", 100) == nil {
+			t.Fatalf("the dependent was not blocked by the unfinished work item: %v", eventShape(logged))
+		}
+		if findEventForIssue(logged, "run.started", 100) != nil {
+			t.Fatal("the dependent ran although its prerequisite has no merged implementation")
+		}
+	})
+	t.Run("needs-attention label", func(t *testing.T) {
+		o, _, spyLog := newLabelRunWith(t, labelRunSpec{
+			statusLabels: statusLabelsOn(),
+			issues:       map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Labels: []string{"sandman:needs-attention"}}},
+		})
+
+		result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
+
+		if err != nil || result.Runs[0].Status != "success" {
+			t.Fatalf("RunBatch = %+v, %v; want the labelled work item to run to success", result, err)
+		}
+		if findEventForIssue(spyLog.snapshot(), "run.started", 42) == nil {
+			t.Fatal("the labelled work item was not run")
+		}
+	})
+}
+
+func findEventForIssue(logged []events.Event, eventType string, issue int) *events.Event {
+	for i := range logged {
+		if logged[i].Type == eventType && logged[i].Issue == issue {
+			return &logged[i]
+		}
+	}
+	return nil
 }

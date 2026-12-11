@@ -3,7 +3,10 @@ package github
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -193,5 +196,49 @@ func TestCLIClient_LabelCallsHonourContextCancellation(t *testing.T) {
 	err := client.EnsureLabel(ctx, ImplementedLabel)
 	if err == nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("EnsureLabel on a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+// The label names live in one place. Everything else (the runtime writer,
+// `sandman init`) refers to the exported definitions, so no production code can
+// drift from them, and nothing reads a label by name: labels are never
+// evidence.
+func TestStatusLabelNamesAppearOnlyInTheirDefinitions(t *testing.T) {
+	root := filepath.Join("..", "..")
+	home := filepath.Join(root, "internal", "github", "status_labels.go")
+	names := []string{ImplementedLabel.Name, NeedsAttentionLabel.Name}
+
+	var scanned int
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", ".sandman", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == home {
+			return nil
+		}
+		scanned++
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if strings.Contains(string(source), name) {
+				t.Errorf("%s names the status label %q: refer to the definition in internal/github/status_labels.go instead", path, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	if scanned < 50 {
+		t.Fatalf("scanned only %d production files under %s: the guard is not looking at the repository", scanned, root)
 	}
 }
