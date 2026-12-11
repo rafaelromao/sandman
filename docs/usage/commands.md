@@ -35,6 +35,8 @@ sandman init [flags]
 | `--review-timeout` | omitted | Persist `review_timeout` (seconds) in scaffolded config. Default `1800`; values below `240` are invalid |
 | `--ca-cert` | omitted | Trust a CA certificate in the sandbox image (repeatable): a PEM file path, `auto` to capture a TLS-inspection proxy's root from this host, or `none` to remove trusted certificates. Omitted keeps the certificates already in `.sandman/certs/`. See [Scaffolding > Trusted CA certificates](scaffolding.md#trusted-ca-certificates) |
 
+After every other prompt, `init` asks whether to enable [`status_labels`](configuration.md#status-labels). Answering `y` writes `status_labels: true` and creates the `sandman:implemented` and `sandman:needs-attention` labels in the repository with `gh`; any other answer, or no input (for example when stdin is closed), leaves the setting off and makes no GitHub call. A re-run whose `.sandman/config.yaml` already sets `status_labels`, either way, does not ask again. If creating a label fails, `init` warns and still succeeds: Sandman creates a missing label on first use. There is no flag for this setting; change it later with `sandman config set status_labels true`.
+
 When `--tool-version` is omitted, `init` uses a repository version hint when one exists, otherwise a host toolchain version that qualifies, otherwise the bundled default. Interactive runs let you choose among those. See [Scaffolding > Version selection](scaffolding.md#version-selection).
 
 ## `sandman run`
@@ -305,6 +307,7 @@ sandman config set <key> <value>
 | `sandbox` | string | `podman` |
 | `sandbox_host_ports` | comma-separated ints | `18080,11435` (unset by default; podman only) |
 | `cleanup_worktrees` | bool | `true` |
+| `status_labels` | bool | `false` (opt-in `sandman:implemented` and `sandman:needs-attention` labels on issue-driven work items; see [Configuration > Status labels](configuration.md#status-labels)) |
 | `git.base_branch` | string | unset (`sandman init` records the repository's default branch; a Run with none uses the default branch GitHub reports) |
 
 `review_command` may be an empty string. An absent, empty, or whitespace-only

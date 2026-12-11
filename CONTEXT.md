@@ -463,6 +463,10 @@ _Avoid_: Ticket, story.
 A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state.
 _Avoid_: completed, done, resolved, closed.
 
+**Status label**:
+One of two informational GitHub labels, `sandman:implemented` and `sandman:needs-attention`, that the runtime writes on an issue-driven work item when the opt-in `status_labels` setting is true (default off). `sandman:implemented` marks the **Implemented** state: it is added on terminal `success` and never removed by Sandman. `sandman:needs-attention` is added on terminal `failure` or `blocked` and on a continuity hold (`RESUME_STALLED`); it is removed when the hold recovers, when a new Run is admitted (fresh, `--continue` or `--override`), on explicit abort and on terminal `success`. Every other lifecycle step (queued, running, CI, review, quota and GitHub waits) changes nothing. A Status label is distinct from the Portal's row status, which is derived from events: it is a best-effort, idempotent projection written after the event it reflects, and never evidence: a write failure goes to the error log only and never changes events, outcome, waits or retries, and a label is never read back, so selection, gates and the satisfied predicate keep using pull-request evidence. Prompt-only Runs, the review daemon and the standalone skills write none. A missing label is created on first use with a fixed colour and description, and the GitHub client has no way to change a work item's open or closed state. References the [Run state machine](docs/architecture/run-state-machine.md).
+_Avoid_: status tag, state label, progress label, done label.
+
 **Base branch**:
 The branch an AgentRun's pull request targets; unset means the repository's default branch.
 

@@ -106,6 +106,11 @@ cleanup_worktrees: true
 # Default: 49152 (suits agents with a context window of about 250k tokens).
 task_compact_bytes: 49152
 
+# Opt-in informational GitHub labels on issue-driven work items:
+# sandman:implemented once a Run succeeds, sandman:needs-attention while one
+# has failed, is blocked or has stalled. Default: false (no label is written).
+status_labels: false
+
 # Git configuration for branch management.
 git:
   # Branch new runs start from and pull requests target. `sandman init`
@@ -299,6 +304,39 @@ rootless container on the machine.
 | `cleanup_worktrees` | `true` | Remove successful implementation worktrees after completion; `false` preserves them |
 
 This setting only controls successful implementation runs. Review worktrees and unsuccessful or blocked runs remain available for inspection regardless of this setting.
+
+## Status labels
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `status_labels` | `false` | When `true`, the runtime writes the `sandman:implemented` and `sandman:needs-attention` labels on issue-driven work items |
+
+Both labels are informational. They let you filter the issue list (for example `gh issue list --label sandman:needs-attention`), nothing more: Sandman never reads a label back, so work selection, gates and completion checks keep using pull-request evidence, and the event log stays the record of a Run's status.
+
+| Label | Colour | Meaning |
+|-------|--------|---------|
+| `sandman:implemented` | green | Implementation merged into the base branch; closing is up to your delivery flow |
+| `sandman:needs-attention` | orange | Sandman stopped and needs a human: failure, blocked or stalled |
+
+Sandman writes them at these points and nowhere else:
+
+| Moment | Effect |
+|--------|--------|
+| Run finishes `success` | adds `sandman:implemented`, removes `sandman:needs-attention` |
+| Run finishes `failure` | adds `sandman:needs-attention` |
+| Run finishes `blocked` | adds `sandman:needs-attention` |
+| Run stalls in a continuity hold (`RESUME_STALLED`) | adds `sandman:needs-attention`; removes it when the hold recovers |
+| A new Run is admitted (fresh, `--continue` or `--override`) | removes `sandman:needs-attention` |
+| A Run is explicitly aborted | removes `sandman:needs-attention` |
+| Anything else (queued, running, CI, review, quota and GitHub waits) | no change |
+
+`sandman:implemented` is never removed by Sandman. It means the pull request merged into the base branch, whatever the work item's open or closed state; see [Work item closure](workflows.md#work-item-closure).
+
+Only issue-driven Runs write labels. Prompt-only Runs, the review daemon and the standalone skills never do.
+
+Writes are best-effort. A label that does not exist yet is created on first use with a fixed colour and description, and an existing label is never overwritten, so your edits to its colour or description survive. If GitHub rejects a write (for example the token lacks permission to edit labels), Sandman prints `warning: status label: ...` to its error output and carries on: the failure never changes the Run's events, outcome, waits or retries, and the write is not retried. The next transition corrects a label that was left stale, so a Run recovered after a daemon restart can keep a stale label until its next change. Sandman's GitHub client can add, remove and create labels; it has no way to change a work item's open or closed state.
+
+Turn it on with `sandman config set status_labels true`, or answer yes when `sandman init` offers it (see [Scaffolding](scaffolding.md#re-running-init)). The default is off, and with it off Sandman makes no label calls at all.
 
 ## Task compaction
 

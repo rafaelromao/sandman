@@ -329,6 +329,12 @@ If a dependency blocker finished with status `aborted`, the dependent is itself 
 
 When all container slots are full (container capacity reached and max containers limit hit), eligible `AgentRun`s wait in a queue. The event log records queue-related events. Runs are dispatched as capacity frees up within the same batch. An awaiting row does not reserve a slot while its external poll timer is active. Once that timer elapses, it is placed ahead of ordinary queued rows, in FIFO order among ready awaited rows. This ordering applies only to a free slot: it never preempts an executing run, exceeds effective parallelism or container capacity, or bypasses `start_delay`.
 
+## Status labels
+
+With `status_labels: true`, a Run's outcome is also visible on its GitHub work item as `sandman:implemented` (the implementation merged) or `sandman:needs-attention` (failure, blocked or stalled). Use them to scan the issue list; use `sandman status`, `sandman history` and the event log for the real state. The labels are a best-effort projection written after the event they reflect and never read back, so a label can briefly lag or be stale (for example after a daemon restart) without affecting the Run.
+
+A rejected label write appears as a `warning: status label: ...` line on Sandman's error output and nowhere in the event log: it adds no event and never changes the Run's outcome. See [Configuration > Status labels](configuration.md#status-labels).
+
 ## Summary output
 
 After a batch completes, Sandman prints a summary:
