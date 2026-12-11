@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
@@ -461,4 +462,110 @@ func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
 		t.Errorf("continue admission was written at run.started count %d, want after the second start", client.calls[before].startedCount)
 	}
 	wantNoCall(t, client, removeImplemented(42))
+}
+
+// callsFor returns the recorded calls that name issue, in order.
+func (c *labelRecordingClient) callsFor(issue int) []labelCall {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	marker := fmt.Sprintf("#%d ", issue)
+	var calls []labelCall
+	for _, call := range c.calls {
+		if strings.Contains(call.call, marker) {
+			calls = append(calls, call)
+		}
+	}
+	return calls
+}
+
+// wantOnlyCall asserts the work item received exactly one label call, that it
+// was want, that it landed on a live context although the batch was cancelled,
+// and that it followed the terminal event.
+func wantOnlyCall(t *testing.T, client *labelRecordingClient, issue int, want string) {
+	t.Helper()
+	calls := client.callsFor(issue)
+	if len(calls) != 1 || calls[0].call != want {
+		t.Fatalf("label calls for #%d = %+v, want exactly %q", issue, calls, want)
+	}
+	if calls[0].ctxErr != nil {
+		t.Errorf("%q ran on a dead context (%v): an abort is applied under a cancelled context, yet the write must land", want, calls[0].ctxErr)
+	}
+	if !calls[0].afterTerminal {
+		t.Errorf("%q arrived before the terminal event: labels project events, they never gate them", want)
+	}
+}
+
+func TestStatusLabels_ExplicitAbortOfUnstartedRunClearsNeedsAttention(t *testing.T) {
+	blocker := &blockingRunnable{delayAfterCancel: 50 * time.Millisecond, running: make(chan struct{})}
+	o, client, spyLog := newLabelRunWith(t, labelRunSpec{
+		statusLabels: statusLabelsOn(),
+		noPR:         true,
+		issues: map[int]*github.Issue{
+			42:  {Number: 42, Title: "Blocker"},
+			100: {Number: 100, Title: "Dependent", BlockedBy: []int{42}},
+		},
+		opts: []OrchestratorOpt{
+			WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{process: makeFakeProcess()}}),
+			WithRunnableFactory(&blockingRunnableFactory{runnable: blocker}),
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = o.RunBatch(ctx, Request{Issues: []int{42, 100}, Dependencies: map[int][]int{100: {42}}, Parallel: 2})
+	}()
+	waitForSignal(t, blocker.running, "expected the blocker to start")
+	cancel()
+	waitForSignal(t, done, "expected the batch to complete")
+
+	_, aborted := findQueuedAndAborted(t, spyLog.snapshot(), 100)
+	if status, _ := aborted.Payload["status"].(string); status != "aborted" {
+		t.Fatalf("dependent terminal = %q, want aborted", status)
+	}
+	// #100 never started, so it holds no needs-attention from this Run; the
+	// abort still clears a stale one, and writes nothing else.
+	wantOnlyCall(t, client, 100, removeNeedsAttention(100))
+	// The cancelled blocker's terminal is rewritten to run.aborted. That is an
+	// abort, never a failure, so nothing is flagged.
+	wantNoCall(t, client, addNeedsAttention(42))
+	wantNoCall(t, client, addNeedsAttention(100))
+}
+
+func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	initGitRepo(t, root)
+	cfg := statusLabelsConfig(statusLabelsOn())
+	layout := paths.NewLayout(cfg, root)
+	spyLog := &spyEventLog{}
+	request := recoveredWaitingRun(t, spyLog, layout)
+	request.Issues = append(request.Issues, 43)
+	request.Branches[43] = "43-prerequisite"
+	request.Dependencies = map[int][]int{42: {43}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	prerequisiteStarted := make(chan struct{})
+	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
+		43: &controlledRunnable{started: prerequisiteStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 43, Status: "aborted", Branch: "43-prerequisite"}},
+	}}
+	client := &labelRecordingClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}},
+		log:              spyLog,
+	}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory))
+	go func() {
+		<-prerequisiteStarted
+		cancel()
+	}()
+
+	_, _ = o.RunBatch(ctx, request)
+
+	assertRecoveredRunAbortTerminal(t, spyLog.snapshot(), layout)
+	// The started Run is not admitted again, so the abort's removal is the
+	// only call for it.
+	wantOnlyCall(t, client, 42, removeNeedsAttention(42))
 }
