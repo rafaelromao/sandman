@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/spf13/cobra"
 )
@@ -51,6 +53,20 @@ type InitOption func(*initConfig)
 type initConfig struct {
 	hostVersion    func(tool string) (string, error)
 	assetAvailable func(url string) (bool, error)
+	labelEnsurer   labelEnsurer
+}
+
+// labelEnsurer is the only GitHub capability init needs: creating a missing
+// status label. It cannot touch issues.
+type labelEnsurer interface {
+	EnsureLabel(ctx context.Context, label github.StatusLabel) error
+}
+
+// WithLabelEnsurer lets init create the two status labels when the operator
+// opts in to `status_labels`. Nil (or never set) keeps init off GitHub; the
+// runtime then creates a missing label on first use.
+func WithLabelEnsurer(ensurer labelEnsurer) InitOption {
+	return func(c *initConfig) { c.labelEnsurer = ensurer }
 }
 
 // WithHostVersion replaces how init reads host tool versions (see
@@ -118,26 +134,41 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 				diagnosticWriter = cmd.OutOrStdout()
 			}
 
+			optedIntoStatusLabels := false
+			offerStatusLabels := func() (bool, error) {
+				ok, err := prompter.Confirm(statusLabelsOffer())
+				if err != nil {
+					// An unreadable answer is "no": the opt-in never fails init.
+					return false, nil
+				}
+				optedIntoStatusLabels = ok
+				return ok, nil
+			}
+
 			if err := s.Scaffold(wd, scaffold.Options{
-				BuildTools:       buildTools,
-				ToolVersion:      toolVersion,
-				Agent:            agent,
-				Model:            model,
-				Variant:          variant,
-				ReviewModel:      reviewModel,
-				ReviewVariant:    reviewVariant,
-				Parallel:         parallel,
-				ParallelReviews:  parallelReviews,
-				ReviewCommand:    reviewCommand,
-				BaseBranch:       baseBranch,
-				Retries:          retriesOverride,
-				RunIdleTimeout:   runIdleTimeoutOverride,
-				ReviewTimeout:    reviewTimeoutOverride,
-				CACerts:          caCerts,
-				Writer:           cmd.OutOrStdout(),
-				DiagnosticWriter: diagnosticWriter,
+				BuildTools:        buildTools,
+				ToolVersion:       toolVersion,
+				Agent:             agent,
+				Model:             model,
+				Variant:           variant,
+				ReviewModel:       reviewModel,
+				ReviewVariant:     reviewVariant,
+				Parallel:          parallel,
+				ParallelReviews:   parallelReviews,
+				ReviewCommand:     reviewCommand,
+				BaseBranch:        baseBranch,
+				Retries:           retriesOverride,
+				RunIdleTimeout:    runIdleTimeoutOverride,
+				ReviewTimeout:     reviewTimeoutOverride,
+				CACerts:           caCerts,
+				OfferStatusLabels: offerStatusLabels,
+				Writer:            cmd.OutOrStdout(),
+				DiagnosticWriter:  diagnosticWriter,
 			}, prompter); err != nil {
 				return err
+			}
+			if optedIntoStatusLabels && cfg.labelEnsurer != nil {
+				ensureStatusLabels(cmd, cfg.labelEnsurer)
 			}
 			syncOpts, err := sandmanSkillSyncOptions(cmd)
 			if err != nil {
@@ -169,6 +200,34 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 	cmd.Flags().Int("review-timeout", 0, fmt.Sprintf("Persist `review_timeout` in scaffolded config (seconds; default %d, minimum %d; 0 is invalid)", config.DefaultReviewTimeout, config.MinReviewTimeout))
 
 	return cmd
+}
+
+// statusLabelsOffer is the opt-in question. The label names come from the
+// github package, the single home of the two definitions.
+func statusLabelsOffer() string {
+	return fmt.Sprintf("Enable status_labels? Sandman will then label issue-driven work items %s and %s",
+		github.ImplementedLabel.Name, github.NeedsAttentionLabel.Name)
+}
+
+// ensureStatusLabels creates the two status labels after an opt-in. It is a
+// convenience, not a requirement: the runtime creates a missing label on first
+// use, so a failure only warns and never fails init.
+func ensureStatusLabels(cmd *cobra.Command, ensurer labelEnsurer) {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var created []string
+	for _, label := range github.StatusLabels() {
+		if err := ensurer.EnsureLabel(ctx, label); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not create GitHub label %s: %v (Sandman creates it on first use)\n", label.Name, err)
+			continue
+		}
+		created = append(created, label.Name)
+	}
+	if len(created) > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "Ensured GitHub labels: %s\n", strings.Join(created, ", "))
+	}
 }
 
 // resolveInitInt reads an `init` int flag and returns nil when unset or set to

@@ -76,7 +76,11 @@ execution, and event logging for automated coding workflows.`,
 		return MarkUsage(err)
 	})
 
-	root.AddCommand(NewInitCmd(WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable)))
+	initOpts := []InitOption{WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable)}
+	if ensurer, ok := deps.GitHubClient.(labelEnsurer); ok {
+		initOpts = append(initOpts, WithLabelEnsurer(ensurer))
+	}
+	root.AddCommand(NewInitCmd(initOpts...))
 	root.AddCommand(NewRunCmd(deps))
 	root.AddCommand(NewStatusCmd(deps.EventLog))
 	root.AddCommand(NewHistoryCmd(deps.EventLog))

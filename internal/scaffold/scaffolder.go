@@ -175,9 +175,16 @@ type Options struct {
 	// CACerts holds the --ca-cert values: PEM paths, CACertAuto, or
 	// CACertNone. Empty keeps the trusted certificates already in
 	// .sandman/certs/.
-	CACerts          []string
-	Writer           io.Writer
-	DiagnosticWriter io.Writer
+	CACerts []string
+	// OfferStatusLabels asks whether to enable the opt-in `status_labels`
+	// setting. The scaffolder calls it at most once, after every other prompt,
+	// and only when the config does not already set the key (a preserved
+	// config that answers it either way is never re-asked). A true answer
+	// writes `status_labels: true`; false, an error, or a nil function writes
+	// nothing, so the default stays off.
+	OfferStatusLabels func() (bool, error)
+	Writer            io.Writer
+	DiagnosticWriter  io.Writer
 }
 
 // BuildToolsPreset describes a scaffold-time recipe for the container image.
@@ -778,6 +785,14 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		},
 	}
 
+	// The opt-in is the last question init asks, so scripted answers to the
+	// earlier prompts keep their meaning.
+	enableStatusLabels := wantsStatusLabels(opts, preserved)
+	if enableStatusLabels && !preserveConfig {
+		enabled := true
+		cfg.StatusLabels = &enabled
+	}
+
 	configUpdate := ""
 	if !preserveConfig {
 		if err := config.Save(configPath, cfg); err != nil {
@@ -796,6 +811,14 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 			return err
 		}
 		configUpdate += baseUpdate
+		if enableStatusLabels {
+			var statusLabelsUpdate string
+			statusLabelsUpdate, err = enablePreservedStatusLabels(configPath, preserved)
+			if err != nil {
+				return err
+			}
+			configUpdate += statusLabelsUpdate
+		}
 	}
 
 	dockerfile := s.renderBuildToolsDockerfile(preset, defaultAgent, agentVersion, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion, caCertFingerprints(caCerts.certs))
@@ -1016,6 +1039,33 @@ func setPreservedBaseBranch(configPath string, cfg *config.Config, base string) 
 		return "", fmt.Errorf("save config: %w", err)
 	}
 	return "Updated .sandman/config.yaml: git.base_branch=" + base + "\n", nil
+}
+
+// wantsStatusLabels reports whether init should write `status_labels: true`.
+// It asks only when someone can answer and the config does not already set the
+// key; a failed or declined answer keeps the default (off), because the opt-in
+// must never fail an init.
+func wantsStatusLabels(opts Options, preserved *config.Config) bool {
+	if opts.OfferStatusLabels == nil {
+		return false
+	}
+	if preserved != nil && preserved.StatusLabels != nil {
+		return false
+	}
+	enable, err := opts.OfferStatusLabels()
+	return err == nil && enable
+}
+
+// enablePreservedStatusLabels records an opt-in in a preserved config.yaml and
+// returns a one-line description of the change.
+func enablePreservedStatusLabels(configPath string, cfg *config.Config) (string, error) {
+	if err := cfg.SetValue("status_labels", "true"); err != nil {
+		return "", fmt.Errorf("update config status_labels: %w", err)
+	}
+	if err := config.Save(configPath, cfg); err != nil {
+		return "", fmt.Errorf("save config: %w", err)
+	}
+	return "Updated .sandman/config.yaml: status_labels=true\n", nil
 }
 
 // switchPreservedAgent applies an explicit `init --agent` to a preserved
