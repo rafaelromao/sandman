@@ -40,7 +40,9 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 		{agent: "reviewer", err: errors.New(claudeReviewUsageLimitResult), wantGate: true, wantQuotaE: true},
 	}
 	for _, tt := range tests {
-		d := &Daemon{Config: cfg, Agent: tt.agent}
+		testConfig := *cfg
+		testConfig.DefaultAgent = tt.agent
+		d := &Daemon{Config: &testConfig}
 		if got := d.reviewAwaitsUsageLimit(); got != tt.wantGate {
 			t.Errorf("agent %q: reviewAwaitsUsageLimit = %t, want %t", tt.agent, got, tt.wantGate)
 		}
@@ -50,7 +52,7 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 	}
 }
 
-func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
+func TestReviewEffectiveModelUsesConfiguredModelAndExplicitOverride(t *testing.T) {
 	cfg := &config.Config{
 		DefaultAgent:       "opencode",
 		DefaultReviewModel: "opencode/big-pickle",
@@ -58,18 +60,15 @@ func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 	}
 	tests := []struct {
 		name  string
-		agent string
 		model string
 		want  string
 	}{
-		{name: "configured review agent", want: "opencode/big-pickle"},
-		{name: "override on the same preset", agent: "fast-review", want: "opencode/big-pickle"},
-		{name: "override on another preset", agent: "claude", want: ""},
-		{name: "override with explicit model", agent: "claude", model: "opus", want: "opus"},
+		{name: "configured agent", want: "opencode/big-pickle"},
+		{name: "explicit model", model: "opus", want: "opus"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := &Daemon{Config: cfg, Agent: tt.agent, Model: tt.model}
+			d := &Daemon{Config: cfg, Model: tt.model}
 			if got := d.effectiveModel(); got != tt.want {
 				t.Fatalf("effectiveModel() = %q, want %q", got, tt.want)
 			}
@@ -77,10 +76,10 @@ func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 	}
 }
 
-func TestReviewEffectiveModelFollowsDifferentAgentWhenUnset(t *testing.T) {
-	d := &Daemon{Config: &config.Config{DefaultAgent: "opencode"}, Agent: "claude"}
+func TestReviewEffectiveModelFollowsConfiguredAgentWhenUnset(t *testing.T) {
+	d := &Daemon{Config: &config.Config{DefaultAgent: "claude"}}
 	if got := d.effectiveModel(); got != "sonnet" {
-		t.Fatalf("effectiveModel() = %q, want selected claude preset default %q", got, "sonnet")
+		t.Fatalf("effectiveModel() = %q, want configured claude preset default %q", got, "sonnet")
 	}
 }
 

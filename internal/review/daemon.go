@@ -211,7 +211,6 @@ type Daemon struct {
 	ContainerCapacitySet bool
 	MaxContainers        int
 	MaxContainersSet     bool
-	Agent                string
 	Model                string
 	Variant              string
 	VariantSet           bool
@@ -1332,24 +1331,17 @@ func (d *Daemon) SocketAddr() string {
 	return d.SocketPath()
 }
 
-// effectiveAgent returns the review agent name to use for this run.
-// Precedence: the CLI override (Daemon.Agent, when non-empty after
-// trimming) wins; otherwise d.Config.EffectiveReviewAgent(). Returns
-// the empty string when both sources are unset.
+// effectiveAgent returns the configured agent used for delegated reviews.
 func (d *Daemon) effectiveAgent() string {
-	if v := strings.TrimSpace(d.Agent); v != "" {
-		return v
-	}
 	if d.Config == nil {
 		return ""
 	}
 	return d.Config.EffectiveReviewAgent()
 }
 
-// effectiveModel returns the review model name to use for this run.
-// Precedence matches effectiveAgent: the CLI override (Daemon.Model)
-// wins, otherwise the model follows the selected agent unless an explicitly
-// configured review_model belongs to another preset.
+// effectiveModel returns the review model name to use for this run. The
+// process-local model override wins; otherwise the configured review model
+// follows the configured agent preset.
 func (d *Daemon) effectiveModel() string {
 	if v := strings.TrimSpace(d.Model); v != "" {
 		return v
@@ -1357,24 +1349,7 @@ func (d *Daemon) effectiveModel() string {
 	if d.Config == nil {
 		return ""
 	}
-	if d.agentOverrideChangesPreset() {
-		model, explicit := d.Config.ReviewModelForAgent(d.effectiveAgent())
-		if explicit {
-			return ""
-		}
-		return model
-	}
 	return d.Config.EffectiveReviewModel()
-}
-
-// agentOverrideChangesPreset reports whether the CLI agent override selects
-// a different built-in preset than the configured review agent.
-func (d *Daemon) agentOverrideChangesPreset() bool {
-	override := strings.TrimSpace(d.Agent)
-	if override == "" || d.Config == nil {
-		return false
-	}
-	return d.agentPreset(override) != d.agentPreset(d.Config.EffectiveReviewAgent())
 }
 
 // warnCustomCommand names what a review agent loses by replacing its built-in
@@ -1587,14 +1562,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 			return err
 		}
 		if strings.TrimSpace(d.effectiveModel()) == "" {
-			if d.agentOverrideChangesPreset() {
-				return fmt.Errorf("review model is not set for agent %q: the configured review_model belongs to configured agent %q; pass --model or configure review_model for the selected agent", effectiveAgent, d.Config.EffectiveReviewAgent())
-			}
 			return fmt.Errorf("review model is not set; configure review_model or model in sandman config")
 		}
 		keys := config.AgentModelKeys{Agent: "agent", Model: "review_model"}
-		if strings.TrimSpace(d.Agent) != "" || strings.TrimSpace(d.Model) != "" {
-			keys = config.AgentModelKeys{Agent: "--agent", Model: "--model"}
+		if strings.TrimSpace(d.Model) != "" {
+			keys = config.AgentModelKeys{Agent: "agent", Model: "--model"}
 		}
 		if err := config.ValidateAgentModel(keys, effectiveAgent, agentCfg, d.effectiveModel()); err != nil {
 			d.logf("review agent validation failed: %v", err)

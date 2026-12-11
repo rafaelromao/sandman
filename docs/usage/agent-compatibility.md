@@ -91,15 +91,16 @@ Sandman's public CLI is the same for every built-in agent: use `--variant`.
 Keep the model and variant separate in Sandman commands and configuration:
 
 ```bash
-sandman run --agent opencode-v2 --model provider/model --variant high 42
+sandman init --agent opencode-v2
+sandman run --model provider/model --variant high 42
 sandman run --continue --variant high 42
-sandman review --agent opencode-v2 --model provider/model --variant high
-sandman init --agent opencode-v2 --variant high
+sandman review --model provider/model --variant high
 ```
 
-Select `opencode`, `opencode-v2`, or `claude` with `--agent` and use the same
-`--variant` option. In configuration, set `variant` for implementation and
-`review_variant` for reviews. A CLI override wins over configuration;
+Select `opencode`, `opencode-v2`, or `claude` with `sandman init --agent`;
+`run` and `review` always use that configured agent. Their model and variant
+overrides remain independent. In configuration, set `variant` for
+implementation and `review_variant` for reviews. A CLI override wins over configuration;
 `--variant ""` disables the configured variant. Continuations use the current
 CLI/config value rather than restoring a prior run's variant.
 
@@ -508,9 +509,9 @@ template. `sandman run --model` overrides the configured default.
 The model resolution order is:
 
 1. `--model` flag on `sandman run` or `sandman run --continue`
-2. `model` from `.sandman/config.yaml`, only when the selected agent uses the same preset as the default `agent`
-3. The selected agent provider's configured model (e.g., from the agent's `model` field)
-4. For an agent on a different preset than the default `agent`, that preset's default model (`opencode/big-pickle` or `sonnet`)
+2. `model` from `.sandman/config.yaml`, when the configured agent uses the same preset as `agent`
+3. The configured agent provider's model (e.g., from the agent's `model` field)
+4. The configured agent preset's default model (`opencode/big-pickle` or `sonnet`) when no model is set
 
 If none are set, the `claude` preset still runs on its default model (`sonnet`), because Claude Code would otherwise pick the account's default, often the most expensive model. The `opencode` preset passes no model flag and leaves the choice to OpenCode's own default.
 
@@ -531,13 +532,13 @@ sandbox. It checks every pairing before anything runs:
 - loading `.sandman/config.yaml`: `model` and `review_model` with `agent`, and
   each `agents.<name>.model` with its agent;
 - `sandman config set`, which leaves the file unchanged;
-- `sandman run --agent` / `--model`, before any GitHub lookup or worktree work;
-- `sandman review --agent` / `--model`, at startup;
+- `sandman run --model`, before any GitHub lookup or worktree work;
+- `sandman review --model`, at startup;
 - `sandman init --agent` / `--model` / `--review-model`, before writing any file.
 
 The error names the keys or flags to change. To run Claude through Sandman, use
-the `claude` agent with the model's alias, for example `agent: claude` and
-`model: sonnet`, or keep the OpenCode agent with a model of another provider.
+`sandman init --agent claude` and set `model: sonnet`, or keep the OpenCode
+agent with a model of another provider.
 
 ## Compatibility matrix
 

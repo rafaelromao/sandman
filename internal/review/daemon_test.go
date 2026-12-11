@@ -957,7 +957,7 @@ func TestDaemon_EffectiveParallelFallsBackToConfig(t *testing.T) {
 	}
 }
 
-func TestDaemon_LaunchReviewPropagatesAgentModelParallelOverrides(t *testing.T) {
+func TestDaemon_LaunchReviewUsesConfiguredAgentAndModelAndParallelOverride(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 30, State: "open"}},
 		comments: map[int][]github.PRComment{
@@ -967,7 +967,7 @@ func TestDaemon_LaunchReviewPropagatesAgentModelParallelOverrides(t *testing.T) 
 	}
 	runner := &capturedRequest{}
 	cfg := &config.Config{
-		DefaultReviewAgent:    "config-agent",
+		DefaultAgent:          "claude",
 		DefaultReviewModel:    "config/model",
 		DefaultReviewParallel: 9,
 		AgentProviders: map[string]config.Agent{
@@ -975,7 +975,6 @@ func TestDaemon_LaunchReviewPropagatesAgentModelParallelOverrides(t *testing.T) 
 		},
 	}
 	d, _, _ := newDaemonForTestWithParallel(t, gh, runner, cfg, 5, true)
-	d.Agent = "claude"
 	d.Model = "anthropic/claude-sonnet-4"
 
 	tickAndWait(t, d, context.Background())
@@ -984,7 +983,7 @@ func TestDaemon_LaunchReviewPropagatesAgentModelParallelOverrides(t *testing.T) 
 		t.Fatalf("expected 1 batch run, got %d", runner.calls)
 	}
 	if runner.last.Agent != "claude" {
-		t.Errorf("expected agent %q from override, got %q", "claude", runner.last.Agent)
+		t.Errorf("expected agent %q from config, got %q", "claude", runner.last.Agent)
 	}
 	if runner.last.Model != "anthropic/claude-sonnet-4" {
 		t.Errorf("expected model %q from override, got %q", "anthropic/claude-sonnet-4", runner.last.Model)
@@ -1794,19 +1793,19 @@ func TestDaemon_EffectiveModelUsesPresetDefaultWhenReviewModelUnset(t *testing.T
 	}
 }
 
-func TestDaemon_RunHonorsAgentModelOverridesAtStartup(t *testing.T) {
+func TestDaemon_RunHonorsConfiguredAgentAndModelOverrideAtStartup(t *testing.T) {
 	gh := &fakeGH{}
 	runner := &capturedRequest{}
-	// Deliberately leave config agent/review_model empty.
+	// The configured agent is the sole reviewer selection. The model remains
+	// overrideable for this daemon process.
 	cfg := &config.Config{
-		DefaultReviewAgent: "",
-		DefaultReviewModel: "",
+		DefaultAgent:       "claude",
+		DefaultReviewModel: "sonnet",
 		AgentProviders: map[string]config.Agent{
 			"claude": {Preset: "claude", Command: "claude"},
 		},
 	}
 	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
-	d.Agent = "claude"
 	d.Model = "anthropic/claude-sonnet-4"
 
 	trigger := make(chan struct{}, 1)
@@ -1819,9 +1818,9 @@ func TestDaemon_RunHonorsAgentModelOverridesAtStartup(t *testing.T) {
 
 	select {
 	case err := <-done:
-		t.Fatalf("Run returned unexpectedly with overrides set: %v", err)
+		t.Fatalf("Run returned unexpectedly with model override set: %v", err)
 	case <-time.After(150 * time.Millisecond):
-		// Run did not fail-fast on empty config because overrides were honored.
+		// Run did not fail-fast because configured agent and model are valid.
 	}
 
 	cancel()
@@ -1874,7 +1873,7 @@ func TestDaemon_LaunchReviewPropagatesSandboxParams(t *testing.T) {
 	}
 }
 
-func TestDaemon_LaunchReviewPropagatesAgentModelOverrides(t *testing.T) {
+func TestDaemon_LaunchReviewUsesConfiguredAgentAndModelOverride(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 20, State: "open"}},
 		comments: map[int][]github.PRComment{
@@ -1884,14 +1883,13 @@ func TestDaemon_LaunchReviewPropagatesAgentModelOverrides(t *testing.T) {
 	}
 	runner := &capturedRequest{}
 	cfg := &config.Config{
-		DefaultAgent:       "config-agent",
+		DefaultAgent:       "claude",
 		DefaultReviewModel: "config/model",
 		AgentProviders: map[string]config.Agent{
 			"claude": {Preset: "claude", Command: "claude"},
 		},
 	}
 	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
-	d.Agent = "claude"
 	d.Model = "anthropic/claude-sonnet-4"
 
 	tickAndWait(t, d, context.Background())
@@ -1900,7 +1898,7 @@ func TestDaemon_LaunchReviewPropagatesAgentModelOverrides(t *testing.T) {
 		t.Fatalf("expected 1 batch run, got %d", runner.calls)
 	}
 	if runner.last.Agent != "claude" {
-		t.Errorf("expected agent 'claude' from override, got %q", runner.last.Agent)
+		t.Errorf("expected agent 'claude' from config, got %q", runner.last.Agent)
 	}
 	if runner.last.Model != "anthropic/claude-sonnet-4" {
 		t.Errorf("expected model 'anthropic/claude-sonnet-4' from override, got %q", runner.last.Model)

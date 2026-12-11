@@ -203,7 +203,7 @@ Retain the round's prompt and report files for the caller's test verification.
 	cmd := NewRunCmd(deps)
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
-	cmd.SetArgs([]string{"--sandbox", "worktree", "--agent", "opencode", "--prompt", task, "42"})
+	cmd.SetArgs([]string{"--sandbox", "worktree", "--prompt", task, "42"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		t.Fatalf("real managed review: %v\n%s", err, output.String())
 	}

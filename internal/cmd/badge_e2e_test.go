@@ -115,7 +115,7 @@ func TestBadge_E2E_HappyPath(t *testing.T) {
 	runRootCommand(t, deps, "init", "--agent", "opencode")
 	runRootCommand(t, deps, "config", "set", "review_command", "/oc review")
 
-	out, err := runRootCommand(t, deps, "run", "--agent", "opencode", "--sandbox", "worktree", "1")
+	out, err := runRootCommand(t, deps, "run", "--sandbox", "worktree", "1")
 	t.Logf("sandman run returned err=%v output=%s", err, out)
 
 	if err != nil {
@@ -172,7 +172,7 @@ func TestBadge_E2E_MarkerPRSeeded_ShortCircuitsBadgeHook(t *testing.T) {
 	runRootCommand(t, deps, "init", "--agent", "opencode")
 	runRootCommand(t, deps, "config", "set", "review_command", "/oc review")
 
-	out, err := runRootCommand(t, deps, "run", "--agent", "opencode", "--sandbox", "worktree", "1")
+	out, err := runRootCommand(t, deps, "run", "--sandbox", "worktree", "1")
 	t.Logf("sandman run returned err=%v output=%s", err, out)
 
 	if err != nil {

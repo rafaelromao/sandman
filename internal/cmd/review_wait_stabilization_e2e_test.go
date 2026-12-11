@@ -56,7 +56,7 @@ func TestReviewWaitStabilization_PendingCIReleasesCapacityForIndependentWork(t *
 	writeReviewWaitAgent(t, filepath.Join(shimDir, "fake-agent"), filepath.Join(sandmanDir, "agent.started"))
 	writeReviewWaitConfig(t, sandmanDir, filepath.Join(shimDir, "fake-agent"))
 
-	cmd := exec.Command(binPath, "run", "--agent", "fake", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "42", "43")
+	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "42", "43")
 	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -114,7 +114,7 @@ func TestReviewWaitStabilization_CIFailureFixReviewMerge(t *testing.T) {
 	writeReviewWaitConfig(t, sandmanDir, filepath.Join(shimDir, "fake-agent"))
 
 	portalURL := startPortalBinary(t, binPath, repoDir, shimDir)
-	cmd := exec.Command(binPath, "run", "--agent", "fake", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42")
+	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42")
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -242,7 +242,7 @@ func runReviewWaitScenario(t *testing.T, binPath string, cancelPending bool) {
 
 	portalURL := startPortalBinary(t, binPath, repoDir, shimDir)
 
-	cmd := exec.Command(binPath, "run", "--agent", "fake", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42", "43")
+	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42", "43")
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

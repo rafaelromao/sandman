@@ -24,21 +24,9 @@ func TestConfigSet_RefusesClaudeAgentModelOnAnotherAgentAndKeepsTheFile(t *testi
 			want:     `model "claude-agent/sonnet" cannot run on agent "opencode-v2"`,
 		},
 		{
-			name:     "agent away from claude while the model is claude-agent",
-			original: "agent: claude\nmodel: claude-agent/sonnet\n",
-			args:     []string{"agent", "opencode-v2"},
-			want:     `model "claude-agent/sonnet" cannot run on agent "opencode-v2"`,
-		},
-		{
 			name:     "legacy review_agent cannot redirect review_model validation",
 			original: "agent: opencode-v2\nmodel: openai/gpt-6-luna\nreview_agent: claude\nreview_model: openai/gpt-6.1-sol\n",
 			args:     []string{"review_model", "claude-agent/opus"},
-			want:     `review_model "claude-agent/opus" cannot run on agent "opencode-v2"`,
-		},
-		{
-			name:     "agent away from claude while legacy review_agent remains claude",
-			original: "agent: claude\nmodel: sonnet\nreview_agent: opencode-v2\nreview_model: claude-agent/opus\n",
-			args:     []string{"agent", "opencode-v2"},
 			want:     `review_model "claude-agent/opus" cannot run on agent "opencode-v2"`,
 		},
 	}

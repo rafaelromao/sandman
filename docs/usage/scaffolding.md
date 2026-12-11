@@ -336,7 +336,7 @@ The config value controls future runs, and re-running `init` regenerates the sca
 
 ## Agents in the image
 
-The scaffolded Dockerfile starts with `# sandman ...` metadata comments. `# sandman installed-agents:` lists the built-in agent presets installed in the image; `init` installs only the default agent. Before a container run, Sandman requires `installed-agents` to contain the run agent's preset, so a missing agent fails early with a metadata error instead of `command not found` inside the container. `# sandman default-agent:` must match the config `agent` only when the run uses that default agent; a run that selects another agent with `--agent`, or a review run, depends only on its own agent.
+The scaffolded Dockerfile starts with `# sandman ...` metadata comments. `# sandman installed-agents:` lists the built-in agent presets installed in the image; `init` installs only the configured agent. Before a container run, Sandman requires `installed-agents` to contain the configured agent's preset, so a missing agent fails early with a metadata error instead of `command not found` inside the container. `# sandman default-agent:` must match config `agent` for implementation runs; delegated reviews use that same configured agent and require its preset in `installed-agents`.
 
 To use OpenCode and Claude Code from one image, add the second agent's install line and list both in the header:
 

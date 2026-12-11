@@ -1,12 +1,12 @@
 # Configuration
 
-Sandman reads configuration from `.sandman/config.yaml` in the project root. You can also read and write individual fields via `sandman config get/set`.
+Sandman reads configuration from `.sandman/config.yaml` in the project root. You can read individual fields with `sandman config get/list` and update most fields with `sandman config set`. Change the agent with `sandman init --agent`.
 
 ## Full schema
 
 ```yaml
-# Default built-in agent preset used by `sandman run` when `--agent` is omitted
-# (opencode or claude).
+# Agent preset used by `sandman run` and delegated reviews. Change with
+# `sandman init --agent`; `sandman config set agent` is not supported.
 agent: opencode
 
 # Default model passed to the agent when `--model` is omitted. It applies only
@@ -121,15 +121,15 @@ When you use the `opencode` preset, install the `opencode-shell-strategy` plugin
 
 The `claude` preset (experimental in v1) runs the unmodified Claude Code CLI in print mode and is how you use a Claude subscription with Sandman. See [Agent Compatibility](agent-compatibility.md#claude-code) for authentication, permissions, and its limitations.
 
-A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `agent`, and `agents.<name>.model`, and in the `--agent` / `--model` flags of `run`, `review` and `init` (and `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
+A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `agent`, and `agents.<name>.model`, and in the `--model` flag of `run` and `review`, and the `--agent` / `--model` flags of `init` (also `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
 
-The legacy `review_agent` YAML key is ignored and is not supported by `sandman config get/set/list`. Saving a config drops it. Use `agent` to select the shared implementation and delegated-review preset; `sandman review --agent` remains a per-process override.
+The legacy `review_agent` YAML key is ignored and is not supported by `sandman config get/set/list`. Saving a config drops it. `agent` selects the shared implementation and delegated-review preset. It is available through `config get/list`, but `config set agent` is rejected; use `sandman init --agent <preset>`. Neither `sandman run` nor `sandman review` accepts an `--agent` override.
 
 For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the preset passes it to containers by name only, so the value stays off command lines and out of `.sandman/`. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
 
 Both built-in presets also see `~/.agents`, which is where Sandman installs the shared skill folder.
 
-`sandman run --agent` selects the agent preset per invocation (built-in `opencode`, `opencode-v2`, or `claude`, or a custom provider under `agents`). `sandman config set agent` changes the project default. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts; a run on an agent other than the default does not depend on the default agent's metadata.
+`sandman init --agent` selects the project agent preset (built-in `opencode`, `opencode-v2`, or `claude`). Runs and delegated reviews both use that configured agent. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts.
 
 Custom providers are defined under the top-level `agents` map in `.sandman/config.yaml`:
 

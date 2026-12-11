@@ -308,28 +308,31 @@ func TestConfigList_LoadError_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestConfigSet_DefaultAgent_UpdatesFile(t *testing.T) {
+func TestConfigSet_AgentRequiresInit(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0644); err != nil {
+	original := "agent: opencode\n"
+	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 
 	store := &config.FileStore{Path: path}
 	cmd := NewConfigSetCmd(store)
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{"agent", "opencode"})
 
 	err := cmd.Execute()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "sandman init --agent") {
+		t.Fatalf("config set agent error = %v, want init guidance", err)
 	}
 
-	cfg, err := config.Load(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reload config: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	if cfg.DefaultAgent != "opencode" {
-		t.Errorf("agent: got %q, want %q", cfg.DefaultAgent, "opencode")
+	if string(data) != original {
+		t.Fatalf("config.yaml changed to %q, want unchanged %q", data, original)
 	}
 }
 

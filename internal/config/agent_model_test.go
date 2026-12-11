@@ -37,7 +37,7 @@ func TestLoad_RefusesClaudeAgentModelOnOpenCodeV2(t *testing.T) {
 	requireErrorMentions(t, err,
 		`model "claude-agent/sonnet" cannot run on agent "opencode-v2"`,
 		"the claude-agent provider runs the Claude Code CLI",
-		`set agent to claude and model to "sonnet", or use a model of another provider`,
+		"run `sandman init --agent claude` and set model to \"sonnet\", or use a model of another provider",
 	)
 }
 
@@ -52,7 +52,7 @@ func TestLoad_RefusesClaudeAgentModelsOnEveryPairingAndOtherAgent(t *testing.T) 
 			content: "agent: opencode-v2\nreview_agent: claude\nreview_model: claude-agent/opus\n",
 			wants: []string{
 				`review_model "claude-agent/opus" cannot run on agent "opencode-v2"`,
-				`set agent to claude and review_model to "opus"`,
+				"run `sandman init --agent claude` and set review_model to \"opus\"",
 			},
 		},
 		{
@@ -65,7 +65,7 @@ func TestLoad_RefusesClaudeAgentModelsOnEveryPairingAndOtherAgent(t *testing.T) 
 			content: "agent: opencode\nmodel: claude-agent/sonnet\n",
 			wants: []string{
 				`model "claude-agent/sonnet" cannot run on agent "opencode"`,
-				`set agent to claude and model to "sonnet"`,
+				"run `sandman init --agent claude` and set model to \"sonnet\"",
 			},
 		},
 		{

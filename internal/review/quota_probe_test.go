@@ -398,11 +398,10 @@ func TestReviewNonOpenCodeDoesNotTriggerQuotaPause(t *testing.T) {
 	runner := &quotaProbeRunner{
 		reviewErr: fmt.Errorf("Error: The usage limit has been reached"),
 	}
-	cfg := &config.Config{DefaultReviewAgent: "other", DefaultReviewModel: "m", AgentProviders: map[string]config.Agent{"other": {Preset: "custom", Command: "other"}}}
+	cfg := &config.Config{DefaultAgent: "other", DefaultReviewModel: "m", AgentProviders: map[string]config.Agent{"other": {Preset: "custom", Command: "other"}}}
 	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
 	d.Clock = func() time.Time { return now }
 	d.quotaProbeInterval = 10 * time.Minute
-	d.Agent = "other"
 	d.Model = "other/model"
 	d.authenticatedLogin = "sandman"
 

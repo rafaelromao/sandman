@@ -127,30 +127,26 @@ func TestDaemon_UsesConfiguredAgentDespiteLegacyReviewAgent(t *testing.T) {
 	}
 }
 
-func TestDaemon_ReviewModelFollowsSelectedAgentUnlessExplicitOverride(t *testing.T) {
+func TestDaemon_ReviewModelFollowsConfiguredAgentUnlessExplicitOverride(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		config string
-		agent  string
 		model  string
 		want   string
 	}{
 		{
-			name:   "derived model follows CLI agent preset",
+			name:   "derived model follows configured agent preset",
 			config: "agent: claude\n",
-			agent:  "opencode",
-			want:   config.DefaultModel,
+			want:   "sonnet",
 		},
 		{
-			name:   "explicit model does not cross CLI agent preset",
+			name:   "explicit configured model remains independent",
 			config: "agent: claude\nreview_model: sonnet\n",
-			agent:  "opencode",
-			want:   "",
+			want:   "sonnet",
 		},
 		{
-			name:   "CLI model overrides explicit config across presets",
+			name:   "CLI model overrides explicit config",
 			config: "agent: claude\nreview_model: sonnet\n",
-			agent:  "opencode",
 			model:  "openai/gpt-5",
 			want:   "openai/gpt-5",
 		},
@@ -164,7 +160,7 @@ func TestDaemon_ReviewModelFollowsSelectedAgentUnlessExplicitOverride(t *testing
 			if err != nil {
 				t.Fatalf("load config: %v", err)
 			}
-			d := &Daemon{Config: cfg, Agent: test.agent, Model: test.model}
+			d := &Daemon{Config: cfg, Model: test.model}
 			if got := d.effectiveModel(); got != test.want {
 				t.Fatalf("effective model = %q, want %q", got, test.want)
 			}

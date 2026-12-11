@@ -101,45 +101,29 @@ func (launchBudgetRepoFailure) RepoName(context.Context) (string, error) {
 	return "", errors.New("repository lookup unavailable")
 }
 
-func TestReviewerModelAndRepositoryPreparationFailuresRemainRetryable(t *testing.T) {
-	for _, failure := range []string{"model", "repository"} {
-		t.Run(failure, func(t *testing.T) {
-			root := t.TempDir()
-			t.Chdir(root)
-			gh := launchBudgetGitHub{&fakeGH{prFetch: map[int]*github.PR{17: {Number: 17, HeadRefOid: "head"}}}}
-			cfg := &config.Config{DefaultAgent: "opencode"}
-			switch failure {
-			case "model":
-				cfg.DefaultAgent = "claude"
-				cfg.DefaultReviewModel = "sonnet"
-			case "repository":
-				cfg.DefaultReviewModel = "model"
-			}
-			runner := &failureRunner{err: errors.New("agent must not launch")}
-			for attempt := 1; attempt <= 4; attempt++ {
-				d := New(root, gh, &prompt.Engine{}, runner, cfg, &lockedBuffer{}, 1, true, nil)
-				if failure == "model" {
-					d.Agent = "opencode"
-				}
-				if failure == "repository" {
-					d.GitHub = launchBudgetRepoFailure{gh}
-				}
-				state, err := NewReviewStateStore(filepath.Join(root, "review-state.json"), 17, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = d.launchReview(context.Background(), 17, "", "request", "", "", "", "", nil, state, false)
-				if err == nil || strings.Contains(err.Error(), "REVIEW_LAUNCH_EXHAUSTED") {
-					t.Fatalf("attempt=%d error=%v", attempt, err)
-				}
-				if got := ReadFailureAttempts(state, "request"); got != attempt {
-					t.Fatalf("failure %s attempt diagnostics=%d, want %d", failure, got, attempt)
-				}
-			}
-			if runner.calls.Load() != 0 {
-				t.Fatal("preparation failure launched agent")
-			}
-		})
+func TestRepositoryPreparationFailuresRemainRetryable(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	gh := launchBudgetGitHub{&fakeGH{prFetch: map[int]*github.PR{17: {Number: 17, HeadRefOid: "head"}}}}
+	cfg := &config.Config{DefaultAgent: "opencode", DefaultReviewModel: "model"}
+	runner := &failureRunner{err: errors.New("agent must not launch")}
+	for attempt := 1; attempt <= 4; attempt++ {
+		d := New(root, gh, &prompt.Engine{}, runner, cfg, &lockedBuffer{}, 1, true, nil)
+		d.GitHub = launchBudgetRepoFailure{gh}
+		state, err := NewReviewStateStore(filepath.Join(root, "review-state.json"), 17, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = d.launchReview(context.Background(), 17, "", "request", "", "", "", "", nil, state, false)
+		if err == nil || strings.Contains(err.Error(), "REVIEW_LAUNCH_EXHAUSTED") {
+			t.Fatalf("attempt=%d error=%v", attempt, err)
+		}
+		if got := ReadFailureAttempts(state, "request"); got != attempt {
+			t.Fatalf("failure diagnostics=%d, want %d", got, attempt)
+		}
+	}
+	if runner.calls.Load() != 0 {
+		t.Fatal("preparation failure launched agent")
 	}
 }
 
