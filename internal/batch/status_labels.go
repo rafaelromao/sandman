@@ -50,6 +50,41 @@ func (s *runSession) statusLabels() *statusLabelWriter {
 	return newStatusLabelWriter(s.cfg, s.deps.githubClient, s.deps.errorLog)
 }
 
+// issueStatusLabels is the session's writer for issue-driven Runs only:
+// prompt-only Runs, review rows and the review daemon get the disabled writer.
+func (s *runSession) issueStatusLabels() *statusLabelWriter {
+	if !s.isIssueDriven() {
+		return nil
+	}
+	return s.statusLabels()
+}
+
+// issueStatusLabels is the executor's writer for an issue-driven row, built
+// from the same config and client as the session's.
+func (e *runExecutor) issueStatusLabels(row RowSpec) *statusLabelWriter {
+	if row.IssueNumber <= 0 || row.Review {
+		return nil
+	}
+	return e.statusLabels()
+}
+
+// waitWasHold reports whether the Run's current wait, as the event log shows
+// it, is an AFK-continuity hold. It is read before the next event is logged,
+// never from a mutable field: labels follow events. An unreadable log reads as
+// no hold, so a failed read can only leave a label stale until the next
+// transition.
+func waitWasHold(log events.EventLog, runID string) bool {
+	if log == nil {
+		return false
+	}
+	states, err := events.ReadRunStates(log)
+	if err != nil {
+		return false
+	}
+	state, ok := states[runID]
+	return ok && state.IsAwaiting() && state.AwaitEvent != nil && continuityHoldPayload(state.AwaitEvent.Payload)
+}
+
 // statusLabels builds the writer for orchestrator-level transitions that have
 // no session yet, from the batch config and GitHub client the executor holds.
 func (e *runExecutor) statusLabels() *statusLabelWriter {
@@ -71,6 +106,19 @@ func (w *statusLabelWriter) needsAttention(ctx context.Context, issue int) {
 // repository that never needed it has nothing to clear.
 func (w *statusLabelWriter) clearAttention(ctx context.Context, issue int) {
 	w.remove(ctx, issue, github.NeedsAttentionLabel)
+}
+
+// holdTransition projects entering or leaving an AFK-continuity hold
+// (RESUME_STALLED or a continuity hold) onto needs-attention. Only a change of
+// hold state writes: a Run that stays held, or moves between ordinary waits,
+// makes no call, and a hold that recovers is cleared once.
+func (w *statusLabelWriter) holdTransition(ctx context.Context, issue int, wasHold, nowHold bool) {
+	switch {
+	case nowHold && !wasHold:
+		w.needsAttention(ctx, issue)
+	case wasHold && !nowHold:
+		w.clearAttention(ctx, issue)
+	}
 }
 
 // add ensures the label exists and adds it. A failed ensure skips the add: the
@@ -117,10 +165,7 @@ func (w *statusLabelWriter) write(ctx context.Context, what string, call func(co
 // an issue-driven Run. Prompt-only Runs, review rows and the review daemon
 // have no implemented work item to mark.
 func (s *runSession) projectTerminalLabels(ctx context.Context, terminalStatus string) {
-	if !s.isIssueDriven() {
-		return
-	}
-	w := s.statusLabels()
+	w := s.issueStatusLabels()
 	if w == nil {
 		return
 	}

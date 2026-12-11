@@ -52,6 +52,9 @@ type labelCall struct {
 	// startedCount is how many run.started or run.continued events were logged when the call
 	// arrived: admission labels follow the Run's start.
 	startedCount int
+	// eventCount is how many events were logged when the call arrived: a
+	// label follows the event of the transition it projects.
+	eventCount int
 }
 
 // labelRecordingClient is the documented fake GitHub client plus the optional
@@ -70,9 +73,11 @@ type labelRecordingClient struct {
 func (c *labelRecordingClient) record(ctx context.Context, call string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	afterTerminal, startedCount := false, 0
+	afterTerminal, startedCount, eventCount := false, 0, 0
 	if c.log != nil {
-		for _, event := range c.log.snapshot() {
+		logged := c.log.snapshot()
+		eventCount = len(logged)
+		for _, event := range logged {
 			switch event.Type {
 			case "run.finished", "run.aborted":
 				afterTerminal = true
@@ -81,7 +86,7 @@ func (c *labelRecordingClient) record(ctx context.Context, call string) error {
 			}
 		}
 	}
-	c.calls = append(c.calls, labelCall{call: call, ctxErr: ctx.Err(), afterTerminal: afterTerminal, startedCount: startedCount})
+	c.calls = append(c.calls, labelCall{call: call, ctxErr: ctx.Err(), afterTerminal: afterTerminal, startedCount: startedCount, eventCount: eventCount})
 	if c.failOn != "" && call == c.failOn {
 		return fmt.Errorf("simulated label failure: %s", call)
 	}
@@ -137,7 +142,9 @@ type labelRunSpec struct {
 	// agent exits cleanly still does not finish `success`.
 	noPR   bool
 	issues map[int]*github.Issue
-	opts   []OrchestratorOpt
+	// prs, when set, replaces the work item's pull requests (keyed by branch).
+	prs  map[string]*github.PR
+	opts []OrchestratorOpt
 }
 
 func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelRecordingClient, *spyEventLog) {
@@ -155,6 +162,9 @@ func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelReco
 	prs := map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")}
 	if spec.noPR {
 		prs = nil
+	}
+	if spec.prs != nil {
+		prs = spec.prs
 	}
 	cfg := statusLabelsConfig(spec.statusLabels)
 	cfg.AgentProviders = map[string]config.Agent{"test-agent": {Command: spec.command}}
@@ -479,19 +489,38 @@ func (c *labelRecordingClient) callsFor(issue int) []labelCall {
 }
 
 // wantOnlyCall asserts the work item received exactly one label call, that it
-// was want, that it landed on a live context although the batch was cancelled,
-// and that it followed the terminal event.
-func wantOnlyCall(t *testing.T, client *labelRecordingClient, issue int, want string) {
+// was want, and that it landed on a live context although the batch may have
+// been cancelled: an abort is applied under a cancelled context, yet the write
+// must land.
+func wantOnlyCall(t *testing.T, client *labelRecordingClient, issue int, want string) labelCall {
 	t.Helper()
 	calls := client.callsFor(issue)
 	if len(calls) != 1 || calls[0].call != want {
 		t.Fatalf("label calls for #%d = %+v, want exactly %q", issue, calls, want)
 	}
 	if calls[0].ctxErr != nil {
-		t.Errorf("%q ran on a dead context (%v): an abort is applied under a cancelled context, yet the write must land", want, calls[0].ctxErr)
+		t.Errorf("%q ran on a dead context (%v)", want, calls[0].ctxErr)
 	}
-	if !calls[0].afterTerminal {
+	return calls[0]
+}
+
+// wantOnlyCallAfterTerminal is wantOnlyCall for a terminal transition: the
+// call must follow the terminal event, because labels project events and never
+// gate them.
+func wantOnlyCallAfterTerminal(t *testing.T, client *labelRecordingClient, issue int, want string) {
+	t.Helper()
+	if call := wantOnlyCall(t, client, issue, want); !call.afterTerminal {
 		t.Errorf("%q arrived before the terminal event: labels project events, they never gate them", want)
+	}
+}
+
+// wantOnlyCallAfterLastEvent is wantOnlyCall for a wait or resume: the call
+// must arrive once the transition's own event is in the log.
+func wantOnlyCallAfterLastEvent(t *testing.T, f *heldRunFixture, want string) {
+	t.Helper()
+	call := wantOnlyCall(t, f.client, 42, want)
+	if logged := len(f.log.snapshot()); call.eventCount != logged {
+		t.Errorf("%q arrived with %d events logged, want it after the transition's event (%d)", want, call.eventCount, logged)
 	}
 }
 
@@ -526,7 +555,7 @@ func TestStatusLabels_ExplicitAbortOfUnstartedRunClearsNeedsAttention(t *testing
 	}
 	// #100 never started, so it holds no needs-attention from this Run; the
 	// abort still clears a stale one, and writes nothing else.
-	wantOnlyCall(t, client, 100, removeNeedsAttention(100))
+	wantOnlyCallAfterTerminal(t, client, 100, removeNeedsAttention(100))
 	// The cancelled blocker's terminal is rewritten to run.aborted. That is an
 	// abort, never a failure, so nothing is flagged.
 	wantNoCall(t, client, addNeedsAttention(42))
@@ -567,5 +596,200 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 	assertRecoveredRunAbortTerminal(t, spyLog.snapshot(), layout)
 	// The started Run is not admitted again, so the abort's removal is the
 	// only call for it.
-	wantOnlyCall(t, client, 42, removeNeedsAttention(42))
+	wantOnlyCallAfterTerminal(t, client, 42, removeNeedsAttention(42))
+}
+
+// holdPayloads are the two ways a Run parks in an AFK-continuity wait.
+func stalledHoldExtras() map[string]any {
+	return map[string]any{"gate": gateActionableFeedback, "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
+}
+
+func continuityHoldExtras() map[string]any {
+	return map[string]any{"gate": string(lifecycleGatePending), "reason": idleGateReason, "continuity_hold": true}
+}
+
+// ciWaitExtras is an ordinary external wait: not a hold.
+func ciWaitExtras() map[string]any {
+	return map[string]any{"gate": "ci-wait", "ci_wait": map[string]any{"deadline_unix_seconds": int64(4102444800)}}
+}
+
+// heldRunFixture is a started issue-driven Run of #42 over a log that already
+// carries the given wait, with the label client injected where the runtime
+// reads it. It exposes the session and executor funnels that write waits.
+type heldRunFixture struct {
+	client   *labelRecordingClient
+	log      *spyEventLog
+	session  *runSession
+	executor *runExecutor
+	row      RowSpec
+}
+
+func newHeldRunFixture(t *testing.T, wait map[string]any) *heldRunFixture {
+	t.Helper()
+	cfg := statusLabelsConfig(statusLabelsOn())
+	log := &spyEventLog{events: []events.Event{
+		{Type: "run.started", RunID: "run", Issue: 42, Payload: map[string]any{"branch": "42-fix-bug", "batch_id": "batch"}},
+	}}
+	if wait != nil {
+		payload := cloneLifecycleExtras(wait)
+		payload["await"] = true
+		log.events = append(log.events, events.Event{Type: "run.await", RunID: "run", Issue: 42, Payload: payload})
+	}
+	client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: log}
+	deps := runDeps{eventLog: log, githubClient: client, errorLog: io.Discard}
+	return &heldRunFixture{
+		client:   client,
+		log:      log,
+		session:  &runSession{cfg: cfg, issueNumber: 42, deps: deps},
+		executor: &runExecutor{bc: BatchConfig{Cfg: cfg}, deps: deps},
+		row:      RowSpec{IssueNumber: 42, RunID: "run", BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-fix-bug"}},
+	}
+}
+
+// wantFlaggedAfterLastEvent asserts the hold's label calls arrived once the
+// wait's own event was logged.
+func wantFlaggedAfterLastEvent(t *testing.T, f *heldRunFixture) {
+	t.Helper()
+	logged := len(f.log.snapshot())
+	for _, call := range f.client.callsFor(42) {
+		if call.eventCount != logged {
+			t.Errorf("%q arrived with %d events logged, want it after the wait's event (%d)", call.call, call.eventCount, logged)
+		}
+	}
+}
+
+func TestStatusLabels_ContinuityHoldNeedsAttention(t *testing.T) {
+	idlePR := &github.PR{
+		Number: 17, State: "open", HeadRefName: "42-fix-bug", HeadRefOid: "current-sha",
+		StatusCheckRollup: "success", MergeStateStatus: "BLOCKED",
+	}
+	runOpts := gateTestRunOptions()
+	runOpts.awaitResumeMax = 1
+	o, client, spyLog := newLabelRunWith(t, labelRunSpec{
+		statusLabels: statusLabelsOn(),
+		prs:          map[string]*github.PR{"42-fix-bug": idlePR},
+		opts:         []OrchestratorOpt{WithErrorLog(io.Discard), WithRunSessionOpts(runOpts)},
+	})
+
+	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, RunTS: orchTestRunTS, RunShortID: orchTestRunShortID, Retries: 1})
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(result.Runs) != 1 || result.Runs[0].Status != "await" {
+		t.Fatalf("result = %+v, want the Run parked in a wait", result.Runs)
+	}
+	hold := lastEvent(spyLog.snapshot(), "run.await")
+	if hold == nil || hold.Payload["continuity_hold"] != true {
+		t.Fatalf("wait = %+v, want a continuity hold", hold)
+	}
+	// Admission clears a stale label, then the hold flags the work item. The
+	// Run is not terminal: nothing marks it implemented.
+	wantTail(t, client, removeNeedsAttention(42), ensureNeedsAttention, addNeedsAttention(42))
+	wantNoCall(t, client, addImplemented(42))
+}
+
+func TestStatusLabels_ResumeStalledWaitNeedsAttention(t *testing.T) {
+	f := newHeldRunFixture(t, nil)
+
+	f.session.emitAwait(context.Background(), "run", AgentRunResult{Branch: "42-fix-bug"}, stalledHoldExtras())
+
+	wantTail(t, f.client, ensureNeedsAttention, addNeedsAttention(42))
+	wantFlaggedAfterLastEvent(t, f)
+}
+
+func TestStatusLabels_BatchObservedHoldNeedsAttention(t *testing.T) {
+	f := newHeldRunFixture(t, nil)
+
+	if err := f.executor.persistObservedAwait(context.Background(), f.row, continuityHoldExtras()); err != nil {
+		t.Fatalf("persistObservedAwait: %v", err)
+	}
+
+	wantTail(t, f.client, ensureNeedsAttention, addNeedsAttention(42))
+	wantFlaggedAfterLastEvent(t, f)
+}
+
+func TestStatusLabels_HoldRecoveredByResumeClearsNeedsAttention(t *testing.T) {
+	f := newHeldRunFixture(t, stalledHoldExtras())
+
+	f.session.emitResume(context.Background(), "run", "42-fix-bug", gateReadyToMerge, nil)
+
+	wantOnlyCallAfterLastEvent(t, f, removeNeedsAttention(42))
+}
+
+func TestStatusLabels_HoldReplacedByNonHoldWaitClearsNeedsAttention(t *testing.T) {
+	t.Run("session wait", func(t *testing.T) {
+		f := newHeldRunFixture(t, continuityHoldExtras())
+
+		f.session.emitAwait(context.Background(), "run", AgentRunResult{Branch: "42-fix-bug"}, ciWaitExtras())
+
+		wantOnlyCallAfterLastEvent(t, f, removeNeedsAttention(42))
+	})
+	t.Run("batch observed wait", func(t *testing.T) {
+		f := newHeldRunFixture(t, stalledHoldExtras())
+
+		if err := f.executor.persistObservedAwait(context.Background(), f.row, ciWaitExtras()); err != nil {
+			t.Fatalf("persistObservedAwait: %v", err)
+		}
+
+		wantOnlyCallAfterLastEvent(t, f, removeNeedsAttention(42))
+	})
+}
+
+func TestStatusLabels_HoldThenResumeThenNonHoldWaitClearsOnce(t *testing.T) {
+	f := newHeldRunFixture(t, continuityHoldExtras())
+
+	f.session.emitResume(context.Background(), "run", "42-fix-bug", gateReadyToMerge, nil)
+	f.session.emitAwait(context.Background(), "run", AgentRunResult{Branch: "42-fix-bug"}, ciWaitExtras())
+
+	if got := f.client.callNames(); !slices.Equal(got, []string{removeNeedsAttention(42)}) {
+		t.Fatalf("label calls = %v, want the hold cleared exactly once", got)
+	}
+}
+
+func TestStatusLabels_RepeatedHoldWritesTheLabelOnce(t *testing.T) {
+	f := newHeldRunFixture(t, nil)
+
+	f.session.emitAwait(context.Background(), "run", AgentRunResult{Branch: "42-fix-bug"}, stalledHoldExtras())
+	again := stalledHoldExtras()
+	again[stalledResumesKey] = []any{"sig-1", "sig-2"}
+	if err := f.executor.persistObservedAwait(context.Background(), f.row, again); err != nil {
+		t.Fatalf("persistObservedAwait: %v", err)
+	}
+
+	if got := f.client.callNames(); !slices.Equal(got, []string{ensureNeedsAttention, addNeedsAttention(42)}) {
+		t.Fatalf("label calls = %v, want one flag for one continuous hold", got)
+	}
+}
+
+func TestStatusLabels_OrdinaryWaitsMakeNoLabelCalls(t *testing.T) {
+	waits := map[string]map[string]any{
+		"ci":                 ciWaitExtras(),
+		"review":             {"gate": "review-wait", "review_request": map[string]any{"head_sha": "abc", "deadline_unix_seconds": int64(4102444800)}},
+		"quota":              {"gate": "quota-wait", "quota_wait": true},
+		"github unavailable": {"gate": "github-recovery", "github_recovery": true},
+		"capacity":           {"gate": "capacity", "capacity_queued": true},
+	}
+	for name, wait := range waits {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldRunFixture(t, nil)
+
+			f.session.emitAwait(context.Background(), "run", AgentRunResult{Branch: "42-fix-bug"}, wait)
+			if err := f.executor.persistObservedAwait(context.Background(), f.row, wait); err != nil {
+				t.Fatalf("persistObservedAwait: %v", err)
+			}
+
+			if got := f.client.callNames(); len(got) != 0 {
+				t.Fatalf("an ordinary wait made label calls %v", got)
+			}
+		})
+	}
+}
+
+func TestStatusLabels_TerminalFailureAfterHoldKeepsNeedsAttention(t *testing.T) {
+	f := newHeldRunFixture(t, stalledHoldExtras())
+
+	f.session.emitTerminal(context.Background(), "run", AgentRunResult{IssueNumber: 42, Status: "failure", Branch: "42-fix-bug"}, nil)
+
+	wantTail(t, f.client, ensureNeedsAttention, addNeedsAttention(42))
+	wantNoCall(t, f.client, removeNeedsAttention(42))
 }

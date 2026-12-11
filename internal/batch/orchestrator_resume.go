@@ -290,5 +290,8 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch, gate string,
 	if s.latestMergeConflictSignature != "" {
 		event.Payload[mergeConflictSignatureKey] = s.latestMergeConflictSignature
 	}
+	labels := s.issueStatusLabels()
+	wasHold := labels != nil && waitWasHold(s.deps.eventLog, runID)
 	_ = s.deps.eventLog.Log(event)
+	labels.holdTransition(ctx, s.issueNumber, wasHold, false)
 }

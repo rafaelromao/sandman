@@ -3499,7 +3499,10 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 			event.Payload["await_reason"] = gate
 		}
 	}
+	labels := s.issueStatusLabels()
+	wasHold := labels != nil && waitWasHold(s.deps.eventLog, runID)
 	_ = s.deps.eventLog.Log(event)
+	labels.holdTransition(ctx, s.issueNumber, wasHold, continuityHoldPayload(event.Payload))
 	return "await"
 }
 
