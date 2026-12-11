@@ -1006,7 +1006,6 @@ func TestConfig_SetValue(t *testing.T) {
 		{"agent", "opencode", false},
 		{"build_tools", "go", false},
 		{"review_command", "/oc review", false},
-		{"review_agent", "opencode", false},
 		{"review_model", "opencode/big-pickle", false},
 		{"parallel", "4", false},
 		{"start_delay", "0", false},
@@ -1288,12 +1287,11 @@ func TestConfig_GetAndSetParallel(t *testing.T) {
 	}
 }
 
-func TestLoad_ReviewAgentAndModelFromYAML(t *testing.T) {
+func TestLoad_ReviewModelFromYAML(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	content := `agent: opencode
 model: openai/gpt-4.1
-review_agent: opencode
 review_model: openai/gpt-5
 `
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
@@ -1305,30 +1303,8 @@ review_model: openai/gpt-5
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if cfg.DefaultReviewAgent != "opencode" {
-		t.Errorf("review_agent: got %q, want %q", cfg.DefaultReviewAgent, "opencode")
-	}
 	if cfg.DefaultReviewModel != "openai/gpt-5" {
 		t.Errorf("review_model: got %q, want %q", cfg.DefaultReviewModel, "openai/gpt-5")
-	}
-}
-
-func TestLoad_ReviewAgentDefaultsToDefaultReviewAgent(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	content := `agent: opencode
-`
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if cfg.DefaultReviewAgent != DefaultReviewAgent {
-		t.Errorf("review_agent fallback: got %q, want %q", cfg.DefaultReviewAgent, DefaultReviewAgent)
 	}
 }
 
@@ -1357,55 +1333,37 @@ func TestConfig_ReviewAgentAndModelResolution(t *testing.T) {
 		name         string
 		defaultAgent string
 		defaultModel string
-		reviewAgent  string
 		reviewModel  string
 		wantAgent    string
 		wantModel    string
 	}{
 		{
-			name:         "empty fields fall back to defaults",
+			name:         "review defaults follow configured agent preset",
 			defaultAgent: "opencode",
-			defaultModel: "opencode/big-pickle",
-			reviewAgent:  "",
-			reviewModel:  "",
+			defaultModel: "openai/gpt-5",
 			wantAgent:    "opencode",
-			wantModel:    "opencode/big-pickle",
+			wantModel:    DefaultReviewModel,
 		},
 		{
-			name:         "explicit review agent and model win",
-			defaultAgent: "opencode",
-			defaultModel: "opencode/big-pickle",
-			reviewAgent:  "opencode",
+			name:         "review default ignores implementation model",
+			defaultAgent: "claude",
+			defaultModel: "opus",
+			wantAgent:    "claude",
+			wantModel:    "sonnet",
+		},
+		{
+			name:         "explicit review model wins",
+			defaultAgent: "claude",
+			defaultModel: "sonnet",
 			reviewModel:  "openai/gpt-5",
-			wantAgent:    "opencode",
+			wantAgent:    "claude",
 			wantModel:    "openai/gpt-5",
 		},
 		{
-			name:         "review agent set, model falls back to default",
-			defaultAgent: "opencode",
-			defaultModel: "opencode/big-pickle",
-			reviewAgent:  "opencode",
-			reviewModel:  "",
-			wantAgent:    "opencode",
-			wantModel:    "opencode/big-pickle",
-		},
-		{
-			name:         "review model set, agent falls back to default",
-			defaultAgent: "opencode",
-			defaultModel: "opencode/big-pickle",
-			reviewAgent:  "",
-			reviewModel:  "openai/gpt-5",
-			wantAgent:    "opencode",
-			wantModel:    "openai/gpt-5",
-		},
-		{
-			name:         "empty defaults still resolve to constants",
+			name:         "empty agent uses default preset",
 			defaultAgent: "",
-			defaultModel: "",
-			reviewAgent:  "",
-			reviewModel:  "",
 			wantAgent:    DefaultAgent,
-			wantModel:    "",
+			wantModel:    DefaultReviewModel,
 		},
 	}
 
@@ -1414,7 +1372,6 @@ func TestConfig_ReviewAgentAndModelResolution(t *testing.T) {
 			cfg := &Config{
 				DefaultAgent:       tt.defaultAgent,
 				DefaultModel:       tt.defaultModel,
-				DefaultReviewAgent: tt.reviewAgent,
 				DefaultReviewModel: tt.reviewModel,
 			}
 
@@ -1425,6 +1382,89 @@ func TestConfig_ReviewAgentAndModelResolution(t *testing.T) {
 				t.Errorf("EffectiveReviewModel: got %q, want %q", got, tt.wantModel)
 			}
 		})
+	}
+}
+
+func TestConfig_SetAgentUpdatesDerivedReviewModelDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if err := cfg.SetValue("agent", "claude"); err != nil {
+		t.Fatalf("set agent: %v", err)
+	}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if got := cfg.EffectiveReviewModel(); got != "sonnet" {
+		t.Fatalf("review model after changing agent = %q, want %q", got, "sonnet")
+	}
+}
+
+func TestConfig_SetAgentPreservesExplicitReviewModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\nreview_model: openai/gpt-5\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if err := cfg.SetValue("agent", "claude"); err != nil {
+		t.Fatalf("set agent: %v", err)
+	}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if got := cfg.EffectiveReviewModel(); got != "openai/gpt-5" {
+		t.Fatalf("explicit review model after changing agent = %q, want %q", got, "openai/gpt-5")
+	}
+}
+
+func TestConfig_LegacyReviewAgentIsIgnoredAndUnsupported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: claude\nreview_agent: opencode\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config with legacy key: %v", err)
+	}
+	if cfg.EffectiveReviewAgent() != "claude" {
+		t.Fatalf("effective review agent = %q, want configured agent %q", cfg.EffectiveReviewAgent(), "claude")
+	}
+	if _, err := cfg.GetValue("review_agent"); err == nil {
+		t.Fatal("GetValue(review_agent) succeeded, want unknown-key error")
+	}
+	if err := cfg.SetValue("review_agent", "opencode"); err == nil {
+		t.Fatal("SetValue(review_agent) succeeded, want unknown-key error")
+	}
+	for _, key := range SupportedKeys() {
+		if key == "review_agent" {
+			t.Fatal("review_agent remains in supported keys")
+		}
+	}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read saved config: %v", err)
+	}
+	if strings.Contains(string(data), "review_agent") {
+		t.Fatalf("saved config retained legacy key:\n%s", data)
 	}
 }
 
@@ -1529,21 +1569,11 @@ func TestConfig_EffectiveReviewParallel(t *testing.T) {
 	}
 }
 
-func TestConfig_GetAndSetReviewAgentAndModel(t *testing.T) {
+func TestConfig_GetAndSetReviewModel(t *testing.T) {
 	cfg := &Config{DefaultAgent: "opencode", DefaultModel: "opencode/big-pickle"}
 
-	if got, err := cfg.GetValue("review_agent"); err != nil || got != "opencode" {
-		t.Fatalf("GetValue(review_agent) = %q, %v", got, err)
-	}
 	if got, err := cfg.GetValue("review_model"); err != nil || got != "opencode/big-pickle" {
 		t.Fatalf("GetValue(review_model) = %q, %v", got, err)
-	}
-
-	if err := cfg.SetValue("review_agent", "opencode"); err != nil {
-		t.Fatalf("SetValue(review_agent): %v", err)
-	}
-	if cfg.DefaultReviewAgent != "opencode" {
-		t.Fatalf("review_agent not updated: %#v", cfg)
 	}
 
 	if err := cfg.SetValue("review_model", "openai/gpt-5"); err != nil {
@@ -1551,10 +1581,6 @@ func TestConfig_GetAndSetReviewAgentAndModel(t *testing.T) {
 	}
 	if cfg.DefaultReviewModel != "openai/gpt-5" {
 		t.Fatalf("review_model not updated: %#v", cfg)
-	}
-
-	if err := cfg.SetValue("review_agent", "unknown-agent"); err == nil {
-		t.Fatal("expected validation error for unknown review agent")
 	}
 }
 
@@ -1643,6 +1669,122 @@ git:
 		}
 		if len(matches) != 0 {
 			t.Errorf("temp files leaked into dir after failed Save: %v", matches)
+		}
+	})
+}
+
+func TestConfig_StatusLabelsIsOptInAndValidated(t *testing.T) {
+	load := func(t *testing.T, body string) (*Config, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return Load(path)
+	}
+
+	t.Run("defaults to off", func(t *testing.T) {
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels defaulted to true, want false")
+		}
+		if got, err := cfg.GetValue("status_labels"); err != nil || got != "false" {
+			t.Fatalf("GetValue(status_labels) = %q, %v; want false", got, err)
+		}
+	})
+
+	t.Run("loads true", func(t *testing.T) {
+		cfg, err := load(t, "status_labels: true\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels = false, want true")
+		}
+		if got, err := cfg.GetValue("status_labels"); err != nil || got != "true" {
+			t.Fatalf("GetValue(status_labels) = %q, %v; want true", got, err)
+		}
+	})
+
+	t.Run("loads explicit false", func(t *testing.T) {
+		cfg, err := load(t, "status_labels: false\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels = true, want false")
+		}
+	})
+
+	t.Run("rejects a non-boolean value at load", func(t *testing.T) {
+		_, err := load(t, "status_labels: sometimes\n")
+		if err == nil {
+			t.Fatal("Load accepted status_labels: sometimes")
+		}
+		if !strings.Contains(err.Error(), "status_labels") {
+			t.Fatalf("Load error %q does not name status_labels", err)
+		}
+	})
+
+	t.Run("round-trips through SetValue and Save", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if err := cfg.SetValue("status_labels", "true"); err != nil {
+			t.Fatalf("SetValue(status_labels, true): %v", err)
+		}
+		if !cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels remained false after SetValue true")
+		}
+		if err := Save(path, cfg); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		reloaded, err := Load(path)
+		if err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		if !reloaded.EffectiveStatusLabels() {
+			t.Fatal("status_labels did not survive Save and Load")
+		}
+		if err := reloaded.SetValue("status_labels", "false"); err != nil {
+			t.Fatalf("SetValue(status_labels, false): %v", err)
+		}
+		if reloaded.EffectiveStatusLabels() {
+			t.Fatal("status_labels remained true after SetValue false")
+		}
+	})
+
+	t.Run("SetValue refuses a non-boolean", func(t *testing.T) {
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if err := cfg.SetValue("status_labels", "sometimes"); err == nil {
+			t.Fatal("SetValue accepted status_labels=sometimes")
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("a refused SetValue changed status_labels")
+		}
+	})
+
+	t.Run("is a supported key", func(t *testing.T) {
+		for _, key := range SupportedKeys() {
+			if key == "status_labels" {
+				return
+			}
+		}
+		t.Fatal("SupportedKeys does not list status_labels")
+	})
+
+	t.Run("nil config is off", func(t *testing.T) {
+		var cfg *Config
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("nil config reported status_labels on")
 		}
 	})
 }

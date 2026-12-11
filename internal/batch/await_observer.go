@@ -139,7 +139,11 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 	delete(extras, partialLedgerKey)
 	payload := mergeRetainedAwaitEvidence(previous, extras)
 	payload["await"], payload["branch"], payload["base_branch"], payload["batch_id"] = true, row.Branches[row.IssueNumber], row.BaseBranch, row.BatchID
-	return e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload})
+	if err := e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload}); err != nil {
+		return err
+	}
+	e.issueStatusLabels(row).holdTransition(ctx, row.IssueNumber, continuityHoldPayload(previous), continuityHoldPayload(payload))
+	return nil
 }
 
 // continuityLedgerChanged reports a change in what a continuity hold has

@@ -304,6 +304,7 @@ func (c *contextRolloverGitHubClient) FindPRByBranch(ctx context.Context, branch
 			State:       "closed",
 			Merged:      true,
 			HeadRefName: branch,
+			BaseRefName: "main",
 			HeadRefOid:  strings.TrimSpace(string(head)),
 			Body:        "Closes #42",
 		}, nil

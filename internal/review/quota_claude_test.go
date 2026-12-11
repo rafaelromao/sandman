@@ -19,7 +19,7 @@ const claudeReviewUsageLimitResult = `{"duration_api_ms":0,"stop_reason":"stop_s
 
 func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 	cfg := &config.Config{
-		DefaultReviewAgent: "opencode",
+		DefaultAgent:       "opencode",
 		DefaultReviewModel: "m",
 		Agents: map[string]config.Agent{
 			"other":    {Preset: "custom", Command: "other"},
@@ -40,7 +40,9 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 		{agent: "reviewer", err: errors.New(claudeReviewUsageLimitResult), wantGate: true, wantQuotaE: true},
 	}
 	for _, tt := range tests {
-		d := &Daemon{Config: cfg, Agent: tt.agent}
+		testConfig := *cfg
+		testConfig.DefaultAgent = tt.agent
+		d := &Daemon{Config: &testConfig}
 		if got := d.reviewAwaitsUsageLimit(); got != tt.wantGate {
 			t.Errorf("agent %q: reviewAwaitsUsageLimit = %t, want %t", tt.agent, got, tt.wantGate)
 		}
@@ -50,30 +52,34 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 	}
 }
 
-func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
+func TestReviewEffectiveModelUsesConfiguredModelAndExplicitOverride(t *testing.T) {
 	cfg := &config.Config{
-		DefaultReviewAgent: "opencode",
+		DefaultAgent:       "opencode",
 		DefaultReviewModel: "opencode/big-pickle",
 		Agents:             map[string]config.Agent{"fast-review": {Preset: "opencode", Model: "opencode/fast"}},
 	}
 	tests := []struct {
 		name  string
-		agent string
 		model string
 		want  string
 	}{
-		{name: "configured review agent", want: "opencode/big-pickle"},
-		{name: "override on the same preset", agent: "fast-review", want: "opencode/big-pickle"},
-		{name: "override on another preset", agent: "claude", want: ""},
-		{name: "override with explicit model", agent: "claude", model: "opus", want: "opus"},
+		{name: "configured agent", want: "opencode/big-pickle"},
+		{name: "explicit model", model: "opus", want: "opus"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := &Daemon{Config: cfg, Agent: tt.agent, Model: tt.model}
+			d := &Daemon{Config: cfg, Model: tt.model}
 			if got := d.effectiveModel(); got != tt.want {
 				t.Fatalf("effectiveModel() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReviewEffectiveModelFollowsConfiguredAgentWhenUnset(t *testing.T) {
+	d := &Daemon{Config: &config.Config{DefaultAgent: "claude"}}
+	if got := d.effectiveModel(); got != "sonnet" {
+		t.Fatalf("effectiveModel() = %q, want configured claude preset default %q", got, "sonnet")
 	}
 }
 
@@ -90,7 +96,7 @@ func TestReviewClaudeQuotaPauseClearsAfterCleanProbe(t *testing.T) {
 		reviewResult: &batch.Result{Runs: []batch.AgentRunResult{{UsageLimitReached: true, Status: "failure"}}},
 		probeResult:  &batch.Result{Runs: []batch.AgentRunResult{{UsageLimitReached: false, Status: "success"}}},
 	}
-	cfg := &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "sonnet"}
+	cfg := &config.Config{DefaultAgent: "claude", DefaultReviewModel: "sonnet"}
 	d, _, _ := newDaemonForTest(t, gh, runner, cfg)
 	d.Clock = func() time.Time { return now }
 	d.quotaProbeInterval = 10 * time.Minute

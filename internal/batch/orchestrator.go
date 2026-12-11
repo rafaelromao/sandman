@@ -2274,6 +2274,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			if len(stillBlockedBy) > 0 {
 				res := AgentRunResult{IssueNumber: issueNum, Issue: issueRef(issueNum), Status: "blocked", Branch: req.Branches[issueNum]}
 				logBlocked(o.eventLog, issueNum, stillBlockedBy, runID, issueBatchID)
+				executor.statusLabels().needsAttention(issueCtx, issueNum)
 
 				mu.Lock()
 				results[idx] = res
@@ -2304,17 +2305,33 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			recovery, recovering := req.RecoveryWaits[issueNum]
 			if recovering && !recovery.InitialAdmission {
 				row.quotaAllowance = row.quotaAllowance.withProbe(recovery.UsageLimitProbe)
+				probeFirst := false
 				if recovery.UsageLimitProbe {
 					evidence := quotaPollingEvidence(claimedStates[runID])
 					row.quotaAllowance, _ = row.quotaAllowance.restoreCheckpoint(evidence, recovery.UsageLimitAccountingUnavailable)
 					row.ReuseSession = row.quotaAllowance.allowSessionReuse(row.ReuseSession)
+					// A continuation that takes over another batch's quota
+					// wait probes once before honoring its schedule; a
+					// re-entry within the batch that already owns the wait
+					// (its claim, its probe's outcome) does not.
+					probeFirst = !recovery.Ready && claimedStates[runID].BatchID() != issueBatchID
+					if probeFirst {
+						row.quotaAllowance = row.quotaAllowance.withProbeFirst()
+					}
+					recovery.UsageLimitProbeFirst = probeFirst
 				}
 				if !recovery.Ready && claimedStates[runID].AwaitEvent != nil && o.eventLog != nil {
 					payload := cloneLifecycleExtras(claimedStates[runID].AwaitEvent.Payload)
 					payload["batch_id"], payload["recovered"] = issueBatchID, true
+					delete(payload, "usage_limit_probe_first")
 					if quotaPollingEvidence(claimedStates[runID]) != nil {
 						payload["usage_limit_ownership_recovery"] = true
 						payload["usage_limit_wait_started_at"] = quotaWaitScheduleStartedAt(claimedStates[runID].AwaitEvent).Format(time.RFC3339Nano)
+						if probeFirst {
+							// The durable claim: this batch probes before the
+							// recorded schedule.
+							payload["usage_limit_probe_first"] = true
+						}
 					}
 					if err := o.eventLog.Log(events.Event{Type: "run.await", Timestamp: time.Now().UTC(), RunID: runID, Issue: issueNum, IssueRef: issueRef(issueNum), Payload: payload}); err != nil {
 						fmt.Fprintf(o.errorLog, "persist recovered wait ownership for run %s: %v\n", runID, err)
@@ -2618,13 +2635,19 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 		if len(abortedBy) > 0 {
 			extras = map[string]any{"aborted_by": abortedBy}
 		}
-		return executor.abortObserved(ctx, row, extras)
+		res = executor.abortObserved(ctx, row, extras)
+		// An explicit abort is not a stall: it hands the work item back to its
+		// operator, so needs-attention no longer holds. This runs after the
+		// abort's event, started or not.
+		executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
+		return res
 	}
 	o.logAborted(row.IssueNumber, row.RunID, abortedBy)
 	res.IssueNumber, res.Issue, res.Status = row.IssueNumber, issueRef(row.IssueNumber), "aborted"
 	if res.Branch == "" {
 		res.Branch = row.Branches[row.IssueNumber]
 	}
+	executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
 	return res
 }
 
@@ -3467,7 +3490,10 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 			event.Payload["await_reason"] = gate
 		}
 	}
+	labels := s.issueStatusLabels()
+	wasHold := labels != nil && waitWasHold(s.deps.eventLog, runID)
 	_ = s.deps.eventLog.Log(event)
+	labels.holdTransition(ctx, s.issueNumber, wasHold, continuityHoldPayload(event.Payload))
 	return "await"
 }
 
@@ -3514,6 +3540,9 @@ func (s *runSession) emitNormalizedTerminal(ctx context.Context, runID string, r
 		terminalEventType, terminalStatus = "run.aborted", "aborted"
 	}
 	s.updateRunManifestStatus(runID, batchindex.RunManifestStatus(terminalStatus))
+	// The label follows the normalized terminal status, after the event: it
+	// projects the transition and never gates it.
+	defer s.projectTerminalLabels(ctx, terminalStatus)
 	if s.deps.eventLog == nil {
 		return terminalStatus
 	}
@@ -3637,6 +3666,9 @@ func (s *runSession) finishDecidedTerminal(ctx context.Context, runID string, re
 // preserved verbatim under `error_message` so the operator can recover the
 // actionable diagnostic from the persisted event log.
 func (s *runSession) emitEarlyFailure(reason, branch string, underlyingErr error) {
+	// An early failure is a terminal failure like any other: the label
+	// follows the event.
+	defer s.projectTerminalLabels(context.Background(), "failure")
 	if s.deps.eventLog == nil {
 		return
 	}
@@ -3981,6 +4013,7 @@ loop:
 				agentRun.preset = s.agentCfg.Preset
 				agentRun.now = s.runtimeNow
 				agentRun.contextRolloverLiterals = append([]string(nil), s.opts.contextRolloverLiterals...)
+				agentRun.quotaVocabulary = QuotaVocabularyLoader(s.deps.layout)
 				agentRun.taskCompactBytes = s.cfg.EffectiveTaskCompactBytes()
 				agentRun.forceTaskCompaction = s.compactTask
 				if s.opts.taskWriter != nil {
@@ -4311,6 +4344,11 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 		return &operatorStop{
 			reason:     "AGENT_PERMISSION_MODE",
 			nextAction: "set the agent's permission_mode to a mode the administrator allows, or change the agent settings that start sessions in a read-only mode, then rerun",
+		}
+	case errors.Is(result.OperationalError, ErrAgentQuotaVocabulary):
+		return &operatorStop{
+			reason:     "AGENT_QUOTA_PHRASES",
+			nextAction: "fix .sandman/agent-quota.md as the error describes, or delete it to restore the shipped phrases, then resume with sandman run --continue",
 		}
 	case errors.Is(result.OperationalError, ErrAgentAuthentication):
 		action := "sign the agent in again on the host"

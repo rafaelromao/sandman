@@ -106,4 +106,5 @@ ADRs are numbered sequentially starting from `0001`. The template ADR (`0000`) i
 | 0065 | Deliver prompts on stdin and bound review relaunch loops | accepted |
 | 0066 | Compact the continuation Task above a size budget | accepted |
 | 0067 | Follow host tool versions only where the image can install them | accepted |
+| 0068 | User-editable quota phrases, exact reset for every agent, and probe-first recovery | accepted |
 | 0069 | Release dependents when their blockers are implemented, not closed | accepted |

@@ -135,7 +135,7 @@ cleanup_worktrees: false
 			42: {Number: 42, Title: "Cut from feature branch", Body: "Body."},
 		},
 		prs: map[string]*github.PR{
-			"42-cut-from-feature-branch": mergedPR("42-cut-from-feature-branch", ""),
+			"42-cut-from-feature-branch": mergedPRForBase("42-cut-from-feature-branch", "", "feature-x"),
 		},
 	}
 	store := &config.FileStore{Path: configPath}

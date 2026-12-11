@@ -7,6 +7,9 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/rafaelromao/sandman/internal/agentquota"
 )
 
 // opencodeSessionKind is the OpenCode session identity recorded in a Run's
@@ -29,6 +32,11 @@ type opencodeSessionCapture struct {
 	sessionNotFound bool
 	onSession       func()
 	ciRerunAction   *ciRerunActionEvidence
+	// quota is the launch's usage-limit vocabulary.
+	quota agentquota.Vocabulary
+	// lastError is the most recent `error` record, the terminal error when
+	// the launch ends on one.
+	lastError map[string]any
 }
 
 func (w *opencodeOutput) setSessionObserved(onSession func()) {
@@ -123,6 +131,9 @@ func (w *opencodeOutput) writeLine(line []byte, newline bool) error {
 		// its previous human-oriented output.
 		return nil
 	case "error":
+		w.capture.mu.Lock()
+		w.capture.lastError = event
+		w.capture.mu.Unlock()
 		message := eventMessage(event)
 		normalizedMessage := normalizeSessionMessage(message)
 		if normalizedMessage == "Session not found" {
@@ -689,6 +700,19 @@ func (w *opencodeOutput) SessionID() string {
 	w.capture.mu.Lock()
 	defer w.capture.mu.Unlock()
 	return w.capture.sessionID
+}
+
+// UsageLimitResetAt returns a trusted provider reset from the launch's last
+// `error` record when that record carries a quota phrase. Tool output and
+// model text are never reset evidence.
+func (w *opencodeOutput) UsageLimitResetAt(now time.Time) time.Time {
+	w.capture.mu.Lock()
+	record, quota := w.capture.lastError, w.capture.quota
+	w.capture.mu.Unlock()
+	if record == nil || !quota.Matches(messageValue(record["error"])) {
+		return time.Time{}
+	}
+	return openCodeProviderReset(record, now)
 }
 
 // UsageLimitReached is always false: the OpenCode usage-limit rule matches

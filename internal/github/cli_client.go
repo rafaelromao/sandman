@@ -263,10 +263,12 @@ func latestStatusChecks(checks []statusCheckRun) []statusCheckRun {
 	}
 	dropped := make(map[int]struct{})
 	for _, group := range groups {
+		if statusCheckOrderContradicts(statusCheckNewerMatrix(checks, group)) {
+			continue
+		}
 		// Only a completed entry with a provably newer sibling is superseded.
 		// It is dropped only if one of those newer siblings is itself not
-		// superseded, so contradictory ordering evidence (for example a cycle
-		// mixing job ids and start times) can never empty a check.
+		// superseded.
 		hasNewer := func(i int, eligible func(j int) bool) bool {
 			for _, j := range group {
 				if j != i && eligible(j) && checks[j].newerThan(checks[i]) {

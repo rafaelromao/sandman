@@ -7,6 +7,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
@@ -158,7 +159,7 @@ func TestAgentStrategy_Contract(t *testing.T) {
 				t.Errorf("PrepareLaunch(fresh) = (%q, %t), want (\"\", %t)", session, cont, tt.want.freshContinue)
 			}
 
-			stdout, stderr := s.NewOutputParsers(&bytes.Buffer{})
+			stdout, stderr := s.NewOutputParsers(&bytes.Buffer{}, agentquota.Default())
 			if got := stdout != nil && stderr != nil; got != tt.want.parsers {
 				t.Errorf("NewOutputParsers present = %t, want %t", got, tt.want.parsers)
 			}
@@ -168,7 +169,7 @@ func TestAgentStrategy_Contract(t *testing.T) {
 			if got := s.ContextRolloverDetector(nil, nil) != nil; got != tt.want.rolloverDetector {
 				t.Errorf("ContextRolloverDetector present = %t, want %t", got, tt.want.rolloverDetector)
 			}
-			if got := s.UsageLimitRule() != nil; got != tt.want.usageRule {
+			if got := s.UsageLimitRule(agentquota.Default()) != nil; got != tt.want.usageRule {
 				t.Errorf("UsageLimitRule present = %t, want %t", got, tt.want.usageRule)
 			}
 			if got := s.AwaitsUsageLimit(); got != tt.want.awaitsUsageLimit {
@@ -218,8 +219,8 @@ func TestIsUsageLimitOutput_UsesTheAgentsOwnRule(t *testing.T) {
 		{agent: "claude", output: opencodeLimit, want: false},
 		{agent: "custom", output: opencodeLimit + "\n" + claudeLimit, want: false},
 	} {
-		if got := IsUsageLimitOutput(tt.agent, tt.output); got != tt.want {
-			t.Errorf("IsUsageLimitOutput(%q, %q) = %t, want %t", tt.agent, tt.output, got, tt.want)
+		if got := IsUsageLimitOutput(tt.agent, tt.output, agentquota.Default()); got != tt.want {
+			t.Errorf("IsUsageLimitOutput(%q, %q, agentquota.Default()) = %t, want %t", tt.agent, tt.output, got, tt.want)
 		}
 	}
 }

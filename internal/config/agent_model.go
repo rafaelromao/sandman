@@ -30,6 +30,12 @@ func ValidateAgentModel(keys AgentModelKeys, agentName string, agent Agent, mode
 	if keys.Agent == "" {
 		return fmt.Errorf("%s; use a model of another provider, or the %s agent with model %q", refusal, owner, name)
 	}
+	if keys.Agent == "agent" {
+		if strings.HasPrefix(keys.Model, "--") {
+			return fmt.Errorf("%s; select the %s agent with `sandman init --agent %s` and retry with %s %q, or use a model of another provider", refusal, owner, owner, keys.Model, name)
+		}
+		return fmt.Errorf("%s; run `sandman init --agent %s` and set %s to %q, or use a model of another provider", refusal, owner, keys.Model, name)
+	}
 	return fmt.Errorf("%s; set %s to %s and %s to %q, or use a model of another provider", refusal, keys.Agent, owner, keys.Model, name)
 }
 
@@ -56,13 +62,13 @@ func exclusiveModelProviderOwner(model string) (string, AgentPreset, bool) {
 }
 
 // ValidateAgentModels checks every agent and model pairing the config makes:
-// model with agent, review_model (as stored) with the review agent, and each
-// agents.<name>.model with its agent, in name order.
+// model and review_model with agent, and each agents.<name>.model with its
+// agent, in name order.
 func (c *Config) ValidateAgentModels() error {
 	if err := c.validateAgentModel(AgentModelKeys{Agent: "agent", Model: "model"}, c.DefaultAgent, c.DefaultModel); err != nil {
 		return err
 	}
-	if err := c.validateAgentModel(AgentModelKeys{Agent: "review_agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.DefaultReviewModel); err != nil {
+	if err := c.validateAgentModel(AgentModelKeys{Agent: "agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.EffectiveReviewModel()); err != nil {
 		return err
 	}
 	names := make([]string, 0, len(c.Agents))

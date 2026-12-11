@@ -17,6 +17,7 @@ Creates or updates:
 | `.sandman/prompt.md` | Project Prompt Template used to render each agent task |
 | `.sandman/reviews/review-prompt.md` | Review-agent prompt template used by `sandman review` |
 | `.sandman/reviews/quality-rules.md` | Review quality rules used by the review prompt |
+| `.sandman/agent-quota.md` | [Usage-limit phrases](agent-compatibility.md#usage-limit-phrases) that make a run wait for a provider quota reset |
 | `.sandman/certs/*.crt` | Trusted CA certificates baked into the image; written only with `--ca-cert` |
 
 The scaffolded `.sandman/Dockerfile` is a **minimal BuildToolsPreset** for the detected project type. It includes the shared baseline packages and the preset-specific toolchain, but it is intentionally lightweight. Before starting work with Sandman, **review and extend `.sandman/Dockerfile`** with the project-specific tools, runtimes, and system packages you need — then rebuild the container image so the sandbox has everything your work requires.
@@ -27,11 +28,13 @@ It also installs the shared Sandman skill folder into `~/.agents/skills/sandman/
 
 If `.sandman/` already exists, `sandman init` asks before overwriting in an interactive terminal.
 
-A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an explicit `--base-branch` replaces `git.base_branch`, and an explicit `--agent` switches the agent. `agent` becomes the new preset and `model` becomes `--model` or the preset's default model. A `review_agent` that followed the previous default agent moves too, with the new preset's default `review_model`; a separately chosen review agent is kept. `init` prints the keys it changed. Without `--agent`, re-running `init` keeps the configured built-in agent in the regenerated Dockerfile.
+A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an explicit `--base-branch` replaces `git.base_branch`, and an explicit `--agent` switches the agent. `agent` becomes the new preset and `model` becomes `--model` or the preset's default model. An unset `review_model` follows the new preset; an explicitly configured review model remains unchanged and is validated against it. `init` prints the keys it changed. Without `--agent`, re-running `init` keeps the configured built-in agent in the regenerated Dockerfile.
+
+`init` also offers the opt-in [`status_labels`](configuration.md#status-labels) setting, as its last question and only when the config does not already set the key (a fresh config and a preserved one without the key are both asked). Answering yes writes `status_labels: true`, prints the change when it patches a preserved config, and creates both status labels in the repository; any other answer, or closed stdin, writes nothing and makes no GitHub call. A failure to create the labels only warns.
 
 Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` without `--ca-cert` keeps them and renders them into the regenerated Dockerfile.
 
-Review prompt files are write-if-missing: existing `.sandman/reviews/review-prompt.md` and `.sandman/reviews/quality-rules.md` files are preserved so local edits survive re-initialization.
+Review prompt files and the quota phrase file are write-if-missing: existing `.sandman/reviews/review-prompt.md`, `.sandman/reviews/quality-rules.md`, and `.sandman/agent-quota.md` files are preserved so local edits survive re-initialization. Sandman also writes `.sandman/agent-quota.md` on first use when it is missing, so repositories initialized before it existed get the shipped phrases.
 
 ### Upgrading an existing Dockerfile
 
@@ -303,7 +306,7 @@ Useful init flags:
 
 | Flag | Purpose |
 |------|---------|
-| `--agent` | Default built-in agent preset (`opencode`, `opencode-v2`, or `claude`); it is installed in the Dockerfile and written as `agent` and `review_agent`, with the preset's default model |
+| `--agent` | Default built-in agent preset (`opencode`, `opencode-v2`, or `claude`); it is installed in the Dockerfile and written as `agent`, with the preset's default model; an unset `review_model` follows it |
 | `--model` | Default agent model |
 | `--variant` | Default provider-specific implementation model variant |
 | `--build-tools` | Build-tools preset |
@@ -335,7 +338,7 @@ The config value controls future runs, and re-running `init` regenerates the sca
 
 ## Agents in the image
 
-The scaffolded Dockerfile starts with `# sandman ...` metadata comments. `# sandman installed-agents:` lists the built-in agent presets installed in the image; `init` installs only the default agent. Before a container run, Sandman requires `installed-agents` to contain the run agent's preset, so a missing agent fails early with a metadata error instead of `command not found` inside the container. `# sandman default-agent:` must match the config `agent` only when the run uses that default agent; a run that selects another agent with `--agent`, or a review run, depends only on its own agent.
+The scaffolded Dockerfile starts with `# sandman ...` metadata comments. `# sandman installed-agents:` lists the built-in agent presets installed in the image; `init` installs only the configured agent. Before a container run, Sandman requires `installed-agents` to contain the configured agent's preset, so a missing agent fails early with a metadata error instead of `command not found` inside the container. `# sandman default-agent:` must match config `agent` for implementation runs; delegated reviews use that same configured agent and require its preset in `installed-agents`.
 
 To use OpenCode and Claude Code from one image, add the second agent's install line and list both in the header:
 

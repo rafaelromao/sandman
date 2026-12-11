@@ -80,17 +80,17 @@ func TestDefaultModelForAgent(t *testing.T) {
 	}
 }
 
-func TestLoad_ReviewModelDefaultFollowsReviewAgentPreset(t *testing.T) {
+func TestLoad_ReviewModelDefaultFollowsConfiguredAgentPreset(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
 		want    string
 	}{
-		{name: "claude review agent", content: "agent: claude\nreview_agent: claude\n", want: "sonnet"},
-		{name: "custom agent on the claude preset", content: "agent: opencode\nreview_agent: reviewer\nagents:\n  reviewer:\n    preset: claude\n", want: "sonnet"},
-		{name: "default review agent", content: "agent: claude\nmodel: opus\n", want: DefaultReviewModel},
-		{name: "preset-less review agent keeps the historical default", content: "agent: opencode\nreview_agent: mine\nagents:\n  mine:\n    command: mine run\n", want: DefaultReviewModel},
-		{name: "explicit review model wins", content: "agent: claude\nreview_agent: claude\nreview_model: opus\n", want: "opus"},
+		{name: "legacy reviewer cannot override configured claude agent", content: "agent: claude\nreview_agent: opencode\n", want: "sonnet"},
+		{name: "configured custom agent on the claude preset", content: "agent: reviewer\nagents:\n  reviewer:\n    preset: claude\n", want: "sonnet"},
+		{name: "configured agent model does not replace preset default", content: "agent: claude\nmodel: opus\n", want: "sonnet"},
+		{name: "preset-less custom agent keeps the historical default", content: "agent: mine\nagents:\n  mine:\n    command: mine run\n", want: DefaultReviewModel},
+		{name: "explicit review model wins", content: "agent: claude\nreview_model: opus\n", want: "opus"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,6 +106,21 @@ func TestLoad_ReviewModelDefaultFollowsReviewAgentPreset(t *testing.T) {
 				t.Fatalf("review_model = %q, want %q", cfg.DefaultReviewModel, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoad_UnsetReviewModelFollowsConfiguredAgentDespiteLegacyReviewAgent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: claude\nreview_agent: opencode\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.EffectiveReviewModel(); got != "sonnet" {
+		t.Fatalf("review model = %q, want configured agent default %q", got, "sonnet")
 	}
 }
 

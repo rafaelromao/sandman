@@ -259,7 +259,6 @@ git:
 		"agent: opencode",
 		"model: openai/gpt-4.1",
 		"variant: ",
-		"review_agent: opencode",
 		"review_model: opencode/big-pickle",
 		"review_variant: ",
 		"build_tools: go",
@@ -276,11 +275,15 @@ git:
 		"sandbox: worktree",
 		"sandbox_host_ports: 18080,11435",
 		"cleanup_worktrees: true",
+		"status_labels: false",
 		"task_compact_bytes: 49152",
 		"git.base_branch: trunk",
 	}
 
 	got := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if strings.Contains(buf.String(), "review_agent") {
+		t.Fatalf("config list exposed unsupported review_agent key: %q", buf.String())
+	}
 	if len(got) != len(want) {
 		t.Fatalf("unexpected line count: got %d, want %d; output: %q", len(got), len(want), buf.String())
 	}
@@ -306,28 +309,31 @@ func TestConfigList_LoadError_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestConfigSet_DefaultAgent_UpdatesFile(t *testing.T) {
+func TestConfigSet_AgentRequiresInit(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0644); err != nil {
+	original := "agent: opencode\n"
+	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 
 	store := &config.FileStore{Path: path}
 	cmd := NewConfigSetCmd(store)
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{"agent", "opencode"})
 
 	err := cmd.Execute()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "sandman init --agent") {
+		t.Fatalf("config set agent error = %v, want init guidance", err)
 	}
 
-	cfg, err := config.Load(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reload config: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	if cfg.DefaultAgent != "opencode" {
-		t.Errorf("agent: got %q, want %q", cfg.DefaultAgent, "opencode")
+	if string(data) != original {
+		t.Fatalf("config.yaml changed to %q, want unchanged %q", data, original)
 	}
 }
 
@@ -412,6 +418,43 @@ func TestConfigSet_StartDelay_UpdatesFile(t *testing.T) {
 	}
 	if cfg.StartDelay != 9 {
 		t.Errorf("start_delay: got %d, want %d", cfg.StartDelay, 9)
+	}
+}
+
+func TestConfigSet_StatusLabels_UpdatesFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\n"), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	store := &config.FileStore{Path: path}
+	cmd := NewConfigSetCmd(store)
+	cmd.SetArgs([]string{"status_labels", "true"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if !cfg.EffectiveStatusLabels() {
+		t.Error("status_labels: got false after config set status_labels true")
+	}
+
+	cmd = NewConfigSetCmd(store)
+	cmd.SetArgs([]string{"status_labels", "sometimes"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("config set accepted status_labels=sometimes")
+	}
+	cfg, err = config.Load(path)
+	if err != nil {
+		t.Fatalf("reload config after refused set: %v", err)
+	}
+	if !cfg.EffectiveStatusLabels() {
+		t.Error("a refused config set changed status_labels")
 	}
 }
 

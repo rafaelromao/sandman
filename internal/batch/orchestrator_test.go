@@ -5586,7 +5586,20 @@ func TestRunBatch_RechecksExternalBlockerStateBeforeDependentStart(t *testing.T)
 	assertNoSignal(t, dependentStarted, "dependent should wait for external blocker recheck")
 	client.issues[7].State = "closed"
 	close(releaseExternalFetch)
-	waitForSignal(t, dependentStarted, "expected dependent to start after external blocker closes")
+	// Starting the dependent includes real Git worktree setup. Give that
+	// subprocess-backed step its own budget on race-enabled CI runners.
+	select {
+	case <-dependentStarted:
+	case <-done:
+		select {
+		case <-dependentStarted:
+			// The start and completion signals may already both be ready.
+		default:
+			t.Fatalf("batch finished before dependent started after external blocker closed: result=%+v, err=%v", result, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected dependent to start after external blocker closes")
+	}
 	waitForSignal(t, done, "expected batch to finish")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -7753,7 +7766,7 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("create .sandman: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: generic\n# sandman default-agent: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: generic\n# sandman default-agent: opencode\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
 
@@ -7765,21 +7778,59 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 		Git:         config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{
 			"opencode": {Command: "true"},
+			"claude":   {Preset: "claude", Command: "true"},
 		},
 	}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Sandbox: "podman"})
+	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Agent: "claude", Review: true, Sandbox: "podman"})
 	if err == nil {
 		t.Fatal("expected metadata drift error")
 	}
-	if !strings.Contains(err.Error(), "scaffold metadata drift") {
-		t.Fatalf("expected drift error, got: %v", err)
+	if !strings.Contains(err.Error(), `does not include agent "claude"`) {
+		t.Fatalf("expected missing review-agent preset error, got: %v", err)
 	}
 	if starter.buildImageCount != 0 {
 		t.Fatalf("expected BuildImage not to run, got %d calls", starter.buildImageCount)
+	}
+}
+
+func TestOrchestrator_ReviewPreflightUsesSharedConfiguredAgent(t *testing.T) {
+	if _, err := sandbox.ResolveRuntime("podman"); err != nil {
+		t.Skip("container runtime unavailable")
+	}
+	dir := testenv.MkdirShort(t, "sm-orch-review-")
+	t.Chdir(dir)
+	t.Setenv("HOME", t.TempDir())
+
+	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
+		t.Fatalf("create .sandman: %v", err)
+	}
+	dockerfile := "# sandman build-tools: generic\n# sandman default-agent: claude\n# sandman installed-agents: claude\nFROM debian:bookworm-slim\n"
+	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(dockerfile), 0644); err != nil {
+		t.Fatalf("write Dockerfile: %v", err)
+	}
+
+	starter := &fakeContainerStarter{buildImageTag: "sandman-review:latest"}
+	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+		DefaultAgent: "claude",
+		Agent:        "claude",
+		Sandbox:      "podman",
+		WorktreeDir:  ".sandman/worktrees",
+		Git:          config.GitConfig{BaseBranch: "main"},
+	}}, nil,
+		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
+		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
+	)
+
+	_, err := o.RunBatch(context.Background(), Request{Agent: "claude", Review: true, Sandbox: "podman"})
+	if err != nil {
+		t.Fatalf("review using configured agent failed preflight: %v", err)
+	}
+	if starter.buildImageCount != 1 {
+		t.Fatalf("BuildImage calls = %d, want 1", starter.buildImageCount)
 	}
 }
 

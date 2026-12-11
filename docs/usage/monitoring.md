@@ -84,9 +84,12 @@ Compatibility/readiness evidence that runnable work is awaiting admission, inclu
 
 Quota schedules use stable `quota:<RunID>` operation identity and no hard
 operation deadline. `wait.json` persists the due instant in `next_poll_at`;
-recovery honors a valid checkpoint or reconstructs it from the current event if
-missing. Implementation waits target the validated provider reset or fall back
-to ten minutes, capped by remaining allowance. Only a successful complete
+within the claiming batch, recovery honors a valid checkpoint or reconstructs it
+from the current event if missing. A `sandman run` that takes over another
+batch's quota wait instead probes once immediately (`usage_limit_probe_first`),
+charging neither the skipped wait nor an ordinary retry. Implementation waits
+target the validated provider reset or fall back to ten minutes, capped by
+remaining allowance. Only a successful complete
 scheduled wait adds its duration. Diagnostic estimates do not shorten the
 five-minute ownerless grace; normalizing legacy schedules does not extend
 existing grace. Missing/invalid polling accounting disables additional quota
@@ -152,7 +155,7 @@ Emitted when an agent run completes.
 | `review_request` | Present for retained delegated-review outcomes; retains the confirmed request identity, current head, deadline, budget, elapsed time, response counters, validated request-scoped classification, outcome, and next action. |
 
 #### `run.await`
-Emitted when an issue-driven run ends its agent session while an external operation is actively resolving: current-head CI is queued/running, a delegated-review request has been confirmed and remains within its deadline, or a built-in agent hit its provider usage limit. A confirmed review request counts as ongoing from successful delivery, even before the reviewer starts. A provider usage limit counts as ongoing because the quota window resets externally: implementation recovery schedules near a validated provider reset when available, otherwise at ten-minute fallback intervals. Only a successfully completed scheduled wait counts toward the five-hour allowance; cancellation/interruption, capacity delay, and downtime do not. The run resumes the same supported session, and the final boundary probe plus configured ordinary fresh-session retries remain available. Reviewer quota recovery retains a separate fixed ten-minute schedule. A PR's existence, generic `pending` label, `REVIEW_REQUIRED`, `BLOCKED`, absent checks, stale head, or failed lookup/state read cannot alone authorize an await. Agent-owned work is resumed or fails with a structured next action instead of being parked. A legitimate await is non-terminal and does not consume an agent retry. Pending managed current-head CI carries a durable 30-minute deadline and check-execution identity in `ci_wait`; observing or restarting that execution never renews its deadline, while verified rerun execution links create a new bounded generation. A review request carries its confirmed request identity and deadline. The row keeps dependency ownership while the scheduler releases execution capacity between observations. When external work finishes, the run resumes on an available slot (or remains capacity-queued until one frees); it does not require manual continuation. Standalone CI retains its separate 60-minute/three-fix per-current-head invocation-local bounds.
+Emitted when an issue-driven run ends its agent session while an external operation is actively resolving: current-head CI is queued/running, a delegated-review request has been confirmed and remains within its deadline, or a built-in agent hit its provider usage limit. A confirmed review request counts as ongoing from successful delivery, even before the reviewer starts. A provider usage limit counts as ongoing because the quota window resets externally: implementation recovery schedules near a validated provider reset when available, otherwise at ten-minute fallback intervals. Only a successfully completed scheduled wait counts toward the five-hour allowance; cancellation/interruption, capacity delay, and downtime do not. The run resumes the same supported session, and the final boundary probe plus configured ordinary fresh-session retries remain available. The limit is recognised from the phrases in `.sandman/agent-quota.md`. Reviewer quota recovery keeps a separate daemon-wide pause, scheduled at the review agent's trusted reset or ten minutes. A PR's existence, generic `pending` label, `REVIEW_REQUIRED`, `BLOCKED`, absent checks, stale head, or failed lookup/state read cannot alone authorize an await. Agent-owned work is resumed or fails with a structured next action instead of being parked. A legitimate await is non-terminal and does not consume an agent retry. Pending managed current-head CI carries a durable 30-minute deadline and check-execution identity in `ci_wait`; observing or restarting that execution never renews its deadline, while verified rerun execution links create a new bounded generation. A review request carries its confirmed request identity and deadline. The row keeps dependency ownership while the scheduler releases execution capacity between observations. When external work finishes, the run resumes on an available slot (or remains capacity-queued until one frees); it does not require manual continuation. Standalone CI retains its separate 60-minute/three-fix per-current-head invocation-local bounds.
 
 The run timer pauses for every suspension, including ready-but-capacity-delayed work. Resume/continuation adds another active segment to the same RunID's total, even across batches. Waiting and ownerless recovery are excluded. Only a new RunID starts a fresh clock. Verified terminal decisions require no execution slot.
 
@@ -169,6 +172,7 @@ The run timer pauses for every suspension, including ready-but-capacity-delayed 
 | `usage_limit_waited_seconds` | Accumulated completed scheduled wait duration, charged only after a wait returns successfully and capped at five hours |
 | `usage_limit_provider_reset_unix_seconds` | Optional reset instant accepted by the selected agent strategy from authoritative provider output |
 | `usage_limit_deadline_unix_seconds` | Diagnostic expected exhaustion estimate; distinct from provider reset and never an operation deadline |
+| `usage_limit_probe_first` | `true` on the ownership `run.await` a `sandman run` writes when it takes over another batch's quota wait (with its `batch_id`): it probes once before the recorded schedule. The probe's own outcome supersedes it |
 | `review_request` | Present for retained delegated-review outcomes; retains the confirmed request identity, current head, deadline, validated request-scoped classification, outcome, and next action |
 | `ci_wait` | Present for current-head CI waits; records the PR/head identity, durable managed CI deadline, and diagnostic same-head remediation attempts |
 
@@ -201,7 +205,7 @@ missing closing reference produces `failure` with completion diagnostics.
 Only an actively resolving current-head CI operation, a confirmed, in-deadline
 delegated-review request, or a recognised provider usage limit produces `run.await` without consuming an agent retry.
 A review request is active from successful trigger confirmation, even before a
-review run starts. A usage limit is active because the provider quota window resets externally: implementation recovery schedules at the trusted provider reset or falls back to ten minutes, counting each successfully completed scheduled wait up to five hours. Cancellation/interruption, downtime, and capacity delay are uncharged; the final boundary probe and configured ordinary fresh-session retries remain available. Reviewer recovery remains on its separate fixed ten-minute schedule. Pending managed current-head CI is bounded by its durable per-head 30-minute
+review run starts. A usage limit is active because the provider quota window resets externally: implementation recovery schedules at the trusted provider reset or falls back to ten minutes, counting each successfully completed scheduled wait up to five hours. Cancellation/interruption, downtime, and capacity delay are uncharged; the final boundary probe and configured ordinary fresh-session retries remain available. Reviewer recovery keeps its separate daemon-wide pause, at the trusted reset or ten minutes, and a restarted review daemon probes once first. Pending managed current-head CI is bounded by its durable per-head 30-minute
 deadline, that is, for each identified check execution on the current head (a
 CI generation). A new head or a verified rerun of the checks on the same head
 starts a new generation; observing CI or restarting Sandman never extends the
@@ -324,6 +328,12 @@ If a dependency blocker finished with status `aborted`, the dependent is itself 
 ### Queued runs
 
 When all container slots are full (container capacity reached and max containers limit hit), eligible `AgentRun`s wait in a queue. The event log records queue-related events. Runs are dispatched as capacity frees up within the same batch. An awaiting row does not reserve a slot while its external poll timer is active. Once that timer elapses, it is placed ahead of ordinary queued rows, in FIFO order among ready awaited rows. This ordering applies only to a free slot: it never preempts an executing run, exceeds effective parallelism or container capacity, or bypasses `start_delay`.
+
+## Status labels
+
+With `status_labels: true`, a Run's outcome is also visible on its GitHub work item as `sandman:implemented` (the implementation merged) or `sandman:needs-attention` (failure, blocked or stalled). Use them to scan the issue list; use `sandman status`, `sandman history` and the event log for the real state. The labels are a best-effort projection written after the event they reflect and never read back, so a label can briefly lag or be stale (for example after a daemon restart) without affecting the Run.
+
+A rejected label write appears as a `warning: status label: ...` line on Sandman's error output and nowhere in the event log: it adds no event and never changes the Run's outcome. See [Configuration > Status labels](configuration.md#status-labels).
 
 ## Summary output
 

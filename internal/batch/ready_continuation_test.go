@@ -505,6 +505,47 @@ func TestRecoveryReconcilesQuotaScheduleFromLatestAwaitEvent(t *testing.T) {
 	}
 }
 
+// A probe-first claim keeps the honest schedule and is reconstructed into the
+// claiming batch's wait record only; another batch's record ignores it.
+func TestRecoveryReconstructsTheProbeFirstClaimForItsBatchOnly(t *testing.T) {
+	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	startedAt := now.Add(-time.Minute)
+	claim := func(batch string) events.RunState {
+		return events.ProjectRunStates([]events.Event{
+			{Type: "run.started", RunID: "row", Issue: 42, Timestamp: now.Add(-time.Hour),
+				Payload: map[string]any{"batch_id": "old", "branch": "42-fix", "base_branch": "main"}},
+			{Type: "run.await", RunID: "row", Issue: 42, Timestamp: now,
+				Payload: map[string]any{
+					"await": true, "await_reason": "usage-limit", "batch_id": batch, "branch": "42-fix", "base_branch": "main",
+					"usage_limit_waited_seconds": 3600, "usage_limit_provider_reset_unix_seconds": reset.Unix(),
+					"recovered": true, "usage_limit_ownership_recovery": true, "usage_limit_probe_first": true,
+					"usage_limit_wait_started_at": startedAt.Format(time.RFC3339Nano),
+				}},
+		})[0]
+	}
+	record := daemon.RunWait{
+		Protocol: "run-wait/v1", RunID: "row", BatchID: "claimer", Issue: 42,
+		Branch: "42-fix", BaseBranch: "main", UsageLimitProbe: true,
+		OperationID: "quota:row", NextPollAt: reset, LeaseExpiresAt: now.Add(daemon.RunRecoveryGrace),
+	}
+
+	reconciled, _, valid := reconcileRecoveryWait(record, claim("claimer"))
+	if !valid || !reconciled.UsageLimitProbeFirst || !reconciled.NextPollAt.Equal(reset) {
+		t.Fatalf("claiming batch = %+v valid=%v; want the claim kept with the honest %v schedule", reconciled, valid, reset)
+	}
+	restored, ok := quotaAwaitRecoveryWait(claim("claimer"), quotaPollingEvidence(claim("claimer")))
+	if !ok || !restored.UsageLimitProbeFirst || !restored.NextPollAt.Equal(reset) {
+		t.Fatalf("missing-checkpoint reconstruction = %+v ok=%v; want the claim with the honest schedule", restored, ok)
+	}
+
+	record.BatchID = "another"
+	reconciled, _, valid = reconcileRecoveryWait(record, claim("claimer"))
+	if !valid || reconciled.UsageLimitProbeFirst {
+		t.Fatalf("another batch's record = %+v valid=%v; want the stale claim ignored", reconciled, valid)
+	}
+}
+
 func TestQuotaWaitScheduleSurvivesRepeatedOwnershipRecovery(t *testing.T) {
 	startedAt := time.Date(2026, time.January, 2, 12, 0, 0, 250, time.UTC)
 	for _, tc := range []struct {

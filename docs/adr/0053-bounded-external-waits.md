@@ -43,6 +43,13 @@ a cumulative three-launch exhaustion gate. These boundaries restore the
 > quota policy are unchanged; reviewer recovery retains its fixed ten-minute
 > schedule.
 
+> **Later change (annotated 2026-12-09, #3074):** Reviewer quota recovery now
+> schedules at the trusted provider reset the review agent reports, with the
+> ten-minute fallback, and a restarted review daemon probes once before
+> honoring a future pause. A continuation that takes over another batch's
+> implementation quota wait probes once before its recorded schedule. See
+> [ADR-0068](0068-user-editable-quota-phrases-and-probe-first-recovery.md).
+
 When an external poll interval elapses, the awaiting row joins a FIFO priority
 queue when its opportunity is eligible. A row that received an execution chance
 less than 10 minutes ago yields to ordinary queued rows unless no ordinary row

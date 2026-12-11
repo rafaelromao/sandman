@@ -20,7 +20,7 @@ import (
 // read the broadcaster. Daemon decisions must reach both.
 func TestDaemonLogLinesReachConsoleAndBroadcaster(t *testing.T) {
 	gh := &fakeGH{listErr: errors.New("remote broken")}
-	d, history, _ := newDaemonForTest(t, gh, &healthRunner{}, &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "sonnet"})
+	d, history, _ := newDaemonForTest(t, gh, &healthRunner{}, &config.Config{DefaultAgent: "claude", DefaultReviewModel: "sonnet"})
 	console := &lockedBuffer{}
 	d.Console = console
 	_ = d.tick(context.Background())

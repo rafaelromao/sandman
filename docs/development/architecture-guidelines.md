@@ -19,8 +19,13 @@ after a successful wait, capped by the remaining five-hour allowance. Quota
 exhaustion estimates are diagnostic, not schedule/ownership deadlines;
 cancellation/interruption, downtime, and capacity delay consume no allowance.
 Persist `NextPollAt` and reconstruct it from current event evidence only when the
-checkpoint is missing. Reviewer quota recovery remains daemon-wide and fixed at
-ten minutes. A failed pull-request lookup waits (`github-unavailable`)
+checkpoint is missing; a continuation that takes over another batch's quota wait
+probes once before honoring it (`usage_limit_probe_first`, keyed by batch).
+Reviewer quota recovery remains daemon-wide, schedules at the review agent's
+trusted provider reset or ten minutes, and probes once after a daemon restart.
+Quota phrases come only from `.sandman/agent-quota.md`, loaded per launch and
+passed to the agent strategy; never add phrase literals or package-level phrase
+state. A failed pull-request lookup waits (`github-unavailable`)
 with hourly, githubstatus.com-gated attempts and a 24-hour per-RunID bound before
 `GATE_LOOKUP_FAILED`; `--continue` opens a fresh window. Failed agent attempts
 without an established CI/review wait do not consume ordinary retries while
@@ -80,6 +85,7 @@ Sandman supports more than one agent CLI. Everything that differs between agents
 
 - Never branch on an agent or preset name at a call site; add or change a strategy method, or a registry field, instead. `TestAgentSelection_NoAgentNameComparisonsOutsideStrategy` enforces this.
 - Adding an agent means a preset entry, an installer entry, and one strategy type.
+- A strategy owns the structural gate of its usage-limit response (which record or line may carry it) and its reset evidence; the phrases are the launch's `agentquota.Vocabulary`, loaded from `.sandman/agent-quota.md`. Every shipped phrase must trigger every built-in preset.
 - OpenCode v1 (`opencode`) and v2 (`opencode-v2`) are separate presets. Share compatible JSON parsing and failure detectors, but keep command flags, installer pins, permission defaults and session identity generation-specific. Never choose the protocol from a host probe during launch.
 - Behaviour an agent does not support is documented as a limitation in `docs/usage/agent-compatibility.md`, not emulated with a special case.
 - Built-in commands read prompts on stdin, never as an argument. When changing a preset command, retain the previous command in `FormerCommands` so configurations that spell it out stay built-in ([ADR-0065](../adr/0065-deliver-prompts-on-stdin-and-bound-review-relaunch-loops.md)). OpenCode v2 folds the variant into the model selector and records its own session kind.

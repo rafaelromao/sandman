@@ -1,12 +1,12 @@
 # Configuration
 
-Sandman reads configuration from `.sandman/config.yaml` in the project root. You can also read and write individual fields via `sandman config get/set`.
+Sandman reads configuration from `.sandman/config.yaml` in the project root. You can read individual fields with `sandman config get/list` and update most fields with `sandman config set`. Change the agent with `sandman init --agent`.
 
 ## Full schema
 
 ```yaml
-# Default built-in agent preset used by `sandman run` when `--agent` is omitted
-# (opencode or claude).
+# Agent preset used by `sandman run` and delegated reviews. Change with
+# `sandman init --agent`; `sandman config set agent` is not supported.
 agent: opencode
 
 # Default model passed to the agent when `--model` is omitted. It applies only
@@ -22,14 +22,11 @@ model: opencode/big-pickle
 # a variant is set without a resolved model.
 variant: ""
 
-# Default agent preset used for delegated review runs when `--agent` is omitted
-# in `sandman review`. Blind review uses the harness's default model instead.
-review_agent: opencode
-
-# Default model passed to the delegated review agent when `--model` is omitted
-# in `sandman review`. Defaults to the review agent's preset default model when
-# unset. Blind review does not use it.
-review_model: opencode/big-pickle
+# Optional model passed to the delegated review agent when `--model` is omitted
+# in `sandman review`. Defaults to the configured agent preset's model when
+# unset; preset-less custom agents keep the historical fallback.
+# Blind review does not use it.
+# review_model: openai/gpt-5
 
 # Optional provider-specific delegated review model variant. Empty disables
 # forwarding it to the built-in review command. Blind review does not use it.
@@ -106,6 +103,11 @@ cleanup_worktrees: true
 # Default: 49152 (suits agents with a context window of about 250k tokens).
 task_compact_bytes: 49152
 
+# Opt-in informational GitHub labels on issue-driven work items:
+# sandman:implemented once a Run succeeds, sandman:needs-attention while one
+# has failed, is blocked or has stalled. Default: false (no label is written).
+status_labels: false
+
 # Git configuration for branch management.
 git:
   # Branch new runs start from and pull requests target. `sandman init`
@@ -118,19 +120,21 @@ git:
 
 ## Built-in presets
 
-Sandman has three built-in presets: `opencode` (OpenCode v1), `opencode-v2`, and `claude`. New `sandman init` projects default to `opencode-v2`; reinitialization preserves an existing agent selection. The runtime fallback for configs without an agent remains `opencode` for compatibility. `sandman init --agent <preset>` installs the chosen preset into the scaffolded Dockerfile and writes it as both `agent` and `review_agent`, with the preset's default model as `model` and `review_model`.
+Sandman has three built-in presets: `opencode` (OpenCode v1), `opencode-v2`, and `claude`. New `sandman init` projects default to `opencode-v2`; reinitialization preserves an existing agent selection. The runtime fallback for configs without an agent remains `opencode` for compatibility. `sandman init --agent <preset>` installs the chosen preset into the scaffolded Dockerfile and writes it as `agent`, with the preset's default model as `model`. Delegated review uses the same `agent`; an unset `review_model` follows that preset's default, while an explicitly configured review model remains independent.
 
 When you use the `opencode` preset, install the `opencode-shell-strategy` plugin first. Sandman runs OpenCode without a TTY/PTY, so this plugin prevents interactive shell commands from hanging during runs. OpenCode subagents inherit the same instructions.
 
 The `claude` preset (experimental in v1) runs the unmodified Claude Code CLI in print mode and is how you use a Claude subscription with Sandman. See [Agent Compatibility](agent-compatibility.md#claude-code) for authentication, permissions, and its limitations.
 
-A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `review_agent`, and `agents.<name>.model`, and in the `--agent` / `--model` flags of `run`, `review` and `init` (and `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
+A `claude-agent/<model>` model, OpenCode v2's provider that starts the Claude Code CLI, is accepted only on the `claude` agent: on any other agent every launch would fail, because only the `claude` preset installs and signs in Claude Code. Sandman refuses the pairing in `model` with `agent`, `review_model` with `agent`, and `agents.<name>.model`, and in the `--model` flag of `run` and `review`, and the `--agent` / `--model` flags of `init` (also `init --review-model`); see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode). A config that already holds such a pairing fails to load, so every command that reads it stops, `sandman config set`, `sandman init` and a running `sandman review` daemon's next batch included: edit `.sandman/config.yaml` by hand, for example to `agent: claude` and `model: sonnet`.
+
+The legacy `review_agent` YAML key is ignored and is not supported by `sandman config get/set/list`. Saving a config drops it. `agent` selects the shared implementation and delegated-review preset. It is available through `config get/list`, but `config set agent` is rejected; use `sandman init --agent <preset>`. Neither `sandman run` nor `sandman review` accepts an `--agent` override.
 
 For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the preset passes it to containers by name only, so the value stays off command lines and out of `.sandman/`. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
 
 Both built-in presets also see `~/.agents`, which is where Sandman installs the shared skill folder.
 
-`sandman run --agent` selects the agent preset per invocation (built-in `opencode`, `opencode-v2`, or `claude`, or a custom provider under `agents`). `sandman config set agent` changes the project default. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts; a run on an agent other than the default does not depend on the default agent's metadata.
+`sandman init --agent` selects the project agent preset (built-in `opencode`, `opencode-v2`, or `claude`). Runs and delegated reviews both use that configured agent. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts.
 
 Custom providers are defined under the top-level `agents` map in `.sandman/config.yaml`:
 
@@ -290,7 +294,7 @@ rootless container on the machine.
 |-----|---------|-------------|
 | `run_idle_timeout` | `3600` | Seconds of inactivity before the heartbeat watchdog aborts the run. `0` disables the watchdog |
 
-`run_idle_timeout` detects a stalled agent and records `run.idle_timeout` before ending its attempt. Supported OpenCode/Claude resettable usage limits instead enter waiting and release capacity. When the selected strategy supplies a trustworthy provider reset time, implementation recovery schedules near that reset; absent or untrusted evidence uses ten-minute fallback polling. The five-hour allowance counts only scheduled wait duration after a wait returns successfully, capped by the remaining allowance; interruption/cancellation, capacity delay, and process downtime consume none. The due time and completed accounting survive re-entry/restart, and the supported conversation is reused. After the final boundary probe, configured ordinary fresh-session retries remain available. Missing or invalid accounting disables further quota waits while permitting bounded execution. The expected exhaustion estimate is diagnostic, not an admission or ownership deadline. The review daemon retains a separate fixed ten-minute quota schedule. Recovery reopens batch admission; a failed quota owner retires only its own pause. The watchdog is independent of this allowance; `--run-idle-timeout` overrides it for one invocation. See the [state-machine contract](../architecture/run-state-machine.md).
+`run_idle_timeout` detects a stalled agent and records `run.idle_timeout` before ending its attempt. Supported OpenCode/Claude resettable usage limits, recognised from the phrases in `.sandman/agent-quota.md` (see [Usage-limit phrases](agent-compatibility.md#usage-limit-phrases)), instead enter waiting and release capacity. When the selected strategy supplies a trustworthy provider reset time, implementation recovery schedules near that reset; absent or untrusted evidence uses ten-minute fallback polling. The five-hour allowance counts only scheduled wait duration after a wait returns successfully, capped by the remaining allowance; interruption/cancellation, capacity delay, and process downtime consume none. Completed accounting survives re-entry/restart and the supported conversation is reused; a `sandman run` that takes over a recorded quota wait probes once immediately, without charging the skipped wait or an ordinary retry, then follows the probe's result. After the final boundary probe, configured ordinary fresh-session retries remain available. Missing or invalid accounting disables further quota waits while permitting bounded execution. The expected exhaustion estimate is diagnostic, not an admission or ownership deadline. The review daemon keeps a separate daemon-wide quota pause, scheduled at the review agent's trusted reset or ten minutes, and probes once after a restart. Recovery reopens batch admission; a failed quota owner retires only its own pause. The watchdog is independent of this allowance; `--run-idle-timeout` overrides it for one invocation. See the [state-machine contract](../architecture/run-state-machine.md).
 
 ## Worktree cleanup
 
@@ -299,6 +303,39 @@ rootless container on the machine.
 | `cleanup_worktrees` | `true` | Remove successful implementation worktrees after completion; `false` preserves them |
 
 This setting only controls successful implementation runs. Review worktrees and unsuccessful or blocked runs remain available for inspection regardless of this setting.
+
+## Status labels
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `status_labels` | `false` | When `true`, the runtime writes the `sandman:implemented` and `sandman:needs-attention` labels on issue-driven work items |
+
+Both labels are informational. They let you filter the issue list (for example `gh issue list --label sandman:needs-attention`), nothing more: Sandman never reads a label back, so work selection, gates and completion checks keep using pull-request evidence, and the event log stays the record of a Run's status.
+
+| Label | Colour | Meaning |
+|-------|--------|---------|
+| `sandman:implemented` | green | Implementation merged into the base branch; closing is up to your delivery flow |
+| `sandman:needs-attention` | orange | Sandman stopped and needs a human: failure, blocked or stalled |
+
+Sandman writes them at these points and nowhere else:
+
+| Moment | Effect |
+|--------|--------|
+| Run finishes `success` | adds `sandman:implemented`, removes `sandman:needs-attention` |
+| Run finishes `failure` | adds `sandman:needs-attention` |
+| Run finishes `blocked` | adds `sandman:needs-attention` |
+| Run stalls in a continuity hold (`RESUME_STALLED`) | adds `sandman:needs-attention`; removes it when the hold recovers |
+| A new Run is admitted (fresh, `--continue` or `--override`) | removes `sandman:needs-attention` |
+| A Run is explicitly aborted | removes `sandman:needs-attention` |
+| Anything else (queued, running, CI, review, quota and GitHub waits) | no change |
+
+`sandman:implemented` is never removed by Sandman. It means the pull request merged into the base branch, whatever the work item's open or closed state; see [Work item closure](workflows.md#work-item-closure).
+
+Only issue-driven Runs write labels. Prompt-only Runs, the review daemon and the standalone skills never do.
+
+Writes are best-effort. A label that does not exist yet is created on first use with a fixed colour and description, and an existing label is never overwritten, so your edits to its colour or description survive. If GitHub rejects a write (for example the token lacks permission to edit labels), Sandman prints `warning: status label: ...` to its error output and carries on: the failure never changes the Run's events, outcome, waits or retries, and the write is not retried. The next transition corrects a label that was left stale, so a Run recovered after a daemon restart can keep a stale label until its next change. Sandman's GitHub client can add, remove and create labels; it has no way to change a work item's open or closed state.
+
+Turn it on with `sandman config set status_labels true`, or answer yes when `sandman init` offers it (see [Scaffolding](scaffolding.md#re-running-init)). The default is off, and with it off Sandman makes no label calls at all.
 
 ## Task compaction
 
@@ -343,10 +380,10 @@ round-trips through configuration, `config get`, the scaffold, the Run's Task,
 and `run.started` / `run.continued` events. Setting it to an empty string
 (`sandman config set review_command ""`) selects blind review explicitly.
 
-Blind review uses the harness's default model, not `review_agent`,
-`review_model`, or `review_variant`. Those values configure the review daemon
-and delegated review runs. `review_timeout` and its polling plan also apply only
-to delegated review. See [Reviews](reviews.md#blind-review-default).
+Blind review uses the harness's default model, not `review_model` or
+`review_variant`. Those values configure delegated review runs.
+`review_timeout` and its polling plan also apply only to delegated review. See
+[Reviews](reviews.md#blind-review-default).
 
 ## Delegated review timeout
 

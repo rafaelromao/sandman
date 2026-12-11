@@ -14,9 +14,14 @@ func Path(reviewsDir string) string {
 }
 
 type State struct {
-	Paused          bool      `json:"paused"`
-	PausedUntil     time.Time `json:"paused_until,omitempty"`
-	LastProbeAt     time.Time `json:"last_probe_at,omitempty"`
+	Paused bool `json:"paused"`
+	// PausedUntil is when the next quota probe is due: the trusted provider
+	// reset, else ten minutes after the pause or the last failed probe.
+	PausedUntil time.Time `json:"paused_until,omitempty"`
+	LastProbeAt time.Time `json:"last_probe_at,omitempty"`
+	// ProviderReset is the trusted reset the review agent last reported, kept
+	// apart from the schedule and probe history; zero when none was trusted.
+	ProviderReset   time.Time `json:"provider_reset,omitzero"`
 	StartedAt       time.Time `json:"started_at,omitzero"`
 	CompletedPauses []Pause   `json:"completed_pauses,omitempty"`
 }

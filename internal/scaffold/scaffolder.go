@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/opencode"
@@ -174,9 +175,16 @@ type Options struct {
 	// CACerts holds the --ca-cert values: PEM paths, CACertAuto, or
 	// CACertNone. Empty keeps the trusted certificates already in
 	// .sandman/certs/.
-	CACerts          []string
-	Writer           io.Writer
-	DiagnosticWriter io.Writer
+	CACerts []string
+	// OfferStatusLabels asks whether to enable the opt-in `status_labels`
+	// setting. The scaffolder calls it at most once, after every other prompt,
+	// and only when the config does not already set the key (a preserved
+	// config that answers it either way is never re-asked). A true answer
+	// writes `status_labels: true`; false, an error, or a nil function writes
+	// nothing, so the default stays off.
+	OfferStatusLabels func() (bool, error)
+	Writer            io.Writer
+	DiagnosticWriter  io.Writer
 }
 
 // BuildToolsPreset describes a scaffold-time recipe for the container image.
@@ -734,10 +742,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if model == "" {
 		model = config.DefaultModelForAgent(defaultAgent)
 	}
-	reviewModel := opts.ReviewModel
-	if reviewModel == "" {
-		reviewModel = config.DefaultModelForAgent(defaultAgent)
-	}
+	reviewModel := strings.TrimSpace(opts.ReviewModel)
 
 	retries, err := resolveRetries(opts.Retries)
 	if err != nil {
@@ -757,7 +762,6 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		DefaultAgent:          defaultAgent,
 		DefaultModel:          model,
 		Variant:               strings.TrimSpace(opts.Variant),
-		DefaultReviewAgent:    defaultAgent,
 		DefaultReviewModel:    reviewModel,
 		ReviewVariant:         strings.TrimSpace(opts.ReviewVariant),
 		BuildTools:            preset.Name,
@@ -775,6 +779,17 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		Git: config.GitConfig{
 			BaseBranch: s.resolveBaseBranch(repoRoot, opts),
 		},
+	}
+	if err := cfg.ValidateAgentModels(); err != nil {
+		return fmt.Errorf("validate config: %w", err)
+	}
+
+	// The opt-in is the last question init asks, so scripted answers to the
+	// earlier prompts keep their meaning.
+	enableStatusLabels := wantsStatusLabels(opts, preserved)
+	if enableStatusLabels && !preserveConfig {
+		enabled := true
+		cfg.StatusLabels = &enabled
 	}
 
 	configUpdate := ""
@@ -795,6 +810,14 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 			return err
 		}
 		configUpdate += baseUpdate
+		if enableStatusLabels {
+			var statusLabelsUpdate string
+			statusLabelsUpdate, err = enablePreservedStatusLabels(configPath, preserved)
+			if err != nil {
+				return err
+			}
+			configUpdate += statusLabelsUpdate
+		}
 	}
 
 	dockerfile := s.renderBuildToolsDockerfile(preset, defaultAgent, agentVersion, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion, caCertFingerprints(caCerts.certs))
@@ -810,6 +833,9 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 
 	if err := s.materializeReviewPrompts(layout); err != nil {
 		return err
+	}
+	if err := writeIfMissing(layout.AgentQuotaPath(), []byte(agentquota.DefaultMarkdown())); err != nil {
+		return fmt.Errorf("write agent-quota.md: %w", err)
 	}
 
 	if err := s.resolveGitignore().EnsureRule(repoRoot, ".sandman/"); err != nil {
@@ -833,6 +859,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		".sandman/prompt.md",
 		".sandman/reviews/review-prompt.md",
 		".sandman/reviews/quality-rules.md",
+		".sandman/agent-quota.md",
 	}
 	if len(caCerts.certs) > 0 {
 		scaffoldedFiles = append(scaffoldedFiles, ".sandman/certs/")
@@ -966,7 +993,7 @@ func (s *Scaffolder) resolveDefaultAgent(opts Options, preserved *config.Config)
 
 // validateInitAgentModels refuses a --model or --review-model the agent init
 // resolves may not run (config.ValidateAgentModel), before init writes
-// anything. Init records that agent for reviews too. On a re-init the agent
+// anything. Reviews use the same configured agent. On a re-init the agent
 // resolves through the preserved config, so an agents.<name>.preset override
 // decides its preset.
 func validateInitAgentModels(agent string, opts Options, preserved *config.Config) error {
@@ -1013,12 +1040,39 @@ func setPreservedBaseBranch(configPath string, cfg *config.Config, base string) 
 	return "Updated .sandman/config.yaml: git.base_branch=" + base + "\n", nil
 }
 
+// wantsStatusLabels reports whether init should write `status_labels: true`.
+// It asks only when someone can answer and the config does not already set the
+// key; a failed or declined answer keeps the default (off), because the opt-in
+// must never fail an init.
+func wantsStatusLabels(opts Options, preserved *config.Config) bool {
+	if opts.OfferStatusLabels == nil {
+		return false
+	}
+	if preserved != nil && preserved.StatusLabels != nil {
+		return false
+	}
+	enable, err := opts.OfferStatusLabels()
+	return err == nil && enable
+}
+
+// enablePreservedStatusLabels records an opt-in in a preserved config.yaml and
+// returns a one-line description of the change.
+func enablePreservedStatusLabels(configPath string, cfg *config.Config) (string, error) {
+	if err := cfg.SetValue("status_labels", "true"); err != nil {
+		return "", fmt.Errorf("update config status_labels: %w", err)
+	}
+	if err := config.Save(configPath, cfg); err != nil {
+		return "", fmt.Errorf("save config: %w", err)
+	}
+	return "Updated .sandman/config.yaml: status_labels=true\n", nil
+}
+
 // switchPreservedAgent applies an explicit `init --agent` to a preserved
 // config.yaml: the default agent becomes agent, and the model becomes the
-// --model value or the agent's preset default. A review agent that followed
-// the previous default agent moves with it and gets the new agent's default
-// review model; a separately chosen review agent is kept. It returns a
-// one-line description of the change, or "" when nothing changed.
+// --model value or the agent's preset default. A derived review model follows
+// the new agent; an explicit review model remains unchanged and is validated
+// against the new agent. It returns a one-line description of the change, or
+// "" when nothing changed.
 func switchPreservedAgent(configPath string, cfg *config.Config, agent, model string) (string, error) {
 	previous := strings.TrimSpace(cfg.DefaultAgent)
 	model = strings.TrimSpace(model)
@@ -1029,15 +1083,15 @@ func switchPreservedAgent(configPath string, cfg *config.Config, agent, model st
 		model = config.DefaultModelForAgent(agent)
 	}
 	updates := [][2]string{{"agent", agent}, {"model", model}}
-	if review := strings.TrimSpace(cfg.DefaultReviewAgent); previous != agent && (review == "" || review == previous) {
-		updates = append(updates, [2]string{"review_agent", agent}, [2]string{"review_model", config.DefaultModelForAgent(agent)})
-	}
 	var changed []string
 	for _, update := range updates {
 		if err := cfg.SetValue(update[0], update[1]); err != nil {
 			return "", fmt.Errorf("update config %s: %w", update[0], err)
 		}
 		changed = append(changed, update[0]+"="+update[1])
+	}
+	if err := cfg.ValidateAgentModels(); err != nil {
+		return "", fmt.Errorf("validate config: %w", err)
 	}
 	if err := config.Save(configPath, cfg); err != nil {
 		return "", fmt.Errorf("save config: %w", err)

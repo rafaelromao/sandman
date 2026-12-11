@@ -5,11 +5,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rafaelromao/sandman/internal/agentquota"
 )
 
 const contextRolloverWindow = 30 * time.Second
 const contextExhaustedRetryReason = "context-exhausted"
-const usageLimitLiteral = "usage limit has been reached"
 
 type contextRolloverLiteralRule []string
 
@@ -352,11 +353,11 @@ func (s usageLimitStreams) Triggered() bool {
 }
 
 // opencodeUsageLimitRecord matches OpenCode's unparsed `--format json` error
-// record. Only the record's own error message counts: tool output and model
-// text that quote it sit inside records of other types. The record is the
-// line's leading JSON value, because a container's terminal can append other
-// output to a line the agent left unterminated.
-func opencodeUsageLimitRecord(line string) bool {
+// record carrying a quota phrase. Only the record's own error message counts:
+// tool output and model text that quote it sit inside records of other types.
+// The record is the line's leading JSON value, because a container's terminal
+// can append other output to a line the agent left unterminated.
+func opencodeUsageLimitRecord(quota agentquota.Vocabulary, line string) bool {
 	var record struct {
 		Type  string `json:"type"`
 		Error any    `json:"error"`
@@ -364,16 +365,16 @@ func opencodeUsageLimitRecord(line string) bool {
 	if json.NewDecoder(strings.NewReader(normalizeContextRolloverLine(line))).Decode(&record) != nil || record.Type != "error" {
 		return false
 	}
-	return strings.Contains(strings.ToLower(messageValue(record.Error)), usageLimitLiteral)
+	return quota.Matches(messageValue(record.Error))
 }
 
-// opencodeUsageLimitLine is the OpenCode usage-limit rule: the normalized
-// provider response on a line that starts with `Error:`.
-func opencodeUsageLimitLine(line string) bool {
+// opencodeUsageLimitLine is the OpenCode usage-limit rule: a quota phrase in
+// the normalized provider response on a line that starts with `Error:`.
+func opencodeUsageLimitLine(quota agentquota.Vocabulary, line string) bool {
 	line = normalizeContextRolloverLine(line)
 	lower := strings.ToLower(line)
 	if !strings.HasPrefix(lower, "error:") {
 		return false
 	}
-	return strings.Contains(strings.TrimSpace(lower[len("error:"):]), usageLimitLiteral)
+	return quota.Matches(lower[len("error:"):])
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
@@ -35,7 +36,7 @@ const claudeUsageLimitResult = `{"duration_api_ms":0,"stop_reason":"stop_sequenc
 func TestClaudeStrategy_ExtractsResetFromTerminalResult(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
 	strategy := claudeStrategy{builtInCommand: true}
-	stdout, stderr := strategy.NewOutputParsers(io.Discard)
+	stdout, stderr := strategy.NewOutputParsers(io.Discard, agentquota.Default())
 	stdout.setDestination(io.Discard)
 	result := strings.Replace(claudeUsageLimitResult, "resets 3pm (America/Sao_Paulo)", "resets 9:37am (America/Sao_Paulo)", 1)
 	if _, err := io.WriteString(stdout, result+"\n"); err != nil {
@@ -76,6 +77,38 @@ func TestClaudeStrategy_RejectsUntrustworthyResetEvidence(t *testing.T) {
 				`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":` + strconv.FormatInt(reset.Unix(), 10) + `}}`,
 				quotaResult,
 			},
+		},
+		{
+			name:  "provider pipe epoch in the terminal quota result",
+			lines: []string{`{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|` + strconv.FormatInt(reset.Unix(), 10) + `"}`},
+			want:  reset,
+		},
+		{
+			name: "pipe epoch agreeing with the structured reset",
+			lines: []string{
+				`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(reset.Unix(), 10) + `}}`,
+				`{"type":"result","is_error":true,"result":"Claude AI usage limit reached|` + strconv.FormatInt(reset.Unix(), 10) + `"}`,
+			},
+			want: reset,
+		},
+		{
+			name: "pipe epoch conflicting with the structured reset",
+			lines: []string{
+				`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(reset.Unix(), 10) + `}}`,
+				`{"type":"result","is_error":true,"result":"Claude AI usage limit reached|` + strconv.FormatInt(reset.Add(time.Hour).Unix(), 10) + `"}`,
+			},
+		},
+		{
+			name:  "past pipe epoch",
+			lines: []string{`{"type":"result","is_error":true,"result":"Claude AI usage limit reached|` + strconv.FormatInt(now.Add(-time.Minute).Unix(), 10) + `"}`},
+		},
+		{
+			name:  "pipe epoch beyond seven day bound",
+			lines: []string{`{"type":"result","is_error":true,"result":"Claude AI usage limit reached|` + strconv.FormatInt(now.Add(8*24*time.Hour).Unix(), 10) + `"}`},
+		},
+		{
+			name:  "pipe epoch without a quota phrase",
+			lines: []string{`{"type":"result","is_error":true,"result":"Request failed|` + strconv.FormatInt(reset.Unix(), 10) + `"}`},
 		},
 		{
 			name: "fractional epoch",
@@ -204,7 +237,7 @@ func TestClaudeStrategy_RejectsUntrustworthyResetEvidence(t *testing.T) {
 			if testNow.IsZero() {
 				testNow = now
 			}
-			stdout, stderr := strategy.NewOutputParsers(io.Discard)
+			stdout, stderr := strategy.NewOutputParsers(io.Discard, agentquota.Default())
 			stdout.setDestination(io.Discard)
 			stderr.setDestination(io.Discard)
 			stream := strings.Join(tt.lines, "\n") + "\n"
@@ -234,8 +267,8 @@ func TestStrategiesWithoutResetSupportUseFallback(t *testing.T) {
 		strategy agentStrategy
 	}{
 		{name: "custom Claude command", strategy: strategyFor("claude", "claude -p {{.PromptFile}}")},
-		{name: "OpenCode", strategy: strategyForPreset("opencode")},
-		{name: "OpenCode v2", strategy: strategyForPreset("opencode-v2")},
+		{name: "custom OpenCode command", strategy: strategyFor("opencode", "opencode-wrapper {{.PromptFile}}")},
+		{name: "custom OpenCode v2 command", strategy: strategyFor("opencode-v2", "opencode2-wrapper {{.PromptFile}}")},
 		{name: "passthrough", strategy: strategyFor("custom", "custom-agent")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,6 +286,7 @@ func TestClaudeUsageLimitLine(t *testing.T) {
 		want bool
 	}{
 		{name: "session limit result", line: claudeUsageLimitResult, want: true},
+		{name: "5-hour limit result", line: `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your 5-hour limit · resets 2:50am (UTC)"}`, want: true},
 		{name: "weekly limit result", line: `{"type":"result","is_error":true,"result":"You've hit your weekly limit · resets Mon 9am"}`, want: true},
 		{name: "opus limit result", line: `{"type":"result","is_error":true,"result":"You've hit your Opus limit"}`, want: true},
 		{name: "sonnet limit result", line: `{"type":"result","is_error":true,"result":"You've hit your Sonnet limit"}`, want: true},
@@ -274,12 +308,12 @@ func TestClaudeUsageLimitLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := claudeUsageLimitLine(tt.line); got != tt.want {
+			if got := claudeUsageLimitLine(agentquota.Default(), tt.line); got != tt.want {
 				t.Fatalf("claudeUsageLimitLine(%q) = %t, want %t", tt.line, got, tt.want)
 			}
 		})
 	}
-	if opencodeUsageLimitLine(claudeUsageLimitResult) {
+	if opencodeUsageLimitLine(agentquota.Default(), claudeUsageLimitResult) {
 		t.Fatal("OpenCode rule recognised the Claude usage-limit result")
 	}
 }

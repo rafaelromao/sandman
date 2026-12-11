@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rafaelromao/sandman/internal/agentquota"
 )
 
 // claudeOutput renders Claude Code's stream-json records into the readable
@@ -56,6 +58,8 @@ type claudeOutputState struct {
 	// --permission-mode, including when administrator-managed settings
 	// disable --dangerously-skip-permissions.
 	readOnlyModes []string
+	// quota is the launch's usage-limit vocabulary.
+	quota agentquota.Vocabulary
 }
 
 var (
@@ -68,8 +72,8 @@ func claudeReadOnlyModeDiagnostic(mode string) string {
 		"(cause: a defaultMode in user or managed settings, bypass mode disabled)"
 }
 
-func newClaudeOutputs(readOnlyModes ...string) (outputParser, outputParser) {
-	state := &claudeOutputState{readOnlyModes: readOnlyModes, ciRerunCommands: make(map[string]string)}
+func newClaudeOutputs(quota agentquota.Vocabulary, readOnlyModes ...string) (outputParser, outputParser) {
+	state := &claudeOutputState{readOnlyModes: readOnlyModes, ciRerunCommands: make(map[string]string), quota: quota}
 	return &claudeOutput{state: state, stdout: true}, &claudeOutput{state: state}
 }
 
@@ -204,7 +208,7 @@ func (w *claudeOutput) UsageLimitResetAt(now time.Time) time.Time {
 	}
 	w.state.mu.Lock()
 	if w.state.lastRecordType != "result" || !w.state.finalResultError ||
-		!claudeUsageLimitResultText(w.state.finalResultText) || w.state.resetMalformed {
+		!w.state.quota.Matches(w.state.finalResultText) || w.state.resetMalformed {
 		w.state.mu.Unlock()
 		return time.Time{}
 	}
@@ -216,31 +220,17 @@ func (w *claudeOutput) UsageLimitResetAt(now time.Time) time.Time {
 	if malformed {
 		return time.Time{}
 	}
-	if len(structured) == 0 && len(textResets) == 0 {
-		return time.Time{}
-	}
-	var reset time.Time
+	candidates := make([]time.Time, 0, len(structured)+len(textResets))
 	for _, raw := range structured {
 		seconds, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || seconds <= 0 {
 			return time.Time{}
 		}
-		candidate := time.Unix(seconds, 0).UTC()
-		if !validProviderReset(candidate, now) {
-			return time.Time{}
-		}
-		if !reset.IsZero() && !reset.Equal(candidate) {
-			return time.Time{}
-		}
-		reset = candidate
+		candidates = append(candidates, time.Unix(seconds, 0).UTC())
 	}
-	for _, candidate := range textResets {
-		if !validProviderReset(candidate, now) || !reset.IsZero() && !reset.Equal(candidate) {
-			return time.Time{}
-		}
-		reset = candidate
-	}
-	return reset
+	candidates = append(candidates, textResets...)
+	candidates = append(candidates, providerPipeEpochResets(resultText)...)
+	return agreedProviderReset(candidates, now)
 }
 
 // PermissionDenials returns the tools Claude Code refused during the session,
@@ -319,7 +309,7 @@ func (w *claudeOutput) writeLine(line []byte, newline bool) error {
 	case "user":
 		w.captureCIRerunToolResults(record)
 	}
-	if recordType == "result" && claudeUsageLimitLine(text) {
+	if recordType == "result" && claudeUsageLimitLine(w.state.quota, text) {
 		w.state.mu.Lock()
 		alreadyReached := w.state.usageLimitReached
 		w.state.usageLimitReached = true

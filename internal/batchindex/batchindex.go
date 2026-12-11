@@ -185,6 +185,9 @@ type SeenComment struct {
 	// pre-#2211 files. Pointer-typed so json:"omitempty" works
 	// (time.Time's zero value is not detected by encoding/json).
 	NextAttemptAt *time.Time `json:"nextAttemptAt,omitempty"`
+	// QuotaRetry marks a retry stamp governed by the daemon-wide quota pause,
+	// not by the request's ordinary launch-failure backoff.
+	QuotaRetry bool `json:"quotaRetry,omitempty"`
 }
 
 type Claim struct {

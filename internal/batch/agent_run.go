@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
@@ -70,6 +71,12 @@ type AgentRun struct {
 	cleanupError            error // distinct cleanup failure from context cancellation
 	operationalError        error
 	contextRolloverLiterals []string
+	// quotaVocabulary loads the usage-limit phrases for one launch. It runs
+	// before every launch so edits to the phrase file apply without a
+	// restart. The orchestrator sets it from the batch layout on every
+	// *AgentRun, whichever RunnableFactory built it; only tests that run an
+	// AgentRun directly leave it nil, which uses the shipped default.
+	quotaVocabulary func() (agentquota.Vocabulary, error)
 	// taskCompactBytes is the size above which an implementation launch
 	// compacts its continuation Task; 0 disables compaction.
 	taskCompactBytes int
@@ -274,6 +281,14 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 	// The strategy is the only source of agent-specific behaviour for the
 	// launch; see agentStrategy.
 	strategy := strategyFor(r.preset, command)
+	quota, err := r.loadQuotaVocabulary()
+	if err != nil {
+		// A phrase file that does not load would misclassify the launch's
+		// provider limit, so nothing starts until the operator fixes it.
+		r.status = "failure"
+		r.operationalError = err
+		return r.Result()
+	}
 	priorSession, useContinue := strategy.PrepareLaunch(r)
 	skipPermissions := r.dangerouslySkipPermissions != nil && *r.dangerouslySkipPermissions
 	editScope := r.editScope
@@ -375,14 +390,14 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 			cancelAttempt()
 		}
 	})
-	usageLines := newUsageLimitStreams(strategy.UsageLimitRule(), r.usageLimit)
+	usageLines := newUsageLimitStreams(strategy.UsageLimitRule(quota), r.usageLimit)
 	// Unparsed records are classified only for a launch that serves no work
 	// item (a review, the quota probe or another prompt-only run): a
 	// recognised limit would change an implementation Run's admission and
 	// lifecycle selection.
 	var usageRecords usageLimitStreams
 	if r.issue == nil {
-		usageRecords = newUsageLimitStreams(strategy.UsageLimitRecordRule(), r.usageLimit)
+		usageRecords = newUsageLimitStreams(strategy.UsageLimitRecordRule(quota), r.usageLimit)
 	}
 	stdout := io.Writer(os.Stdout)
 	stderr := io.Writer(os.Stderr)
@@ -396,7 +411,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 			stderr = io.MultiWriter(stderr, streams.stderr)
 		}
 	}
-	parsedStdout, parsedStderr := strategy.NewOutputParsers(r.warningWriter())
+	parsedStdout, parsedStderr := strategy.NewOutputParsers(r.warningWriter(), quota)
 	persistSessionsAsObserved(strategy, r, parsedStdout, parsedStderr)
 	for _, parser := range []outputParser{parsedStdout, parsedStderr} {
 		if guard, ok := parser.(permissionModeGuard); ok {
@@ -487,7 +502,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 			}
 			if err == nil {
 				fallbackUsed = true
-				fallbackOut, fallbackErr := strategy.NewOutputParsers(r.warningWriter())
+				fallbackOut, fallbackErr := strategy.NewOutputParsers(r.warningWriter(), quota)
 				persistSessionsAsObserved(strategy, r, fallbackOut, fallbackErr)
 				execErr = r.execute(attemptCtx, renderedCmd, stdout, stderr, fallbackOut, fallbackErr, logFile, nil)
 				r.ciRerunAction = strategy.CIRerunAction(fallbackOut, fallbackErr)
@@ -509,7 +524,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		// outcome is classified here, and any other failure takes the
 		// ordinary paths below.
 		if r.credentials != nil && attemptCtx.Err() == nil {
-			relaunchOut, relaunchErr := strategy.NewOutputParsers(r.warningWriter())
+			relaunchOut, relaunchErr := strategy.NewOutputParsers(r.warningWriter(), quota)
 			persistSessionsAsObserved(strategy, r, relaunchOut, relaunchErr)
 			execErr = r.execute(attemptCtx, renderedCmd, stdout, stderr, relaunchOut, relaunchErr, logFile, nil)
 			r.ciRerunAction = strategy.CIRerunAction(relaunchOut, relaunchErr)
@@ -647,6 +662,19 @@ func (r *AgentRun) Result() AgentRunResult {
 		ciRerunAction:     r.ciRerunAction,
 		launcherStarted:   r.launcherStarted,
 	}
+}
+
+// loadQuotaVocabulary returns the launch's usage-limit phrases. A load
+// failure wraps ErrAgentQuotaVocabulary with the file's actionable error.
+func (r *AgentRun) loadQuotaVocabulary() (agentquota.Vocabulary, error) {
+	if r.quotaVocabulary == nil {
+		return agentquota.Default(), nil
+	}
+	quota, err := r.quotaVocabulary()
+	if err != nil {
+		return agentquota.Vocabulary{}, fmt.Errorf("%w: %w", ErrAgentQuotaVocabulary, err)
+	}
+	return quota, nil
 }
 
 func (r *AgentRun) runtimeNow() time.Time {

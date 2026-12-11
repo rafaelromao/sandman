@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/shellenv"
 )
@@ -51,8 +52,9 @@ type agentStrategy interface {
 
 	// NewOutputParsers returns the stdout and stderr parsers that rewrite the
 	// agent's structured stream into readable output, or nil parsers to keep
-	// the raw stream.
-	NewOutputParsers(warnings io.Writer) (stdout, stderr outputParser)
+	// the raw stream. quota is the launch's usage-limit vocabulary, which
+	// parsers that classify the raw stream apply.
+	NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (stdout, stderr outputParser)
 	// CIRerunAction returns CI recovery evidence captured by this strategy's
 	// structured output parsers during the current launch, if any.
 	CIRerunAction(stdout, stderr outputParser) *ciRerunActionEvidence
@@ -63,13 +65,14 @@ type agentStrategy interface {
 	ContextRolloverDetector(literals []string, onTrigger func()) *contextRolloverDetector
 	// UsageLimitRule returns the per-line rule that recognises the agent's
 	// usage-limit response in a failed launch's output, or nil when the agent
-	// has none.
-	UsageLimitRule() func(line string) bool
+	// has none. The strategy owns the structural gate (which record or line
+	// may carry the response); quota supplies the phrases.
+	UsageLimitRule(quota agentquota.Vocabulary) func(line string) bool
 	// UsageLimitRecordRule returns the per-line rule that recognises the
 	// agent's structured usage-limit record when the launch's output is not
 	// parsed, or nil when the output is parsed or the agent prints no such
 	// record. The record holds whatever status the launch exits with.
-	UsageLimitRecordRule() func(line string) bool
+	UsageLimitRecordRule(quota agentquota.Vocabulary) func(line string) bool
 	// AwaitsUsageLimit reports whether a recognised usage limit enters
 	// run.await with usage-limit polling instead of the ordinary retry path.
 	AwaitsUsageLimit() bool
@@ -165,11 +168,11 @@ func AwaitsUsageLimit(agentName string) bool {
 }
 
 // IsUsageLimitOutput reports whether the text of an error contains the named
-// agent's usage-limit response, for callers that receive an error instead of an
-// AgentRunResult. Structured records are classified on a launch's output, not
-// here.
-func IsUsageLimitOutput(agentName, output string) bool {
-	rule := strategyForPreset(strings.TrimSpace(agentName)).UsageLimitRule()
+// agent's usage-limit response under quota, for callers that receive an error
+// instead of an AgentRunResult. Structured records are classified on a
+// launch's output, not here.
+func IsUsageLimitOutput(agentName, output string, quota agentquota.Vocabulary) bool {
+	rule := strategyForPreset(strings.TrimSpace(agentName)).UsageLimitRule(quota)
 	if rule == nil {
 		return false
 	}
@@ -200,7 +203,7 @@ func (passthroughStrategy) RetryAfterMissingSession(*AgentRun, string, error, ou
 
 func (passthroughStrategy) PersistSession(*AgentRun, outputParser, outputParser) {}
 
-func (passthroughStrategy) NewOutputParsers(io.Writer) (outputParser, outputParser) {
+func (passthroughStrategy) NewOutputParsers(io.Writer, agentquota.Vocabulary) (outputParser, outputParser) {
 	return nil, nil
 }
 
@@ -212,9 +215,9 @@ func (passthroughStrategy) ContextRolloverDetector([]string, func()) *contextRol
 	return nil
 }
 
-func (passthroughStrategy) UsageLimitRule() func(string) bool       { return nil }
-func (passthroughStrategy) UsageLimitRecordRule() func(string) bool { return nil }
-func (passthroughStrategy) AwaitsUsageLimit() bool                  { return false }
+func (passthroughStrategy) UsageLimitRule(agentquota.Vocabulary) func(string) bool       { return nil }
+func (passthroughStrategy) UsageLimitRecordRule(agentquota.Vocabulary) func(string) bool { return nil }
+func (passthroughStrategy) AwaitsUsageLimit() bool                                       { return false }
 func (passthroughStrategy) UsageLimitResetAt(outputParser, outputParser, time.Time) time.Time {
 	return time.Time{}
 }
@@ -298,15 +301,15 @@ func (opencodeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActio
 	return ciRerunActionFromParsers(stdout, stderr)
 }
 
-func (s opencodeStrategy) NewOutputParsers(warnings io.Writer) (outputParser, outputParser) {
-	return s.newOutputParsers(warnings, false)
+func (s opencodeStrategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
+	return s.newOutputParsers(warnings, false, quota)
 }
 
-func (s opencodeStrategy) newOutputParsers(warnings io.Writer, includeFilter bool) (outputParser, outputParser) {
+func (s opencodeStrategy) newOutputParsers(warnings io.Writer, includeFilter bool, quota agentquota.Vocabulary) (outputParser, outputParser) {
 	if !s.builtInCommand {
 		return nil, nil
 	}
-	capture := &opencodeSessionCapture{}
+	capture := &opencodeSessionCapture{quota: quota}
 	return newSharedOpenCodeOutputWithIncludeFilter(nil, warnings, false, capture, includeFilter), newSharedOpenCodeOutputWithIncludeFilter(nil, warnings, true, capture, includeFilter)
 }
 
@@ -314,21 +317,32 @@ func (opencodeStrategy) ContextRolloverDetector(literals []string, onTrigger fun
 	return newContextRolloverDetector(time.Now, literals, onTrigger)
 }
 
-func (opencodeStrategy) UsageLimitRule() func(string) bool { return opencodeUsageLimitLine }
+func (opencodeStrategy) UsageLimitRule(quota agentquota.Vocabulary) func(string) bool {
+	return func(line string) bool { return opencodeUsageLimitLine(quota, line) }
+}
 
 // UsageLimitRecordRule covers a custom command, which has no parser to render
 // OpenCode's error record as an `Error:` line.
-func (s opencodeStrategy) UsageLimitRecordRule() func(string) bool {
+func (s opencodeStrategy) UsageLimitRecordRule(quota agentquota.Vocabulary) func(string) bool {
 	if s.builtInCommand {
 		return nil
 	}
-	return opencodeUsageLimitRecord
+	return func(line string) bool { return opencodeUsageLimitRecord(quota, line) }
 }
 
 func (s opencodeStrategy) AwaitsUsageLimit() bool { return s.builtInCommand }
 
-func (opencodeStrategy) UsageLimitResetAt(outputParser, outputParser, time.Time) time.Time {
-	return time.Time{}
+// UsageLimitResetAt reads the reset from the built-in command's parsers,
+// which share the launch's terminal error record.
+func (s opencodeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time) time.Time {
+	if !s.builtInCommand {
+		return time.Time{}
+	}
+	parser, ok := stdout.(interface{ UsageLimitResetAt(time.Time) time.Time })
+	if !ok {
+		return time.Time{}
+	}
+	return parser.UsageLimitResetAt(now)
 }
 
 // opencodeV2Strategy shares OpenCode's JSON stream and failure detectors, but
@@ -360,8 +374,8 @@ func (s opencodeV2Strategy) ModelFlag(model, variant string) string {
 }
 func (opencodeV2Strategy) VariantFlag(string) string                                      { return "" }
 func (opencodeV2Strategy) LaunchEnv(env map[string]string, _, _ string) map[string]string { return env }
-func (s opencodeV2Strategy) NewOutputParsers(warnings io.Writer) (outputParser, outputParser) {
-	return s.opencodeStrategy.newOutputParsers(warnings, true)
+func (s opencodeV2Strategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
+	return s.opencodeStrategy.newOutputParsers(warnings, true, quota)
 }
 
 var opencodeV2SessionKind = agentSessionKind{protocol: "opencode-session/v2", provider: "opencode-v2"}

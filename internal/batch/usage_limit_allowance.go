@@ -14,7 +14,11 @@ const (
 // usageLimitAllowance owns the state and policy for implementation quota
 // recovery. Its deadline is an exhaustion estimate, not an operation bound.
 type usageLimitAllowance struct {
-	probe                 bool
+	probe bool
+	// probeFirst is the claim a new continuation holds on a recovered quota
+	// wait: its first attempt runs at once instead of honoring the recorded
+	// schedule. The row driver consumes it before that attempt.
+	probeFirst            bool
 	waited                time.Duration
 	deadline              time.Time
 	providerReset         time.Time
@@ -63,6 +67,22 @@ func (a usageLimitAllowance) probing() bool {
 
 func (a usageLimitAllowance) withProbe(probe bool) usageLimitAllowance {
 	a.probe = probe
+	return a
+}
+
+// withProbeFirst grants a recovered quota wait its probe-first attempt.
+func (a usageLimitAllowance) withProbeFirst() usageLimitAllowance {
+	a.probeFirst = a.probe
+	return a
+}
+
+func (a usageLimitAllowance) probeFirstPending() bool {
+	return a.probeFirst
+}
+
+// consumeProbeFirst spends the probe-first claim on the attempt about to run.
+func (a usageLimitAllowance) consumeProbeFirst() usageLimitAllowance {
+	a.probeFirst = false
 	return a
 }
 

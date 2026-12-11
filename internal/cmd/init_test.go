@@ -179,8 +179,8 @@ func TestInit_CreatesSandmanFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "opencode-v2" || cfg.DefaultReviewAgent != "opencode-v2" {
-		t.Fatalf("new project agents = %q/%q, want opencode-v2", cfg.DefaultAgent, cfg.DefaultReviewAgent)
+	if cfg.DefaultAgent != "opencode-v2" || cfg.EffectiveReviewAgent() != "opencode-v2" {
+		t.Fatalf("new project agents = %q/%q, want opencode-v2", cfg.DefaultAgent, cfg.EffectiveReviewAgent())
 	}
 }
 

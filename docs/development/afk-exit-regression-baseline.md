@@ -23,12 +23,16 @@ Quota consumption is restored into both executor and scheduler. A validated
 provider reset schedules implementation recovery; absent or untrusted evidence
 uses ten-minute fallback. The scheduled duration is charged only after a
 successful complete wait, capped by the remaining five-hour allowance; an
-interrupted wait, capacity delay, or downtime consumes none. The durable due
-checkpoint is retained across restart or reconstructed from current event
-evidence if absent. The recomputed exhaustion estimate is diagnostic; the stable
-run-scoped quota schedule has no hard operation deadline. Missing/malformed/
+interrupted wait, capacity delay, or downtime consumes none. A continuation that
+takes over another batch's quota wait probes once immediately, charging no
+skipped wait and spending no ordinary retry; within the claiming batch the
+durable due checkpoint is retained across restart or reconstructed from current
+event evidence if absent. The recomputed exhaustion estimate is diagnostic; the
+stable run-scoped quota schedule has no hard operation deadline. Missing/malformed/
 unreadable accounting disables new quota waits but permits configured bounded
-execution. The reviewer daemon remains on its separate fixed ten-minute schedule.
+execution. The reviewer daemon keeps its separate daemon-wide schedule: the
+review agent's trusted provider reset or ten-minute probes, and one probe after
+a daemon restart.
 Legacy estimate normalization preserves existing ownerless grace; discovery does
 not renew it.
 

@@ -245,6 +245,15 @@ func (d *rowDriver) drive(ctx context.Context, run RunSpec, state *rowDriverStat
 			}
 			if state.recovering {
 				interval := nextPoll()
+				if state.cursor.quotaAllowance.probeFirstPending() {
+					// A new continuation probes once before honoring the
+					// recovered schedule, even a future provider reset: the
+					// operator may have restored quota meanwhile. The skipped
+					// wait is not charged, and the probe's own result decides
+					// any next wait.
+					interval = 0
+					state.cursor.quotaAllowance = state.cursor.quotaAllowance.consumeProbeFirst()
+				}
 				if interval > 0 {
 					if err := wait(interval); err != nil {
 						abortRequested = true
