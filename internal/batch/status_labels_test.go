@@ -1,14 +1,20 @@
 package batch
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -112,24 +118,73 @@ func statusLabelsConfig(statusLabels *bool) *config.Config {
 	}
 }
 
-// newLabelRun builds an orchestrator over a real git repository whose issue 42
-// has a merged pull request, so a plain run finishes `success`.
-func newLabelRun(t *testing.T, statusLabels *bool) (*Orchestrator, *labelRecordingClient, *spyEventLog) {
+// labelRunSpec describes the orchestrator newLabelRunWith builds. The zero
+// value is a plain run whose merged pull request makes it finish `success`.
+type labelRunSpec struct {
+	statusLabels *bool
+	command      string
+	// noPR leaves the work item without a merged pull request, so a run whose
+	// agent exits cleanly still does not finish `success`.
+	noPR   bool
+	issues map[int]*github.Issue
+	opts   []OrchestratorOpt
+}
+
+func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelRecordingClient, *spyEventLog) {
 	t.Helper()
 	dir := testenv.MkdirShort(t, "sm-labels-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
+	if spec.command == "" {
+		spec.command = "true"
+	}
+	if spec.issues == nil {
+		spec.issues = map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}
+	}
+	prs := map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")}
+	if spec.noPR {
+		prs = nil
+	}
+	cfg := statusLabelsConfig(spec.statusLabels)
+	cfg.AgentProviders = map[string]config.Agent{"test-agent": {Command: spec.command}}
+
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{
-		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
-		},
-		log: spyLog,
+		fakeGitHubClient: &fakeGitHubClient{issues: spec.issues, prs: prs},
+		log:              spyLog,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabels)}, spyLog)
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog, spec.opts...)
 	return o, client, spyLog
+}
+
+// newLabelRun builds an orchestrator over a real git repository whose issue 42
+// has a merged pull request, so a plain run finishes `success`.
+func newLabelRun(t *testing.T, statusLabels *bool) (*Orchestrator, *labelRecordingClient, *spyEventLog) {
+	t.Helper()
+	return newLabelRunWith(t, labelRunSpec{statusLabels: statusLabels})
+}
+
+// wantTail asserts the label calls end with want, and that none of them
+// removed sandman:implemented: nothing in Sandman ever does.
+func wantTail(t *testing.T, client *labelRecordingClient, want ...string) {
+	t.Helper()
+	got := client.callNames()
+	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatalf("label calls = %v, want a tail of %v", got, want)
+	}
+	for _, call := range got {
+		if strings.HasPrefix(call, "remove ") && strings.HasSuffix(call, " sandman:implemented") {
+			t.Fatalf("Sandman removed sandman:implemented (%q): it never does", call)
+		}
+	}
+}
+
+func wantNoCall(t *testing.T, client *labelRecordingClient, unwanted string) {
+	t.Helper()
+	if slices.Contains(client.callNames(), unwanted) {
+		t.Fatalf("unexpected label call %q in %v", unwanted, client.callNames())
+	}
 }
 
 func TestStatusLabels_TerminalSuccessMarksImplementedAndClearsNeedsAttention(t *testing.T) {
@@ -172,4 +227,143 @@ func TestStatusLabels_DisabledMakesNoLabelCalls(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStatusLabels_TerminalFailureNeedsAttention(t *testing.T) {
+	o, client, _ := newLabelRunWith(t, labelRunSpec{statusLabels: statusLabelsOn(), command: "exit 1", noPR: true})
+
+	if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}}); err == nil {
+		t.Fatal("expected the failing agent to fail the batch")
+	}
+
+	wantTail(t, client, ensureNeedsAttention, addNeedsAttention(42))
+	wantNoCall(t, client, addImplemented(42))
+}
+
+func TestStatusLabels_PreStartFailureNeedsAttention(t *testing.T) {
+	failing := &fakeSandbox{startErr: errors.New("git worktree add: fatal: branch already exists")}
+	o, client, spyLog := newLabelRunWith(t, labelRunSpec{
+		statusLabels: statusLabelsOn(),
+		opts:         []OrchestratorOpt{WithErrorLog(io.Discard), WithSandboxFactory(&fakeSandboxFactory{sandbox: failing})},
+	})
+
+	if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}}); err == nil {
+		t.Fatal("expected the sandbox start failure to fail the batch")
+	}
+
+	var finished *events.Event
+	for _, event := range spyLog.snapshot() {
+		if event.Type == "run.finished" && event.Issue == 42 {
+			finished = &event
+		}
+	}
+	if finished == nil || finished.Payload["early_failure"] != true {
+		t.Fatalf("expected an early_failure run.finished, got %+v", finished)
+	}
+	wantTail(t, client, ensureNeedsAttention, addNeedsAttention(42))
+	wantNoCall(t, client, addImplemented(42))
+}
+
+// A success that terminal normalization flips to failure (a conflicting open
+// pull request) is a failure for the label too: it follows the normalized
+// status, never the status the agent reported.
+func TestStatusLabels_SuccessFlippedToFailureByConflictingPRNeedsAttention(t *testing.T) {
+	oldLookup := lookupOpenPRFn
+	lookupOpenPRFn = func(string) (bool, int, string, error) { return true, 99, "CONFLICTING", nil }
+	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
+	spyLog := &spyEventLog{}
+	client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: spyLog}
+	s := &runSession{
+		deps: runDeps{
+			githubClient: client,
+			eventLog:     spyLog,
+			errorLog:     io.Discard,
+			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+		},
+		cfg:         statusLabelsConfig(statusLabelsOn()),
+		issueNumber: 42,
+	}
+
+	got := s.emitTerminal(context.Background(), "run-id", AgentRunResult{IssueNumber: 42, Branch: "42-fix-bug", Status: "success", RetriesTotal: 1}, nil)
+
+	if got != "failure" {
+		t.Fatalf("emitTerminal = %q, want the normalized failure", got)
+	}
+	wantTail(t, client, ensureNeedsAttention, addNeedsAttention(42))
+	wantNoCall(t, client, addImplemented(42))
+}
+
+func TestStatusLabels_BlockedByInBatchBlockerNeedsAttention(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-labels-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+
+	spyLog := &spyEventLog{}
+	client := &labelRecordingClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+			42:  {Number: 42, Title: "Blocker", State: "open"},
+			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
+		}},
+		log: spyLog,
+	}
+	resolver := NewDependencyResolver(client)
+	resolver.warningWriter = &bytes.Buffer{}
+	resolved, err := resolver.Resolve(context.Background(), []int{42, 100}, true, nil)
+	if err != nil {
+		t.Fatalf("resolver: %v", err)
+	}
+	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
+		42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "failure"}, started: make(chan struct{})},
+	}}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog, WithRunnableFactory(factory))
+
+	if _, err := o.RunBatch(context.Background(), Request{Issues: resolved.Issues, Dependencies: resolved.Deps, Parallel: 2}); err == nil {
+		t.Fatal("expected the failed blocker to fail the batch")
+	}
+
+	got := client.callNames()
+	for _, want := range []string{addNeedsAttention(42), addNeedsAttention(100)} {
+		if !slices.Contains(got, want) {
+			t.Errorf("label calls = %v, missing %q", got, want)
+		}
+	}
+	wantNoCall(t, client, addImplemented(100))
+}
+
+func TestStatusLabels_BlockedByExternalBlockerNeedsAttention(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-labels-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+
+	spyLog := &spyEventLog{}
+	client := &labelRecordingClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+			42:  {Number: 42, State: "open", Title: "Blocker"},
+			100: {Number: 100, State: "open", Title: "Dependent"},
+		}},
+		log: spyLog,
+	}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
+		WithErrorLog(io.Discard),
+		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
+		WithRunnableFactory(&byIssueRunnableFactory{}),
+		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }}),
+	)
+
+	if _, err := o.RunBatch(context.Background(), Request{
+		Issues:   []int{100},
+		Blocked:  map[int][]int{100: {42}},
+		Parallel: 2,
+	}); err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+
+	blocked := false
+	for _, event := range spyLog.snapshot() {
+		blocked = blocked || (event.Type == "run.blocked" && event.Issue == 100)
+	}
+	if !blocked {
+		t.Fatal("expected a run.blocked event for issue 100")
+	}
+	wantTail(t, client, ensureNeedsAttention, addNeedsAttention(100))
 }

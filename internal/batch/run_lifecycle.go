@@ -308,6 +308,7 @@ func (s *runSession) startExtras(ctx context.Context, branch string, sandboxStar
 	runID := s.issueRunID()
 	if len(blockedBy) > 0 {
 		logBlocked(s.deps.eventLog, s.issueNumber, blockedBy, runID, s.batchID)
+		s.statusLabels().needsAttention(ctx, s.issueNumber)
 		return AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "blocked", Branch: branch}, false
 	}
 	return AgentRunResult{}, true

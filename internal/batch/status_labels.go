@@ -50,10 +50,21 @@ func (s *runSession) statusLabels() *statusLabelWriter {
 	return newStatusLabelWriter(s.cfg, s.deps.githubClient, s.deps.errorLog)
 }
 
+// statusLabels builds the writer for orchestrator-level transitions that have
+// no session yet, from the batch config and GitHub client the executor holds.
+func (e *runExecutor) statusLabels() *statusLabelWriter {
+	return newStatusLabelWriter(e.bc.Cfg, e.deps.githubClient, e.deps.errorLog)
+}
+
 // implemented marks the work item Implemented and clears needs-attention.
 func (w *statusLabelWriter) implemented(ctx context.Context, issue int) {
 	w.add(ctx, issue, github.ImplementedLabel)
 	w.remove(ctx, issue, github.NeedsAttentionLabel)
+}
+
+// needsAttention marks the work item as waiting on a human.
+func (w *statusLabelWriter) needsAttention(ctx context.Context, issue int) {
+	w.add(ctx, issue, github.NeedsAttentionLabel)
 }
 
 // add ensures the label exists and adds it. A failed ensure skips the add: the
@@ -110,5 +121,7 @@ func (s *runSession) projectTerminalLabels(ctx context.Context, terminalStatus s
 	switch status := events.RunStatusFromPayload(terminalStatus); {
 	case status.IsSuccess():
 		w.implemented(ctx, s.issueNumber)
+	case status.IsFailure():
+		w.needsAttention(ctx, s.issueNumber)
 	}
 }

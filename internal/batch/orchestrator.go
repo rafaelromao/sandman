@@ -2275,6 +2275,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			if len(stillBlockedBy) > 0 {
 				res := AgentRunResult{IssueNumber: issueNum, Issue: issueRef(issueNum), Status: "blocked", Branch: req.Branches[issueNum]}
 				logBlocked(o.eventLog, issueNum, stillBlockedBy, runID, issueBatchID)
+				executor.statusLabels().needsAttention(issueCtx, issueNum)
 
 				mu.Lock()
 				results[idx] = res
@@ -3657,6 +3658,9 @@ func (s *runSession) finishDecidedTerminal(ctx context.Context, runID string, re
 // preserved verbatim under `error_message` so the operator can recover the
 // actionable diagnostic from the persisted event log.
 func (s *runSession) emitEarlyFailure(reason, branch string, underlyingErr error) {
+	// An early failure is a terminal failure like any other: the label
+	// follows the event.
+	defer s.projectTerminalLabels(context.Background(), "failure")
 	if s.deps.eventLog == nil {
 		return
 	}
