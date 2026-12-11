@@ -308,6 +308,7 @@ func (s *runSession) startExtras(ctx context.Context, branch string, sandboxStar
 	runID := s.issueRunID()
 	if len(blockedBy) > 0 {
 		logBlocked(s.deps.eventLog, s.issueNumber, blockedBy, runID, s.batchID)
+		s.issueStatusLabels().needsAttention(ctx, s.issueNumber)
 		return AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "blocked", Branch: branch}, false
 	}
 	return AgentRunResult{}, true
@@ -467,4 +468,7 @@ func (s *runSession) emitStarted(issue *github.Issue, branch, runID string) {
 		event.IssueRef = issueRef(s.issueNumber)
 	}
 	_ = s.deps.eventLog.Log(event)
+	// Admitting a new Run (fresh, continued or override) hands the work item
+	// back to Sandman, so the previous Run's needs-attention no longer holds.
+	s.issueStatusLabels().clearAttention(context.Background(), s.issueNumber)
 }

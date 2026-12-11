@@ -463,6 +463,10 @@ _Avoid_: Ticket, story.
 A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state.
 _Avoid_: completed, done, resolved, closed.
 
+**Status label**:
+An opt-in, informational GitHub label (`sandman:implemented` or `sandman:needs-attention`) that the runtime projects from Run outcomes onto an issue-driven work item when `status_labels` is true. It is distinct from the Portal's row status, written best-effort after the event it reflects, and never evidence. Transitions are in the [Run state machine](docs/architecture/run-state-machine.md#status-labels).
+_Avoid_: status tag, state label, progress label, done label.
+
 **Base branch**:
 The branch an AgentRun's pull request targets; unset means the repository's default branch.
 

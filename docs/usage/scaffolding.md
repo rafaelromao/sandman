@@ -30,6 +30,8 @@ If `.sandman/` already exists, `sandman init` asks before overwriting in an inte
 
 A valid existing `.sandman/config.yaml` is preserved, with two exceptions: an explicit `--base-branch` replaces `git.base_branch`, and an explicit `--agent` switches the agent. `agent` becomes the new preset and `model` becomes `--model` or the preset's default model. A `review_agent` that followed the previous default agent moves too, with the new preset's default `review_model`; a separately chosen review agent is kept. `init` prints the keys it changed. Without `--agent`, re-running `init` keeps the configured built-in agent in the regenerated Dockerfile.
 
+`init` also offers the opt-in [`status_labels`](configuration.md#status-labels) setting, as its last question and only when the config does not already set the key (a fresh config and a preserved one without the key are both asked). Answering yes writes `status_labels: true`, prints the change when it patches a preserved config, and creates both status labels in the repository; any other answer, or closed stdin, writes nothing and makes no GitHub call. A failure to create the labels only warns.
+
 Trusted CA certificates in `.sandman/certs/` survive re-initialization: `init` without `--ca-cert` keeps them and renders them into the regenerated Dockerfile.
 
 Review prompt files and the quota phrase file are write-if-missing: existing `.sandman/reviews/review-prompt.md`, `.sandman/reviews/quality-rules.md`, and `.sandman/agent-quota.md` files are preserved so local edits survive re-initialization. Sandman also writes `.sandman/agent-quota.md` on first use when it is missing, so repositories initialized before it existed get the shipped phrases.

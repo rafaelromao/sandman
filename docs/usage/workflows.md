@@ -131,6 +131,20 @@ in the pull-request body, never in commit messages, so an issue does not close
 later when a feature branch lands on the default branch through a merge commit
 or a rebase.
 
+## Status labels on work items
+
+Because Sandman leaves work items open, an open issue does not tell you whether its pull request merged. Set `status_labels: true` (or answer yes in `sandman init`) and the runtime marks issue-driven work items for you:
+
+- `sandman:implemented` is added when a Run finishes `success`: the implementation merged into the base branch. Sandman never removes it, and closing the work item stays up to your delivery flow.
+- `sandman:needs-attention` is added when a Run fails, is blocked, or stalls in a continuity hold, and removed when the Run recovers, a new Run starts, the Run is aborted, or it later succeeds.
+
+```bash
+gh issue list --label sandman:needs-attention
+gh issue list --label sandman:implemented --state open
+```
+
+The labels are informational and best-effort: Sandman never reads them back, so deleting or adding one by hand changes nothing about how it selects or finishes work. See [Configuration > Status labels](configuration.md#status-labels) for the full transition table.
+
 ## Cleaning up
 
 ```bash

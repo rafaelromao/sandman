@@ -669,6 +669,51 @@ claim release and cannot later be rehydrated. Expired grace aborts; malformed
 recovery evidence has a bounded failure outcome. Initial admissions are rebuilt
 without requiring a worktree or Task that was never created.
 
+## Status labels
+
+`status_labels` (default off) lets the runtime project a Run's outcome onto an
+issue-driven work item as two informational GitHub labels,
+`sandman:implemented` and `sandman:needs-attention`. The labels are a
+non-authoritative projection of the event log, like `run.json`'s legacy
+`status`: they add no event type and no payload field, and nothing reads them
+back. Selection, gates, dependency checks and the satisfied predicate keep using
+pull-request and event evidence, so a missing, stale or hand-edited label cannot
+change a lifecycle outcome.
+
+| Moment | Label effect |
+|--------|--------------|
+| Terminal `success` | add `sandman:implemented`, remove `sandman:needs-attention` |
+| Terminal `failure` | add `sandman:needs-attention` |
+| Terminal `blocked` | add `sandman:needs-attention` |
+| Continuity hold (`RESUME_STALLED`) entered | add `sandman:needs-attention` |
+| Continuity hold left (the Run resumes, or a non-hold wait replaces the hold) | remove `sandman:needs-attention` |
+| Admission of a new Run (fresh, `--continue`, `--override`) | remove `sandman:needs-attention` |
+| Explicit abort | remove `sandman:needs-attention` |
+| Everything else: queued, running, CI, review, quota and GitHub waits | none |
+
+Rules:
+
+- The label follows the normalized terminal status, so a Run that the lifecycle
+  flips from `success` to `failure` is labelled `failure`. It is written after
+  the attempt to log the event, never before, and whether or not that log
+  attempt succeeded.
+- A hold writes only when the hold state changes: a repeated or refreshed hold
+  writes nothing, and a non-hold wait writes nothing unless it replaces a hold.
+- Every explicit abort (batch cascade, queued, per-row, started or unstarted)
+  funnels through one hook. A plain context cancellation of a running Run is
+  not an explicit abort and flags nothing.
+- Writes are best-effort and idempotent. A failure goes to the error log only:
+  it never changes events, outcome, waits or retries, and is never retried. An
+  ensure failure skips the add that depended on it. Writes run on a context
+  detached from cancellation with a short timeout, because aborts are applied
+  while the batch context is already cancelled.
+- Prompt-only Runs, review rows, the review daemon and the standalone skills
+  write no labels. A GitHub client without the label capability means no labels.
+- Orphan recovery by a daemon only appends `run.aborted` (never a failure) and
+  writes no label, and neither does the republish of a recovered wait. A Run
+  stopped by a plain context cancellation is not an explicit abort either. In
+  those cases a label can be stale until the Run's next transition corrects it.
+
 ## Duration and dependencies
 
 Duration is the sum of active execution segments for a **RunID**. Queueing,

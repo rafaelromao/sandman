@@ -2275,6 +2275,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			if len(stillBlockedBy) > 0 {
 				res := AgentRunResult{IssueNumber: issueNum, Issue: issueRef(issueNum), Status: "blocked", Branch: req.Branches[issueNum]}
 				logBlocked(o.eventLog, issueNum, stillBlockedBy, runID, issueBatchID)
+				executor.statusLabels().needsAttention(issueCtx, issueNum)
 
 				mu.Lock()
 				results[idx] = res
@@ -2635,13 +2636,19 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 		if len(abortedBy) > 0 {
 			extras = map[string]any{"aborted_by": abortedBy}
 		}
-		return executor.abortObserved(ctx, row, extras)
+		res = executor.abortObserved(ctx, row, extras)
+		// An explicit abort is not a stall: it hands the work item back to its
+		// operator, so needs-attention no longer holds. This runs after the
+		// abort's event, started or not.
+		executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
+		return res
 	}
 	o.logAborted(row.IssueNumber, row.RunID, abortedBy)
 	res.IssueNumber, res.Issue, res.Status = row.IssueNumber, issueRef(row.IssueNumber), "aborted"
 	if res.Branch == "" {
 		res.Branch = row.Branches[row.IssueNumber]
 	}
+	executor.issueStatusLabels(row).clearAttention(ctx, row.IssueNumber)
 	return res
 }
 
@@ -3484,7 +3491,10 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 			event.Payload["await_reason"] = gate
 		}
 	}
+	labels := s.issueStatusLabels()
+	wasHold := labels != nil && waitWasHold(s.deps.eventLog, runID)
 	_ = s.deps.eventLog.Log(event)
+	labels.holdTransition(ctx, s.issueNumber, wasHold, continuityHoldPayload(event.Payload))
 	return "await"
 }
 
@@ -3531,6 +3541,9 @@ func (s *runSession) emitNormalizedTerminal(ctx context.Context, runID string, r
 		terminalEventType, terminalStatus = "run.aborted", "aborted"
 	}
 	s.updateRunManifestStatus(runID, batchindex.RunManifestStatus(terminalStatus))
+	// The label follows the normalized terminal status, after the event: it
+	// projects the transition and never gates it.
+	defer s.projectTerminalLabels(ctx, terminalStatus)
 	if s.deps.eventLog == nil {
 		return terminalStatus
 	}
@@ -3654,6 +3667,9 @@ func (s *runSession) finishDecidedTerminal(ctx context.Context, runID string, re
 // preserved verbatim under `error_message` so the operator can recover the
 // actionable diagnostic from the persisted event log.
 func (s *runSession) emitEarlyFailure(reason, branch string, underlyingErr error) {
+	// An early failure is a terminal failure like any other: the label
+	// follows the event.
+	defer s.projectTerminalLabels(context.Background(), "failure")
 	if s.deps.eventLog == nil {
 		return
 	}

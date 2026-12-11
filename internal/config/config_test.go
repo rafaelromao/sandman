@@ -1646,3 +1646,119 @@ git:
 		}
 	})
 }
+
+func TestConfig_StatusLabelsIsOptInAndValidated(t *testing.T) {
+	load := func(t *testing.T, body string) (*Config, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return Load(path)
+	}
+
+	t.Run("defaults to off", func(t *testing.T) {
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels defaulted to true, want false")
+		}
+		if got, err := cfg.GetValue("status_labels"); err != nil || got != "false" {
+			t.Fatalf("GetValue(status_labels) = %q, %v; want false", got, err)
+		}
+	})
+
+	t.Run("loads true", func(t *testing.T) {
+		cfg, err := load(t, "status_labels: true\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels = false, want true")
+		}
+		if got, err := cfg.GetValue("status_labels"); err != nil || got != "true" {
+			t.Fatalf("GetValue(status_labels) = %q, %v; want true", got, err)
+		}
+	})
+
+	t.Run("loads explicit false", func(t *testing.T) {
+		cfg, err := load(t, "status_labels: false\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels = true, want false")
+		}
+	})
+
+	t.Run("rejects a non-boolean value at load", func(t *testing.T) {
+		_, err := load(t, "status_labels: sometimes\n")
+		if err == nil {
+			t.Fatal("Load accepted status_labels: sometimes")
+		}
+		if !strings.Contains(err.Error(), "status_labels") {
+			t.Fatalf("Load error %q does not name status_labels", err)
+		}
+	})
+
+	t.Run("round-trips through SetValue and Save", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if err := cfg.SetValue("status_labels", "true"); err != nil {
+			t.Fatalf("SetValue(status_labels, true): %v", err)
+		}
+		if !cfg.EffectiveStatusLabels() {
+			t.Fatal("status_labels remained false after SetValue true")
+		}
+		if err := Save(path, cfg); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		reloaded, err := Load(path)
+		if err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		if !reloaded.EffectiveStatusLabels() {
+			t.Fatal("status_labels did not survive Save and Load")
+		}
+		if err := reloaded.SetValue("status_labels", "false"); err != nil {
+			t.Fatalf("SetValue(status_labels, false): %v", err)
+		}
+		if reloaded.EffectiveStatusLabels() {
+			t.Fatal("status_labels remained true after SetValue false")
+		}
+	})
+
+	t.Run("SetValue refuses a non-boolean", func(t *testing.T) {
+		cfg, err := load(t, "default_agent: opencode\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if err := cfg.SetValue("status_labels", "sometimes"); err == nil {
+			t.Fatal("SetValue accepted status_labels=sometimes")
+		}
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("a refused SetValue changed status_labels")
+		}
+	})
+
+	t.Run("is a supported key", func(t *testing.T) {
+		for _, key := range SupportedKeys() {
+			if key == "status_labels" {
+				return
+			}
+		}
+		t.Fatal("SupportedKeys does not list status_labels")
+	})
+
+	t.Run("nil config is off", func(t *testing.T) {
+		var cfg *Config
+		if cfg.EffectiveStatusLabels() {
+			t.Fatal("nil config reported status_labels on")
+		}
+	})
+}
