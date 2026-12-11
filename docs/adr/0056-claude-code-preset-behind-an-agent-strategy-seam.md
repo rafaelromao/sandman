@@ -25,12 +25,6 @@ branch in the run loop, the orchestrator, the review daemon, and the scaffold.
 > means built-in, and launches of a custom OpenCode command that serve no work
 > item also recognise the raw usage-limit record.
 >
-> Amended by issue #3077: the review daemon uses the configured `agent` unless
-> `sandman review --agent` overrides it for that process. An unset
-> `review_model` follows that agent's preset default; an explicit model remains
-> independent and is validated against the selected agent. Legacy
-> `review_agent` YAML is ignored.
-
 **Agent strategy seam.** Agent-specific run-loop behaviour lives behind one
 `agentStrategy` interface in `internal/batch`, selected once per launch by
 `strategyFor(preset, command)`: command flags (model, variant), the launch
@@ -111,9 +105,12 @@ deferring to its CLI. `review_model` defaults to the review
 agent's preset default, and a review agent override that changes preset never
 inherits a model configured for another provider.
 
-This paragraph records the accepted review-agent model at ADR-0056. Issue
-#3077 supersedes its separate review-agent selection: delegated reviews now
-share `agent`; `review_model` remains independent when explicitly configured.
+> **Later change (annotated 2026-12-10, #3077):** Delegated reviews use the
+> configured `agent` unless `sandman review --agent` overrides it for that
+> process. An unset `review_model` follows that agent's preset default
+> (preset-less custom agents retain the historical fallback); an explicit
+> `review_model` remains independent and is validated against the selected
+> agent. Legacy `review_agent` YAML is ignored.
 
 **The scaffold installs the default agent through the installer table.** The
 Dockerfile's `installed-agents` header lists the installed presets, and
