@@ -468,4 +468,9 @@ func (s *runSession) emitStarted(issue *github.Issue, branch, runID string) {
 		event.IssueRef = issueRef(s.issueNumber)
 	}
 	_ = s.deps.eventLog.Log(event)
+	// Admitting a new Run (fresh, continued or override) hands the work item
+	// back to Sandman, so the previous Run's needs-attention no longer holds.
+	if s.isIssueDriven() {
+		s.statusLabels().clearAttention(context.Background(), s.issueNumber)
+	}
 }

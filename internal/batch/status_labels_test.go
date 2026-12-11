@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -45,6 +48,9 @@ type labelCall struct {
 	// afterTerminal reports whether a terminal event was already logged when
 	// the call arrived: labels project the event, they never gate it.
 	afterTerminal bool
+	// startedCount is how many run.started or run.continued events were logged when the call
+	// arrived: admission labels follow the Run's start.
+	startedCount int
 }
 
 // labelRecordingClient is the documented fake GitHub client plus the optional
@@ -63,15 +69,18 @@ type labelRecordingClient struct {
 func (c *labelRecordingClient) record(ctx context.Context, call string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	afterTerminal := false
+	afterTerminal, startedCount := false, 0
 	if c.log != nil {
 		for _, event := range c.log.snapshot() {
-			if event.Type == "run.finished" || event.Type == "run.aborted" {
+			switch event.Type {
+			case "run.finished", "run.aborted":
 				afterTerminal = true
+			case "run.started", "run.continued":
+				startedCount++
 			}
 		}
 	}
-	c.calls = append(c.calls, labelCall{call: call, ctxErr: ctx.Err(), afterTerminal: afterTerminal})
+	c.calls = append(c.calls, labelCall{call: call, ctxErr: ctx.Err(), afterTerminal: afterTerminal, startedCount: startedCount})
 	if c.failOn != "" && call == c.failOn {
 		return fmt.Errorf("simulated label failure: %s", call)
 	}
@@ -366,4 +375,90 @@ func TestStatusLabels_BlockedByExternalBlockerNeedsAttention(t *testing.T) {
 		t.Fatal("expected a run.blocked event for issue 100")
 	}
 	wantTail(t, client, ensureNeedsAttention, addNeedsAttention(100))
+}
+
+func TestStatusLabels_AdmissionClearsNeedsAttention(t *testing.T) {
+	for name, mode := range map[string]IssueMode{"fresh": ModeFresh, "override": ModeOverride} {
+		t.Run(name, func(t *testing.T) {
+			o, client, _ := newLabelRun(t, statusLabelsOn())
+
+			if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: mode}}); err != nil {
+				t.Fatalf("RunBatch: %v", err)
+			}
+
+			got := client.callNames()
+			if len(got) == 0 || got[0] != removeNeedsAttention(42) {
+				t.Fatalf("label calls = %v, want admission to start with %q", got, removeNeedsAttention(42))
+			}
+			if client.calls[0].startedCount != 1 {
+				t.Errorf("admission label was written before the run started (run.started count %d)", client.calls[0].startedCount)
+			}
+			wantNoCall(t, client, removeImplemented(42))
+		})
+	}
+}
+
+// A continued Run is a new Run on the work item: admitting it clears the label
+// the previous Run left, even though the earlier attempt's worktree is kept.
+func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-labels-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+
+	branch := "42-fix-bug"
+	worktreePath := filepath.Join(".sandman", "worktrees", branch)
+	if err := os.MkdirAll(filepath.Join(worktreePath, ".sandman"), 0o755); err != nil {
+		t.Fatalf("mkdir worktree: %v", err)
+	}
+	originalTask := "## Completed\nStaged wording for snapshot.\n"
+	if err := os.WriteFile(filepath.Join(worktreePath, ".sandman", "task.md"), []byte(originalTask), 0o644); err != nil {
+		t.Fatalf("write task: %v", err)
+	}
+
+	spyLog := &spyEventLog{}
+	client := &labelRecordingClient{
+		fakeGitHubClient: &fakeGitHubClient{
+			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			prs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
+		},
+		log: spyLog,
+	}
+	cfg := statusLabelsConfig(statusLabelsOn())
+	cfg.Agent = "opencode"
+	cfg.WorktreeDir = filepath.Join(".sandman", "worktrees")
+	cfg.AgentProviders = map[string]config.Agent{"opencode": {Preset: "opencode", Command: "true"}}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}),
+		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{
+			{IssueNumber: 42, Status: "success", Branch: branch, WorktreePath: worktreePath},
+			{IssueNumber: 42, Status: "await", Branch: branch, WorktreePath: worktreePath},
+		}}),
+		WithRunSessionOpts(runSessionOptions{foregroundLifecycle: true}),
+	)
+	if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}}); err != nil {
+		t.Fatalf("initial run: %v", err)
+	}
+	before := len(client.callNames())
+	client.fakeGitHubClient.prs = map[string]*github.PR{}
+
+	if _, err := o.RunBatch(context.Background(), Request{
+		Issues:         []int{42},
+		Mode:           map[int]IssueMode{42: ModeContinue},
+		BaseBranch:     "main",
+		PreviousRunIDs: map[int]string{42: spyLog.snapshot()[0].RunID},
+		RunTS:          orchTestRunTS,
+		RunShortID:     orchTestRunShortID,
+		PromptConfig:   prompt.RenderConfig{TaskPrompt: prompt.ContinuationTaskPrompt(originalTask)},
+	}); err != nil {
+		t.Fatalf("continued run: %v", err)
+	}
+
+	got := client.callNames()
+	if len(got) != before+1 || got[before] != removeNeedsAttention(42) {
+		t.Fatalf("continued run label calls = %v, want exactly the admission %q after the first run's %d calls", got[before:], removeNeedsAttention(42), before)
+	}
+	if client.calls[before].startedCount != 2 {
+		t.Errorf("continue admission was written at run.started count %d, want after the second start", client.calls[before].startedCount)
+	}
+	wantNoCall(t, client, removeImplemented(42))
 }

@@ -67,6 +67,12 @@ func (w *statusLabelWriter) needsAttention(ctx context.Context, issue int) {
 	w.add(ctx, issue, github.NeedsAttentionLabel)
 }
 
+// clearAttention removes needs-attention. Removal never ensures the label: a
+// repository that never needed it has nothing to clear.
+func (w *statusLabelWriter) clearAttention(ctx context.Context, issue int) {
+	w.remove(ctx, issue, github.NeedsAttentionLabel)
+}
+
 // add ensures the label exists and adds it. A failed ensure skips the add: the
 // API would otherwise create the label with a default colour and no
 // description.
