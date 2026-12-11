@@ -20,6 +20,8 @@ If a successful in-batch blocker remains `open` at that instant, the dependent f
 
 Implementation is the in-batch closure check already present in `internal/batch/orchestrator.go`'s per-dependent goroutine: after the channel wait, a `success` blocker is re-fetched via `FetchIssueState` and an `open` result moves the blocker into `stillBlockedBy`, which emits `run.blocked` without entering the launch path. The external blocker check in `runSession.execute` (`recheckBlockedBy` on `ExternalBlockers`) is retained unchanged; the two checks compose into a uniform `success AND closed` policy. `CONTEXT.md` BlockedBy / In-batch blocker / External blocker entries, `docs/usage/monitoring.md` Blocked runs and `run.blocked` payload, and this ADR establish the policy as canonical. ADR-0016 is marked `superseded by ADR-0054` per immutability; ADR-0003's two-part wording is restored as the intended policy.
 
+> **Later change (annotated 2026-12-11, #2981):** ADR-0069 supersedes this decision for in-batch blockers: a dependent is released by its in-batch blockers' terminal `success` alone, without a GitHub issue-state read. The `closed` check this ADR applies to external blockers stays in force until ADR-0069's shared satisfied predicate replaces it.
+
 ## Consequences
 
 ### Positive
