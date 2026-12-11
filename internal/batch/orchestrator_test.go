@@ -5313,7 +5313,7 @@ func TestRunBatch_SkipsIssuesBlockedByOpenExternalBlockers(t *testing.T) {
 	}
 }
 
-func TestRunBatch_InBatchBlockerSuccessKeepsDependentBlockedWhenIssueOpen(t *testing.T) {
+func TestRunBatch_InBatchBlockerSuccessReleasesDependentWhenIssueOpen(t *testing.T) {
 	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
@@ -5332,9 +5332,11 @@ func TestRunBatch_InBatchBlockerSuccessKeepsDependentBlockedWhenIssueOpen(t *tes
 	spyLog := &spyEventLog{}
 	blockerStarted := make(chan struct{})
 	releaseBlocker := make(chan struct{})
+	dependentStarted := make(chan struct{})
 	factory := &controlledRunnableFactory{
 		runnables: map[int]Runnable{
-			42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}, started: blockerStarted, release: releaseBlocker},
+			42:  &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}, started: blockerStarted, release: releaseBlocker},
+			100: &controlledRunnable{result: AgentRunResult{IssueNumber: 100, Status: "success"}, started: dependentStarted},
 		},
 	}
 
@@ -5356,6 +5358,7 @@ func TestRunBatch_InBatchBlockerSuccessKeepsDependentBlockedWhenIssueOpen(t *tes
 
 	waitForSignal(t, blockerStarted, "expected blocker to start")
 	close(releaseBlocker)
+	waitForSignal(t, dependentStarted, "expected dependent to start although the in-batch blocker issue is still open")
 	waitForSignal(t, done, "expected batch to finish")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -5372,19 +5375,14 @@ func TestRunBatch_InBatchBlockerSuccessKeepsDependentBlockedWhenIssueOpen(t *tes
 	if statuses[42] != "success" {
 		t.Fatalf("expected blocker success, got %q", statuses[42])
 	}
-	if statuses[100] != "blocked" {
-		t.Fatalf("expected dependent to remain blocked when in-batch blocker succeeded but issue is still open, got %q", statuses[100])
+	if statuses[100] != "success" {
+		t.Fatalf("expected dependent to run when the in-batch blocker succeeded with its issue still open, got %q", statuses[100])
 	}
 
-	var blockedEventFound bool
 	for _, e := range spyLog.events {
 		if e.Type == "run.blocked" && e.Issue == 100 {
-			blockedEventFound = true
-			break
+			t.Fatalf("did not expect run.blocked for dependent when in-batch blocker succeeded: %#v", e.Payload)
 		}
-	}
-	if !blockedEventFound {
-		t.Fatalf("expected run.blocked event for dependent when in-batch blocker succeeded but issue is open")
 	}
 }
 

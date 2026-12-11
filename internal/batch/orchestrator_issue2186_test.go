@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/config"
@@ -200,12 +201,39 @@ func TestRunBatch_InBatchBlockerFailure_EmitsRunBlocked(t *testing.T) {
 	}
 }
 
-func TestRunBatch_InBatchBlockerSuccessButIssueOpen_EmitsRunBlocked(t *testing.T) {
+// issueReadSpyClient records every issue read so a test can prove that
+// in-batch admission never consults GitHub issue state (ADR-0069).
+type issueReadSpyClient struct {
+	*fakeGitHubClient
+	mu    sync.Mutex
+	reads []int
+}
+
+func (c *issueReadSpyClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
+	c.mu.Lock()
+	c.reads = append(c.reads, number)
+	c.mu.Unlock()
+	return c.fakeGitHubClient.FetchIssue(ctx, number)
+}
+
+func (c *issueReadSpyClient) readsOf(number int) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	count := 0
+	for _, read := range c.reads {
+		if read == number {
+			count++
+		}
+	}
+	return count
+}
+
+func TestRunBatch_InBatchBlockerSuccessWithOpenIssue_LaunchesDependent(t *testing.T) {
 	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{
+	client := &issueReadSpyClient{fakeGitHubClient: &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "open"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
@@ -214,7 +242,7 @@ func TestRunBatch_InBatchBlockerSuccessButIssueOpen_EmitsRunBlocked(t *testing.T
 			"42-blocker":    mergedPR("42-blocker", ""),
 			"100-dependent": mergedPR("100-dependent", ""),
 		},
-	}
+	}}
 
 	resolver := NewDependencyResolver(client)
 	resolver.warningWriter = &bytes.Buffer{}
@@ -226,9 +254,11 @@ func TestRunBatch_InBatchBlockerSuccessButIssueOpen_EmitsRunBlocked(t *testing.T
 	spyLog := &spyEventLog{}
 	blockerStarted := make(chan struct{})
 	releaseBlocker := make(chan struct{})
+	dependentStarted := make(chan struct{})
 	factory := &controlledRunnableFactory{
 		runnables: map[int]Runnable{
-			42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}, started: blockerStarted, release: releaseBlocker},
+			42:  &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}, started: blockerStarted, release: releaseBlocker},
+			100: &controlledRunnable{result: AgentRunResult{IssueNumber: 100, Status: "success"}, started: dependentStarted},
 		},
 	}
 
@@ -247,34 +277,130 @@ func TestRunBatch_InBatchBlockerSuccessButIssueOpen_EmitsRunBlocked(t *testing.T
 	}()
 
 	waitForSignal(t, blockerStarted, "expected blocker to start")
+	assertNoSignal(t, dependentStarted, "dependent started before blocker completed")
+	// The blocker's own run reads its issue while it prepares. Count only the
+	// reads made after the blocker is released, where the dependent is admitted.
+	readsBeforeRelease := client.readsOf(42)
 	close(releaseBlocker)
+	waitForSignal(t, dependentStarted, "expected dependent to start once the in-batch blocker succeeded, even though its issue is still open")
 	waitForSignal(t, done, "expected batch to complete")
 	if runErr != nil {
 		t.Fatalf("unexpected error: %v", runErr)
 	}
 
-	var blockedEvent *events.Event
-	for i := range spyLog.events {
-		e := spyLog.events[i]
+	for _, e := range spyLog.events {
 		if e.Type == "run.blocked" && e.Issue == 100 {
-			blockedEvent = &e
+			t.Fatalf("did not expect run.blocked for a dependent whose in-batch blocker succeeded: %#v", e.Payload)
 		}
+	}
+	var started100 bool
+	for _, e := range spyLog.events {
 		if e.Type == "run.started" && e.Issue == 100 {
-			t.Fatal("did not expect run.started for dependent when blocker issue remains open")
-		}
-		if e.Type == "run.await" && e.Issue == 100 {
-			t.Fatal("did not expect run.await for dependent when blocker issue remains open")
+			started100 = true
 		}
 	}
-	if blockedEvent == nil {
-		t.Fatal("expected run.blocked event for dependent when blocker issue remains open")
-	}
-	blockedBy, ok := blockedEvent.Payload["blocked_by"].([]int)
-	if !ok || !reflect.DeepEqual(blockedBy, []int{42}) {
-		t.Fatalf("expected blocked_by [42], got %#v", blockedEvent.Payload["blocked_by"])
+	if !started100 {
+		t.Fatal("expected run.started for the dependent once its in-batch blocker succeeded")
 	}
 	if len(result.Runs) != 2 {
 		t.Fatalf("expected 2 runs, got %d", len(result.Runs))
+	}
+	for _, run := range result.Runs {
+		if run.Status != "success" {
+			t.Fatalf("expected #%d success, got %q", run.IssueNumber, run.Status)
+		}
+	}
+	if got := client.readsOf(42); got != readsBeforeRelease {
+		t.Fatalf("expected no GitHub issue-state read of blocker #42 at in-batch admission, got %d reads after the blocker finished", got-readsBeforeRelease)
+	}
+}
+
+// TestRunBatch_RetainedSpecificationStartsAfterOpenChildrenSucceed pins the
+// Parent completion gate: the in-memory edges from a retained Specification to
+// its children release it once every child succeeds in the batch, whatever the
+// children's GitHub state is (ADR-0069).
+func TestRunBatch_RetainedSpecificationStartsAfterOpenChildrenSucceed(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-orch-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+
+	client := &issueReadSpyClient{fakeGitHubClient: &fakeGitHubClient{
+		issues: map[int]*github.Issue{
+			1:  {Number: 1, Title: "Retained specification", State: "open"},
+			10: {Number: 10, Title: "Child one", State: "open"},
+			11: {Number: 11, Title: "Child two", State: "open"},
+		},
+		prs: map[string]*github.PR{
+			"1-retained-specification": mergedPR("1-retained-specification", ""),
+			"10-child-one":             mergedPR("10-child-one", ""),
+			"11-child-two":             mergedPR("11-child-two", ""),
+		},
+	}}
+
+	resolver := NewDependencyResolver(client)
+	resolver.warningWriter = &bytes.Buffer{}
+	resolved, err := resolver.Resolve(context.Background(), []int{10, 11, 1}, true, map[int][]int{1: {10, 11}})
+	if err != nil {
+		t.Fatalf("resolver: %v", err)
+	}
+	if !reflect.DeepEqual(resolved.Deps[1], []int{10, 11}) {
+		t.Fatalf("expected the parent gate to hold #1 behind [10 11], got %v", resolved.Deps[1])
+	}
+
+	spyLog := &spyEventLog{}
+	child10Started := make(chan struct{})
+	child11Started := make(chan struct{})
+	release10 := make(chan struct{})
+	release11 := make(chan struct{})
+	parentStarted := make(chan struct{})
+	factory := &controlledRunnableFactory{
+		runnables: map[int]Runnable{
+			10: &controlledRunnable{result: AgentRunResult{IssueNumber: 10, Status: "success"}, started: child10Started, release: release10},
+			11: &controlledRunnable{result: AgentRunResult{IssueNumber: 11, Status: "success"}, started: child11Started, release: release11},
+			1:  &controlledRunnable{result: AgentRunResult{IssueNumber: 1, Status: "success"}, started: parentStarted},
+		},
+	}
+
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog, WithRunnableFactory(factory))
+
+	done := make(chan struct{})
+	var result *Result
+	var runErr error
+	go func() {
+		defer close(done)
+		result, runErr = o.RunBatch(context.Background(), Request{
+			Issues:       resolved.Issues,
+			Dependencies: resolved.Deps,
+			Parallel:     3,
+		})
+	}()
+
+	waitForSignal(t, child10Started, "expected first child to start")
+	waitForSignal(t, child11Started, "expected second child to start")
+	// Each child's own run reads its issue while it prepares. Count only the
+	// reads made once the children finish, where the parent is admitted.
+	readsBeforeRelease := client.readsOf(10) + client.readsOf(11)
+	close(release10)
+	assertNoSignal(t, parentStarted, "retained Specification started before every child succeeded")
+	close(release11)
+	waitForSignal(t, parentStarted, "expected the retained Specification to start once its open children succeeded")
+	waitForSignal(t, done, "expected batch to complete")
+	if runErr != nil {
+		t.Fatalf("unexpected error: %v", runErr)
+	}
+
+	for _, e := range spyLog.events {
+		if e.Type == "run.blocked" {
+			t.Fatalf("did not expect run.blocked once the children succeeded: issue #%d %#v", e.Issue, e.Payload)
+		}
+	}
+	for _, run := range result.Runs {
+		if run.Status != "success" {
+			t.Fatalf("expected #%d success, got %q", run.IssueNumber, run.Status)
+		}
+	}
+	if got := client.readsOf(10) + client.readsOf(11); got != readsBeforeRelease {
+		t.Fatalf("expected no GitHub issue-state read of the children at Parent completion gate admission, got %d reads after the children finished", got-readsBeforeRelease)
 	}
 }
 

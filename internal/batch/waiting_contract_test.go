@@ -705,15 +705,20 @@ func TestWaitingContract_AdmissionToAwaitPreservesOperationAfterCrash(t *testing
 	}
 }
 
+// dependencyClosureClient serves a blocker issue state that would have blocked
+// its dependent under the former closure gate, and counts reads of that state
+// made after the blocker finished.
 type dependencyClosureClient struct {
 	*fakeGitHubClient
 	parentFinished atomic.Bool
 	closureState   string
 	closureError   bool
+	readsAfter     atomic.Int32
 }
 
 func (c *dependencyClosureClient) FetchIssue(ctx context.Context, issue int) (*github.Issue, error) {
 	if issue == 42 && c.parentFinished.Load() {
+		c.readsAfter.Add(1)
 		if c.closureError {
 			return nil, errors.New("dependency closure observation unavailable")
 		}
@@ -735,7 +740,11 @@ func (l *dependencyClosureLog) Log(event events.Event) error {
 	return err
 }
 
-func TestWaitingContract_DependencyAdmissionRequiresVerifiedClosure(t *testing.T) {
+// A prerequisite's terminal success is the whole admission evidence: it means
+// the work item is Implemented into the Base branch, and the work item's own
+// GitHub state (open, unknown or unreadable) belongs to the delivery flow
+// (ADR-0069). The dependent is admitted without any further issue-state read.
+func TestWaitingContract_DependencyAdmissionRequiresTerminalSuccessOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, state string
 		readError   bool
@@ -753,8 +762,16 @@ func TestWaitingContract_DependencyAdmissionRequiresVerifiedClosure(t *testing.T
 			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
 				WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 			result, err := o.RunBatch(context.Background(), Request{Issues: []int{42, 43}, Branches: map[int]string{42: "42-parent", 43: "43-child"}, Dependencies: map[int][]int{43: {42}}})
-			if err != nil || result == nil || len(result.Runs) != 2 || result.Runs[0].Status != "success" || result.Runs[1].Status != "blocked" || !equalPriorityInts(factory.created, []int{42}) {
-				t.Fatalf("unverified dependency closure admitted work: result=%+v err=%v launches=%v", result, err, factory.created)
+			if err != nil || result == nil || len(result.Runs) != 2 || result.Runs[0].Status != "success" || result.Runs[1].Status != "success" || !equalPriorityInts(factory.created, []int{42, 43}) {
+				t.Fatalf("terminal success did not admit the dependent: result=%+v err=%v launches=%v", result, err, factory.created)
+			}
+			for _, e := range log.events {
+				if e.Issue == 43 && e.Type == "run.blocked" {
+					t.Fatalf("dependent emitted run.blocked after its prerequisite succeeded: %#v", e)
+				}
+			}
+			if reads := client.readsAfter.Load(); reads != 0 {
+				t.Fatalf("admission read the prerequisite's GitHub issue state %d times after it finished", reads)
 			}
 		})
 	}

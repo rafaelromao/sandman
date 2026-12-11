@@ -655,9 +655,13 @@ external waiting, capacity delay and ownerless recovery contribute zero. Resume
 adds to the existing total across batches; a new RunID starts fresh. Terminal
 duration freezes at the terminal event.
 
-An in-batch prerequisite admits its dependent only after verified success **and**
-closed work item. Success with an open item, failure, or blocked produces a
-blocked dependent. Abort propagates aborted. Unknown/non-terminal prerequisite
-state cannot authorize admission. External prerequisites are rechecked before
-launch. Artifact cleanup, archive location, and socket liveness do not revise
+An in-batch prerequisite admits its dependent once it reaches terminal `success`,
+which means its pull request merged into the Base branch with the closing
+reference (the work item is Implemented). Sandman does not read the work item's
+GitHub state at that decision, so a prerequisite kept open by the team's
+delivery flow still releases its dependent, and a retained Specification starts
+once its children succeed. Failure or blocked produces a blocked dependent.
+Abort propagates aborted. Unknown/non-terminal prerequisite state cannot
+authorize admission and keeps the dependent queued. External prerequisites are
+rechecked against closure before launch. Artifact cleanup, archive location, and socket liveness do not revise
 these lifecycle outcomes.

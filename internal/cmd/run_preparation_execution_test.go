@@ -218,8 +218,8 @@ func testPreparedConcurrentExecution(t *testing.T, stateAPI bool) {
 	if f.maximum != 2 {
 		t.Fatalf("maximum active AgentRuns = %d, want 2", f.maximum)
 	}
-	if stateAPI && fresh.stateReads[4] < 3 {
-		t.Errorf("shared child was not freshly checked by all parents: %v", fresh.stateReads)
+	if stateAPI && fresh.stateReads[4] != 0 {
+		t.Errorf("in-batch admission read the shared child's GitHub state; terminal success is the evidence: %v", fresh.stateReads)
 	}
 	if !slices.Equal(gh.issues[1].BlockedBy, []int{4, 8}) || len(gh.issues[2].BlockedBy) != 0 {
 		t.Fatal("synthetic gates modified GitHub metadata")
@@ -257,58 +257,102 @@ func (c *freshPlanningGitHub) FetchIssueState(_ context.Context, n int) (string,
 	return c.issues[n].State, nil
 }
 
-func TestRun_PreparedGraphBlocksParentsAfterChildFailureOrLiveOpenSuccess(t *testing.T) {
-	for _, failure := range []bool{true, false} {
-		for _, stateAPI := range []bool{false, true} {
-			t.Run(fmt.Sprintf("failure=%t/state-api=%t", failure, stateAPI), func(t *testing.T) {
-				gh := newSpecDiscoveryGitHub(map[int]*github.Issue{
-					1: {Number: 1, State: "open", Title: "Root", Body: "## Children\n\n- #2\n- #4\n"},
-					2: {Number: 2, State: "open", Title: "Nested", Body: "## Children\n\n- #4\n"},
-					3: {Number: 3, State: "open", Title: "Shared parent", Body: "## Children\n\n- #4\n"},
-					4: {Number: 4, State: "open", Title: "Shared child"},
-					7: {Number: 7, State: "open", Title: "Independent"},
-				})
-				fresh := &freshPlanningGitHub{gh, make(map[int]int)}
-				var client github.Client = gh
-				if stateAPI {
-					client = fresh
+func newPreparedGraphGitHub() *specDiscoveryGitHubClient {
+	return newSpecDiscoveryGitHub(map[int]*github.Issue{
+		1: {Number: 1, State: "open", Title: "Root", Body: "## Children\n\n- #2\n- #4\n"},
+		2: {Number: 2, State: "open", Title: "Nested", Body: "## Children\n\n- #4\n"},
+		3: {Number: 3, State: "open", Title: "Shared parent", Body: "## Children\n\n- #4\n"},
+		4: {Number: 4, State: "open", Title: "Shared child"},
+		7: {Number: 7, State: "open", Title: "Independent"},
+	})
+}
+
+func TestRun_PreparedGraphBlocksParentsAfterChildFailure(t *testing.T) {
+	for _, stateAPI := range []bool{false, true} {
+		t.Run(fmt.Sprintf("state-api=%t", stateAPI), func(t *testing.T) {
+			gh := newPreparedGraphGitHub()
+			fresh := &freshPlanningGitHub{gh, make(map[int]int)}
+			var client github.Client = gh
+			if stateAPI {
+				client = fresh
+			}
+			f := newPlanningRunnables(gh)
+			f.fail = 4
+			ctx, done, log, _, errorLog := startPreparedExecution(t, client, f, nil, "1", "3", "7")
+			for range 2 {
+				n := nextPlanningStart(t, ctx, done, f, log, errorLog)
+				if n != 4 && n != 7 {
+					t.Fatalf("parent #%d started before its child completed", n)
 				}
-				f := newPlanningRunnables(gh)
-				childStatus := "success"
-				if failure {
-					f.fail = 4
-					childStatus = "failure"
-				} else {
-					f.keepOpen = 4
-				}
-				ctx, done, log, _, errorLog := startPreparedExecution(t, client, f, nil, "1", "3", "7")
-				for range 2 {
-					n := nextPlanningStart(t, ctx, done, f, log, errorLog)
-					if n != 4 && n != 7 {
-						t.Fatalf("parent #%d started before its child completed", n)
-					}
-					close(f.release[n])
-				}
-				<-done
-				assertPreparedEvents(t, log, map[int]string{1: "blocked", 2: "blocked", 3: "blocked", 4: childStatus, 7: "success"})
-				select {
-				case n := <-f.started:
-					t.Fatalf("blocked parent #%d launched an Agent", n)
-				default:
-				}
-				rows, _ := log.Read()
-				for _, e := range rows {
-					if e.Type == "run.blocked" && (e.Issue == 2 || e.Issue == 3) {
-						if blockers, ok := e.Payload["blocked_by"].([]int); !ok || !slices.Equal(blockers, []int{4}) {
-							t.Errorf("wrong blocked child evidence: %+v", e)
-						}
+				close(f.release[n])
+			}
+			<-done
+			assertPreparedEvents(t, log, map[int]string{1: "blocked", 2: "blocked", 3: "blocked", 4: "failure", 7: "success"})
+			select {
+			case n := <-f.started:
+				t.Fatalf("blocked parent #%d launched an Agent", n)
+			default:
+			}
+			rows, _ := log.Read()
+			for _, e := range rows {
+				if e.Type == "run.blocked" && (e.Issue == 2 || e.Issue == 3) {
+					if blockers, ok := e.Payload["blocked_by"].([]int); !ok || !slices.Equal(blockers, []int{4}) {
+						t.Errorf("wrong blocked child evidence: %+v", e)
 					}
 				}
-				if !failure && stateAPI && fresh.stateReads[4] < 2 {
-					t.Errorf("successful child's closure was not freshly checked by both parents: %v", fresh.stateReads)
+			}
+		})
+	}
+}
+
+// A child that succeeded is Implemented into the Base branch, so it releases
+// its parents even while its GitHub issue is still open (ADR-0069).
+func TestRun_PreparedGraphReleasesParentsAfterChildSuccessWithOpenIssue(t *testing.T) {
+	for _, stateAPI := range []bool{false, true} {
+		t.Run(fmt.Sprintf("state-api=%t", stateAPI), func(t *testing.T) {
+			gh := newPreparedGraphGitHub()
+			fresh := &freshPlanningGitHub{gh, make(map[int]int)}
+			var client github.Client = gh
+			if stateAPI {
+				client = fresh
+			}
+			f := newPlanningRunnables(gh)
+			f.keepOpen = 4
+			ctx, done, log, _, errorLog := startPreparedExecution(t, client, f, nil, "1", "3", "7")
+			for range 2 {
+				n := nextPlanningStart(t, ctx, done, f, log, errorLog)
+				if n != 4 && n != 7 {
+					t.Fatalf("parent #%d started before its child completed", n)
 				}
-			})
-		}
+				close(f.release[n])
+			}
+			for range 3 {
+				n := nextPlanningStart(t, ctx, done, f, log, errorLog)
+				if n != 1 && n != 2 && n != 3 {
+					t.Fatalf("unexpected AgentRun #%d after the shared child succeeded", n)
+				}
+				close(f.release[n])
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			assertPreparedEvents(t, log, map[int]string{1: "success", 2: "success", 3: "success", 4: "success", 7: "success"})
+			rows, _ := log.Read()
+			for _, e := range rows {
+				if e.Type == "run.blocked" {
+					t.Errorf("a parent was blocked although its child succeeded: %+v", e)
+				}
+			}
+			gh.mu.Lock()
+			childState := gh.issues[4].State
+			gh.mu.Unlock()
+			if childState != "open" {
+				t.Fatalf("the shared child's issue must stay open for this scenario, got %q", childState)
+			}
+			if stateAPI && fresh.stateReads[4] != 0 {
+				t.Errorf("in-batch admission read the shared child's GitHub state; terminal success is the evidence: %v", fresh.stateReads)
+			}
+		})
 	}
 }
 

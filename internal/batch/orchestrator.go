@@ -2252,10 +2252,9 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 				case blockerStatus.IsAborted():
 					abortedBy = append(abortedBy, blocker)
 				case blockerStatus.IsSuccess():
-					state, err := fetchIssueState(issueCtx, o.githubClient, blocker)
-					if err != nil || !strings.EqualFold(state, "closed") {
-						stillBlockedBy = append(stillBlockedBy, blocker)
-					}
+					// Terminal success means the blocker is Implemented into the Base
+					// branch (ADR-0069). That is the whole evidence: the blocker's GitHub
+					// issue state belongs to the team's delivery flow and is not read.
 				case blockerStatus.IsTerminal() && !blockerStatus.IsSuccess():
 					stillBlockedBy = append(stillBlockedBy, blocker)
 				default:
