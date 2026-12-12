@@ -22,6 +22,7 @@ jobs:
       - name: Security validation
         run: |
           python3 scripts/security_policy_test.py
+          python3 scripts/security_report_test.py
           python3 scripts/security_check_test.py
           make security-check
       - name: Security result
