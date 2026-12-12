@@ -85,7 +85,7 @@ const run = {
   status: 'running',
   issueLabel: '#42',
   runId: '260618113825-abcd-unavail-3',
-  batchKey: '260618113825-abcd-42',
+  batchKey: fixtureIds.batch('42'),
 };
 const stopGroups = new Set();
 const opts = { helpers, stopGroups, expandedKey: null };

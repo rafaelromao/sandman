@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,6 +21,9 @@ import (
 //     components with fixtureBatchID or fixtureRunID, which delegate to runid.
 //   - When only distinctness matters, build a plainly synthetic label with
 //     fixtureLabel, for example fixtureLabel("historical", "42").
+//   - Inside an embedded script, use fixtureIds.run("42") or
+//     fixtureIds.batch("42"); fixtureIDsJS supplies them from the same
+//     constants.
 //
 // A call expression is not a literal, so neither form can match a credential
 // pattern, and the values stay identical from run to run.
@@ -45,6 +49,20 @@ func fixtureRunID(subject string) string {
 // behavior does not depend on the run ID grammar.
 func fixtureLabel(parts ...string) string {
 	return strings.Join(parts, "-")
+}
+
+// fixtureIDsJS returns the embedded-JS counterpart of fixtureBatchID and
+// fixtureRunID: a `fixtureIds` object whose values come from the same Go
+// constants, so a script fixture can write fixtureIds.run('42') instead of a
+// credential-shaped literal and still agree with the Go side.
+func fixtureIDsJS() string {
+	return fmt.Sprintf(`const fixtureIds = (() => {
+  const ts = %q;
+  const shortId = %q;
+  const identity = (subject) => [ts, shortId, subject].join('-');
+  return { batch: identity, run: identity };
+})();
+`, fixtureBatchTS(), fixtureBatchShortID)
 }
 
 func TestFixtureIDs_FollowTheRunIDGrammar(t *testing.T) {
@@ -121,4 +139,22 @@ func TestFixtureLabel_JoinsReadableWordsForIdentitiesWhoseFormatIsImmaterial(t *
 			t.Errorf("fixtureLabel(%q) = %q, want %q", tc.parts, got, tc.want)
 		}
 	}
+}
+
+func TestFixtureIDs_JSPreludeMatchesGoHelpers(t *testing.T) {
+	// Embedded-JS fixtures build identities through fixtureIds, which must agree
+	// with the Go helpers or a Go assertion and a browser-side fixture would
+	// quietly describe different runs. Check it through both script runners.
+	var checks strings.Builder
+	for _, subject := range []string{"42", "99", "row-42", "PR99"} {
+		fmt.Fprintf(&checks, "assertSame(fixtureIds.run(%q), %q);\n", subject, fixtureRunID(subject))
+		fmt.Fprintf(&checks, "assertSame(fixtureIds.batch(%q), %q);\n", subject, fixtureBatchID(subject))
+	}
+	js := `function assertSame(got, want) {
+  if (got !== want) throw new Error('fixtureIds drifted from the Go helpers: got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+}
+` + checks.String() + "console.log('PASS');\n"
+
+	t.Run("diff runner", func(t *testing.T) { runNodeScript(t, js) })
+	t.Run("portal html runner", func(t *testing.T) { runPortalHTMLScript(t, js) })
 }
