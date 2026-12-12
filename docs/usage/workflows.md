@@ -60,6 +60,27 @@ sandman run --query "label:bug is:open"
 
 Selects issues matching a GitHub search query. Any valid GitHub issue search query works.
 
+## Skipping work items that are already done
+
+Every selection mode skips a work item that no longer needs a Run: explicit numbers, ranges, `--label`, `--query` and the interactive picker, and the children of a Specification when Sandman expands it. Two kinds are skipped:
+
+- **Closed** work items print `Issue #42 is closed, skipping`.
+- **Implemented** work items, whose pull request already merged into the Run's Base branch while the issue is still open, print `Issue #42 is implemented (PR #70 merged into main), skipping`. A pull request merged into some other branch does not count.
+
+```bash
+sandman run 41 42 43
+```
+
+If #41 is closed and #42 is Implemented, only #43 runs.
+
+A selection that names only closed or Implemented work items fails with `all explicit issues are closed or implemented`, the same way a selection of only closed work items always has. An open-ended range such as `42:` tolerates it, and a label or query that finds nothing left reports `no issues selected`. The picker does not list Implemented work items. A `--query` that asks for closed work items (`is:closed` or `state:closed`) is not filtered by Implemented state.
+
+A Specification keeps running when some of its children are skipped: an Implemented child leaves the batch like a closed one and the Specification's completion gate stops waiting for it. If every child is skipped, the Specification runs on its own.
+
+Sandman judges Implemented against the same Base branch as the Run: the `--base-branch` flag, else `git.base_branch`, else the repository's default branch (a `--continue` run does not apply `git.base_branch`). If GitHub cannot say whether a work item is Implemented, or cannot name the default branch (set `git.base_branch` or pass `--base-branch`), the command fails instead of guessing. Ready continuations that resume earlier Runs are never filtered.
+
+Because Sandman skips Implemented work items the way it skips closed ones, rework on an Implemented work item goes in a new work item.
+
 ## Running without an issue
 
 ```bash
