@@ -144,7 +144,7 @@ func TestRun_ExternalBlockerImplementedOnlyIntoAnotherBaseStillBlocksWithTheSame
 	}
 }
 
-func TestRun_ExternalBlockerImplementedStateThatCannotBeReadFailsThePreparation(t *testing.T) {
+func TestRun_ImplementedStateThatCannotBeReadFailsTheCommandBeforeAnyAgentRunStarts(t *testing.T) {
 	gh := newImplementedBlockerGitHub(nil)
 	gh.lookupErr = context.DeadlineExceeded
 	f := newPlanningRunnables(gh.specDiscoveryGitHubClient)

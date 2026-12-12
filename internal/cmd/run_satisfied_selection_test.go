@@ -258,17 +258,22 @@ func TestRun_AnImplementedChildIsDroppedFromASpecificationExpansion(t *testing.T
 
 func TestRun_AFailedImplementedLookupAbortsTheRun(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		args []string
+		name  string
+		args  []string
+		extra *github.Issue
 	}{
 		{name: "explicit numbers", args: []string{"42", "43"}},
 		{name: "label", args: []string{"--label", "bug"}},
-		{name: "specification expansion", args: []string{"10"}},
+		{
+			name:  "specification expansion",
+			args:  []string{"10"},
+			extra: &github.Issue{Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #42\n- #43\n"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := newSatisfiedSelectionGitHub()
-			if tc.name == "specification expansion" {
-				gh.issues[10] = &github.Issue{Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #42\n- #43\n"}
+			if tc.extra != nil {
+				gh.issues[tc.extra.Number] = tc.extra
 			}
 			gh.lookupErr = errors.New("graphql down")
 

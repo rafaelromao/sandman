@@ -117,3 +117,26 @@ func TestImplementedFilter_SkipFailsClosedWhenTheStateCannotBeRead(t *testing.T)
 		}
 	})
 }
+
+func TestImplementedFilter_ARepeatedSkipAsksGitHubOnlyOnceAndReportsTheSameAnswer(t *testing.T) {
+	client := newImplementedFilterClient(map[string]map[int]int{"main": {42: 70}})
+	var warnings bytes.Buffer
+	filter := NewImplementedFilter(client, "main", &warnings)
+
+	for i := 0; i < 2; i++ {
+		kept, skipped, err := filter.Skip(context.Background(), []int{42, 43})
+		if err != nil {
+			t.Fatalf("Skip() #%d error = %v", i+1, err)
+		}
+		if want := []int{43}; !reflect.DeepEqual(kept, want) || skipped != 1 {
+			t.Fatalf("Skip() #%d = %v skipped %d, want %v skipped 1", i+1, kept, skipped, want)
+		}
+	}
+
+	if want := []implementedLookupCall{{base: "main", issues: []int{42, 43}}}; !reflect.DeepEqual(client.lookups, want) {
+		t.Fatalf("lookups = %+v, want one call shared by both stages %+v", client.lookups, want)
+	}
+	if want := strings.Repeat("Issue #42 is implemented (PR #70 merged into main), skipping\n", 2); warnings.String() != want {
+		t.Fatalf("warnings = %q, want %q", warnings.String(), want)
+	}
+}

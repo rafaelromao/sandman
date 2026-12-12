@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,4 +141,36 @@ type failingFindPRClient struct {
 
 func (c *failingFindPRClient) FindPRByBranch(_ context.Context, _ string) (*github.PR, error) {
 	return nil, c.err
+}
+
+// A merged continuation is ready work: it is never asked about, and the rest of
+// the selection is judged against the default branch, because --continue does not
+// take the Base branch from git.base_branch.
+func TestRun_Continue_KeepsAMergedContinuationBesideAnImplementedIssueAndJudgesItAgainstTheDefaultBranch(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "closed"},
+			43: {Number: 43, State: "open", Title: "Implemented"},
+		}),
+		merged: map[string]map[int]int{"main": {42: 9, 43: 70}, "develop": {43: 71}},
+	}
+	gh.prs = map[string]*github.PR{"42-fix-bug": {
+		Number: 9, State: "MERGED", Merged: true, Body: "Closes #42",
+		HeadRefName: "42-fix-bug", BaseRefName: "main",
+	}}
+	f.deps.GitHubClient = gh
+
+	out, err := f.run(t, "--continue", "42", "43")
+
+	if err != nil || !f.spy.called || len(f.spy.req.Issues) != 1 || f.spy.req.Issues[0] != 42 {
+		t.Fatalf("err = %v, batch ran = %t with issues %v, want only the merged continuation #42\n%s", err, f.spy.called, f.spy.req.Issues, out)
+	}
+	if !strings.Contains(out, "Issue #43 is implemented (PR #70 merged into main), skipping") {
+		t.Fatalf("output = %q, want #43 skipped as Implemented into the default branch", out)
+	}
+	if !slices.Equal(gh.lookedUp, []int{43}) || !slices.Equal(gh.lookupBases(), []string{"main"}) {
+		t.Fatalf("looked up %v against %v, want only #43 against main", gh.lookedUp, gh.lookupBases())
+	}
 }

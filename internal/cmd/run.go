@@ -1206,11 +1206,11 @@ func explicitIssueNumbers(selection issueSelection) []int {
 	return numbers
 }
 
-// errAllExplicitClosed is returned by filterClosedIssues when every
-// input issue is closed. The name predates the range-vs-explicit
-// parity fix in #923 and is preserved for callers that match on it
-// via errors.Is. Callers propagate it as a plain runtime error so the
-// usage banner is suppressed in executeRoot.
+// errAllExplicitClosed is returned by batch.FilterSatisfiedIssues when every
+// input issue is closed or Implemented. The name predates both the
+// range-vs-explicit parity fix in #923 and the Implemented filter, and is
+// preserved for callers that match on it via errors.Is. Callers propagate it
+// as a plain runtime error so the usage banner is suppressed in executeRoot.
 var errAllExplicitClosed = batch.ErrAllExplicitClosed
 
 func extractIssueNumbers(ghIssues []github.Issue) []int {
