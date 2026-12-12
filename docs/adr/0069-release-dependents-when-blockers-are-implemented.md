@@ -55,11 +55,15 @@ dependency.
   unset Base branch is the repository's default branch). A merge into any other
   base is a permanent failure with `merged-pr-base-mismatch`, and a merged pull
   request whose base cannot be read is not accepted. This is what makes terminal
-  `success` sufficient evidence of Implemented. One path reaches `success`
-  without a merged pull request: when the agent reports the work item already
-  resolved and the verification oracle confirms it against the Base branch, the
-  Run finishes `success` with the work already on the base. That is the same
-  Implemented evidence, read from the base itself rather than from a merge.
+  `success` sufficient evidence of Implemented. A Run that reports its work item
+  already resolved reaches `success` without a merge of its own, in one of two
+  ways. When the verification oracle confirms the work against the Base branch,
+  the evidence is read from the base itself. When the oracle abstains and no open
+  pull request exists for the branch, the agent's own report stands, as it did
+  before this decision. That second case is the only `success` that no check
+  against the Base branch backs, and dependents are now released on it too,
+  where the closure re-read used to hold them while the issue stayed open.
+  Making an abstaining oracle non-success is a separate decision.
 - **One satisfied predicate.** External blockers, the pre-launch external
   recheck, the Parent completion gate's child filter, Specification child
   filtering and issue selection use the same predicate (Implemented into the
