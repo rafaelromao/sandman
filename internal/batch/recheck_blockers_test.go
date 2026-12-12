@@ -94,6 +94,23 @@ func TestRecheckBlockedBy_ClosedBlockersNeedNoLookup(t *testing.T) {
 // run.blocked event, if any. A failed row also returns RunBatch's error.
 func runExternallyBlocked(t *testing.T, client github.Client, baseBranch string) (string, *events.Event, error) {
 	t.Helper()
+	status, log, err := runExternallyBlockedLog(t, client, baseBranch)
+	return status, lastIssueEvent(log, "run.blocked"), err
+}
+
+func lastIssueEvent(log *spyEventLog, eventType string) *events.Event {
+	var found *events.Event
+	for i := range log.events {
+		if log.events[i].Type == eventType && log.events[i].Issue == 100 {
+			found = &log.events[i]
+		}
+	}
+	return found
+}
+
+// runExternallyBlockedLog is runExternallyBlocked returning the whole event log.
+func runExternallyBlockedLog(t *testing.T, client github.Client, baseBranch string) (string, *spyEventLog, error) {
+	t.Helper()
 	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
@@ -120,13 +137,7 @@ func runExternallyBlocked(t *testing.T, client github.Client, baseBranch string)
 	if result == nil || len(result.Runs) != 1 {
 		t.Fatalf("RunBatch() = %+v, %v, want one run", result, err)
 	}
-	var blocked *events.Event
-	for i := range spyLog.events {
-		if spyLog.events[i].Type == "run.blocked" && spyLog.events[i].Issue == 100 {
-			blocked = &spyLog.events[i]
-		}
-	}
-	return result.Runs[0].Status, blocked, err
+	return result.Runs[0].Status, spyLog, err
 }
 
 func externalBlockerFixture(merged map[string]map[int]int) *implementedLookupClient {
@@ -177,9 +188,16 @@ func TestRunBatch_FailsTheRowEarlyWhenImplementedStateCannotBeRead(t *testing.T)
 	client := externalBlockerFixture(nil)
 	client.lookupErr = errors.New("graphql down")
 
-	status, blocked, _ := runExternallyBlocked(t, client, "")
+	status, log, _ := runExternallyBlockedLog(t, client, "")
 
-	if status != "failure" || blocked != nil {
-		t.Fatalf("status = %q, blocked event = %+v, want the recheck blockers early failure and no run.blocked", status, blocked)
+	if status != "failure" || lastIssueEvent(log, "run.blocked") != nil {
+		t.Fatalf("status = %q, blocked event = %+v, want a failure and no run.blocked", status, lastIssueEvent(log, "run.blocked"))
+	}
+	failure := lastIssueEvent(log, "run.finished")
+	if failure == nil {
+		t.Fatalf("no run.finished event in %+v, want the recheck blockers early failure", log.events)
+	}
+	if failure.Payload["error"] != "recheck blockers" || failure.Payload["early_failure"] != true || !strings.Contains(failure.Payload["error_message"].(string), "graphql down") {
+		t.Fatalf("run.finished payload = %+v, want an early failure %q caused by the lookup error", failure.Payload, "recheck blockers")
 	}
 }

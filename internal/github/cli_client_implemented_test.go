@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,19 @@ func TestCLIClient_FindImplementingPRs_MergedNativeClosingLinkIntoBase(t *testin
 	}
 	if len(runner.calls) != 2 {
 		t.Fatalf("gh calls = %d, want repository lookup and one GraphQL request", len(runner.calls))
+	}
+	// The question that makes closed pull requests and cross-references count.
+	query := queryArgument(t, runner.calls[1].args)
+	for _, want := range []string{
+		"closedByPullRequestsReferences(first:50,includeClosedPrs:true)",
+		"itemTypes:[CROSS_REFERENCED_EVENT]",
+	} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("query %q does not contain %q", query, want)
+		}
+	}
+	if args := runner.calls[1].args; !slices.Contains(args, "owner=owner") || !slices.Contains(args, "repo=sandman") {
+		t.Fatalf("args %v do not pass owner and repo as variables", args)
 	}
 }
 

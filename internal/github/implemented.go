@@ -111,7 +111,9 @@ type implementingPRIssue struct {
 }
 
 func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, baseBranch string, issues []int) (map[int]ImplementingPR, error) {
-	out, err := c.readCommand(ctx, "gh api graphql", "api", "graphql", "-F", "owner="+owner, "-F", "repo="+repo, "-f", "query="+implementingPRQuery(issues))
+	// owner and repo are Strings: -f sends them as is, where -F would turn a
+	// repository named like a number or a boolean into a non-String.
+	out, err := c.readCommand(ctx, "gh api graphql", "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo, "-f", "query="+implementingPRQuery(issues))
 	if err != nil {
 		return nil, fmt.Errorf("gh api graphql: %w", err)
 	}

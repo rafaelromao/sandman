@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -80,6 +81,36 @@ func TestRun_ExternalBlockerImplementedIntoTheBaseBranchLetsTheDependentLaunch(t
 	assertPreparedEvents(t, log, map[int]string{10: "success", 11: "success"})
 	if got, want := gh.lookupBases(), []string{"main", "main"}; !slices.Equal(got, want) {
 		t.Fatalf("Implemented lookups ran against %v, want preparation and the launch recheck against main", got)
+	}
+}
+
+func TestRun_ExternalBlockerIsJudgedAgainstTheBaseBranchFlag(t *testing.T) {
+	// The configured base is main; the flag moves the batch onto release/1,
+	// where the blocker was implemented.
+	gh := newImplementedBlockerGitHub(map[string]map[int]int{"release/1": {9: 90}})
+	f := newPlanningRunnables(gh.specDiscoveryGitHubClient)
+	f.base = "release/1"
+	ctx, done, log, _, errorLog := startPreparedExecution(t, gh, f, func(req batch.Request) {
+		if req.BaseBranch != "release/1" {
+			t.Errorf("request base = %q, want the flag's release/1", req.BaseBranch)
+		}
+		// The rows are cut from release/1, so the test remote needs it.
+		if out, err := exec.Command("git", "push", "origin", "main:refs/heads/release/1").CombinedOutput(); err != nil {
+			t.Errorf("publish release/1: %v: %s", err, out)
+		}
+	}, "10", "11", "--base-branch", "release/1")
+
+	for range 2 {
+		n := nextPlanningStart(t, ctx, done, f, log, errorLog)
+		close(f.release[n])
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	assertPreparedEvents(t, log, map[int]string{10: "success", 11: "success"})
+	if got, want := gh.lookupBases(), []string{"release/1", "release/1"}; !slices.Equal(got, want) {
+		t.Fatalf("Implemented lookups ran against %v, want preparation and the launch recheck against the flag's base %v", got, want)
 	}
 }
 
