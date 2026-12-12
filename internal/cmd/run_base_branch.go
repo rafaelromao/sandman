@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batch"
@@ -34,9 +32,9 @@ func resolveRequestBase(ctx context.Context, req *batch.Request, configuredBase 
 		req.BaseBranch = base
 		return nil
 	}
-	base, err := repositoryDefaultBranch(ctx, client)
+	base, err := batch.RepositoryDefaultBranch(ctx, client)
 	if err != nil {
-		return fmt.Errorf("repository default branch is unknown: %w; set git.base_branch or pass --base-branch", err)
+		return batch.UnknownDefaultBranchError(err)
 	}
 	req.BaseBranch = base
 	return nil
@@ -56,19 +54,4 @@ func savedBaseOfEveryRow(req *batch.Request) string {
 		}
 	}
 	return first
-}
-
-func repositoryDefaultBranch(ctx context.Context, client github.Client) (string, error) {
-	fetcher, ok := client.(github.DefaultBranchFetcher)
-	if !ok {
-		return "", errors.New("the GitHub client cannot report it")
-	}
-	base, err := fetcher.FetchDefaultBranch(ctx)
-	if err != nil {
-		return "", err
-	}
-	if base = strings.TrimSpace(base); base == "" {
-		return "", errors.New("GitHub reported none")
-	}
-	return base, nil
 }

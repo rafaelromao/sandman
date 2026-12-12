@@ -460,6 +460,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
+				BaseBranch: baseBranch,
 			})
 			if err != nil {
 				return err
@@ -646,7 +647,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				Issues:                     resolvedBatch.Issues,
 				IssueTitles:                resolvedBatch.IssueTitles,
 				Dependencies:               resolvedBatch.Deps,
-				Blocked:                    resolvedBatch.Blocked,
+				Blocked:                    resolvedBatch.ExternalBlockers(),
 				Agent:                      agentName,
 				Model:                      resolveModel(modelFlag, cfg, agentCfg),
 				Variant:                    variant,

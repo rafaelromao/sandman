@@ -17,6 +17,10 @@ type Preparation struct {
 	Issues              []int
 	ReadyIssues         []int
 	IncludeDependencies bool
+	// BaseBranch is the Base branch open external blockers must be Implemented
+	// into to release their dependents. Empty means the repository's default
+	// branch, read from the live client only when a blocker needs it.
+	BaseBranch string
 }
 
 // Preparer owns Specification discovery, closed-child filtering, and declared
@@ -60,6 +64,10 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	issues = uniqueIssues(append(issues, input.ReadyIssues...))
 	dependencies := NewDependencyResolver(p.metadata)
 	dependencies.warningWriter = p.warnings
+	// Implemented state is read live: the metadata snapshot only ever holds
+	// what the command read earlier, and the default branch is not part of it.
+	dependencies.lookupClient = p.live
+	dependencies.resolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
 	resolved, err := dependencies.resolve(ctx, issues, input.IncludeDependencies, parents, fetches)
 	if err != nil {
 		return nil, fmt.Errorf("resolve dependencies: %w", err)
