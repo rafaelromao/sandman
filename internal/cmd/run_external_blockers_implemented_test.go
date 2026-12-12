@@ -24,12 +24,15 @@ type implementedPlanningGitHub struct {
 
 	lookupMu sync.Mutex
 	lookups  []string
+	// lookedUp is every issue number asked about, across all lookups.
+	lookedUp []int
 }
 
 func (c *implementedPlanningGitHub) FindImplementingPRs(_ context.Context, base string, issues []int) (map[int]github.ImplementingPR, error) {
 	c.lookupMu.Lock()
 	defer c.lookupMu.Unlock()
 	c.lookups = append(c.lookups, base)
+	c.lookedUp = append(c.lookedUp, issues...)
 	if c.lookupErr != nil {
 		return nil, c.lookupErr
 	}
@@ -79,8 +82,8 @@ func TestRun_ExternalBlockerImplementedIntoTheBaseBranchLetsTheDependentLaunch(t
 	}
 
 	assertPreparedEvents(t, log, map[int]string{10: "success", 11: "success"})
-	if got, want := gh.lookupBases(), []string{"main", "main"}; !slices.Equal(got, want) {
-		t.Fatalf("Implemented lookups ran against %v, want preparation and the launch recheck against main", got)
+	if got, want := gh.lookupBases(), []string{"main", "main", "main"}; !slices.Equal(got, want) {
+		t.Fatalf("Implemented lookups ran against %v, want selection, preparation and the launch recheck against main", got)
 	}
 }
 
@@ -109,8 +112,8 @@ func TestRun_ExternalBlockerIsJudgedAgainstTheBaseBranchFlag(t *testing.T) {
 	}
 
 	assertPreparedEvents(t, log, map[int]string{10: "success", 11: "success"})
-	if got, want := gh.lookupBases(), []string{"release/1", "release/1"}; !slices.Equal(got, want) {
-		t.Fatalf("Implemented lookups ran against %v, want preparation and the launch recheck against the flag's base %v", got, want)
+	if got, want := gh.lookupBases(), []string{"release/1", "release/1", "release/1"}; !slices.Equal(got, want) {
+		t.Fatalf("Implemented lookups ran against %v, want selection, preparation and the launch recheck against the flag's base %v", got, want)
 	}
 }
 
@@ -141,7 +144,7 @@ func TestRun_ExternalBlockerImplementedOnlyIntoAnotherBaseStillBlocksWithTheSame
 	}
 }
 
-func TestRun_ExternalBlockerImplementedStateThatCannotBeReadFailsThePreparation(t *testing.T) {
+func TestRun_ImplementedStateThatCannotBeReadFailsTheCommandBeforeAnyAgentRunStarts(t *testing.T) {
 	gh := newImplementedBlockerGitHub(nil)
 	gh.lookupErr = context.DeadlineExceeded
 	f := newPlanningRunnables(gh.specDiscoveryGitHubClient)
@@ -149,8 +152,10 @@ func TestRun_ExternalBlockerImplementedStateThatCannotBeReadFailsThePreparation(
 
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "resolve dependencies") {
-			t.Fatalf("command error = %v, want the dependency resolution failure", err)
+		// Selection is the first stage to ask, so it is the one that fails; the
+		// dependency resolution failure is covered by the Preparer's own tests.
+		if err == nil || !strings.Contains(err.Error(), "check implemented work items") || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+			t.Fatalf("command error = %v, want the Implemented lookup failure", err)
 		}
 	case n := <-f.started:
 		t.Fatalf("AgentRun #%d started although blockers could not be judged", n)

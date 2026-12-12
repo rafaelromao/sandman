@@ -98,8 +98,9 @@ land first, because terminal `success` already carries the evidence. The
 remaining changes are tracked under #2977: #2982 adds the Implemented lookup
 and the shared satisfied predicate for external blockers (landed: dependency
 resolution and the pre-launch recheck use it), and #2983 applies that predicate
-to selection and to Specification child expansion. Until it lands, that path
-keeps its `closed` check. Making an abstaining verification
+to selection and to Specification child expansion (landed: every selection mode
+and the expansion skip an Implemented work item the way they skip a closed one).
+Making an abstaining verification
 oracle non-success, named under "Success is base-checked", has no issue of its
 own; it is recorded here as a deliberate separate decision, not as deferred
 work this change depends on.
@@ -107,7 +108,8 @@ work this change depends on.
 ADR-0054 is superseded by this ADR. ADR-0061 stays `rejected`. ADR-0016's
 in-batch rule is restored; ADR-0054's external-blocker closure check is replaced
 by the shared predicate for dependency resolution and the pre-launch recheck
-(#2982) and remains in force only for the paths #2983 has yet to change.
+(#2982), and selection and Specification child expansion apply it too (#2983),
+so no path keeps the closed-only check.
 
 ## Consequences
 
@@ -130,10 +132,10 @@ by the shared predicate for dependency resolution and the pre-launch recheck
   or by a real failure of the blocker.
 - Correctness of the release now rests entirely on `success` meaning Implemented;
   the base check in completion verification must stay strict.
-- Once the shared predicate reaches selection, rework on an already Implemented
-  work item will go into a new work item, because Sandman will skip Implemented
-  items the way it skips closed ones. Until then selection still skips only
-  closed items.
+- Rework on an already Implemented work item goes into a new work item, because
+  selection and Specification expansion skip Implemented items the way they skip
+  closed ones. A `--query` that asks for closed work items (`is:closed` or
+  `state:closed`) is the one selection that is not filtered by Implemented state.
 - GitHub's "Blocked" badge can persist on a dependent after Sandman has started
   it, until the team closes the blocker.
 

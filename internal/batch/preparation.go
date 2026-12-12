@@ -56,7 +56,10 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 		return nil, fmt.Errorf("resolve specifications: %w", err)
 	}
 	if len(issues) > 0 {
-		issues, err = FilterClosedIssuesAfterExpansion(ctx, issues, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, p.warnings)
+		// Implemented state is read live for the same reason as below, and one
+		// filter serves every stage so a work item is looked up at most once.
+		implemented := NewImplementedFilter(p.live, input.BaseBranch, p.warnings)
+		issues, err = FilterSatisfiedIssuesAfterExpansion(ctx, issues, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, implemented, p.warnings)
 		if err != nil {
 			return nil, err
 		}
@@ -80,9 +83,10 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	return resolved, nil
 }
 
-// ErrAllExplicitClosed reports a fully closed selection, distinct from an
-// expansion that produces no runnable children (which is a successful no-op).
-var ErrAllExplicitClosed = errors.New("all explicit issues are closed")
+// ErrAllExplicitClosed reports a selection left empty by closed or Implemented
+// work items, distinct from an expansion that produces no runnable children
+// (which is a successful no-op).
+var ErrAllExplicitClosed = errors.New("all explicit issues are closed or implemented")
 
 // FilterClosedIssues prefers one open-issue search. A failed or truncated
 // search falls back to the caller's live fetch, with per-issue warnings.
@@ -120,6 +124,66 @@ func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.
 	}
 	if len(filtered) == 0 && closedCount > 0 {
 		return nil, ErrAllExplicitClosed
+	}
+	return filtered, nil
+}
+
+// FilterSatisfiedIssues drops every work item that no longer needs a Run: first
+// the closed ones, with their own message and without ever looking them up,
+// then the open ones that are already Implemented into the Base branch.
+func FilterSatisfiedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), implemented *ImplementedFilter, warnings io.Writer) ([]int, error) {
+	open, err := FilterClosedIssues(ctx, numbers, search, fetch, warnings)
+	if err != nil {
+		return nil, err
+	}
+	kept, skipped, err := implemented.Skip(ctx, open)
+	if err != nil {
+		return nil, err
+	}
+	if len(kept) == 0 && skipped > 0 {
+		return nil, ErrAllExplicitClosed
+	}
+	return kept, nil
+}
+
+// FilterSatisfiedIssuesAfterExpansion drops, from a Specification expansion,
+// every work item that no longer needs a Run. The closed filter keeps its
+// whole-list behaviour; the Implemented lookup then judges only the work items
+// discovery introduced, because a number the user typed was already judged when
+// it was selected. A Specification left with no runnable children is a no-op
+// rather than a selection error.
+func FilterSatisfiedIssuesAfterExpansion(ctx context.Context, expanded, selected []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), implemented *ImplementedFilter, warnings io.Writer) ([]int, error) {
+	open, err := FilterClosedIssuesAfterExpansion(ctx, expanded, selected, search, fetch, warnings)
+	if err != nil {
+		return nil, err
+	}
+	selectedSet := make(map[int]struct{}, len(selected))
+	for _, n := range selected {
+		selectedSet[n] = struct{}{}
+	}
+	var introduced []int
+	for _, n := range open {
+		if _, ok := selectedSet[n]; !ok {
+			introduced = append(introduced, n)
+		}
+	}
+	kept, skipped, err := implemented.Skip(ctx, introduced)
+	if err != nil {
+		return nil, err
+	}
+	if skipped == 0 {
+		return open, nil
+	}
+	keptSet := make(map[int]struct{}, len(kept))
+	for _, n := range kept {
+		keptSet[n] = struct{}{}
+	}
+	filtered := make([]int, 0, len(open)-skipped)
+	for _, n := range open {
+		_, typed := selectedSet[n]
+		if _, ok := keptSet[n]; typed || ok {
+			filtered = append(filtered, n)
+		}
 	}
 	return filtered, nil
 }

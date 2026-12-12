@@ -80,6 +80,8 @@ Issue-driven runs require at least one selection mode. `--prompt` and `--templat
 
 Positional arguments (numbers and ranges) can be combined with `--label` and `--query`; Sandman resolves finite issue selections locally and uses search only when it needs to expand open-ended ranges or evaluate a query that cannot be matched locally.
 
+Every mode skips work items that are closed or already Implemented into the Run's Base branch (a merged pull request that closes them, even while the issue is open), and drops such children from a Specification's expansion and completion gate. Skips are reported as `Issue #N is closed, skipping` and `Issue #N is implemented (PR #P merged into B), skipping`. An explicit selection of only closed or Implemented work items fails with `all explicit issues are closed or implemented`; an unbounded range keeps tolerating it. The picker does not list Implemented issues, and a `--query` that asks for `is:closed` or `state:closed` is not filtered by Implemented state. Ready continuations are never filtered. If GitHub cannot say whether a work item is Implemented, the command fails rather than guessing. Rework on an Implemented work item goes in a new work item. See [Skipping work items that are already done](workflows.md#skipping-work-items-that-are-already-done).
+
 ### Execution flags
 
 | Flag | Default | Description |

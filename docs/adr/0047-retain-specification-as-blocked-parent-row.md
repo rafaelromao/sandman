@@ -35,6 +35,8 @@ The fix must preserve the existing dependency-resolver contract. `ResolvedBatch.
 
 9. **The orchestrator, portal, and prompt are unchanged.** The retained parent is an ordinary row in `ResolvedBatch.Issues`; the orchestrator's per-row lifecycle (queue → start → finish → dependency release) is what gates the parent on its children. The portal renders the parent like any other issue. The default task prompt is the unchanged Default Task Prompt.
 
+> **Later change (annotated 2026-12-12, #2983):** ADR-0069 widens "closed" in the closed-child filter to "satisfied": after expansion, a child that is Implemented into the Base branch leaves the batch like a closed one, and the Parent completion gate no longer waits on it. A Specification whose children are all closed or Implemented still runs as a single-row batch.
+
 ## Consequences
 
 ### Positive
