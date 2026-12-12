@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -315,6 +316,18 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				return err
 			}
 
+			baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
+			baseBranch := strings.TrimSpace(baseBranchFlag)
+			if baseBranch == "" && !continueFlag {
+				baseBranch = strings.TrimSpace(cfg.Git.BaseBranch)
+			}
+			// Selection drops work items already Implemented into the Base branch,
+			// so the Base branch is settled first. One filter serves every stage of
+			// selection and remembers what it learned, so a work item is looked up
+			// at most once. The lookup goes to the live client: the cached one wraps
+			// it without exposing the lookup.
+			implemented := batch.NewImplementedFilter(liveGitHubClient, baseBranch, cmd.ErrOrStderr())
+
 			var issues []int
 			// Explicit --continue issues whose preserved Run already merged: the
 			// lifecycle verifies that merge even after GitHub closed the issue.
@@ -341,7 +354,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 								return err
 							}
 						}
-						issues, err = filterClosedIssues(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue, cmd.ErrOrStderr())
+						issues, err = batch.FilterSatisfiedIssues(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue, implemented, cmd.ErrOrStderr())
 						if err != nil {
 							// A fully closed remainder is not an error while an unbounded
 							// range or a merged continuation still carries the selection.
@@ -363,6 +376,13 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 							if len(searchResults) >= 1000 {
 								return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 							}
+							// The explicit numbers were judged above, and the merged
+							// continuations are ready ones: neither is judged again.
+							judged := make(map[int]struct{}, len(numbersForFilter)+len(mergedContinuations))
+							for _, number := range slices.Concat(numbersForFilter, mergedContinuations) {
+								judged[number] = struct{}{}
+							}
+							var extension []int
 							for _, issue := range searchResults {
 								if !selection.matches(issue.Number) {
 									continue
@@ -371,8 +391,16 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 									continue
 								}
 								seen[issue.Number] = struct{}{}
-								issues = append(issues, issue.Number)
+								if _, ok := judged[issue.Number]; ok {
+									continue
+								}
+								extension = append(extension, issue.Number)
 							}
+							extension, _, err = implemented.Skip(cmd.Context(), extension)
+							if err != nil {
+								return err
+							}
+							issues = append(issues, extension...)
 						}
 					} else if querySupportsLocalFiltering(query) {
 						resolved, err := resolveIssuesLocally(cmd.Context(), githubClient, orderedIssues, label, query)
@@ -424,7 +452,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 							return MarkUsage(fmt.Errorf("--run-id requires --prompt or --template for prompt-only mode"))
 						}
 						if deps.IsTTY != nil && deps.IsTTY() {
-							issues, err = pickIssues(cmd.Context(), githubClient, deps.IssuePicker)
+							issues, err = pickIssues(cmd.Context(), githubClient, implemented, deps.IssuePicker)
 							if err != nil {
 								return err
 							}
@@ -432,6 +460,20 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 							return MarkUsage(fmt.Errorf("no issues provided"))
 						}
 					}
+				}
+			}
+
+			// Label and query selections come back from GitHub or the local filters
+			// without a satisfied check, so Implemented work items leave them here.
+			// A query that asks for closed work items is exempt: it selects work
+			// items GitHub already closed, which the Implemented lookup, defined for
+			// open work items, has no say over. That reading relies on the local
+			// filter grammar and on buildIssueQuery adding is:open to every other
+			// search, so nothing else can return a closed work item.
+			if (label != "" || query != "") && !queryAsksForClosed(query) {
+				issues, _, err = implemented.Skip(cmd.Context(), issues)
+				if err != nil {
+					return err
 				}
 			}
 
@@ -451,12 +493,6 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				}
 			}
 			readyIssues = append(readyIssues, mergedContinuations...)
-
-			baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
-			baseBranch := strings.TrimSpace(baseBranchFlag)
-			if baseBranch == "" && !continueFlag {
-				baseBranch = strings.TrimSpace(cfg.Git.BaseBranch)
-			}
 
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
@@ -947,6 +983,18 @@ func buildIssueQuery(label, query string) string {
 	return strings.Join(groups, " ")
 }
 
+// queryAsksForClosed reports whether the query has an is:closed or state:closed
+// token of its own. A negation such as -is:closed, or a label that merely
+// contains the text, does not ask for closed work items.
+func queryAsksForClosed(query string) bool {
+	for _, token := range strings.Fields(query) {
+		if token == "is:closed" || token == "state:closed" {
+			return true
+		}
+	}
+	return false
+}
+
 func queryHasOpenState(query string) bool {
 	for _, token := range strings.Fields(strings.TrimSpace(query)) {
 		if token == "is:open" || token == "state:open" {
@@ -1165,26 +1213,6 @@ func explicitIssueNumbers(selection issueSelection) []int {
 // usage banner is suppressed in executeRoot.
 var errAllExplicitClosed = batch.ErrAllExplicitClosed
 
-// filterClosedIssues returns the subset of numbers that are still open.
-// Every input number is treated equivalently: closed issues produce a
-// stderr warning so the operator can see why they were dropped, and a
-// fully-closed input returns errAllExplicitClosed so callers can
-// suppress the cobra usage banner.
-//
-// The implementation prefers a single repo-wide is:open search to avoid
-// one gh CLI call per issue (the per-issue fetch path was a 2x cost on
-// bounded ranges of N). If the search hits the GitHub result limit
-// (1000) or fails, it falls back to per-issue fetch, where individual
-// fetch errors are logged and skipped rather than aborting the batch.
-//
-// Callers extending the result with their own range source (e.g. an
-// unbounded-end range) should pass only the explicit numbers via
-// explicitIssueNumbers so the filter classifies them as a single
-// coherent batch.
-func filterClosedIssues(ctx context.Context, numbers []int, searchFn func(context.Context, string) ([]github.Issue, error), fetchFn func(context.Context, int) (*github.Issue, error), stderr io.Writer) ([]int, error) {
-	return batch.FilterClosedIssues(ctx, numbers, searchFn, fetchFn, stderr)
-}
-
 func extractIssueNumbers(ghIssues []github.Issue) []int {
 	numbers := make([]int, len(ghIssues))
 	for i, issue := range ghIssues {
@@ -1209,12 +1237,29 @@ func resolveIssues(ctx context.Context, client github.Client, query string) ([]i
 	return extractIssueNumbers(ghIssues), nil
 }
 
-func pickIssues(ctx context.Context, client github.Client, picker IssuePicker) ([]int, error) {
+// pickIssues offers the open issues that still need a Run: the ones already
+// Implemented into the Base branch are left out of the list, not picked and
+// dropped afterwards.
+func pickIssues(ctx context.Context, client github.Client, implemented *batch.ImplementedFilter, picker IssuePicker) ([]int, error) {
 	ghIssues, err := client.SearchIssues(ctx, "is:open")
 	if err != nil {
 		return nil, fmt.Errorf("list open issues: %w", err)
 	}
-	return picker.Select(ghIssues)
+	kept, _, err := implemented.Skip(ctx, extractIssueNumbers(ghIssues))
+	if err != nil {
+		return nil, err
+	}
+	notImplemented := make(map[int]struct{}, len(kept))
+	for _, number := range kept {
+		notImplemented[number] = struct{}{}
+	}
+	offered := make([]github.Issue, 0, len(kept))
+	for _, issue := range ghIssues {
+		if _, ok := notImplemented[issue.Number]; ok {
+			offered = append(offered, issue)
+		}
+	}
+	return picker.Select(offered)
 }
 
 func printSummary(cmd *cobra.Command, result *batch.Result) {
