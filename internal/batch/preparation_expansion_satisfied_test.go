@@ -1,0 +1,154 @@
+package batch
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rafaelromao/sandman/internal/github"
+)
+
+// preparedSpecification prepares Specification #10 with open children #11 and
+// #12. The metadata snapshot answers the is:open search; the live client answers
+// the Implemented lookup, as in the command where the snapshot is a cache.
+func preparedSpecification(t *testing.T, live *implementedLookupClient, warnings *bytes.Buffer, input Preparation) (*ResolvedBatch, error) {
+	t.Helper()
+	issues := func() map[int]*github.Issue {
+		return map[int]*github.Issue{
+			10: {Number: 10, Title: "Specification", State: "open", Body: "## Children\n\n- #11\n- #12\n"},
+			11: {Number: 11, Title: "Child 11", State: "open"},
+			12: {Number: 12, Title: "Child 12", State: "open"},
+		}
+	}
+	metadata := &fakeGitHubClient{issues: issues(), searchIssuesResult: []github.Issue{
+		{Number: 10, State: "open"}, {Number: 11, State: "open"}, {Number: 12, State: "open"},
+	}}
+	live.fakeGitHubClient = &fakeGitHubClient{issues: issues()}
+	if input.Issues == nil {
+		input.Issues = []int{10}
+	}
+	return NewPreparer(metadata, live, warnings).Prepare(context.Background(), input)
+}
+
+func TestPreparer_ExpansionDropsAnImplementedChildAndTheParentGateIgnoresIt(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70}}, defaultBranch: "main"}
+	var warnings bytes.Buffer
+
+	resolved, err := preparedSpecification(t, live, &warnings, Preparation{BaseBranch: "main"})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if want := []int{12, 10}; !reflect.DeepEqual(resolved.Issues, want) {
+		t.Fatalf("Issues = %v, want %v", resolved.Issues, want)
+	}
+	if want := []int{12}; !reflect.DeepEqual(resolved.Deps[10], want) {
+		t.Fatalf("Deps[10] = %v, want the Parent completion gate to wait only on %v", resolved.Deps[10], want)
+	}
+	if want := []int{11, 12}; !reflect.DeepEqual(resolved.ParentChildren[10], want) {
+		t.Fatalf("ParentChildren[10] = %v, want provenance %v", resolved.ParentChildren[10], want)
+	}
+	if want := "Issue #11 is implemented (PR #70 merged into main), skipping\n"; !strings.Contains(warnings.String(), want) {
+		t.Fatalf("warnings = %q, want them to contain %q", warnings.String(), want)
+	}
+	if want := []implementedLookupCall{{base: "main", issues: []int{11, 12}}}; !reflect.DeepEqual(live.lookups, want) {
+		t.Fatalf("lookups = %+v, want one grouped call for the discovered children %+v", live.lookups, want)
+	}
+}
+
+func TestPreparer_ExpansionLeavesTheSpecificationAloneWhenEveryChildIsImplemented(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70, 12: 71}}, defaultBranch: "main"}
+
+	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{BaseBranch: "main"})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if want := []int{10}; !reflect.DeepEqual(resolved.Issues, want) || len(resolved.Deps[10]) != 0 {
+		t.Fatalf("Issues = %v Deps[10] = %v, want the Specification as a single-row batch with no gate", resolved.Issues, resolved.Deps[10])
+	}
+}
+
+func TestPreparer_ExpansionDoesNotLookUpTheNumbersTheUserTyped(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70, 12: 71}}, defaultBranch: "main"}
+
+	// #11 was typed, so selection already judged it: preparation only judges what
+	// expansion introduced.
+	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{BaseBranch: "main", Issues: []int{10, 11}})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if want := []implementedLookupCall{{base: "main", issues: []int{12}}}; !reflect.DeepEqual(live.lookups, want) {
+		t.Fatalf("lookups = %+v, want only the introduced child %+v", live.lookups, want)
+	}
+	if want := []int{11, 10}; !reflect.DeepEqual(resolved.Issues, want) {
+		t.Fatalf("Issues = %v, want %v", resolved.Issues, want)
+	}
+}
+
+func TestPreparer_ExpansionLooksNothingUpWhenItIntroducesNoWorkItem(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70}}, defaultBranch: "main"}
+
+	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{BaseBranch: "main", Issues: []int{11, 12}})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if len(live.lookups) != 0 || live.defaultCalls != 0 || !reflect.DeepEqual(resolved.Issues, []int{11, 12}) {
+		t.Fatalf("Issues = %v with %d lookups and %d default reads, want the typed numbers untouched", resolved.Issues, len(live.lookups), live.defaultCalls)
+	}
+}
+
+func TestPreparer_ExpansionStillDropsAClosedChildWithoutLookingItUp(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70}}, defaultBranch: "main"}
+	var warnings bytes.Buffer
+	issues := map[int]*github.Issue{
+		10: {Number: 10, Title: "Specification", State: "open", Body: "## Children\n\n- #11\n- #12\n"},
+		11: {Number: 11, Title: "Closed child", State: "closed"},
+		12: {Number: 12, Title: "Child 12", State: "open"},
+	}
+	metadata := &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{{Number: 10, State: "open"}, {Number: 12, State: "open"}}}
+	live.fakeGitHubClient = &fakeGitHubClient{issues: issues}
+
+	resolved, err := NewPreparer(metadata, live, &warnings).Prepare(context.Background(), Preparation{Issues: []int{10}, BaseBranch: "main"})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if want := []int{12, 10}; !reflect.DeepEqual(resolved.Issues, want) {
+		t.Fatalf("Issues = %v, want %v", resolved.Issues, want)
+	}
+	if want := "Issue #11 is closed, skipping\n"; !strings.Contains(warnings.String(), want) || strings.Contains(warnings.String(), "implemented") {
+		t.Fatalf("warnings = %q, want the closed message %q and no implemented one", warnings.String(), want)
+	}
+	if want := []implementedLookupCall{{base: "main", issues: []int{12}}}; !reflect.DeepEqual(live.lookups, want) {
+		t.Fatalf("lookups = %+v, want the closed child left out %+v", live.lookups, want)
+	}
+}
+
+func TestPreparer_ExpansionFailsClosedWhenImplementedStateCannotBeRead(t *testing.T) {
+	live := &implementedLookupClient{lookupErr: errors.New("graphql down")}
+
+	_, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{BaseBranch: "main"})
+
+	if err == nil || !strings.Contains(err.Error(), "graphql down") {
+		t.Fatalf("Prepare() error = %v, want the lookup failure", err)
+	}
+}
+
+func TestPreparer_ReadyContinuationsAreNeverFilteredByImplementedState(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70}}, defaultBranch: "main"}
+
+	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{BaseBranch: "main", Issues: []int{12}, ReadyIssues: []int{11}})
+	if err != nil {
+		t.Fatalf("Prepare() error = %v", err)
+	}
+
+	if !reflect.DeepEqual(resolved.Issues, []int{12, 11}) || len(live.lookups) != 0 {
+		t.Fatalf("Issues = %v with %d lookups, want the ready continuation kept without a lookup", resolved.Issues, len(live.lookups))
+	}
+}
