@@ -66,6 +66,7 @@ contracts:
 	python3 scripts/security_policy_test.py
 	python3 scripts/security_report_test.py
 	python3 scripts/security_check_test.py
+	python3 scripts/security_scan_live_test.py
 
 	python3 scripts/coverage_report_test.py
 	go test -json ./scripts ./internal/skill/...

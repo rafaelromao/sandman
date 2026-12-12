@@ -240,6 +240,14 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
         self.assertIn("python3 scripts/security_report_test.py", security)
         self.assertIn("python3 scripts/security_check_test.py", security)
 
+    def test_the_security_workflow_cannot_skip_the_live_scanner_tests(self):
+        security = (ROOT / ".github/workflows/security-check.yml").read_text()
+        self.assertIn('SANDMAN_REQUIRE_GITLEAKS: "1"', security)
+        self.assertIn("python3 scripts/security_scan_live_test.py", security)
+        contracts = subprocess.run(["make", "-n", "contracts"], cwd=ROOT, capture_output=True, text=True).stdout
+        for script in ("security_report_test.py", "security_check_test.py", "security_scan_live_test.py"):
+            self.assertIn(f"python3 scripts/{script}", contracts)
+
 
 def normalized(call):
     """The scanner arguments minus per-run temporary paths."""

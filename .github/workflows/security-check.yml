@@ -20,10 +20,14 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           go install github.com/zricethezav/gitleaks/v8@v8.24.3
       - name: Security validation
+        env:
+          # The live scanner tests must run here; a missing scanner is a failure, not a skip.
+          SANDMAN_REQUIRE_GITLEAKS: "1"
         run: |
           python3 scripts/security_policy_test.py
           python3 scripts/security_report_test.py
           python3 scripts/security_check_test.py
+          python3 scripts/security_scan_live_test.py
           make security-check
       - name: Security result
         if: always()

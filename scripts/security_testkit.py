@@ -109,11 +109,14 @@ class Workspace:
         for name in [name for name in environment if name.startswith(("GITLEAKS_", "SECRET_", "STUB_"))]:
             del environment[name]
         search = environment["PATH"].split(os.pathsep)
+        if scanner in ("real", "absent"):
+            (self.stubs / "gitleaks").unlink(missing_ok=True)
         if scanner == "absent":
             search = [entry for entry in search if not shutil.which("gitleaks", path=entry)]
-        if scanner == "stub" or scanner == "absent":
-            if scanner == "absent":
-                (self.stubs / "gitleaks").unlink(missing_ok=True)
+        # The stub directory always supplies govulncheck; it supplies gitleaks only for "stub".
+        if scanner == "real":
+            search.append(str(self.stubs))
+        else:
             search.insert(0, str(self.stubs))
         environment["PATH"] = os.pathsep.join(search)
         environment["STUB_DIR"] = str(self.stubs)
