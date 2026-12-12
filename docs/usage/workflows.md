@@ -199,7 +199,7 @@ Recursively includes all transitive blockers of issue #100. If #100 is blocked b
 
 Once the dependency graph is resolved:
 
-- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its pull request merged into the Base branch, even while its issue is still open; an external blocker is satisfied once it is closed on GitHub
+- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its work is Implemented in the Base branch (its pull request merged, or the work was already there), even while its issue is still open; an external blocker is satisfied once it is closed on GitHub
 - **Independent issues** run concurrently (up to `--parallel`)
 - **Failed blockers** cause dependent issues to be marked as `blocked` (skipped)
 - **Topological ordering** ensures blockers complete before dependents start

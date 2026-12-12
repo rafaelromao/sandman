@@ -723,7 +723,9 @@ duration freezes at the terminal event.
 
 An in-batch prerequisite admits its dependent once it reaches terminal `success`,
 which means its pull request merged into the Base branch with the closing
-reference (the work item is Implemented). Sandman does not read the work item's
+reference (the work item is Implemented). A Run the verification oracle confirms
+as already resolved also finishes `success`: the work is already on the Base
+branch, so no pull request merges. Sandman does not read the work item's
 GitHub state at that decision, so a prerequisite kept open by the team's
 delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.
