@@ -58,3 +58,5 @@ The now-unused `blockers` parameter is dropped from `runSingle` and its single c
 
 - No new public API, no new event types, no new payload fields. The `run.blocked` event is still emitted when an external blocker fails the GitHub-state check, with the same payload shape.
 - Regression coverage lives in `TestRunBatch_InBatchBlockerSuccessUnblocksDependentDespiteOpenIssue` (in-batch unblocks) and `TestRunBatch_RechecksExternalBlockerStateBeforeDependentStart` (external still gates) in `internal/batch/orchestrator_test.go`.
+
+> **Later change (annotated 2026-12-11, #2981):** ADR-0069 restores this ADR's in-batch rule: a dependent is released by its in-batch blockers' terminal `success` alone, without a GitHub issue-state read. It supersedes ADR-0054, which had replaced this ADR's rule with a closure gate. External blockers are still checked against GitHub state.

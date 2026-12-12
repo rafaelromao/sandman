@@ -20,6 +20,10 @@ const (
 	dependencyOverrideDependent = 100
 )
 
+// TestDependencyBlockEvidenceSurvivesOverrideE2E grounds the blocked evidence in
+// a genuinely unsatisfied blocker: #42's agent fails, so the Run finishes
+// `failure` and the dependent #100 finishes `blocked`. A blocker that merely
+// succeeded with its issue still open no longer blocks anything (ADR-0069).
 func TestDependencyBlockEvidenceSurvivesOverrideE2E(t *testing.T) {
 	repoDir := shortTempDir(t)
 	t.Chdir(repoDir)
@@ -46,8 +50,14 @@ func TestDependencyBlockEvidenceSurvivesOverrideE2E(t *testing.T) {
 
 func runDependencyOverrideInitialPhase(t *testing.T, repoDir, binPath, agentCallsPath string) (string, string, string) {
 	t.Helper()
-	if out, err := runSandmanBinary(t, binPath, repoDir, "run", "--include-dependencies", "--sandbox", "worktree", "--parallel", "2", "42", "100"); err != nil {
-		t.Fatalf("initial sandman run failed: %v\noutput:\n%s", err, out)
+	// The blocker's agent fails, so the batch exits non-zero with one failed and
+	// one blocked row.
+	out, err := runSandmanBinary(t, binPath, repoDir, "run", "--include-dependencies", "--sandbox", "worktree", "--parallel", "2", "42", "100")
+	if err == nil {
+		t.Fatalf("initial sandman run succeeded, want a failed blocker and a blocked dependent\noutput:\n%s", out)
+	}
+	if !strings.Contains(out, "Summary: 1 failed, 1 blocked") {
+		t.Fatalf("initial sandman run summary does not show a failed blocker and a blocked dependent: %v\noutput:\n%s", err, out)
 	}
 
 	initialEventsPath := filepath.Join(repoDir, ".sandman", "events.jsonl")
@@ -237,8 +247,6 @@ case "${1:-}" in
         previous="$arg"
       done
       case "$head" in
-        42-blocker)
-          printf '%s\n' '[{"number":420,"state":"MERGED","body":"Closes #42","mergedAt":"2026-08-27T00:00:00Z","headRefName":"42-blocker","headRefOid":"fixture-42","baseRefName":"main","updatedAt":"2026-08-27T00:00:00Z"}]' ; exit 0 ;;
         100-dependent)
           if [ "$phase" = "ready" ]; then printf '%s\n' '[{"number":1000,"state":"MERGED","body":"Closes #100","mergedAt":"2026-08-27T00:00:00Z","headRefName":"100-dependent","headRefOid":"fixture-100","baseRefName":"main","updatedAt":"2026-08-27T00:00:00Z"}]'; else printf '%s\n' '[]'; fi
           exit 0 ;;
@@ -271,6 +279,10 @@ case "$(cat)" in
   *"issue #100:"*) issue=100 ;;
 esac
 printf '%%s\n' "$issue" >> %q
+if [ "$issue" = "42" ]; then
+  printf 'fixture blocker failed\n' >&2
+  exit 1
+fi
 printf 'fixture agent completed\n'
 exit 0
 `, callsPath)
@@ -328,11 +340,11 @@ func findDependencyOverrideEventValue(t *testing.T, eventList []events.Event, ev
 func assertDependencyOverrideInitialEvents(t *testing.T, eventList []events.Event, blocker, dependent int) {
 	t.Helper()
 	if got := countDependencyOverrideEvents(eventList, "run.finished", blocker); got != 1 {
-		t.Fatalf("expected one successful blocker finish, got %d", got)
+		t.Fatalf("expected one failed blocker finish, got %d", got)
 	}
 	blockerFinished := findDependencyOverrideEventValue(t, eventList, "run.finished", blocker)
-	if status, _ := blockerFinished.Payload["status"].(string); status != "success" {
-		t.Fatalf("blocker finished status = %q, want success", status)
+	if status, _ := blockerFinished.Payload["status"].(string); status != "failure" {
+		t.Fatalf("blocker finished status = %q, want failure", status)
 	}
 	if got := countDependencyOverrideEvents(eventList, "run.blocked", dependent); got != 1 {
 		t.Fatalf("expected one dependent blocked event, got %d", got)

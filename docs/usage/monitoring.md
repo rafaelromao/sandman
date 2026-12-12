@@ -96,11 +96,11 @@ existing grace. Missing/invalid polling accounting disables additional quota
 waits while permitting configured bounded ordinary execution.
 
 #### `run.blocked`
-Emitted when one or more `BlockedBy` issues are not satisfied at the dependent start decision. For in-batch blockers the two-part gate applies: the blocker must both have reached terminal batch status `success` and be `closed` on GitHub; a successful but still `open` in-batch blocker produces terminal `run.blocked` with the open blocker named, and no agent is launched or wait state added. External blockers are gated on `closed` alone. Failed and `blocked` blockers also produce `run.blocked`; an `aborted` blocker cascades as `run.aborted` instead. See `CONTEXT.md` BlockedBy / In-batch blocker for the canonical gate definition.
+Emitted when one or more `BlockedBy` issues are not satisfied at the dependent start decision. An in-batch blocker is satisfied by terminal batch status `success`, which means it is Implemented into the Base branch; Sandman does not read its GitHub issue state, so a successful blocker whose issue is still `open` releases its dependent and emits no `run.blocked`. A blocker that finished `failure` or `blocked` produces terminal `run.blocked` with that blocker named, and no agent is launched or wait state added; an `aborted` blocker cascades as `run.aborted` with `aborted_by` instead, and a blocker that has not finished keeps the dependent queued. External blockers are gated on `closed` on GitHub. The same rule releases a retained Specification once its children succeed in the batch. See `CONTEXT.md` BlockedBy / In-batch blocker for the canonical gate definition and [ADR-0069](../adr/0069-release-dependents-when-blockers-are-implemented.md) for the decision.
 
 | Field | Description |
 |-------|-------------|
-| `blocked_by` | List of issue numbers that caused the block (includes open-on-GitHub successful in-batch blockers) |
+| `blocked_by` | List of issue numbers that caused the block (in-batch blockers that finished `failure` or `blocked`, or external blockers still open on GitHub) |
 | `batch_id` | Public BatchId for the batch that evaluated the dependency gate, when available |
 
 #### `run.retry`
@@ -313,7 +313,7 @@ Set `run_idle_timeout: 0` in `.sandman/config.yaml` or pass `--run-idle-timeout 
 
 ### Blocked runs
 
-- A dependency-blocked run has one or more `BlockedBy` issues that are not satisfied at the start decision: for in-batch blockers this is the two-part gate — the blocker must both have reached terminal batch status `success` and be `closed` on GitHub (a successful but still `open` in-batch blocker produces terminal `run.blocked` with the open blocker named and no agent launch or wait state); for external blockers the gate is `closed` on GitHub alone. A blocker that finished with `failure` or `blocked` also produces `run.blocked` including the upstream blockers.
+- A dependency-blocked run has one or more `BlockedBy` issues that are not satisfied at the start decision: an in-batch blocker is satisfied by terminal batch status `success` alone (a successful blocker whose issue is still `open` does not block its dependent), while an external blocker must be `closed` on GitHub. A blocker that finished with `failure` or `blocked` produces terminal `run.blocked` with no agent launch or wait state, including the upstream blockers.
 
 Only dependency-blocked runs appear in the blocked bucket of the batch summary:
 

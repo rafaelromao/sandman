@@ -92,7 +92,7 @@ ADRs are numbered sequentially starting from `0001`. The template ADR (`0000`) i
 | 0051 | Explicit child declarations authorize Specification edges | accepted |
 | 0052 | Request-scoped delegated review response classification | accepted |
 | 0053 | Bound external waits and release execution capacity | accepted |
-| 0054 | Retain GitHub closure gate for in-batch blockers | accepted |
+| 0054 | Retain GitHub closure gate for in-batch blockers | superseded by ADR-0069 |
 | 0055 | Opt into OpenCode session reuse | accepted |
 | 0056 | Re-add Claude Code as a second built-in agent preset behind an agent strategy seam | accepted |
 | 0057 | Exact Claude Code session identity and host-shared transcripts | accepted |
@@ -107,3 +107,4 @@ ADRs are numbered sequentially starting from `0001`. The template ADR (`0000`) i
 | 0066 | Compact the continuation Task above a size budget | accepted |
 | 0067 | Follow host tool versions only where the image can install them | accepted |
 | 0068 | User-editable quota phrases, exact reset for every agent, and probe-first recovery | accepted |
+| 0069 | Release dependents when their blockers are implemented, not closed | accepted |

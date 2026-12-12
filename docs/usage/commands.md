@@ -54,8 +54,8 @@ Managed waiting is event-backed and restart-safe: after a restart, the next
 `sandman run` (without `--override` or `--run-id`) picks up each recoverable
 waiting row under its original RunID and validates the current pull-request
 head before resuming. Manual `sandman run --continue` is different: it starts a
-new Batch ID and RunID and records the prior RunID as lineage. A verified merge is terminal without another execution slot, while
-dependent rows remain held until dependency closure is confirmed. Use
+new Batch ID and RunID and records the prior RunID as lineage. A verified merge is terminal without another execution slot, and
+dependent rows are admitted as soon as it is observed. Use
 `sandman clean --stale` only for dead ownership; an explicit abort is final and
 does not create a continuation.
 
