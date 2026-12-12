@@ -718,9 +718,11 @@ write it as one literal.
 
 `TestFixtureIDs_JSPreludeMatchesGoHelpers` keeps the script helper and the Go
 helpers identical, and `TestFixtureIDs_ReproduceTheIdentitiesTheMigratedFixturesUsed`
-pins that migrating a fixture changed no value. The browser-gated Portal tests
-that use these helpers cannot run without Chromium, so those two tests, `go vet
--tags e2e ./internal/cmd` and CI are the evidence for them.
+pins that migrating a fixture changed no value. Two migrated files run only
+under special conditions: `portal_subject_switch_repro_test.go` needs Chromium
+and `batch_id_rules_e2e_test.go` needs `-tags e2e`. For those, these two tests,
+`go vet -tags e2e ./internal/cmd` and the CI browser and e2e jobs are the
+evidence.
 
 **Diagnose a finding.** Install the pinned scanner with `go install
 github.com/zricethezav/gitleaks/v8@v8.24.3`, then run:
@@ -755,29 +757,34 @@ weaken the gate. `WorkingTreeRatchetTest` scans the checked-out tree (tracked an
 unignored files) with the canonical configuration and no exceptions and requires
 zero findings, so a credential-shaped fixture is caught before it is committed.
 Set `SANDMAN_REQUIRE_GITLEAKS=1` to fail instead of skip when the scanner is
-missing; the security workflow sets it and also asserts the installed scanner
-matches the pinned version.
+missing or is not the pinned version; the security workflow sets it, and a
+contract test keeps it set.
 
-**Reconciliation record (2026-12-12, Gitleaks v8.24.3).** In a full-history
-clone, `make security-secrets` over `origin/main` and over `--all` (all remote
-branches, tags and this change), each with and without the exceptions:
+**Reconcile after touching fixtures or exceptions.** In a full-history clone
+(not a shallow one), run the diagnostic over the revisions you care about, each
+with and without the exceptions:
 
-| Scope | Exceptions applied | Raw (`SECRET_NO_EXCEPTIONS=1`) |
-|-------|--------------------|--------------------------------|
-| `origin/main` | exit 0 | 28 findings, exactly the 28 reviewed exceptions |
-| `--all` | exit 0 | 28 findings, exactly the 28 reviewed exceptions |
+```bash
+make security-secrets SECRET_SCOPE=origin/main SECRET_NO_EXCEPTIONS=1   # raw findings on main
+make security-secrets SECRET_NO_EXCEPTIONS=1                            # raw findings on every ref
+make security-secrets SECRET_SCOPE=origin/main                          # main with the exceptions
+make security-secrets                                                   # every ref with the exceptions
+```
 
-The change adds no fingerprint and the exceptions keep their 2027-01-16 expiry.
-A scan of an exported `origin/main` tree found 8 findings (the fixtures this
-change migrates); the same scan of the migrated tree finds none. An audit of
-`origin/main` found 102 run/batch identifier literals that are the whole value
-of a `key`-named field (`Key:`, `runKey :=`, `batchKey:`). Seven of the eight
-findings were among them; the eighth was a failure message. Of the other 95,
-83 had a Shannon entropy within 0.2 of the 3.5 threshold and 15 were at or above
-it yet unreported (the two groups overlap), because the rule only reaches a
-value within five characters of the keyword and gofmt alignment padding often
-pushes it past that. Matching the shape therefore says little about detection,
-which is why the convention removes the literal instead of tuning its text.
+The invariant is that the raw `--all` scan reports exactly the fingerprints in
+`.github/security-exceptions.json`, and the same scans with the exceptions exit
+0. A raw finding that is not an exception is a new credential-shaped value:
+rebuild that fixture from components. Never add an exception for it; exceptions
+exist only for reviewed historical commits that cannot be rewritten, keep their
+owner, rationale and expiry, and are not extended silently.
+
+The fixture convention removes the literal because matching a value's shape
+predicts detection poorly. `generic-api-key` only reaches a value within five
+characters of the keyword, and gofmt alignment padding moves the same literal in
+or out of that window, so two identical-looking fixtures can scan differently.
+`WorkingTreeRatchetTest` guards the checked-out tree; the other literals of that
+shape that happen to escape detection are deliberately left alone, since the
+ratchet fails the moment one starts matching.
 
 ### Go coverage rollout
 

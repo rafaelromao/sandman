@@ -6,17 +6,22 @@ value is assembled at runtime so this file never holds a literal that the
 full-history gate would have to review, and none may reach the public output.
 
 Set SANDMAN_REQUIRE_GITLEAKS=1 (the security workflow does) to fail instead of
-skip when the scanner is missing.
+skip when the scanner is missing or is not the pinned version.
 """
+import functools
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
+
+try:
+    import tomllib  # Python 3.11 and later; older interpreters skip the one test that reads TOML.
+except ModuleNotFoundError:
+    tomllib = None
 
 from security_report import PATH, RULE
 from security_testkit import ROOT, Workspace, git
@@ -28,11 +33,12 @@ AWS_TOKEN = "AKIA" + "ABCDEFGHIJKLMNOP"
 LEGACY_RUN_ID = "-".join(("260618113825", "abcd", "42"))
 
 # Contexts mirror where the audited fixtures lived: Go test code and Portal JS inside Go raw strings.
+# NAME is the key-like identifier next to the value; the third element is the one the audited fixtures used.
 CONTEXTS = {
-    "go-variable": ("internal/cmd/portal_canary_test.go", 'package cmd\n\nfunc fixture() {\n\tNAME := "VALUE"\n}\n'),
-    "go-struct-field": ("internal/cmd/portal_rows_test.go", 'package cmd\n\nvar rows = []portalRun{{Key: "VALUE", Kind: "completed"}}\n'),
-    "embedded-js-const": ("internal/cmd/portal_canary_script_test.go", "package cmd\n\nconst script = `\n  const NAME = 'VALUE';\n`\n"),
-    "embedded-js-property": ("internal/cmd/portal_row_script_test.go", "package cmd\n\nconst script = `\n  const body = { batchKey: 'VALUE' };\n`\n"),
+    "go-variable": ("internal/cmd/portal_canary_test.go", 'package cmd\n\nfunc fixture() {\n\tNAME := "VALUE"\n}\n', "runKey"),
+    "go-struct-field": ("internal/cmd/portal_rows_test.go", 'package cmd\n\nvar rows = []portalRun{{NAME: "VALUE", Kind: "completed"}}\n', "Key"),
+    "embedded-js-const": ("internal/cmd/portal_canary_script_test.go", "package cmd\n\nconst script = `\n  const NAME = 'VALUE';\n`\n", "runKey"),
+    "embedded-js-property": ("internal/cmd/portal_row_script_test.go", "package cmd\n\nconst script = `\n  const body = { NAME: 'VALUE' };\n`\n", "batchKey"),
 }
 CONVENTION_FIXTURES = {
     "internal/cmd/fixture_ids_test.go": 'package cmd\n\nfunc fixtureBatchID(subject string) string { return batchTS + "-" + batchShortID + "-" + subject }\n',
@@ -45,6 +51,7 @@ def scanner_path():
     return shutil.which("gitleaks")
 
 
+@functools.lru_cache(maxsize=None)
 def installed_version(scanner):
     reported = subprocess.run([scanner, "version"], capture_output=True, text=True).stdout.strip()
     if re.fullmatch(r"v?\d+\.\d+\.\d+", reported):
@@ -63,9 +70,9 @@ def line_of(content, needle):
     return next(number for number, line in enumerate(content.splitlines(), 1) if needle in line)
 
 
-def context(kind, value, name="key"):
-    path, template = CONTEXTS[kind]
-    return path, template.replace("NAME", name).replace("VALUE", value)
+def context(kind, value, name=None):
+    path, template, audited_name = CONTEXTS[kind]
+    return path, template.replace("NAME", name or audited_name).replace("VALUE", value)
 
 
 def export_working_tree(destination):
@@ -107,11 +114,20 @@ def scan_tree(directory):
 
 class LiveScannerCase(unittest.TestCase):
     def setUp(self):
-        if scanner_path() is None:
-            message = "pinned gitleaks is not on PATH"
+        # Findings and fingerprints depend on the scanner's rules, so a different
+        # version proves nothing about the pinned gate. CI requires the match; a
+        # developer machine with another build skips instead of reporting noise.
+        scanner = scanner_path()
+        if scanner is None:
+            problem = "pinned gitleaks is not on PATH"
+        elif installed_version(scanner) != pinned_version():
+            problem = f"gitleaks on PATH is not the pinned {pinned_version()}"
+        else:
+            problem = None
+        if problem:
             if REQUIRED:
-                self.fail(message)
-            self.skipTest(message)
+                self.fail(problem)
+            self.skipTest(problem)
         self.workspace = self.fresh_workspace()
 
     def fresh_workspace(self, exceptions="[]"):
@@ -132,8 +148,10 @@ class LiveScannerCase(unittest.TestCase):
 
 class PinnedScannerTest(LiveScannerCase):
     def test_scanner_matches_the_version_the_workflow_installs(self):
+        # setUp already skips or fails on a mismatch; this names the contract.
         self.assertEqual(installed_version(scanner_path()), pinned_version())
 
+    @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11 or later")
     def test_policy_adds_no_exclusions_to_the_upstream_rules(self):
         config = tomllib.loads((ROOT / ".gitleaks.toml").read_text())
         self.assertEqual(set(config), {"title", "extend"})

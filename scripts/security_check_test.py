@@ -5,8 +5,12 @@ no synthetic diagnostic may ever reach the script's public output.
 """
 import json
 import os
+import re
+import shutil
 import subprocess
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from security_testkit import ROOT, Workspace, git
 
@@ -77,6 +81,24 @@ class GateTest(WorkspaceCase):
 
     def test_missing_scanner_fails_instead_of_passing(self):
         result = self.workspace.run(scanner="absent")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gitleaks is not installed", result.stdout)
+
+    def test_a_missing_scanner_is_reported_when_it_was_installed_beside_the_other_tools(self):
+        # A package manager puts gitleaks in the directory that also holds bash and git.
+        # Hiding the scanner must not hide them, or the gate fails for the wrong reason.
+        shared = Path(self.workspace.stubs).parent / "shared-bin"
+        shared.mkdir()
+        tool_dirs = {Path(shutil.which(tool)).parent for tool in ("bash", "git", "python3", "mktemp")}
+        for directory in tool_dirs:
+            for name in os.listdir(directory):
+                if not os.path.lexists(shared / name):
+                    (shared / name).symlink_to(directory / name)
+        (shared / "gitleaks").unlink(missing_ok=True)
+        (shared / "gitleaks").write_text("#!/bin/sh\nexit 0\n")
+        (shared / "gitleaks").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(shared)}):
+            result = self.workspace.run(scanner="absent")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("gitleaks is not installed", result.stdout)
 
@@ -222,10 +244,39 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
         self.assertEqual(self.workspace.govulncheck_calls(), [])
 
     def test_security_secrets_target_rejects_a_hostile_scope(self):
-        result = self.make("security-secrets", "SECRET_SCOPE=HEAD; touch pwned")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.workspace.repo / "pwned").exists())
-        self.assertEqual(self.workspace.scanner_calls(), [])
+        # Git ref names may hold quotes, semicolons, dollars and backticks, so the scope reaches
+        # the script as data: the shell must never re-parse it and the script's whitelist rejects it.
+        shell_text = (
+            "HEAD; touch pwned",
+            "x'; touch pwned; '",
+            'x"; touch pwned; "',
+            "`touch pwned`",
+            "$$(touch pwned)",
+            "x\ntouch pwned",
+        )
+        for scope in shell_text:
+            with self.subTest(scope=scope):
+                result = self.hostile_scope(scope)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.workspace.scanner_calls(), [])
+
+    def test_make_syntax_in_the_scope_never_runs_or_narrows_the_scan(self):
+        # Make resolves its own syntax before the recipe runs. Whatever it leaves, the shell must not
+        # execute it and no scan may be narrower than the full history. Only space-free payloads are
+        # ref-shaped; whoever controls make's own command line can already run any command.
+        for scope in ("$(touch)", "${IFS}"):
+            with self.subTest(scope=scope):
+                self.hostile_scope(scope)
+                for call in self.workspace.scanner_calls():
+                    self.assertIn("--log-opts=--all", call["argv"])
+
+    def hostile_scope(self, scope):
+        (self.workspace.repo / "pwned").unlink(missing_ok=True)
+        (self.workspace.stubs / "gitleaks.calls").unlink(missing_ok=True)
+        self.workspace.configure_gitleaks(exit=0, report="[]")
+        result = self.make("security-secrets", f"SECRET_SCOPE={scope}")
+        self.assertFalse((self.workspace.repo / "pwned").exists(), f"scope {scope!r} ran a command")
+        return result
 
     def test_ci_never_reaches_the_diagnostic(self):
         workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
@@ -242,7 +293,8 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
 
     def test_the_security_workflow_cannot_skip_the_live_scanner_tests(self):
         security = (ROOT / ".github/workflows/security-check.yml").read_text()
-        self.assertIn('SANDMAN_REQUIRE_GITLEAKS: "1"', security)
+        # An environment entry, not a comment or a quoted string that merely mentions it.
+        self.assertRegex(security, re.compile(r'^\s+SANDMAN_REQUIRE_GITLEAKS:\s*"1"\s*$', re.M))
         self.assertIn("python3 scripts/security_scan_live_test.py", security)
         contracts = subprocess.run(["make", "-n", "contracts"], cwd=ROOT, capture_output=True, text=True).stdout
         for script in ("security_report_test.py", "security_check_test.py", "security_scan_live_test.py"):

@@ -27,6 +27,9 @@ import (
 //
 // A call expression is not a literal, so neither form can match a credential
 // pattern, and the values stay identical from run to run.
+
+// fixtureBatchShortID is the shared four-hex-digit short ID of every fixture
+// batch; one value keeps run and batch fixtures in agreement.
 const fixtureBatchShortID = "abcd"
 
 // fixtureBatchTS is the shared run timestamp (yyMMddHHmmss), derived from a

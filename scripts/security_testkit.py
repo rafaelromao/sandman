@@ -103,6 +103,22 @@ class Workspace:
         path = self.stubs / "govulncheck.calls"
         return path.read_text().splitlines() if path.exists() else []
 
+    def _without_scanner(self, entry):
+        """A PATH entry that offers everything the directory does except gitleaks.
+
+        A package manager installs the scanner beside bash and git, so dropping the
+        whole directory would hide the shell the gate needs. Mirror the directory
+        with symlinks and leave the scanner out instead.
+        """
+        if not entry or not shutil.which("gitleaks", path=entry):
+            return entry
+        mirror = self.stubs.parent / f"path-without-gitleaks-{len(os.listdir(self.stubs.parent))}"
+        mirror.mkdir()
+        for name in os.listdir(entry):
+            if name != "gitleaks":
+                (mirror / name).symlink_to(Path(entry, name))
+        return str(mirror)
+
     def run(self, *args, env=None, scanner="stub", repo=None):
         """Run the production script. scanner is "stub", "real" (whatever is on PATH) or "absent"."""
         environment = dict(os.environ)
@@ -112,12 +128,10 @@ class Workspace:
         if scanner in ("real", "absent"):
             (self.stubs / "gitleaks").unlink(missing_ok=True)
         if scanner == "absent":
-            search = [entry for entry in search if not shutil.which("gitleaks", path=entry)]
-        # The stub directory always supplies govulncheck; it supplies gitleaks only for "stub".
-        if scanner == "real":
-            search.append(str(self.stubs))
-        else:
-            search.insert(0, str(self.stubs))
+            search = [self._without_scanner(entry) for entry in search]
+        # The stub directory comes first so the recorded govulncheck always wins; it
+        # supplies gitleaks only for "stub", and otherwise leaves the search to PATH.
+        search.insert(0, str(self.stubs))
         environment["PATH"] = os.pathsep.join(search)
         environment["STUB_DIR"] = str(self.stubs)
         environment.update(self._govulncheck)
