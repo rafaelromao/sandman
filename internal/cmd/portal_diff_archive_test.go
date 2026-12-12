@@ -71,7 +71,7 @@ const run = {
   runId: '260618113825-abcd-archive-2',
   archived: false,
   sourceExists: true,
-  batchKey: '260618113825-abcd-42',
+  batchKey: fixtureIds.batch('42'),
   canArchive: false,
 };
 const stopGroups = new Set();

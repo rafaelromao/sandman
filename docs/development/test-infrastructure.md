@@ -18,6 +18,7 @@ This is the advanced reference for Sandman's test harness. For the common comman
 | `SANDMAN_TEST_TIMEOUT` | Override `-timeout` for the preset-matrix runner script |
 | `SANDMAN_FULL_REGRESSION` | `1` disables CI-only skip guards for the exhaustive regression |
 | `SANDMAN_REQUIRE_PORTAL_BROWSER` | `1` makes portal browser tests fail instead of skip when no browser is found, and overrides their CI skip (`make test-browser`) |
+| `SANDMAN_REQUIRE_GITLEAKS` | `1` makes the live Gitleaks scanner tests (`scripts/security_scan_live_test.py`) fail instead of skip when the pinned scanner is missing or a different version; set by the security workflow |
 | `SANDMAN_PORTAL_CHROMIUM` | Path to the Chromium binary used by portal browser tests |
 | `SANDMAN_RUN_PORTAL_BINARY_E2E` | `1` opts in to the portal log tests that build and run a real `sandman` binary (the test builds it; there is no prebuilt-binary override) |
 
