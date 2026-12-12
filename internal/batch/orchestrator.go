@@ -4578,13 +4578,19 @@ func (s *runSession) verifyNoRemainingProcesses(runID string) {
 	}
 }
 
-func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers []int) ([]int, error) {
+// recheckBlockedBy returns the blockers that still hold a launch back, in the
+// order they were given. Each state is read fresh, and the same predicate as
+// dependency resolution decides which blockers are satisfied, judged against
+// the row's own Base branch: a Run cut from another Base is not released by a
+// blocker Implemented elsewhere. A failed read fails the launch rather than
+// guessing a verdict.
+func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers []int, baseBranch string) ([]int, error) {
 	blockers = uniqueIssues(blockers)
 	if len(blockers) == 0 {
 		return nil, nil
 	}
 
-	blockedBy := make([]int, 0, len(blockers))
+	states := make(map[int]string, len(blockers))
 	for _, blocker := range blockers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -4594,11 +4600,19 @@ func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers 
 		if err != nil {
 			return nil, fmt.Errorf("fetch blocker issue %d: %w", blocker, err)
 		}
-		if !strings.EqualFold(state, "closed") {
+		states[blocker] = state
+	}
+
+	satisfied, err := newBlockerSatisfaction(githubClient, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
+	if err != nil {
+		return nil, err
+	}
+	blockedBy := make([]int, 0, len(blockers))
+	for _, blocker := range blockers {
+		if !satisfied[blocker] {
 			blockedBy = append(blockedBy, blocker)
 		}
 	}
-
 	return blockedBy, nil
 }
 

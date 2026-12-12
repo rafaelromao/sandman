@@ -5,7 +5,7 @@ Domain vocabulary for Sandman, a CLI tool that orchestrates AFK coding agents in
 ## Language
 
 **BlockedBy**:
-The set of issue numbers that must be satisfied before a dependent AgentRun can start. Derived from the union of body references and GitHub native dependency fields. Satisfaction is decided per population: an in-batch blocker is satisfied by terminal batch status `success`, which means the blocker is Implemented into its Base branch, whether or not its GitHub issue is still open; an external blocker is satisfied once GitHub reports it closed at the instant just before start. Sandman never closes work items and never edits dependency relationships (ADR-0069).
+The set of issue numbers that must be satisfied before a dependent AgentRun can start. Derived from the union of body references and GitHub native dependency fields. Satisfaction is decided per population: an in-batch blocker is satisfied by terminal batch status `success`, which means the blocker is Implemented into its Base branch, whether or not its GitHub issue is still open; an external blocker is satisfied at the instant just before start once it is Implemented into the dependent's Base branch or GitHub reports it closed, whatever the close reason. Sandman never closes work items and never edits dependency relationships (ADR-0069).
 _Avoid_: dependencies, prerequisites.
 
 **In-batch blocker**:
@@ -13,7 +13,7 @@ A blocker that is itself a member of the current Batch. The dependent may start 
 _Avoid_: local blocker, sibling blocker.
 
 **External blocker**:
-A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. The dependent may only start once GitHub reports the external blocker's issue as `closed` at the instant just before start time; Sandman has no batch signal for it, so it consults GitHub.
+A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. Sandman has no batch signal for it, so it consults GitHub at the instant just before start time, and the dependent may start once the blocker is either Implemented into the dependent's Base branch, whatever its open or closed state, or `closed`, whatever the close reason. A merged pull request into the Base branch implements the blocker when it holds a native closing link to it or closes it with a body closing reference; a plain mention such as `Refs #N` never counts. A blocker implemented only into another base, or not implemented and still open, keeps the dependent blocked with the blocker named in `blocked_by`. Dependency resolution and the pre-launch recheck share this one rule (ADR-0069).
 _Avoid_: outside blocker, third-party blocker.
 
 **Agent**:
@@ -634,7 +634,7 @@ _Avoid_: Continuation context, continuation file.
 - **Batch preparation** produces a **ResolvedBatch** from a set of **Issues**, running the **SpecificationResolver** and then the **DependencyResolver**
 - An **Orchestrator** executes a **ResolvedBatch**, respecting **BlockedBy** ordering
 - A **SpecificationResolver** runs before a **DependencyResolver**, rewriting each **Specification** in the input into its child **Issues** followed by the retained **Specification** itself as an ordinary row; the retained parent participates in the batch under a **Parent completion gate** so it cannot start until its accepted open children succeed in the same batch.
-- An **AgentRun** may be **blocked** if any of its in-batch **BlockedBy** issues finished with a status other than `success` (and not `aborted`, which cascades `aborted`), or if any of its external **BlockedBy** issues is still open on GitHub when the run is about to start; a blocked run produces terminal `run.blocked` with `blocked_by` naming the unsatisfied blockers and no agent launch or wait state, while an in-batch blocker that finished `success` releases the run even when its issue is still open
+- An **AgentRun** may be **blocked** if any of its in-batch **BlockedBy** issues finished with a status other than `success` (and not `aborted`, which cascades `aborted`), or if any of its external **BlockedBy** issues is neither Implemented into its Base branch nor closed on GitHub when the run is about to start; a blocked run produces terminal `run.blocked` with `blocked_by` naming the unsatisfied blockers and no agent launch or wait state, while an in-batch blocker that finished `success` releases the run even when its issue is still open
 - A **Sandbox** provides isolation for one or more **AgentRuns**
 - In `sandbox: worktree`, each **AgentRun** gets its own **Sandbox** (a **WorktreeSandbox**)
 - In a container-backed sandbox strategy, each **ContainerSandbox** may host up to **ContainerCapacity** **AgentRuns** at once

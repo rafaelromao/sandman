@@ -301,7 +301,7 @@ func (s *runSession) startExtras(ctx context.Context, branch string, sandboxStar
 		return AgentRunResult{}, true
 	}
 	s.coord.firstSandboxStart(sandboxStarted)
-	blockedBy, err := recheckBlockedBy(ctx, s.deps.githubClient, s.externalBlockers)
+	blockedBy, err := recheckBlockedBy(ctx, s.deps.githubClient, s.externalBlockers, s.baseBranch)
 	if err != nil {
 		return s.lifecycleEarlyFailure("recheck blockers", branch, s.runID, err), false
 	}

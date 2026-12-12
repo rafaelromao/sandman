@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -796,5 +797,160 @@ func TestDependencyResolver_NoParentGateKeepsLegacyBehaviour(t *testing.T) {
 
 	if !reflect.DeepEqual(resolved.Deps[1], []int{42}) {
 		t.Fatalf("expected declared BlockedBy only [42], got %v", resolved.Deps[1])
+	}
+}
+
+func newExternalBlockerResolver(client github.Client, base string) *DependencyResolver {
+	resolver := NewDependencyResolver(client)
+	resolver.warningWriter = &bytes.Buffer{}
+	resolver.resolveBase = explicitBaseBranch(base)
+	return resolver
+}
+
+func externalBlockerClient(merged map[string]map[int]int, blockers ...int) *implementedLookupClient {
+	issues := map[int]*github.Issue{100: {Number: 100, Title: "Dependent", BlockedBy: blockers}}
+	for _, blocker := range blockers {
+		issues[blocker] = &github.Issue{Number: blocker, Title: "External blocker", State: "open"}
+	}
+	return &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: issues}, merged: merged}
+}
+
+func TestDependencyResolverResolve_OpenExternalBlockerImplementedIntoTheBaseBranchDoesNotBlock(t *testing.T) {
+	for _, includeDeps := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include-dependencies=%t", includeDeps), func(t *testing.T) {
+			client := externalBlockerClient(map[string]map[int]int{"main": {7: 70}}, 7)
+
+			resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100}, includeDeps, nil)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if !reflect.DeepEqual(resolved.Issues, []int{100}) {
+				t.Fatalf("expected only the dependent in the batch, got %v", resolved.Issues)
+			}
+			if len(resolved.Blocked) != 0 {
+				t.Fatalf("expected no blocked issues, got %v", resolved.Blocked)
+			}
+			if got := resolved.Deps[100]; len(got) != 0 {
+				t.Fatalf("expected the implemented blocker to leave no dependency edge, got %v", got)
+			}
+			if want := map[int][]int{100: {7}}; !reflect.DeepEqual(resolved.Released, want) {
+				t.Fatalf("expected the released blocker to be reported for the launch recheck, got %v", resolved.Released)
+			}
+		})
+	}
+}
+
+func TestDependencyResolverResolve_OpenExternalBlockerNotImplementedIntoTheBaseBranchStillBlocks(t *testing.T) {
+	tests := []struct {
+		name   string
+		merged map[string]map[int]int
+	}{
+		{name: "implemented only into another base", merged: map[string]map[int]int{"feature/x": {7: 70}}},
+		{name: "without any merged implementation", merged: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/strict", func(t *testing.T) {
+			client := externalBlockerClient(tt.merged, 7)
+
+			resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100}, false, nil)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if !reflect.DeepEqual(resolved.Issues, []int{100}) || !reflect.DeepEqual(resolved.Blocked, map[int][]int{100: {7}}) {
+				t.Fatalf("expected 100 alone and blocked by [7], got issues %v blocked %v", resolved.Issues, resolved.Blocked)
+			}
+			if len(resolved.Released) != 0 {
+				t.Fatalf("expected nothing released, got %v", resolved.Released)
+			}
+		})
+		t.Run(tt.name+"/include-dependencies", func(t *testing.T) {
+			client := externalBlockerClient(tt.merged, 7)
+
+			resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100}, true, nil)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if !reflect.DeepEqual(resolved.Issues, []int{7, 100}) || len(resolved.Blocked) != 0 {
+				t.Fatalf("expected the blocker pulled in before the dependent, got issues %v blocked %v", resolved.Issues, resolved.Blocked)
+			}
+			if !reflect.DeepEqual(resolved.Deps[100], []int{7}) {
+				t.Fatalf("expected 100 to depend on [7], got %v", resolved.Deps[100])
+			}
+		})
+	}
+}
+
+func TestDependencyResolverResolve_ExternalBlockersAreLookedUpTogetherAndOnlyOnce(t *testing.T) {
+	client := externalBlockerClient(map[string]map[int]int{"main": {7: 70}}, 7, 8, 9)
+	client.issues[101] = &github.Issue{Number: 101, Title: "Other dependent", BlockedBy: []int{8, 9}}
+
+	resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100, 101}, false, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if want := map[int][]int{100: {8, 9}, 101: {8, 9}}; !reflect.DeepEqual(resolved.Blocked, want) {
+		t.Fatalf("expected blocked %v, got %v", want, resolved.Blocked)
+	}
+	want := []implementedLookupCall{{base: "main", issues: []int{7, 8, 9}}}
+	if !reflect.DeepEqual(client.lookups, want) {
+		t.Fatalf("expected one grouped lookup of 100's blockers (101's were already answered), got %+v", client.lookups)
+	}
+}
+
+func TestDependencyResolverResolve_ClosedAndInBatchBlockersNeedNoImplementedLookup(t *testing.T) {
+	client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		100: {Number: 100, Title: "Dependent", BlockedBy: []int{6, 7}},
+		6:   {Number: 6, Title: "Closed external", State: "closed"},
+		7:   {Number: 7, Title: "In batch", State: "open"},
+	}}}
+
+	resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{7, 100}, false, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !reflect.DeepEqual(resolved.Deps[100], []int{7}) || len(resolved.Blocked) != 0 {
+		t.Fatalf("expected the closed blocker satisfied and the in-batch blocker kept as an edge, got deps %v blocked %v", resolved.Deps, resolved.Blocked)
+	}
+	if len(resolved.Released) != 0 {
+		t.Fatalf("a closed blocker is satisfied for good and needs no launch recheck, got %v", resolved.Released)
+	}
+	if len(client.lookups) != 0 {
+		t.Fatalf("expected no Implemented lookup, got %+v", client.lookups)
+	}
+}
+
+func TestDependencyResolverResolve_FailsClosedWhenTheImplementedLookupFails(t *testing.T) {
+	for _, includeDeps := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include-dependencies=%t", includeDeps), func(t *testing.T) {
+			client := externalBlockerClient(nil, 7)
+			client.lookupErr = errors.New("graphql down")
+
+			resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100}, includeDeps, nil)
+
+			if err == nil || !strings.Contains(err.Error(), "graphql down") || resolved != nil {
+				t.Fatalf("expected the lookup error and no batch, got %v, %v", resolved, err)
+			}
+		})
+	}
+}
+
+func TestDependencyResolverResolve_UnsetBaseBranchIsTheRepositoryDefault(t *testing.T) {
+	client := externalBlockerClient(map[string]map[int]int{"trunk": {7: 70}}, 7)
+	client.defaultBranch = "trunk"
+	resolver := NewDependencyResolver(client)
+	resolver.warningWriter = &bytes.Buffer{}
+
+	resolved, err := resolver.Resolve(context.Background(), []int{100}, false, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(resolved.Blocked) != 0 {
+		t.Fatalf("expected the blocker implemented into the default branch to release 100, got %v", resolved.Blocked)
 	}
 }

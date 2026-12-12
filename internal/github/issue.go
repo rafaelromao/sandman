@@ -11,5 +11,12 @@ import "strings"
 // closed state; orchestrator and cmd code must not compare
 // issue.State against "closed" directly.
 func IsIssueClosed(issue *Issue) bool {
-	return issue != nil && strings.EqualFold(strings.TrimSpace(issue.State), "closed")
+	return issue != nil && IsClosedState(issue.State)
+}
+
+// IsClosedState reports whether a GitHub issue state names a closed issue, for
+// callers that hold only the state string. Like IsIssueClosed it ignores case
+// and surrounding whitespace, and it holds whatever the close reason.
+func IsClosedState(state string) bool {
+	return strings.EqualFold(strings.TrimSpace(state), "closed")
 }

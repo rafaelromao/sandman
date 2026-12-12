@@ -199,10 +199,13 @@ Recursively includes all transitive blockers of issue #100. If #100 is blocked b
 
 Once the dependency graph is resolved:
 
-- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its work is Implemented in the Base branch (its pull request merged, or the Run reported the work already resolved), even while its issue is still open; an external blocker is satisfied once it is closed on GitHub
+- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its work is Implemented in the Base branch (its pull request merged, or the Run reported the work already resolved), even while its issue is still open; an external blocker is satisfied once it is Implemented into the dependent's Base branch (a merged pull request into that base holds a native closing link to it or closes it with a body closing reference, even while the blocker is still open) or closed on GitHub, whatever the close reason. A blocker implemented only into another base, or not implemented and still open, keeps its dependent blocked, and `--include-dependencies` still pulls it into the batch
 - **Independent issues** run concurrently (up to `--parallel`)
 - **Failed blockers** cause dependent issues to be marked as `blocked` (skipped)
 - **Topological ordering** ensures blockers complete before dependents start
+- **GitHub's "Blocked" badge** is not Sandman's gate. A dependent keeps the badge until the team closes the blocker (or removes the relationship), even after Sandman has launched it because the blocker is Implemented. Sandman never closes work items and never removes or edits dependency relationships; closing the blocker stays a team decision (see [ADR-0069](../adr/0069-release-dependents-when-blockers-are-implemented.md))
+- **A row's own Base branch decides at launch.** Dependency resolution judges external blockers against the `--base-branch` flag or `git.base_branch`, else the repository default branch. A `--continue` or ready-continuation row keeps its saved Base branch, so the launch recheck judges each external blocker again against that Base: a blocker implemented only into the default branch can be released while the batch is resolved (so `--include-dependencies` does not pull it in) and still block that row at launch with `run.blocked`
+- **An unreadable answer blocks the start.** If GitHub cannot say whether an external blocker is Implemented, or cannot name the default branch it is judged against (set `git.base_branch` or pass `--base-branch`), dependency resolution fails, or the launch ends as a `recheck blockers` early failure, rather than guessing
 
 ### Container scheduling examples
 

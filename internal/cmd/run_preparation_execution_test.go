@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -37,9 +38,11 @@ type planningRunnableFactory struct {
 	release  map[int]chan struct{}
 	fail     int
 	keepOpen int
-	mu       sync.Mutex
-	active   int
-	maximum  int
+	// base is the branch the Runs' merged pull requests target; "" is main.
+	base    string
+	mu      sync.Mutex
+	active  int
+	maximum int
 }
 
 type planningRunnable struct {
@@ -75,7 +78,8 @@ func (r *planningRunnable) Run(ctx context.Context, _ prompt.IssueRenderer, _ st
 	if f.gh.prs == nil {
 		f.gh.prs = make(map[string]*github.PR)
 	}
-	f.gh.prs[r.branch] = &github.PR{Number: 100 + r.number, State: "merged", Merged: true, HeadRefName: r.branch, BaseRefName: "main", Body: fmt.Sprintf("Closes #%d", r.number)}
+	prBase := cmp.Or(f.base, "main")
+	f.gh.prs[r.branch] = &github.PR{Number: 100 + r.number, State: "merged", Merged: true, HeadRefName: r.branch, BaseRefName: prBase, Body: fmt.Sprintf("Closes #%d", r.number)}
 	f.gh.mu.Unlock()
 	return batch.AgentRunResult{Status: "success"}
 }

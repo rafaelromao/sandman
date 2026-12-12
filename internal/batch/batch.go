@@ -34,7 +34,10 @@ type Request struct {
 	IssueTitles map[int]string
 	// Dependencies maps each issue to its resolved BlockedBy set.
 	Dependencies map[int][]int
-	// Blocked marks issues that should be skipped before submission.
+	// Blocked maps each dependent to its external blockers, the ones outside the
+	// batch. The orchestrator re-verifies them at launch against the row's own
+	// Base branch, so it holds both blockers that still block at Prepare and
+	// those Prepare released as Implemented into its Base branch.
 	Blocked    map[int][]int
 	Agent      string
 	Model      string

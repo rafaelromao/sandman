@@ -733,5 +733,8 @@ delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.
 Abort propagates aborted. Unknown/non-terminal prerequisite state cannot
 authorize admission and keeps the dependent queued. External prerequisites are
-rechecked against closure before launch. Artifact cleanup, archive location, and
-socket liveness do not revise these lifecycle outcomes.
+rechecked before launch against the Run's own Base branch: one that is closed or
+Implemented into that base is satisfied, any other keeps the dependent blocked,
+and an unreadable answer is an early failure rather than a guess. Artifact
+cleanup, archive location, and socket liveness do not revise these lifecycle
+outcomes.
