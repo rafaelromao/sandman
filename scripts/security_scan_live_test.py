@@ -13,9 +13,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
 import unittest
+from pathlib import Path
 
+from security_report import PATH, RULE
 from security_testkit import ROOT, Workspace, git
 
 REQUIRED = os.environ.get("SANDMAN_REQUIRE_GITLEAKS") == "1"
@@ -63,6 +66,43 @@ def line_of(content, needle):
 def context(kind, value, name="key"):
     path, template = CONTEXTS[kind]
     return path, template.replace("NAME", name).replace("VALUE", value)
+
+
+def export_working_tree(destination):
+    """Copy every tracked and unignored file, so uncommitted fixtures are ratcheted too."""
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT, check=True, capture_output=True,
+    ).stdout
+    for raw in filter(None, listing.split(b"\0")):
+        source = ROOT / os.fsdecode(raw)
+        if source.is_file() and not source.is_symlink():
+            target = destination / os.fsdecode(raw)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+
+def scan_tree(directory):
+    """Scan one directory with the canonical config and no exceptions.
+
+    Returns (exit code, path:rule:line fingerprints). Nothing else from the
+    report is read, so a failure can be shown without revealing a value.
+    """
+    report = directory.parent / "tree-report.json"
+    result = subprocess.run(
+        [scanner_path(), "dir", str(directory), "--config", str(ROOT / ".gitleaks.toml"),
+         "--redact=100", "--no-banner", "--ignore-gitleaks-allow", "--exit-code", "1",
+         "--report-format", "json", "--report-path", str(report)],
+        capture_output=True, text=True,
+    )
+    found = []
+    if result.returncode == 1 and report.exists():
+        for entry in json.loads(report.read_text()):
+            path = os.path.relpath(entry["File"], directory)
+            rule, line = entry["RuleID"], entry["StartLine"]
+            safe = PATH.fullmatch(path) and RULE.fullmatch(rule) and isinstance(line, int)
+            found.append(f"{path}:{rule}:{line}" if safe else "<location failed validation>")
+    return result.returncode, found
 
 
 class LiveScannerCase(unittest.TestCase):
@@ -198,6 +238,40 @@ class GateCannotBeWeakenedTest(LiveScannerCase):
         result, public = self.scan()
         self.assertEqual(result.returncode, 1, public)
         self.assertIn("Secret scan failed", public)
+
+
+class WorkingTreeRatchetTest(LiveScannerCase):
+    """The tree itself must hold no credential-shaped value, with no exceptions applied.
+
+    The full-history gate stays authoritative; this ratchet gives the same
+    upstream rules a fast answer about what is checked out right now, so a
+    fixture that reads as a credential is caught before it is committed.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.tree = Path(tempfile.mkdtemp()) / "tree"
+        self.tree.mkdir()
+        self.addCleanup(shutil.rmtree, self.tree.parent, True)
+
+    def test_the_checked_out_tree_reads_as_no_credential(self):
+        export_working_tree(self.tree)
+        code, found = scan_tree(self.tree)
+        self.assertEqual((code, found), (0, []), "credential-shaped values in the tree; build fixture IDs from components (see docs/development/testing.md)")
+
+    def test_the_ratchet_detects_credential_shaped_values_in_the_same_contexts(self):
+        # Sensitivity: the ratchet must not pass vacuously, including for the legacy run ID literal.
+        export_working_tree(self.tree)
+        expected = []
+        for kind, value in (("go-variable", GENERIC_SECRET), ("embedded-js-property", LEGACY_RUN_ID)):
+            path, content = context(kind, value)
+            target = self.tree / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+            expected.append(f"{path}:generic-api-key:{line_of(content, value)}")
+        code, found = scan_tree(self.tree)
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(found), sorted(expected))
 
 
 class ExceptionPolicyTest(LiveScannerCase):
