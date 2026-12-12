@@ -3073,7 +3073,7 @@ for (const name of required) {
 }
 
 func sharedMockHelpers() string {
-	return `const escapeHTML = (v) => String(v == null ? '' : v)
+	return fixtureIDsJS() + `const escapeHTML = (v) => String(v == null ? '' : v)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const formatTime = (v) => v ? String(v) : '—';
@@ -4074,7 +4074,7 @@ if (renderRunMetaMatch) {
     helpers.renderRunMeta = sandbox.renderRunMeta;
   }
 }
-vm.runInNewContext(scriptBody + '\n' + ` + "`" + js + "`" + `, Object.assign({}, sandbox, { helpers: sandbox.helpers }), { filename: htmlPath });
+vm.runInNewContext(scriptBody + '\n' + ` + "`" + js + "`" + `, Object.assign({}, sandbox, { helpers: sandbox.helpers, fixtureIds }), { filename: htmlPath });
 `
 	cmd := exec.Command("node", "-e", prefix)
 	out, err := cmd.CombinedOutput()
@@ -4352,12 +4352,12 @@ console.log('PASS');
 }
 
 func TestRenderRunMeta_ActiveFreshBatchRow_RendersBothBatchAndRunLabels(t *testing.T) {
-	js := `const run = { key: '260618113825-abcd-42', runId: '260618113825-abcd-42', batchKey: '260618113825-abcd', kind: 'active', status: 'running' };
+	js := `const run = { key: fixtureIds.run('42'), runId: fixtureIds.run('42'), batchKey: '260618113825-abcd', kind: 'active', status: 'running' };
 const meta = helpers.renderRunMeta(run);
 if (meta.indexOf('Batch:') < 0) throw new Error('expected Batch: in meta for active fresh batch row, got ' + JSON.stringify(meta));
 if (meta.indexOf('Run:') < 0) throw new Error('expected Run: in meta for active fresh batch row, got ' + JSON.stringify(meta));
 if (meta.indexOf('260618113825-abcd') < 0) throw new Error('expected batchKey value in Batch: label, got ' + JSON.stringify(meta));
-if (meta.indexOf('260618113825-abcd-42') < 0) throw new Error('expected runId value in Run: label, got ' + JSON.stringify(meta));
+if (meta.indexOf(fixtureIds.run('42')) < 0) throw new Error('expected runId value in Run: label, got ' + JSON.stringify(meta));
 const batchPos = meta.indexOf('Batch:');
 const runPos = meta.indexOf('Run:');
 if (batchPos > runPos) throw new Error('expected Batch: to appear before Run:, got Batch: at ' + batchPos + ', Run: at ' + runPos + ' in ' + JSON.stringify(meta));

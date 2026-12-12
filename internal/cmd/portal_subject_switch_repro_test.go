@@ -1552,8 +1552,8 @@ func TestPortalRefresh_LogTabSwitchShowsLoadingCursorWhileDetailFetchPending(t *
 }
 
 func TestPortalRefresh_LogTabSwitchShowsLoadingCursorForMismatchedRunIdentity(t *testing.T) {
-	runKey := "260618113825-abcd-row-42"
-	runID := "260618113825-abcd-42"
+	runKey := fixtureRunID("row-42")
+	runID := fixtureRunID("42")
 	summaryRun := map[string]any{
 		"key":         runKey,
 		"runId":       runID,

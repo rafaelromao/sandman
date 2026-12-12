@@ -64,7 +64,9 @@ contracts:
 	go test -tags smoke -json ./internal/cmd -run '^TestReleasePresetBuildsMissingPrewarmImage$$'
 	python3 scripts/ci_report_test.py
 	python3 scripts/security_policy_test.py
+	python3 scripts/security_report_test.py
 	python3 scripts/security_check_test.py
+	python3 scripts/security_scan_live_test.py
 
 	python3 scripts/coverage_report_test.py
 	go test -json ./scripts ./internal/skill/...
@@ -95,9 +97,18 @@ clean:
 	@echo "Cleaning build artifacts..."
 	rm -f $(BINARY)
 
-.PHONY: security-check workflow-check
+.PHONY: security-check security-secrets workflow-check
 security-check:
 	bash scripts/security_check.sh
+
+# Diagnosis only: the gate's scanner, configuration and exception policy, run
+# for secrets alone. SECRET_SCOPE=<revision range> narrows the scan and
+# SECRET_NO_EXCEPTIONS=1 drops the reviewed exceptions. security-check and CI
+# never read these variables, so neither can weaken the gate. The values reach
+# the shell as environment data, never as spliced command text, because a Git
+# ref name may contain quotes and dollars; the script validates the scope.
+security-secrets:
+	bash scripts/security_check.sh secrets $${SECRET_NO_EXCEPTIONS:+--no-exceptions} $${SECRET_SCOPE:+"$$SECRET_SCOPE"}
 
 workflow-check:
 	bash scripts/workflow_check.sh

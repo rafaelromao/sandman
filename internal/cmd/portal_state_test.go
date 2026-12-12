@@ -379,7 +379,7 @@ func TestPortalStateNormalizesExpandedKeyAgainstRawRuns(t *testing.T) {
 	}
 	portalStatePath := filepath.Join(filepath.Dir(currentFile), "portal_state.js")
 
-	script := `const fs = require('fs');
+	script := fixtureIDsJS() + `const fs = require('fs');
 const vm = require('vm');
 const helperPath = process.argv[1];
 const source = fs.readFileSync(helperPath, 'utf8');
@@ -406,7 +406,7 @@ const rawRuns = [
   { key: 'abc4-blocked-42', runId: 'abc4-blocked-42', issueNumber: 42, status: 'blocked', queuedLike: true },
 ];
 
-storage.set(api.storageKey, JSON.stringify({ expandedRunKey: '260618113825-abcd-42', tabs: {} }));
+storage.set(api.storageKey, JSON.stringify({ expandedRunKey: fixtureIds.run('42'), tabs: {} }));
 const loaded1 = api.load();
 const norm1 = api.normalize(loaded1, rawRuns, rawRuns);
 if (norm1.state.expandedRunKey !== null) {

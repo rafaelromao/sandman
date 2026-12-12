@@ -1175,7 +1175,7 @@ func TestBatchIDRules_ContinueMintsFreshBatchAndRunIDs(t *testing.T) {
 		t.Errorf("expected exactly 1 batch index entry for fresh continuation, got %d", got)
 	}
 	if idxContinueLookup(t, dir, "prev-ts-abcd-42") != 0 {
-		t.Errorf("prior per-row RunID %q must not be re-keyed as a fresh batch", "prev-ts-abcd-42")
+		t.Errorf("prior per-row RunID %q must not become a fresh continuation batch", "prev-ts-abcd-42")
 	}
 }
 
