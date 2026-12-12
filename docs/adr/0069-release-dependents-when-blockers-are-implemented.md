@@ -95,9 +95,13 @@ dependency.
 
 Delivery is incremental. The in-batch release and the Parent completion gate
 land first, because terminal `success` already carries the evidence. The
-Implemented lookup, the external-blocker predicate and the selection and
-Specification child filters follow as separate changes; until each lands, that
-path keeps its `closed` check.
+remaining changes are tracked under #2977: #2982 adds the Implemented lookup
+and the shared satisfied predicate for external blockers, and #2983 applies
+that predicate to selection and to Specification child expansion. Until each
+lands, that path keeps its `closed` check. Making an abstaining verification
+oracle non-success, named under "Success is base-checked", has no issue of its
+own; it is recorded here as a deliberate separate decision, not as deferred
+work this change depends on.
 
 ADR-0054 is superseded by this ADR. ADR-0061 stays `rejected`. ADR-0016's
 in-batch rule is restored; ADR-0054's external-blocker closure check remains in
