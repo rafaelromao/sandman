@@ -2879,9 +2879,11 @@ func TestPortal_RunFromActiveMatch_NormalizesBatchIdentity(t *testing.T) {
 func TestPortal_DedupRuns_DifferentBatchesRemainSeparate(t *testing.T) {
 	v := &portalRunsView{}
 	base := time.Now().Add(-5 * time.Minute)
+	historicalRow := fixtureLabel("historical", "42")
+	currentRow := fixtureLabel("current", "42")
 	runs := []portalRun{
-		{Key: "historical-42", Kind: "completed", Status: "aborted", IssueNumber: 42, StartedAt: base.Add(-time.Hour), BatchKey: ""},
-		{Key: "current-42", Kind: "active", Status: "running", IssueNumber: 42, StartedAt: base, BatchKey: "current-derived"},
+		{Key: historicalRow, Kind: "completed", Status: "aborted", IssueNumber: 42, StartedAt: base.Add(-time.Hour), BatchKey: ""},
+		{Key: currentRow, Kind: "active", Status: "running", IssueNumber: 42, StartedAt: base, BatchKey: "current-derived"},
 	}
 
 	result := v.dedupRuns(runs)
@@ -2893,10 +2895,10 @@ func TestPortal_DedupRuns_DifferentBatchesRemainSeparate(t *testing.T) {
 	for _, r := range result {
 		gotKeys[r.Key] = r.BatchKey
 	}
-	if gotKeys["historical-42"] != "" {
+	if gotKeys[historicalRow] != "" {
 		t.Fatalf("historical row lost BatchKey: %#v", result)
 	}
-	if gotKeys["current-42"] != "current-derived" {
+	if gotKeys[currentRow] != "current-derived" {
 		t.Fatalf("current-batch row lost BatchKey: %#v", result)
 	}
 }

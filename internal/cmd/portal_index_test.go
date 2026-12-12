@@ -265,7 +265,8 @@ func TestPortalHandler_RunsServesSharedRunsIndexSnapshot(t *testing.T) {
 	idx := getPortalRunsIndex(repoRoot)
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
-	idx.snapshotCache = []portalRun{{Key: "260618113825-abcd-99", RunID: "260618113825-abcd-99", Kind: "completed", Status: "success", IssueLabel: "#99"}}
+	snapshotRun := fixtureRunID("99")
+	idx.snapshotCache = []portalRun{{Key: snapshotRun, RunID: snapshotRun, Kind: "completed", Status: "success", IssueLabel: "#99"}}
 	idx.mu.Unlock()
 
 	handler := newPortalHandler(repoRoot)
@@ -276,7 +277,7 @@ func TestPortalHandler_RunsServesSharedRunsIndexSnapshot(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("expected 1 run from shared index snapshot, got %#v", runs)
 	}
-	if runs[0].Key != "260618113825-abcd-99" {
+	if runs[0].Key != snapshotRun {
 		t.Fatalf("unexpected run key %q from /api/runs shared index snapshot", runs[0].Key)
 	}
 }
