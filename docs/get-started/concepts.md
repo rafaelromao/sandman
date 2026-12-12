@@ -36,7 +36,7 @@ For each issue, Sandman builds a `BlockedBy` set from two sources:
 1. Body references (`## Blocked by` / `## Depends on` / `## Blocked-by` heading sections, with bare `#N` shorthand, link bullet, titled link, or trailing-annotation bullet entries).
 2. The GitHub REST API's native dependency surface (`blocked_by` on the issue response).
 
-Union, then validate. **Strict mode** (the default) errors if any in-batch blocker is missing. **Auto-expand mode** (`--include-dependencies`) recursively includes transitive blockers and errors on cycles. In-batch blocker success releases dependents immediately; external blockers must be closed on GitHub before the dependent starts. Inline phrases such as `Blocked by #10` or `Depends on #10` outside a heading are not recognized (see ADR-0025 and `docs/usage/issue-body-formats.md`).
+Union, then validate. **Strict mode** (the default) errors if any in-batch blocker is missing. **Auto-expand mode** (`--include-dependencies`) recursively includes transitive blockers and errors on cycles. In-batch blocker success releases dependents immediately; an external blocker releases its dependent once it is Implemented into the Base branch or closed on GitHub, and otherwise keeps it blocked. GitHub's "Blocked" badge stays until the team closes the blocker; Sandman never closes work items or edits dependency relationships. Inline phrases such as `Blocked by #10` or `Depends on #10` outside a heading are not recognized (see ADR-0025 and `docs/usage/issue-body-formats.md`).
 
 ## Specifications
 

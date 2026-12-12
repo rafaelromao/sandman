@@ -5,7 +5,7 @@ Domain vocabulary for Sandman, a CLI tool that orchestrates AFK coding agents in
 ## Language
 
 **BlockedBy**:
-The set of issue numbers that must be satisfied before a dependent AgentRun can start. Derived from the union of body references and GitHub native dependency fields. Satisfaction is decided per population: an in-batch blocker is satisfied by terminal batch status `success`, which means the blocker is Implemented into its Base branch, whether or not its GitHub issue is still open; an external blocker is satisfied once GitHub reports it closed at the instant just before start. Sandman never closes work items and never edits dependency relationships (ADR-0069).
+The set of issue numbers that must be satisfied before a dependent AgentRun can start. Derived from the union of body references and GitHub native dependency fields. Satisfaction is decided per population: an in-batch blocker is satisfied by terminal batch status `success`, which means the blocker is Implemented into its Base branch, whether or not its GitHub issue is still open; an external blocker is satisfied at the instant just before start once it is Implemented into the dependent's Base branch or GitHub reports it closed, whatever the close reason. Sandman never closes work items and never edits dependency relationships (ADR-0069).
 _Avoid_: dependencies, prerequisites.
 
 **In-batch blocker**:
@@ -13,7 +13,7 @@ A blocker that is itself a member of the current Batch. The dependent may start 
 _Avoid_: local blocker, sibling blocker.
 
 **External blocker**:
-A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. The dependent may only start once GitHub reports the external blocker's issue as `closed` at the instant just before start time; Sandman has no batch signal for it, so it consults GitHub.
+A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. Sandman has no batch signal for it, so it consults GitHub at the instant just before start time, and the dependent may start once the blocker is either Implemented into the dependent's Base branch, whatever its open or closed state, or `closed`, whatever the close reason. A merged pull request into the Base branch implements the blocker when it holds a native closing link to it or closes it with a body closing reference; a plain mention such as `Refs #N` never counts. A blocker implemented only into another base, or not implemented and still open, keeps the dependent blocked with the blocker named in `blocked_by`. Dependency resolution and the pre-launch recheck use this one rule, and an unreadable answer fails closed where the closure check did. References ADR-0069.
 _Avoid_: outside blocker, third-party blocker.
 
 **Agent**:

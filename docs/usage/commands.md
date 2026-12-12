@@ -96,7 +96,7 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 | `--reuse-session` | `false` | Only with `--continue`: explicitly reuse each continued row's prior conversation. OpenCode selects the exact prior session, falling back once to OpenCode `--continue` if it is unavailable; Claude Code resumes the exact recorded session with `--resume`, starting fresh if it is unavailable |
 | `--compact` | `false` | Only with `--continue` for issues: the first launch of each continued issue you selected compacts its Task, even under `task_compact_bytes`, archiving the original under the worktree's `.sandman/task-history/`. It is also the only way to compact a Task created before Sandman marked Tasks. See [Task compaction](configuration.md#task-compaction) |
 | `--dangerously-skip-permissions` | `true` for container runs, `false` for worktree runs | Skip permission checks for agent runs |
-| `--include-dependencies` | `false` | Auto-expand batch with transitive blockers |
+| `--include-dependencies` | `false` | Auto-expand batch with transitive blockers that are not yet satisfied (open and not Implemented into the Base branch) |
 | `--label` | — | Select issues by label |
 | `--query` | — | Select issues by GitHub search query |
 | `--prompt` | — | Inline prompt template (overrides file-based templates) |
