@@ -64,6 +64,11 @@ func cancelledSourcePR(workflow *github.CIFailedWorkflow, active bool) *github.P
 // workflow has the given managed CI evidence.
 func observeCancelledSource(t *testing.T, pr *github.PR, observation github.ManagedCIObservation, observeErr error, status *fakeGitHubStatus) lifecycleVerdict {
 	t.Helper()
+	return observeCancelledSourceWithLog(t, pr, observation, observeErr, status, nil)
+}
+
+func observeCancelledSourceWithLog(t *testing.T, pr *github.PR, observation github.ManagedCIObservation, observeErr error, status *fakeGitHubStatus, log events.EventLog) lifecycleVerdict {
+	t.Helper()
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
 			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
@@ -72,7 +77,7 @@ func observeCancelledSource(t *testing.T, pr *github.PR, observation github.Mana
 		observation: observation, err: observeErr,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard, githubStatus: status},
+		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(7_000, 0).UTC() },
@@ -131,8 +136,17 @@ func TestLifecycleObservation_InconclusiveFailureGuards(t *testing.T) {
 		active     bool
 		mergeState string
 		observeErr error
+		log        events.EventLog
 		check      func(*testing.T, lifecycleVerdict)
 	}{
+		{
+			name: "unreadable history cannot rule out a retained replacement", active: true, log: unreadableEventLog{},
+			check: func(t *testing.T, verdict lifecycleVerdict) {
+				if verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["gate"] != gateGitHubUnavailable {
+					t.Fatalf("verdict = %s/%v, want a fail-closed GitHub wait", verdict.status(), verdict.Evidence)
+				}
+			},
+		},
 		{
 			name: "no running CI keeps the inconclusive GitHub wait",
 			check: func(t *testing.T, verdict lifecycleVerdict) {
@@ -166,7 +180,8 @@ func TestLifecycleObservation_InconclusiveFailureGuards(t *testing.T) {
 			if test.mergeState != "" {
 				pr.MergeStateStatus = test.mergeState
 			}
-			test.check(t, observeCancelledSource(t, pr, observation, test.observeErr, &fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}))
+			test.check(t, observeCancelledSourceWithLog(t, pr, observation, test.observeErr,
+				&fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}, test.log))
 		})
 	}
 }
@@ -335,79 +350,109 @@ func TestLifecycleObservation_InconclusiveFailureResumesNormalPathWhenCIFinishes
 
 // A Run that the #3087 binary parked on github-unavailable for this cause
 // leaves the wait at its next scheduled attempt: before it nothing is read; at
-// it one githubstatus check runs and the Run waits on the running CI, without
-// carrying the GitHub recovery window or lookup error forward.
-func TestGitHubRecovery_LegacyInconclusiveWaitMovesToRunningCIAtNextAttempt(t *testing.T) {
-	started := time.Unix(1_800_000_000, 0).UTC()
-	runID := "run-legacy-3088"
-	workflow, observation := cancelledSourceCI("owner/repo", 17, "current-sha")
-	lookups := 0
-	client := &managedCILifecycleClient{
-		fakeGitHubClient: &fakeGitHubClient{
-			issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:        map[string]*github.PR{gateTestBranch: cancelledSourcePR(workflow, true)},
-			findPRHook: func() { lookups++ },
+// it one githubstatus check runs, and the Run waits on the CI that is still
+// running or, once CI is green, continues the ordinary flow. Neither carries
+// the GitHub recovery window or lookup error forward.
+func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) {
+	tests := []struct {
+		name   string
+		finish bool
+		check  func(*testing.T, lifecycleVerdict)
+	}{
+		{
+			name: "CI still running waits on it",
+			check: func(t *testing.T, verdict lifecycleVerdict) {
+				if verdict.Action != lifecycleAwait || verdict.Kind == lifecycleVerdictGitHubUnavailable ||
+					verdict.Evidence["gate"] != string(lifecycleGatePending) {
+					t.Fatalf("due verdict = %s/%v, want the current-head CI wait", verdict.status(), verdict.Evidence)
+				}
+			},
 		},
-		observation: observation,
+		{
+			name: "CI finished green continues to review", finish: true,
+			check: func(t *testing.T, verdict lifecycleVerdict) {
+				if verdict.Kind == lifecycleVerdictGitHubUnavailable || verdict.Evidence["reason"] != "REVIEW_REQUEST_REQUIRED" {
+					t.Fatalf("due verdict = %s/%v, want the ordinary green-PR review request", verdict.status(), verdict.Evidence)
+				}
+			},
+		},
 	}
-	status := &fakeGitHubStatus{report: github.StatusReport{Indicator: "none", Description: "All Systems Operational"}}
-	log := &spyEventLog{events: []events.Event{
-		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
-		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
-			"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
-			"reason": githubUnavailableReason, "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
-			githubRecoveryKey: map[string]any{
-				"protocol":                    githubRecoveryProtocol,
-				"window_started_unix_seconds": started.Unix(),
-				"next_attempt_unix_seconds":   started.Add(10 * time.Minute).Unix(),
-				"bound_unix_seconds":          started.Add(24 * time.Hour).Unix(),
-				"lookup_attempts":             1,
-				"lookup_error":                managedCIInconclusiveLookupError,
-				"status_checks":               0,
-			},
-		}},
-	}}
-	workDir := t.TempDir()
-	observe := func(now time.Time) lifecycleVerdict {
-		session := &runSession{
-			issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
-			deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
-			renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
-			opts: runSessionOptions{
-				now:         func() time.Time { return now },
-				currentHead: func(string) (string, error) { return "current-sha", nil },
-			},
-		}
-		return newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
-			WorkDir: workDir, Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			started := time.Unix(1_800_000_000, 0).UTC()
+			runID := "run-legacy-3088"
+			workflow, observation := cancelledSourceCI("owner/repo", 17, "current-sha")
+			pr := cancelledSourcePR(workflow, true)
+			lookups := 0
+			client := &managedCILifecycleClient{
+				fakeGitHubClient: &fakeGitHubClient{
+					issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					prs:        map[string]*github.PR{gateTestBranch: pr},
+					findPRHook: func() { lookups++ },
+				},
+				observation: observation,
+			}
+			status := &fakeGitHubStatus{report: github.StatusReport{Indicator: "none", Description: "All Systems Operational"}}
+			log := &spyEventLog{events: []events.Event{
+				{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
+				{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
+					"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
+					"reason": githubUnavailableReason, "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
+					githubRecoveryKey: map[string]any{
+						"protocol":                    githubRecoveryProtocol,
+						"window_started_unix_seconds": started.Unix(),
+						"next_attempt_unix_seconds":   started.Add(10 * time.Minute).Unix(),
+						"bound_unix_seconds":          started.Add(24 * time.Hour).Unix(),
+						"lookup_attempts":             1,
+						"lookup_error":                managedCIInconclusiveLookupError,
+						"status_checks":               0,
+					},
+				}},
+			}}
+			workDir := t.TempDir()
+			observe := func(now time.Time) lifecycleVerdict {
+				session := &runSession{
+					issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
+					deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+					renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true},
+					opts: runSessionOptions{
+						now:         func() time.Time { return now },
+						currentHead: func(string) (string, error) { return "current-sha", nil },
+					},
+				}
+				return newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+					WorkDir: workDir, Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
+				})
+			}
+
+			early := observe(started.Add(10*time.Minute - time.Second))
+			if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
+				t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
+			}
+			if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {
+				t.Fatalf("before the next attempt: PR lookups=%d managed CI reads=%d status checks=%d, want none",
+					lookups, len(client.requests), status.calls)
+			}
+
+			if test.finish {
+				pr.StatusCheckRollup, pr.CIFailedWorkflow, pr.CIExecutionID = "success", nil, "checks-b"
+				pr.CIHasActiveChecks, pr.CIActiveWorkflowChecks = false, nil
+			}
+			due := observe(started.Add(10 * time.Minute))
+			test.check(t, due)
+			if status.calls != 1 {
+				t.Fatalf("status checks = %d, want exactly one gating the scheduled attempt", status.calls)
+			}
+			for _, key := range []string{githubRecoveryKey, "lookup_error"} {
+				if _, ok := due.Evidence[key]; ok {
+					t.Fatalf("verdict carried stale GitHub recovery evidence %q: %v", key, due.Evidence)
+				}
+			}
+			for _, event := range log.events {
+				if event.RunID != runID {
+					t.Fatalf("observation recorded an event for another Run: %+v", event)
+				}
+			}
 		})
-	}
-
-	early := observe(started.Add(10*time.Minute - time.Second))
-	if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
-		t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
-	}
-	if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {
-		t.Fatalf("before the next attempt: PR lookups=%d managed CI reads=%d status checks=%d, want none",
-			lookups, len(client.requests), status.calls)
-	}
-
-	due := observe(started.Add(10 * time.Minute))
-	if due.Action != lifecycleAwait || due.Kind == lifecycleVerdictGitHubUnavailable ||
-		due.Evidence["gate"] != string(lifecycleGatePending) {
-		t.Fatalf("due verdict = %s/%v, want the current-head CI wait", due.status(), due.Evidence)
-	}
-	if status.calls != 1 {
-		t.Fatalf("status checks = %d, want exactly one gating the scheduled attempt", status.calls)
-	}
-	for _, key := range []string{githubRecoveryKey, "lookup_error"} {
-		if _, ok := due.Evidence[key]; ok {
-			t.Fatalf("CI wait carried stale GitHub recovery evidence %q: %v", key, due.Evidence)
-		}
-	}
-	for _, event := range log.events {
-		if event.RunID != runID {
-			t.Fatalf("observation recorded an event for another Run: %+v", event)
-		}
 	}
 }

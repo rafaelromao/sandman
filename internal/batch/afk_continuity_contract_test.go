@@ -2064,10 +2064,13 @@ func TestAFKContinuityContract_InconclusiveCIWithRunningCIWaitsOnCI(t *testing.T
 					continue
 				}
 				// Awaits persisted by the awaiting-row observer carry the gate but
-				// not always await_reason, so classify waits by gate.
+				// not always await_reason, so classify waits by gate. Only a CI
+				// wait after every GitHub wait counts: the Run leaves GitHub
+				// recovery for the running CI.
 				switch event.Payload["gate"] {
 				case gateGitHubUnavailable:
 					githubWaits++
+					ciWaits = 0
 				case string(lifecycleGatePending):
 					ciWaits++
 				}

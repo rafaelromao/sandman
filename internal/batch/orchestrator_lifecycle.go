@@ -1220,12 +1220,15 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// current-head CI that is still running: wait on that CI instead
 			// (issue #3088). Replacement executions and runner-shortage
 			// recovery keep their own handling. Decided after the predecessor
-			// anchor, which can open a shortage window above.
+			// anchor, which can open a shortage window above. Unreadable
+			// history cannot prove that no replacement is retained.
 			retained, _ := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
 			_, retainedReplacement := managedCIReplacementWait(retained)
 			if !managedCIReadFailed && strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") &&
+				s.operationHistoryReadable() &&
 				ciActive(pr, headSHA) && managedCIReplacement == nil && !retainedReplacement &&
-				s.managedCIShortage == nil && s.shortageCheckpoint == nil && s.shortageAnchor == nil {
+				s.managedCIShortage == nil && s.shortageCheckpoint == nil &&
+				(s.shortageAnchor == nil || !s.shortageAnchor.matchesPR(pr, headSHA)) {
 				ciFailureInconclusive = true
 			} else {
 				err, errLookup = managedCIErr, managedCIInconclusiveLookupError
