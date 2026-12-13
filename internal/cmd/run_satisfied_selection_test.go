@@ -424,3 +424,43 @@ func TestRun_EmptySelectedIssuesWithPromptStillResumesReadyContinuation(t *testi
 		t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
 	}
 }
+
+func TestRun_SelectedReadySpecificationExpandsChildren(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	addReadyContinuation(t, f)
+	fake := f.deps.GitHubClient.(*fakeGitHubClient)
+	fake.issues[43].Body = "## Children\n\n- #50\n"
+	fake.issues[50] = &github.Issue{Number: 50, State: "open", Title: "Child"}
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+			fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+			subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+		},
+		merged: map[string]map[int]int{"main": {43: 90}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "43")
+	if err != nil || !f.spy.req.ReadyContinuations[43] || !slices.Contains(f.spy.req.Dependencies[43], 50) || slices.Contains(gh.lookedUp, 43) {
+		t.Fatalf("err=%v dependencies=%v lookups=%v output=%s", err, f.spy.req.Dependencies, gh.lookedUp, out)
+	}
+}
+
+func TestRun_EmptySpecificationAfterPreparationDoesNotLaunchPromptOnly(t *testing.T) {
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			10: {Number: 10, State: "closed", Title: "Specification", Body: "## Children\n\n- #42\n"},
+			42: {Number: 42, State: "open", Title: "Implemented child"},
+		}),
+		merged: map[string]map[int]int{"main": {42: 70}},
+	}
+	spy, stderr, err := runSelection(t, gh, nil, "10", "--query", "is:closed", "--prompt", "Return only OK.")
+	if err == nil || !strings.Contains(err.Error(), "no issues selected") || spy.called {
+		t.Fatalf("err=%v called=%v stderr=%s", err, spy.called, stderr)
+	}
+}
+
+func TestBuildIssueQuery_RespectsExplicitClosedState(t *testing.T) {
+	if got := buildIssueQuery("", "is:closed"); got != "is:closed" {
+		t.Fatalf("query = %q, want is:closed", got)
+	}
+}

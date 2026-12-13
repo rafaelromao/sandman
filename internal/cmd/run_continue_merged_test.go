@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -186,5 +187,96 @@ func TestRun_Continue_PromotedRowsUseConfiguredBaseForSelection(t *testing.T) {
 	out, err := f.run(t, "--continue", "43", "44")
 	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{43}) || f.spy.req.BaseBranch != "develop" {
 		t.Fatalf("err=%v called=%v issues=%v base=%q output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.BaseBranch, out)
+	}
+}
+
+func TestRun_Continue_UsesSavedBaseForSelectionAndDependencies(t *testing.T) {
+	for _, include := range []bool{false, true} {
+		t.Run(fmt.Sprint("include-dependencies=", include), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+					42: {Number: 42, State: "open", BlockedBy: []int{50}},
+					50: {Number: 50, State: "open"},
+				}),
+				merged: map[string]map[int]int{"develop": {42: 71}, "main": {50: 72}},
+			}
+			f.deps.GitHubClient = gh
+			args := []string{"--continue", "42"}
+			if include {
+				args = append(args, "--include-dependencies")
+			}
+			out, err := f.run(t, args...)
+			if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || f.spy.req.BaseBranches[42] != "main" {
+				t.Fatalf("err=%v called=%v issues=%v bases=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.BaseBranches, out)
+			}
+			if slices.Contains(gh.lookupBases(), "develop") {
+				t.Fatalf("lookups used configured rather than saved Base: %v", gh.lookupBases())
+			}
+		})
+	}
+}
+
+func TestRun_Continue_LabelKeepsMergedContinuation(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open", Labels: []string{"bug"}},
+		}),
+		merged: map[string]map[int]int{"main": {42: 9}},
+	}
+	gh.prs = map[string]*github.PR{"42-fix-bug": {
+		Number: 9, State: "MERGED", Merged: true, Body: "Closes #42", HeadRefName: "42-fix-bug", BaseRefName: "main",
+	}}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "--label", "bug")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || f.spy.req.Mode[42] != batch.ModeContinue {
+		t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
+	}
+}
+
+func TestRun_Continue_MergedContinuationInPickerAndRange(t *testing.T) {
+	for _, args := range [][]string{{}, {"42:"}, {"--query", "author:me"}} {
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+					42: {Number: 42, State: "open"},
+				}),
+				merged: map[string]map[int]int{"main": {42: 9}},
+			}
+			gh.prs = map[string]*github.PR{"42-fix-bug": {
+				Number: 9, State: "MERGED", Merged: true, Body: "Closes #42", HeadRefName: "42-fix-bug", BaseRefName: "main",
+			}}
+			gh.searchIssuesResult = []github.Issue{{Number: 42, State: "open"}}
+			f.deps.GitHubClient = gh
+			f.deps.IsTTY = func() bool { return true }
+			f.deps.IssuePicker = &recordingIssuePicker{}
+			out, err := f.run(t, append([]string{"--continue"}, args...)...)
+			if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || f.spy.req.Mode[42] != batch.ModeContinue {
+				t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
+			}
+		})
+	}
+}
+
+func TestRun_Continue_GroupsSelectionByEffectiveBase(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+			44: {Number: 44, State: "open"},
+		}),
+		merged: map[string]map[int]int{"develop": {44: 71}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "42", "43", "44")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42, 43}) {
+		t.Fatalf("err=%v issues=%v output=%s", err, f.spy.req.Issues, out)
+	}
+	if got := gh.lookupBases(); !slices.Equal(got, []string{"main", "develop"}) {
+		t.Fatalf("lookup bases = %v, want one grouped lookup per base", got)
 	}
 }

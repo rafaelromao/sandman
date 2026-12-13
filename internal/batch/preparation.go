@@ -21,6 +21,8 @@ type Preparation struct {
 	// into to release their dependents. Empty means the repository's default
 	// branch, read from the live client only when a blocker needs it.
 	BaseBranch string
+	// BaseBranches overrides BaseBranch for preserved continuation rows.
+	BaseBranches map[int]string
 }
 
 // Preparer owns Specification discovery, closed-child filtering, and declared
@@ -72,8 +74,7 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	if len(issues) > 0 {
 		// Implemented state is read live for the same reason as below, and one
 		// filter serves every stage so a work item is looked up at most once.
-		implemented := NewImplementedFilter(p.live, input.BaseBranch, p.warnings)
-		issues, err = FilterSatisfiedIssuesAfterExpansion(ctx, issues, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, implemented, p.warnings)
+		issues, err = p.filterExpansionByBase(ctx, issues, input)
 		if err != nil {
 			return nil, err
 		}
@@ -98,6 +99,7 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	// what the command read earlier, and the default branch is not part of it.
 	dependencies.lookupClient = p.live
 	dependencies.resolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
+	dependencies.baseBranches = input.BaseBranches
 	resolved, err := dependencies.resolve(ctx, issues, input.IncludeDependencies, parents, fetches)
 	if err != nil {
 		return nil, fmt.Errorf("resolve dependencies: %w", err)
@@ -108,6 +110,48 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 		resolved.IssueTitles[number] = fetches.cache[number].Title
 	}
 	return resolved, nil
+}
+
+func (p *Preparer) filterExpansionByBase(ctx context.Context, expanded []int, input Preparation) ([]int, error) {
+	open, err := FilterClosedIssuesAfterExpansion(ctx, expanded, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, p.warnings)
+	if err != nil {
+		return nil, err
+	}
+	selected := make(map[int]struct{}, len(input.Issues))
+	for _, n := range input.Issues {
+		selected[n] = struct{}{}
+	}
+	groups := make(map[string][]int)
+	var bases []string
+	for _, n := range open {
+		if _, ok := selected[n]; ok {
+			continue
+		}
+		base := input.BaseBranches[n]
+		if base == "" {
+			base = input.BaseBranch
+		}
+		if _, ok := groups[base]; !ok {
+			bases = append(bases, base)
+		}
+		groups[base] = append(groups[base], n)
+	}
+	for _, base := range bases {
+		kept, _, err := NewImplementedFilter(p.live, base, p.warnings).Skip(ctx, groups[base])
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range kept {
+			selected[n] = struct{}{}
+		}
+	}
+	var result []int
+	for _, n := range open {
+		if _, ok := selected[n]; ok {
+			result = append(result, n)
+		}
+	}
+	return result, nil
 }
 
 // ErrAllExplicitClosed reports a selection left empty by closed or Implemented

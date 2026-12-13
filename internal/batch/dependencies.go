@@ -61,7 +61,8 @@ type DependencyResolver struct {
 	lookupClient github.Client
 	// resolveBase names the Base branch external blockers are Implemented
 	// into; nil means the repository's default branch.
-	resolveBase baseBranchResolver
+	resolveBase  baseBranchResolver
+	baseBranches map[int]string
 }
 
 func NewDependencyResolver(githubClient github.Client) *DependencyResolver {
@@ -101,6 +102,7 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		resolveBase = repositoryBaseBranch("", lookup)
 	}
 	satisfaction := newBlockerSatisfaction(lookup, resolveBase)
+	byBase := make(map[string]*blockerSatisfaction)
 
 	deps := make(map[int][]int, len(requested))
 	blocked := make(map[int][]int)
@@ -151,7 +153,15 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				external[blocker] = entry.issue.State
 			}
 		}
-		satisfied, err := satisfaction.satisfied(ctx, external)
+		rowSatisfaction := satisfaction
+		if base := strings.TrimSpace(r.baseBranches[issueNum]); base != "" {
+			rowSatisfaction = byBase[base]
+			if rowSatisfaction == nil {
+				rowSatisfaction = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
+				byBase[base] = rowSatisfaction
+			}
+		}
+		satisfied, err := rowSatisfaction.satisfied(ctx, external)
 		if err != nil {
 			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
 		}

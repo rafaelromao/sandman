@@ -1,0 +1,120 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/github"
+)
+
+func filterSelectionSatisfied(ctx context.Context, numbers []int, metadata, live github.Client, filter *selectionFilter, warnings io.Writer) ([]int, error) {
+	open, err := batch.FilterClosedIssues(ctx, numbers, metadata.SearchIssues, live.FetchIssue, warnings)
+	if err != nil {
+		return nil, err
+	}
+	kept, skipped, err := filter.Skip(ctx, open)
+	if err != nil {
+		return nil, err
+	}
+	if len(kept) == 0 && skipped > 0 {
+		return nil, batch.ErrAllExplicitClosed
+	}
+	return kept, nil
+}
+
+// selectionFilter groups fresh and continued candidates by the Base each row
+// will actually use. Merged continuations remain visible to the lifecycle.
+type selectionFilter struct {
+	client   github.Client
+	warnings io.Writer
+	base     string
+	bases    map[int]string
+	merged   map[int]struct{}
+	branches map[int]string
+	checked  map[int]bool
+	filters  map[string]*batch.ImplementedFilter
+}
+
+func newSelectionFilter(client github.Client, warnings io.Writer, base string, log []events.Event, continuing bool, repoRoot, worktreeDir string) *selectionFilter {
+	f := &selectionFilter{client: client, warnings: warnings, base: base, bases: map[int]string{}, merged: map[int]struct{}{}, branches: map[int]string{}, checked: map[int]bool{}, filters: map[string]*batch.ImplementedFilter{}}
+	if !continuing {
+		return f
+	}
+	last := map[int]events.Event{}
+	for _, event := range log {
+		if (event.Type == "run.started" || event.Type == "run.continued") && event.Issue > 0 {
+			last[event.Issue] = event
+		}
+	}
+	if strings.TrimSpace(worktreeDir) == "" {
+		worktreeDir = ".sandman/worktrees"
+	}
+	for n, event := range last {
+		branch, _ := payloadString(event.Payload, "branch")
+		saved, _ := payloadString(event.Payload, "base_branch")
+		if strings.TrimSpace(branch) != "" && strings.TrimSpace(saved) != "" && continuesInPreservedWorktree(repoRoot, worktreeDir, strings.TrimSpace(branch)) {
+			f.bases[n] = strings.TrimSpace(saved)
+			f.branches[n] = strings.TrimSpace(branch)
+		}
+	}
+	return f
+}
+
+func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, error) {
+	groups := map[string][]int{}
+	var order []string
+	for _, n := range numbers {
+		if branch := f.branches[n]; branch != "" && !f.checked[n] {
+			merged, err := batch.CheckPRMergedAtHead(ctx, f.client, branch, "")
+			if err != nil {
+				return nil, 0, fmt.Errorf("check merged status for issue #%d: %w", n, err)
+			}
+			f.checked[n] = true
+			if merged {
+				f.merged[n] = struct{}{}
+			}
+		}
+		if _, ok := f.merged[n]; ok {
+			continue
+		}
+		base := f.bases[n]
+		if base == "" {
+			base = f.base
+		}
+		if _, ok := groups[base]; !ok {
+			order = append(order, base)
+		}
+		groups[base] = append(groups[base], n)
+	}
+	allowed := map[int]struct{}{}
+	for n := range f.merged {
+		allowed[n] = struct{}{}
+	}
+	skipped := 0
+	for _, base := range order {
+		filter := f.filters[base]
+		if filter == nil {
+			filter = batch.NewImplementedFilter(f.client, base, f.warnings)
+			f.filters[base] = filter
+		}
+		kept, count, err := filter.Skip(ctx, groups[base])
+		if err != nil {
+			return nil, 0, err
+		}
+		skipped += count
+		for _, n := range kept {
+			allowed[n] = struct{}{}
+		}
+	}
+	var kept []int
+	for _, n := range numbers {
+		if _, ok := allowed[n]; ok {
+			kept = append(kept, n)
+		}
+	}
+	return kept, skipped, nil
+}

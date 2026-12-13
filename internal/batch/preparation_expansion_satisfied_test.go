@@ -170,3 +170,43 @@ func TestPreparer_DiscoveredReadyContinuationIsNotFiltered(t *testing.T) {
 		t.Fatalf("ready continuation was reported skipped: %s", warnings.String())
 	}
 }
+
+func TestPreparer_UsesEachRowsSavedBaseForExternalBlockers(t *testing.T) {
+	issues := map[int]*github.Issue{
+		10: {Number: 10, State: "open", BlockedBy: []int{50}},
+		20: {Number: 20, State: "open", BlockedBy: []int{50}},
+		50: {Number: 50, State: "open"},
+	}
+	live := &implementedLookupClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: issues},
+		merged:           map[string]map[int]int{"main": {50: 70}},
+	}
+	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
+		Issues: []int{10, 20}, BaseBranch: "develop", BaseBranches: map[int]string{10: "main"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(resolved.Released[10], []int{50}) || !reflect.DeepEqual(resolved.Blocked[20], []int{50}) {
+		t.Fatalf("released=%v blocked=%v, want #50 released for main and blocked for develop", resolved.Released, resolved.Blocked)
+	}
+	if !reflect.DeepEqual(live.lookups, []implementedLookupCall{{base: "main", issues: []int{50}}, {base: "develop", issues: []int{50}}}) {
+		t.Fatalf("lookups = %+v, want independent lookup per base", live.lookups)
+	}
+}
+
+func TestPreparer_UsesSavedBaseForDiscoveredContinuedChild(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"develop": {11: 70}}, defaultBranch: "main"}
+	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{
+		BaseBranch: "develop", BaseBranches: map[int]string{11: "main"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(resolved.Deps[10], []int{11, 12}) {
+		t.Fatalf("parent gate = %v, want both children", resolved.Deps[10])
+	}
+	if !reflect.DeepEqual(live.lookups, []implementedLookupCall{{base: "main", issues: []int{11}}, {base: "develop", issues: []int{12}}}) {
+		t.Fatalf("lookups = %+v, want one group per effective base", live.lookups)
+	}
+}
