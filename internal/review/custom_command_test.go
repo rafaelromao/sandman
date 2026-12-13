@@ -23,7 +23,7 @@ func startupLog(t *testing.T, cfg *config.Config) string {
 
 func reviewerConfig(reviewer string, agent config.Agent) *config.Config {
 	return &config.Config{
-		DefaultAgent:       reviewer,
+		DefaultReviewAgent: reviewer,
 		DefaultReviewModel: "m",
 		Agents:             map[string]config.Agent{reviewer: agent},
 	}
