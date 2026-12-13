@@ -12,7 +12,7 @@ import (
 
 // GitHub recovery (issue #2938). A pull-request lookup or refresh failure is
 // an external outage that usually recovers, so the Run waits instead of
-// failing. Recovery is attempted hourly; before each attempt the injected
+// failing. Recovery is attempted immediately and then every ten minutes. The
 // status checker reads GitHub's health from githubstatus.com and a reported
 // outage skips the attempt. Only 24 hours of continuous failed recovery end
 // the Run with GATE_LOOKUP_FAILED. The window is per RunID and lives in the
@@ -28,7 +28,7 @@ const (
 	githubRecoveryProtocol  = "github-recovery/v1"
 	ordinaryRetryKey        = "ordinary_retry"
 	ordinaryRetryProtocol   = "ordinary-retry/v1"
-	githubRecoveryInterval  = time.Hour
+	githubRecoveryInterval  = 10 * time.Minute
 	githubRecoveryBound     = 24 * time.Hour
 )
 
@@ -99,7 +99,7 @@ func selectedOrdinaryRetry(log events.EventLog, runID string) (ordinaryRetryStat
 	return selected, pending
 }
 
-// githubRecoverySpec binds the reusable recovery window to GitHub: an hourly
+// githubRecoverySpec binds the reusable recovery window to GitHub: a ten-minute
 // attempt, a 24-hour bound, and health judged by the components that make
 // pull-request lookups fail.
 var githubRecoverySpec = recoverySpec{
@@ -202,6 +202,28 @@ func (o *lifecycleObserver) githubRecoveryDisposition(base map[string]any, branc
 	return o.applyContinuityDisposition(row, wait, terminal)
 }
 
+// Retry the failed read itself, never the surrounding lifecycle decision:
+// registration and CI actions must not be replayed. Scheduled recovery already
+// checked health before the read.
+func (o *lifecycleObserver) retryPRRead(ctx context.Context, branch string, err error) (*github.PR, error) {
+	r := o.initialRecovery
+	if r == nil || ctx.Err() != nil {
+		return nil, err
+	}
+	now := o.runtimeNow()
+	r.WindowStarted = now
+	if !o.checkRecoveryStatus(ctx, githubRecoverySpec, (*recoveryWindow)(r), now) || ctx.Err() != nil {
+		return nil, err
+	}
+	pr, retryErr := lookupPRForExternalGate(ctx, o.deps.githubClient, branch)
+	if retryErr == nil {
+		*r = githubRecovery{}
+	} else {
+		r.LookupAttempts++
+	}
+	return pr, retryErr
+}
+
 // recordGitHubLookupFailure extends (or opens) the recovery window after a
 // failed lookup and selects the wait or, past the bound, the failure.
 func (o *lifecycleObserver) recordGitHubLookupFailure(request lifecycleObservationRequest, verdict lifecycleVerdict, recovery githubRecovery, open, unknown bool) lifecycleVerdict {
@@ -225,6 +247,6 @@ func (o *lifecycleObserver) recordGitHubLookupFailure(request lifecycleObservati
 		)
 	}
 	lookupError, _ := verdict.Evidence["lookup_error"].(string)
-	window, cause := o.extendRecoveryWindow(githubRecoverySpec, recoveryWindow(recovery), open, lookupError)
+	window, cause := o.extendRecoveryWindow(githubRecoverySpec, recoveryWindow(recovery), open || !recovery.WindowStarted.IsZero(), lookupError)
 	return o.githubRecoveryDisposition(verdict.Evidence, request.Branch, githubRecovery(window), cause)
 }

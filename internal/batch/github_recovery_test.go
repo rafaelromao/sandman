@@ -42,13 +42,17 @@ func TestGitHubRecovery_NilStatusPageClientIsUnreachable(t *testing.T) {
 
 // fakeGitHubStatus is the injected githubstatus.com health check.
 type fakeGitHubStatus struct {
-	report github.StatusReport
-	err    error
-	calls  int
+	onCheck func()
+	report  github.StatusReport
+	err     error
+	calls   int
 }
 
 func (f *fakeGitHubStatus) GitHubStatus(context.Context) (github.StatusReport, error) {
 	f.calls++
+	if f.onCheck != nil {
+		f.onCheck()
+	}
 	return f.report, f.err
 }
 
@@ -128,11 +132,21 @@ func githubRecoveryOf(t *testing.T, verdict lifecycleVerdict) githubRecovery {
 func TestGitHubRecovery_LookupFailureWaits(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
 	recovery := githubRecoveryOf(t, f.observe(t.Context()))
-	if !recovery.WindowStarted.Equal(f.now) || !recovery.NextAttempt.Equal(f.now.Add(githubRecoveryInterval)) {
-		t.Fatalf("recovery = %+v, want a window opened now with the next attempt in an hour", recovery)
+	if !recovery.WindowStarted.Equal(f.now) || !recovery.NextAttempt.Equal(f.now.Add(10*time.Minute)) {
+		t.Fatalf("recovery = %+v, want next attempt in ten minutes", recovery)
 	}
-	if f.lookups != 1 || f.status.calls != 0 {
-		t.Fatalf("lookups=%d status checks=%d, want the failed lookup only", f.lookups, f.status.calls)
+	if f.lookups != 2 || f.status.calls != 1 || recovery.LookupAttempts != 2 || recovery.StatusChecks != 1 {
+		t.Fatalf("lookups=%d status checks=%d recovery=%+v, want one verified retry", f.lookups, f.status.calls, recovery)
+	}
+}
+
+func TestGitHubRecovery_CancelDuringVerification(t *testing.T) {
+	f := newGitHubRecoveryFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.status.onCheck = cancel
+	if v := f.observe(ctx); v.Action != lifecycleAborted || f.lookups != 1 {
+		t.Fatalf("cancelled verification = %+v, lookups=%d; want abort without retry", v, f.lookups)
 	}
 }
 
@@ -295,7 +309,7 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationPersistsRecoveryWindow(t 
 		t.Fatalf("foreground observation = %s/%v, want a GitHub recovery wait", verdict.status(), verdict.Evidence)
 	}
 	if !windowOpenAtSleep {
-		t.Fatal("GitHub recovery window was not persisted before the first hourly sleep")
+		t.Fatal("GitHub recovery window was not persisted before the first sleep")
 	}
 	if !recoveryAtSleep.WindowStarted.Equal(f.now) || !recoveryAtSleep.NextAttempt.Equal(f.now.Add(githubRecoveryInterval)) {
 		t.Fatalf("recovery at first sleep = %+v, want window start %v and next attempt %v",
@@ -404,12 +418,12 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationRetainsOperation(t *testi
 
 // Before the next hourly attempt, observation neither looks up the pull
 // request nor checks GitHub's status, and the wait evidence is unchanged.
-func TestGitHubRecovery_NoAttemptBeforeNextHour(t *testing.T) {
+func TestGitHubRecovery_NoAttemptBeforeTenMinutes(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
 	first := githubRecoveryOf(t, f.observe(t.Context()))
-	f.now = f.now.Add(59 * time.Minute)
+	f.now = f.now.Add(10*time.Minute - time.Second)
 	second := githubRecoveryOf(t, f.observe(t.Context()))
-	if f.lookups != 1 || f.status.calls != 0 || second != first {
+	if f.lookups != 2 || f.status.calls != 1 || second != first {
 		t.Fatalf("lookups=%d status=%d recovery=%+v, want no attempt and the same window %+v", f.lookups, f.status.calls, second, first)
 	}
 }
@@ -417,15 +431,18 @@ func TestGitHubRecovery_NoAttemptBeforeNextHour(t *testing.T) {
 // A status page reporting an outage skips the lookup and keeps waiting.
 func TestGitHubRecovery_OutageSkipsLookup(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
-	first := githubRecoveryOf(t, f.observe(t.Context()))
 	f.status.report = github.StatusReport{Indicator: "major", Outage: true, Description: "Partial System Outage"}
-	f.now = f.now.Add(time.Hour)
+	first := githubRecoveryOf(t, f.observe(t.Context()))
+	if first.LookupAttempts != 1 || first.StatusChecks != 1 || first.LastStatus != "outage" {
+		t.Fatalf("initial outage should suppress immediate retry: %+v", first)
+	}
+	f.now = f.now.Add(10 * time.Minute)
 	recovery := githubRecoveryOf(t, f.observe(t.Context()))
-	if f.lookups != 1 || f.status.calls != 1 {
-		t.Fatalf("lookups=%d status=%d, want one status check and no lookup", f.lookups, f.status.calls)
+	if f.lookups != 1 || f.status.calls != 2 {
+		t.Fatalf("lookups=%d status=%d, want two checks and only original lookup", f.lookups, f.status.calls)
 	}
 	if !recovery.WindowStarted.Equal(first.WindowStarted) || !recovery.NextAttempt.Equal(f.now.Add(githubRecoveryInterval)) || recovery.LastStatus != "outage" {
-		t.Fatalf("recovery = %+v, want the same window, an outage record and the next attempt in an hour", recovery)
+		t.Fatalf("recovery = %+v, want the same window, an outage record and the next attempt in ten minutes", recovery)
 	}
 }
 
@@ -435,9 +452,9 @@ func TestGitHubRecovery_HealthyStatusAttemptsAndRecovers(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
 	githubRecoveryOf(t, f.observe(t.Context()))
 	f.client.findPRErr = nil
-	f.now = f.now.Add(time.Hour)
+	f.now = f.now.Add(10 * time.Minute)
 	verdict := f.observe(t.Context())
-	if f.status.calls != 1 || f.lookups != 2 {
+	if f.status.calls != 2 || f.lookups != 3 {
 		t.Fatalf("lookups=%d status=%d, want a status check then a lookup", f.lookups, f.status.calls)
 	}
 	if verdict.Action != lifecycleSuccess {
@@ -459,9 +476,9 @@ func TestGitHubRecovery_UnreachableStatusAttempts(t *testing.T) {
 				f.status = status
 			}
 			githubRecoveryOf(t, f.observe(t.Context()))
-			f.now = f.now.Add(time.Hour)
+			f.now = f.now.Add(10 * time.Minute)
 			recovery := githubRecoveryOf(t, f.observe(t.Context()))
-			if f.lookups != 2 || recovery.LookupAttempts != 2 || recovery.LastStatus != "unreachable" {
+			if f.lookups != 3 || recovery.LookupAttempts != 3 || recovery.LastStatus != "unreachable" {
 				t.Fatalf("lookups=%d recovery=%+v, want the lookup attempted on unknown health", f.lookups, recovery)
 			}
 		})
@@ -507,7 +524,7 @@ func TestGitHubRecovery_ContinueStartsFreshWindow(t *testing.T) {
 	_ = f.log.Log(events.Event{Type: "run.continued", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": previous}})
 	lookups, checks := f.lookups, f.status.calls
 	recovery := githubRecoveryOf(t, f.observe(t.Context()))
-	if f.lookups != lookups+1 || f.status.calls != checks {
+	if f.lookups != lookups+2 || f.status.calls != checks+1 {
 		t.Fatalf("continuation did not attempt immediately: lookups %d->%d status %d->%d", lookups, f.lookups, checks, f.status.calls)
 	}
 	if !recovery.WindowStarted.Equal(f.now) {
@@ -555,7 +572,7 @@ func TestGitHubRecovery_EstablishedDeadlineIsRetainedNotEnforced(t *testing.T) {
 }
 
 // A restarted scheduler recovers the wait as the window's bounded operation,
-// at its next hourly attempt, even when a retained CI deadline has expired.
+// at its next scheduled attempt, even when a retained CI deadline has expired.
 func TestGitHubRecovery_RestartRecoversWaitSchedule(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	recovery := githubRecovery{WindowStarted: now.Add(-2 * time.Hour), NextAttempt: now.Add(40 * time.Minute)}
@@ -612,13 +629,13 @@ func TestGitHubRecovery_PersistenceAndRestart(t *testing.T) {
 	if awaits() != 1 {
 		t.Fatalf("awaits = %d, want the opened window recorded", awaits())
 	}
-	f.now = f.now.Add(30 * time.Minute)
+	f.now = f.now.Add(5 * time.Minute)
 	githubRecoveryOf(t, observe())
 	if awaits() != 1 {
 		t.Fatalf("awaits = %d, want an unchanged skip not recorded", awaits())
 	}
 	// A restarted process reads the same window from the event log.
-	f.now = f.now.Add(30 * time.Minute)
+	f.now = f.now.Add(5 * time.Minute)
 	f.status.report.Outage = true
 	restarted := githubRecoveryOf(t, observe())
 	if !restarted.WindowStarted.Equal(first.WindowStarted) || awaits() != 2 {

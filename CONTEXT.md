@@ -230,8 +230,9 @@ _See_: GitHub recovery window, CI recovery window.
 
 **GitHub recovery window**:
 The bounded wait (`await_reason: github-unavailable`) a Run enters when a
-pull-request lookup or refresh fails, run on the **Recovery window**. Recovery is
-attempted hourly, each attempt skipped while githubstatus.com reports a GitHub
+pull-request lookup or refresh fails and immediate verification cannot recover
+it. Retry the read once immediately, then every ten minutes on the **Recovery
+window**, skipping attempts while githubstatus.com reports a GitHub
 outage in a pull-request lookup component (API Requests, Git Operations, Pull
 Requests or Actions); an unreachable status page attempts anyway. The window
 starts at its first failure, survives restart in the `run.await` evidence

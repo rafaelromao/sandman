@@ -184,9 +184,9 @@ func TestManagedObservationCadenceLeavesOtherSchedulesUnchanged(t *testing.T) {
 	}
 }
 
-// A GitHub recovery wait sleeps until its hourly attempt even when the driver
+// A GitHub recovery wait sleeps until its scheduled attempt even when the driver
 // falls back to the default 30-second cadence.
-func TestRowDriverGitHubRecoveryWaitKeepsHourlyScheduleUnderDefaultCadence(t *testing.T) {
+func TestRowDriverGitHubRecoveryWaitKeepsTenMinuteScheduleUnderDefaultCadence(t *testing.T) {
 	now := &rowDriverClockFake{now: time.Date(2026, time.October, 30, 3, 0, 0, 0, time.UTC)}
 	recovery := githubRecovery{WindowStarted: now.now, NextAttempt: now.now.Add(githubRecoveryInterval)}
 	var waits []time.Duration
@@ -197,7 +197,7 @@ func TestRowDriverGitHubRecoveryWaitKeepsHourlyScheduleUnderDefaultCadence(t *te
 		Awaiting: true, ReleaseAwaitCapacity: true,
 	})
 	if got.Result.Status != "failure" || len(waits) != 1 || waits[0] != githubRecoveryInterval {
-		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next hourly attempt", got.Result, waits)
+		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next recovery attempt", got.Result, waits)
 	}
 }
 

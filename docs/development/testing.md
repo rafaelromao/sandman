@@ -106,7 +106,7 @@ go test ./internal/batch -run 'AFKContinuityContract|GitHubRecovery|UsageLimit' 
 
 This covers waiting without spending ordinary retries, merge after recovery,
 bounded retries when recovery resolves nothing (including foreground waits),
-and preserves hourly status gating, the 24-hour recovery window, `--continue`,
+and preserves ten-minute status gating, the 24-hour recovery window, `--continue`,
 abort, retained operation evidence, and quota ownership.
 
 For the AFK continuity outcome table and its per-row behavior contract, run:
