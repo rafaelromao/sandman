@@ -2003,6 +2003,83 @@ func TestAFKContinuityContract_GitHubRecoveryResumesUnexplainedCIRepair(t *testi
 		t.Fatalf("CI_FAILURE ready continuations = %d over Runs %v, want exactly one continuation of a single started Run\nevents: %s",
 			repairs, runIDs, continuityEventSummary(outcome.events))
 	}
+	// runContinuityScenario does not check the scenario's expectations itself.
+	if outcome.verdict() != "merged" || outcome.launches != 2 || len(outcome.retryReasons()) != 0 || !outcome.waitedForGitHubRecovery() {
+		t.Fatalf("outcome = %s after %d launches with retries %v (GitHub wait %t), want merged after two launches, no retry and a GitHub wait\nevents: %s",
+			outcome.verdict(), outcome.launches, outcome.retryReasons(), outcome.waitedForGitHubRecovery(), continuityEventSummary(outcome.events))
+	}
+}
+
+// #3088: a Run whose failed check is inconclusive while current-head CI still
+// runs (a cancelled run's quality gate beside a newer run that is building)
+// waits on that CI, whether it observes it on entry or after GitHub recovers,
+// and merges once CI is green: one launch, one RunID, no retry.
+func TestAFKContinuityContract_InconclusiveCIWithRunningCIWaitsOnCI(t *testing.T) {
+	finishGreenAndMerge := func(g *continuityGitHub) {
+		g.update(func(pr *github.PR) {
+			pr.StatusCheckRollup, pr.CIFailedWorkflow, pr.CIExecutionID = "success", nil, "checks-b"
+			pr.CIHasActiveChecks, pr.CIActiveWorkflowChecks = false, nil
+		})
+		g.merge()
+	}
+	for _, tc := range []struct {
+		name        string
+		outage      bool
+		githubWaits int
+	}{
+		{name: "on entry"},
+		{name: "after a GitHub PR lookup outage", outage: true, githubWaits: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workflow, observation := cancelledSourceCI("owner/repo", continuityPR, "head-1")
+			pr := *cancelledSourcePR(workflow, true)
+			pr.Number, pr.HeadRefName, pr.HeadRefOid, pr.ReviewDecision = 0, "", "", "REVIEW_REQUIRED"
+			polls := []func(*continuityGitHub){finishGreenAndMerge}
+			if tc.outage {
+				polls = []func(*continuityGitHub){func(g *continuityGitHub) {
+					g.mu.Lock()
+					g.lookupErr = nil
+					g.runtimeOffset += githubRecoveryInterval
+					g.mu.Unlock()
+				}, finishGreenAndMerge}
+			}
+			outcome := runContinuityScenario(t, continuityScenario{
+				name: tc.name, pr: pr, retries: 3,
+				setup: func(g *continuityGitHub) { g.managedCI = &observation },
+				launches: []func(*continuityGitHub) string{func(g *continuityGitHub) string {
+					if tc.outage {
+						g.mu.Lock()
+						g.lookupErr = errors.New("gh pr list: exit status 1")
+						g.mu.Unlock()
+					}
+					return "success"
+				}},
+				polls: polls,
+			})
+			runIDs := map[string]bool{}
+			githubWaits, ciWaits := 0, 0
+			for _, event := range outcome.current() {
+				runIDs[event.RunID] = true
+				if event.Type != "run.await" {
+					continue
+				}
+				// Awaits persisted by the awaiting-row observer carry the gate but
+				// not always await_reason, so classify waits by gate.
+				switch event.Payload["gate"] {
+				case gateGitHubUnavailable:
+					githubWaits++
+				case string(lifecycleGatePending):
+					ciWaits++
+				}
+			}
+			if outcome.verdict() != "merged" || outcome.launches != 1 || len(outcome.retryReasons()) != 0 || len(runIDs) != 1 ||
+				githubWaits != tc.githubWaits || ciWaits == 0 {
+				t.Fatalf("outcome = %s after %d launches, retries %v, Runs %v, GitHub waits %d, CI waits %d; want merged after one launch, no retry, one Run, %d GitHub waits and a CI wait\nevents: %s",
+					outcome.verdict(), outcome.launches, outcome.retryReasons(), runIDs, githubWaits, ciWaits, tc.githubWaits,
+					continuityEventSummary(outcome.events))
+			}
+		})
+	}
 }
 
 func TestAFKContinuityContract_AdmissionOutagePreservesSelectedRetryBudget(t *testing.T) {
