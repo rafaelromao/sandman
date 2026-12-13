@@ -124,7 +124,7 @@ duration, abort fencing, or event-sourced lifecycle decisions.
 ### Diagnosed CI recovery
 
 A qualified CI repair stall releases execution capacity into `ci-recovery`.
-The runtime stays quiet until its next hourly attempt. Reported Actions outages
+The runtime waits ten minutes between attempts. Reported Actions outages
 skip the attempt; healthy or unreachable status allows live PR and job
 revalidation. Sandman records mutation intent before rerunning the failed job
 and confirms the replacement job and dependent quality gate by read-back.
@@ -164,7 +164,7 @@ the existing `CI_WAIT_TIMEOUT` hold. If the replacement lookup is
 inconclusive, the runtime only re-reads inside the window. The client reports
 `already-running`, `accepted-unconfirmed` and ambiguous transport results as
 possibly committed: the runtime looks for the replacement and never repeats
-the request for that source attempt. A further request is at most hourly and
+the request for that source attempt. A further request waits at least ten minutes and
 needs fresh shortage evidence on a newer execution. A definitive permission
 or eligibility refusal ends the Run with `CI_RERUN_REFUSED`.
 
@@ -296,11 +296,14 @@ fails closed into a wait. Exhausted remediation of unusable CI wait state
 (`CI_WAIT_STATE_ERROR`) stays terminal.
 
 A failed pull-request lookup or refresh (`gh` exit status, API 5xx, timeout,
-network error) is an external outage, not evidence about the pull request. The
-Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
+network error) does not establish an outage or the pull request's state.
+Before waiting, check githubstatus.com and retry just the failed read once
+unless it reports an outage. A successful read goes straight to normal
+lifecycle selection without replaying registration or CI actions. Otherwise
+the Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
 whether or not a review or CI operation was established; an established
 operation is retained with its deadline unchanged and judged only after
-GitHub answers again. Recovery is attempted hourly. Before each attempt the
+GitHub answers again. Recovery is attempted every ten minutes. Before each attempt the
 runtime reads GitHub's health from githubstatus.com: a major or critical
 incident, or a degraded API Requests, Git Operations, Pull Requests or Actions
 component, skips the attempt; a healthy or unreachable status page lets it
@@ -312,7 +315,7 @@ does the Run finish `failure` with `GATE_LOOKUP_FAILED`. Restart rehydrates the
 window and its next attempt from the event fold; the scheduler treats the
 24-hour bound as the wait's operation deadline. `sandman run <n> --continue`
 is a new RunID: it attempts observation immediately and opens a fresh 24-hour
-window. Explicit abort ends the wait at once. The window, its hourly cadence,
+window. Explicit abort ends the wait at once. The window, its ten-minute cadence,
 the 24-hour bound, the health gate and the restart rehydration are a reusable
 recovery window (`recovery_window.go`); each recovery supplies its spec,
 health-gate components and verdicts. GitHub recovery is its first user and
@@ -444,7 +447,7 @@ is never satisfied by a pending delegated request or a daemon slot.
 Transient observation failures may retry an already-established identity-valid
 CI/review operation within its original deadline and bounded recovery budget.
 A failed pull-request lookup or refresh is a separate GitHub recovery wait and
-does not require prior operation evidence; it uses the hourly, status-gated
+does not require prior operation evidence; it uses the ten-minute, status-gated
 attempts and 24-hour bound specified above. No poll, lookup retry, admission
 delay, executor reconstruction, or restart renews an operation's authorized
 lifetime.
@@ -514,7 +517,7 @@ remains terminal even when local commits have not been pushed.
 Implementation quota waits use a validated provider reset time when the selected
 agent strategy supplies one; otherwise they retain ten-minute fallback polling.
 The review daemon keeps its separate daemon-wide quota schedule, at the review
-agent's trusted provider reset or ten-minute fallback probes. Hourly
+agent's trusted provider reset or ten-minute fallback probes. Ten-minute
 GitHub recovery attempts with the outage gate and the standalone review cycle's
 own plan also keep their schedules; the 30-second cadence changes only the
 interval between ordinary managed observations. It applies to default and new

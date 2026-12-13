@@ -458,8 +458,8 @@ func TestShortageRecovery_WindowSurvivesTheReplacementWait(t *testing.T) {
 	h.persist(t, wait)
 
 	// The replacement also misses a hosted runner: the same window holds the
-	// next request until an hour after the first.
-	h.now = started.Add(10 * time.Minute)
+	// next request until ten minutes after the first.
+	h.now = started.Add(10*time.Minute - time.Second)
 	h.client.observation = shortageObservation(2)
 	h.client.retainedFinished = true
 	held := h.observe(t, lifecycleObservationRequest{})
@@ -467,15 +467,15 @@ func TestShortageRecovery_WindowSurvivesTheReplacementWait(t *testing.T) {
 	if !ok || held.Action != lifecycleAwait || len(h.client.reruns) != 1 {
 		t.Fatalf("second shortage = %+v with %d reruns, want a quiet wait in the same window", held, len(h.client.reruns))
 	}
-	if !state.Window.WindowStarted.Equal(started) || !state.Window.NextAttempt.Equal(started.Add(time.Hour)) {
-		t.Fatalf("window = %+v, want the original start and the next request an hour after the first", state.Window)
+	if !state.Window.WindowStarted.Equal(started) || !state.Window.NextAttempt.Equal(started.Add(10*time.Minute)) {
+		t.Fatalf("window = %+v, want the original start and the next request ten minutes after the first", state.Window)
 	}
 	h.persist(t, held)
 
-	h.now = started.Add(time.Hour)
+	h.now = started.Add(10 * time.Minute)
 	rerun := h.observe(t, lifecycleObservationRequest{})
 	if len(h.client.reruns) != 2 || h.client.reruns[1].Attempt != 2 {
-		t.Fatalf("reruns = %+v (verdict %+v), want an hourly request for the newer attempt", h.client.reruns, rerun)
+		t.Fatalf("reruns = %+v (verdict %+v), want a request for the newer attempt at ten minutes", h.client.reruns, rerun)
 	}
 }
 
@@ -706,7 +706,7 @@ func TestShortageRecovery_PermanentRefusalEndsTheRun(t *testing.T) {
 	}
 }
 
-func TestShortageRecovery_ActionsOutageSkipsTheHour(t *testing.T) {
+func TestShortageRecovery_ActionsOutageSkipsTenMinutes(t *testing.T) {
 	status := &outageStatus{}
 	h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
 	h.status = status
@@ -715,8 +715,8 @@ func TestShortageRecovery_ActionsOutageSkipsTheHour(t *testing.T) {
 
 	state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
 	if len(h.client.reruns) != 0 || status.checks != 1 || !ok || state.LastOutcome != "skipped-github-actions-outage" ||
-		!state.Window.NextAttempt.Equal(h.now.Add(time.Hour)) {
-		t.Fatalf("verdict = %+v with %d reruns, want the hour skipped during an Actions outage", verdict, len(h.client.reruns))
+		!state.Window.NextAttempt.Equal(h.now.Add(10*time.Minute)) {
+		t.Fatalf("verdict = %+v with %d reruns, want ten minutes skipped during an Actions outage", verdict, len(h.client.reruns))
 	}
 }
 
@@ -797,14 +797,14 @@ func TestShortageRecovery_ContinuationStartsAFreshWindowWithoutReplay(t *testing
 	h.client.observation = shortageObservation(2)
 	held := h.observe(t, lifecycleObservationRequest{})
 	next, ok := ciRecoveryNextAttempt(held.Evidence)
-	if len(h.client.reruns) != 1 || !ok || !next.Equal(start.Add(time.Hour+31*time.Second)) {
-		t.Fatalf("continued request must wait out predecessor's hour: %+v", held)
+	if len(h.client.reruns) != 1 || !ok || !next.Equal(start.Add(10*time.Minute+31*time.Second)) {
+		t.Fatalf("continued request must wait out predecessor's interval: %+v", held)
 	}
 	h.persist(t, held)
 	h.now = next
 	h.observe(t, lifecycleObservationRequest{})
 	if len(h.client.reruns) != 2 || h.client.reruns[1].Attempt != 2 {
-		t.Fatalf("reruns = %+v, want a request for a newer attempt after the hour", h.client.reruns)
+		t.Fatalf("reruns = %+v, want a request for a newer attempt after ten minutes", h.client.reruns)
 	}
 }
 
@@ -916,7 +916,7 @@ func TestShortageRecovery_RestartRestoresTheWindow(t *testing.T) {
 	if !state.Window.WindowStarted.Equal(started) || !state.bound().Equal(started.Add(24*time.Hour)) ||
 		!state.Window.NextAttempt.Equal(started.Add(managedObservationInterval)) ||
 		state.Replacement == nil || state.Replacement.Attempt != 2 ||
-		!state.nextWrite().Equal(started.Add(time.Hour)) {
+		!state.nextWrite().Equal(started.Add(10*time.Minute)) {
 		t.Fatalf("restored state = %+v, want deadline, next attempt, replacement and next request", state)
 	}
 	if _, blocked := fold.blocked(ciShortageExecutionFrom(shortageSource(1))); !blocked {

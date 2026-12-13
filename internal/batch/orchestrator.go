@@ -1499,7 +1499,7 @@ func WithVerifyPath(v VerifyPathFunc) OrchestratorOpt {
 	return func(o *Orchestrator) { o.verifyPath = v }
 }
 
-// WithGitHubStatus sets the GitHub health check that gates hourly recovery
+// WithGitHubStatus sets the GitHub health check that gates recovery
 // attempts after a failed pull-request lookup. Production wiring passes the
 // githubstatus.com client; without it every attempt proceeds, so tests make
 // no network calls.

@@ -1026,6 +1026,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	var err error
 	if pr == nil {
 		pr, err = s.lifecyclePRForBranch(ctx, branch)
+		if err != nil {
+			pr, err = s.retryPRRead(ctx, branch, err)
+		}
 	}
 	knownHead := ""
 	if currentHeadErr == nil && hostPathsReady {
@@ -1107,6 +1110,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// changes. Refresh after a confirmed head change or successful
 			// observation before allowing the gate to terminalize.
 			refreshedPR, refreshErr := lookupPRForExternalGate(ctx, s.deps.githubClient, branch)
+			if refreshErr != nil {
+				refreshedPR, refreshErr = s.retryPRRead(ctx, branch, refreshErr)
+			}
 			if refreshErr != nil {
 				if s.deps.errorLog != nil {
 					fmt.Fprintf(s.deps.errorLog, "warning: external gate refresh for branch %q: %v\n", branch, refreshErr)

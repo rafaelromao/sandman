@@ -4315,20 +4315,17 @@ func (c *recoveringGateClient) FindPRByBranch(context.Context, string) (*github.
 
 func TestHandleExternalGateInitialLookupErrorRecoversToPending(t *testing.T) {
 	client := &recoveringGateClient{}
+	health := &fakeGitHubStatus{}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{githubClient: client, githubStatus: health, errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 
-	// Issue #2938: the failed lookup waits for GitHub to recover. The next
-	// observation sees the recovered live gate and awaits it.
-	observedLifecycle4205 := session.observeLifecycleForTest(context.Background(), t.TempDir(), gateTestBranch, "", "run-test")
-	status, extras, handled := observedLifecycle4205.status(), observedLifecycle4205.Evidence, observedLifecycle4205.handled()
-	if !handled || status != "await" || extras["gate"] != gateGitHubUnavailable {
-		t.Fatalf("lookup error = (%q, %#v, %t), want a GitHub recovery wait", status, extras, handled)
+	observed := session.observeLifecycleForTest(t.Context(), t.TempDir(), gateTestBranch, "", "run-test")
+	status, extras, handled := observed.status(), observed.Evidence, observed.handled()
+	if health.calls != 1 {
+		t.Fatalf("health checks = %d, want one before retry", health.calls)
 	}
-	observedLifecycle4212 := session.observeLifecycleForTest(context.Background(), t.TempDir(), gateTestBranch, "", "run-test")
-	status, extras, handled = observedLifecycle4212.status(), observedLifecycle4212.Evidence, observedLifecycle4212.handled()
 	if !handled || status != "await" {
 		t.Fatalf("recovered gate = (%q, %#v, %t), want await on retry", status, extras, handled)
 	}

@@ -92,7 +92,7 @@ Use `transient-network-timeout` only for a verified network timeout. Use `transi
 In a managed run, if your confirmed transient rerun still fails on the same
 job and you have no remaining corrective work, checkpoint the diagnosis and
 rerun result, then return. Sandman decides whether the stalled repair qualifies
-for hourly runtime recovery. Leave further reruns and polling to Sandman.
+for runtime recovery every ten minutes. Leave further reruns and polling to Sandman.
 Continue to own a different failure or a changed head. A saved blocker or a
 promise to repair is not a corrective action.
 

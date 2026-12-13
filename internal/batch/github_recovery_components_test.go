@@ -10,7 +10,7 @@ import (
 
 // GitHub recovery runs on the reusable recovery window and keeps its own
 // health judgement: the components that make pull-request lookups fail,
-// requested from the injected status checker before each hourly attempt
+// requested from the injected status checker before each recovery attempt
 // (issue #3009).
 func TestGitHubRecovery_AsksTheStatusCheckerForPullRequestLookupComponents(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
@@ -26,13 +26,13 @@ func TestGitHubRecovery_AsksTheStatusCheckerForPullRequestLookupComponents(t *te
 	}
 
 	githubRecoveryOf(t, observe())
-	if len(status.requested) != 0 {
-		t.Fatalf("the first failure checked status %d times, want a window opened with no check", len(status.requested))
+	if len(status.requested) != 1 || !slices.Equal(status.requested[0], github.PullRequestLookupComponents()) {
+		t.Fatalf("initial health checks = %v, want PR lookup components", status.requested)
 	}
 	f.now = f.now.Add(githubRecoveryInterval)
 	githubRecoveryOf(t, observe())
-	if len(status.requested) != 1 || !slices.Equal(status.requested[0], github.PullRequestLookupComponents()) || status.plainCalls != 0 {
-		t.Fatalf("status requests = %v (plain calls %d), want one request for the pull-request lookup components %v",
+	if len(status.requested) != 2 || !slices.Equal(status.requested[1], github.PullRequestLookupComponents()) || status.plainCalls != 0 {
+		t.Fatalf("status requests = %v (plain calls %d), want two requests for the pull-request lookup components %v",
 			status.requested, status.plainCalls, github.PullRequestLookupComponents())
 	}
 
@@ -42,7 +42,7 @@ func TestGitHubRecovery_AsksTheStatusCheckerForPullRequestLookupComponents(t *te
 	lookups := f.lookups
 	f.now = f.now.Add(githubRecoveryInterval)
 	recovery := githubRecoveryOf(t, observe())
-	if f.lookups != lookups || recovery.LastStatus != "outage" || !recovery.NextAttempt.Equal(f.now.Add(time.Hour)) {
+	if f.lookups != lookups || recovery.LastStatus != "outage" || !recovery.NextAttempt.Equal(f.now.Add(10*time.Minute)) {
 		t.Fatalf("lookups %d→%d, recovery = %+v, want the attempt skipped on an outage", lookups, f.lookups, recovery)
 	}
 }

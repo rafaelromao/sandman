@@ -25,8 +25,8 @@ Reviewer quota recovery remains daemon-wide, schedules at the review agent's
 trusted provider reset or ten minutes, and probes once after a daemon restart.
 Quota phrases come only from `.sandman/agent-quota.md`, loaded per launch and
 passed to the agent strategy; never add phrase literals or package-level phrase
-state. A failed pull-request lookup waits (`github-unavailable`)
-with hourly, githubstatus.com-gated attempts and a 24-hour per-RunID bound before
+state. Retry a failed PR read once immediately, then every ten minutes
+(`github-unavailable`), with githubstatus.com gating and a 24-hour per-RunID bound before
 `GATE_LOOKUP_FAILED`; `--continue` opens a fresh window. Failed agent attempts
 without an established CI/review wait do not consume ordinary retries while
 GitHub is unavailable; normal retry handling resumes after recovery. Recognized
@@ -42,7 +42,7 @@ closed at once. Claim files may be unlinked only while held and only for
 event-terminal Runs; claimants revalidate the locked inode against the path.
 Diagnosed CI recovery is separate from PR lookup recovery. Follow
 [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md): qualify from matching
-confirmed receipts, preserve the hourly schedule and hard bound on restart,
+confirmed receipts, preserve the ten-minute schedule and hard bound on restart,
 and append intent before mutation. Unreadable history authorizes no rerun.
 Verified hosted-runner shortages qualify without a receipt under ADR-0064's
 shortage path. Its intent fence also applies across manual continuations.

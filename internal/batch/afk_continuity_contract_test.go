@@ -2361,7 +2361,7 @@ func TestAFKContinuityContract_StallSurvivesGitHubOutageAndRestart(t *testing.T)
 
 // A confirmed helper rerun that still fails remains implementation-owned work
 // until its unchanged repair stalls. That qualified stall enters the bounded
-// runtime recovery window; a later hourly rerun that turns green returns to
+// runtime recovery window; a later scheduled rerun that turns green returns to
 // ordinary lifecycle selection so review-request delivery can continue.
 func TestAFKContinuityContract_StalledConfirmedCIRerunResumesAfterRuntimeRecovery(t *testing.T) {
 	now := time.Date(2026, time.November, 23, 12, 0, 0, 0, time.UTC)
@@ -2422,19 +2422,19 @@ func TestAFKContinuityContract_StalledConfirmedCIRerunResumesAfterRuntimeRecover
 		t.Fatal(err)
 	}
 
-	now = now.Add(time.Hour)
+	now = now.Add(10 * time.Minute)
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	recovered := e.observeAwaitingRowLifecycle(context.Background(), row)
 	state, valid := ciRecoveryFromEvidence(recovered.Evidence)
 	if recovered.Action != lifecycleAwait || !valid || state.LastRerunOutcome != "confirmed" ||
 		state.Window.StatusChecks != 1 || len(client.rerunCalls) != 1 {
-		t.Fatalf("hourly runtime rerun = %s/%v reruns=%v, want one confirmed recovery attempt", recovered.status(), recovered.Evidence, client.rerunCalls)
+		t.Fatalf("scheduled runtime rerun = %s/%v reruns=%v, want one confirmed recovery attempt", recovered.status(), recovered.Evidence, client.rerunCalls)
 	}
 	if err := e.persistObservedAwait(context.Background(), row, recovered.Evidence); err != nil {
 		t.Fatal(err)
 	}
 
-	now = now.Add(time.Hour)
+	now = now.Add(10 * time.Minute)
 	pr.StatusCheckRollup = "success"
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	next := e.observeAwaitingRowLifecycle(context.Background(), row)

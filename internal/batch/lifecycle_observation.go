@@ -60,8 +60,9 @@ type lifecycleObservation interface {
 
 type lifecycleObserver struct {
 	*runSession
-	outcomes     continuityTable
-	ciRecoveryPR *github.PR
+	outcomes        continuityTable
+	ciRecoveryPR    *github.PR
+	initialRecovery *githubRecovery
 	// managedCIShortage is the verified current-head runner shortage the
 	// latest decision observed; the runtime may recover it instead of
 	// relaunching the implementor.
@@ -1354,6 +1355,10 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 			return verdict
 		}
 	}
+	o.initialRecovery = nil
+	if !recovering && !recoveryUnknown && !request.UsageLimitReached {
+		o.initialRecovery = &recovery
+	}
 	verdict := o.decideLifecycleForAttempt(
 		ctx,
 		request.WorkDir,
@@ -1365,6 +1370,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		request.AfterAgentAttempt,
 		request.CIRerunAction,
 	)
+	o.initialRecovery = nil
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
 	if (o.managedCIIdentityChanged || o.retiredAwaitCI) && verdict.Action == lifecycleAwait {
@@ -1519,7 +1525,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 					}
 					if recovering {
 						// A GitHub recovery wait selected here has not been
-						// persisted: record its window before the hourly
+						// persisted: record its window before the scheduled
 						// sleep, so a restart cannot reopen the 24-hour
 						// bound. Persist it as observed, with the retained
 						// operation and its original deadline. Every other
@@ -1560,7 +1566,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 			interval = plan[index]
 		}
 		if next, ok := githubRecoveryNextAttempt(verdict.Evidence); ok {
-			// Sleep until the next hourly recovery attempt.
+			// Sleep until the next recovery attempt.
 			interval = max(next.Sub(o.runtimeNow()), 0)
 		} else if next, ok := ciRecoveryNextAttempt(verdict.Evidence); ok {
 			interval = max(next.Sub(o.runtimeNow()), 0)
