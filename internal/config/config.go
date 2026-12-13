@@ -21,6 +21,7 @@ var ErrBreakingContract = errors.New("config contract migration required")
 const (
 	DefaultAgent            = "opencode"
 	DefaultModel            = "opencode/big-pickle"
+	DefaultReviewAgent      = "opencode"
 	DefaultReviewModel      = "opencode/big-pickle"
 	DefaultBuildToolsPreset = "generic"
 	DefaultReviewCommand    = ""
@@ -46,14 +47,11 @@ const (
 
 // Config holds the loaded Sandman configuration.
 type Config struct {
-	DefaultAgent string `yaml:"agent"`
-	DefaultModel string `yaml:"model"`
-	Variant      string `yaml:"variant"`
-	// DefaultReviewAgent is retained for source compatibility only. Review
-	// runs always use DefaultAgent; the legacy YAML key is ignored.
-	DefaultReviewAgent string `yaml:"-"`
-	DefaultReviewModel string `yaml:"review_model,omitempty"`
-	reviewModelDerived bool
+	DefaultAgent       string `yaml:"agent"`
+	DefaultModel       string `yaml:"model"`
+	Variant            string `yaml:"variant"`
+	DefaultReviewAgent string `yaml:"review_agent"`
+	DefaultReviewModel string `yaml:"review_model"`
 	ReviewVariant      string `yaml:"review_variant"`
 	BuildTools         string `yaml:"build_tools"`
 	ReviewCommand      string `yaml:"review_command"`
@@ -340,6 +338,7 @@ func SupportedKeys() []string {
 		"agent",
 		"model",
 		"variant",
+		"review_agent",
 		"review_model",
 		"review_variant",
 		"build_tools",
@@ -373,6 +372,7 @@ func Load(path string) (*Config, error) {
 		DefaultAgent          string           `yaml:"agent"`
 		DefaultModel          string           `yaml:"model"`
 		Variant               string           `yaml:"variant"`
+		DefaultReviewAgent    string           `yaml:"review_agent"`
 		DefaultReviewModel    string           `yaml:"review_model"`
 		ReviewVariant         string           `yaml:"review_variant"`
 		BuildTools            string           `yaml:"build_tools"`
@@ -408,8 +408,8 @@ func Load(path string) (*Config, error) {
 		DefaultAgent:          raw.DefaultAgent,
 		DefaultModel:          raw.DefaultModel,
 		Variant:               strings.TrimSpace(raw.Variant),
+		DefaultReviewAgent:    raw.DefaultReviewAgent,
 		DefaultReviewModel:    raw.DefaultReviewModel,
-		reviewModelDerived:    strings.TrimSpace(raw.DefaultReviewModel) == "",
 		ReviewVariant:         strings.TrimSpace(raw.ReviewVariant),
 		BuildTools:            raw.BuildTools,
 		ContextErrorPhrases:   raw.ContextErrorPhrases,
@@ -523,8 +523,11 @@ func Load(path string) (*Config, error) {
 	if strings.TrimSpace(cfg.DefaultAgent) == "" {
 		cfg.DefaultAgent = DefaultAgent
 	}
+	if strings.TrimSpace(cfg.DefaultReviewAgent) == "" {
+		cfg.DefaultReviewAgent = DefaultReviewAgent
+	}
 	if strings.TrimSpace(cfg.DefaultReviewModel) == "" {
-		cfg.DefaultReviewModel = cfg.defaultReviewModelFor(cfg.DefaultAgent)
+		cfg.DefaultReviewModel = cfg.defaultReviewModelFor(cfg.DefaultReviewAgent)
 	}
 	cfg.Agent = cfg.DefaultAgent
 	cfg.AgentProviders = make(map[string]Agent, len(BuiltInAgentPresets))
@@ -645,11 +648,7 @@ func normalizeContextErrorPhrases(phrases []string) ([]string, error) {
 // The temp file is chmod'd to 0600 so the persisted config keeps its
 // owner-only mode.
 func Save(path string, cfg *Config) error {
-	persisted := *cfg
-	if persisted.reviewModelDerived {
-		persisted.DefaultReviewModel = ""
-	}
-	data, err := yaml.Marshal(&persisted)
+	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
@@ -775,6 +774,8 @@ func (c *Config) GetValue(key string) (string, error) {
 		return c.DefaultModel, nil
 	case "variant":
 		return strings.TrimSpace(c.Variant), nil
+	case "review_agent":
+		return c.EffectiveReviewAgent(), nil
 	case "review_model":
 		return c.EffectiveReviewModel(), nil
 	case "review_variant":
@@ -849,22 +850,22 @@ func (c *Config) SetValue(key, value string) error {
 	}
 	switch normalized {
 	case "agent":
-		agent := strings.TrimSpace(value)
-		if _, err := c.ResolveAgentProvider(agent); err != nil {
+		if _, err := c.ResolveAgentProvider(strings.TrimSpace(value)); err != nil {
 			return err
 		}
-		if c.reviewModelDerived {
-			c.DefaultReviewModel = c.defaultReviewModelFor(agent)
-		}
-		c.DefaultAgent = agent
+		c.DefaultAgent = strings.TrimSpace(value)
 		c.Agent = c.DefaultAgent
 	case "model":
 		c.DefaultModel = value
 	case "variant":
 		c.Variant = strings.TrimSpace(value)
+	case "review_agent":
+		if _, err := c.ResolveAgentProvider(strings.TrimSpace(value)); err != nil {
+			return err
+		}
+		c.DefaultReviewAgent = strings.TrimSpace(value)
 	case "review_model":
 		c.DefaultReviewModel = value
-		c.reviewModelDerived = strings.TrimSpace(value) == ""
 	case "review_variant":
 		c.ReviewVariant = strings.TrimSpace(value)
 	case "build_tools":
@@ -995,10 +996,14 @@ func (c *Config) EffectiveReviewCommand() string {
 	return c.ReviewCommand
 }
 
-// EffectiveReviewAgent returns the configured agent used for review runs.
+// EffectiveReviewAgent returns the configured review agent, falling back to
+// DefaultAgent and finally the DefaultAgent constant.
 func (c *Config) EffectiveReviewAgent() string {
 	if c == nil {
 		return DefaultAgent
+	}
+	if name := strings.TrimSpace(c.DefaultReviewAgent); name != "" {
+		return name
 	}
 	if name := strings.TrimSpace(c.DefaultAgent); name != "" {
 		return name
@@ -1023,32 +1028,23 @@ func (c *Config) EffectiveReviewTimeout() int {
 }
 
 // EffectiveReviewModel returns the configured review model, falling back to
-// the configured agent preset's default.
+// DefaultModel (which itself stays empty unless configured to preserve the
+// per-agent default).
 func (c *Config) EffectiveReviewModel() string {
 	if c == nil {
 		return ""
 	}
-	model, _ := c.ReviewModelForAgent(c.DefaultAgent)
-	return model
-}
-
-// ReviewModelForAgent resolves the review model for agentName and reports
-// whether review_model was explicitly configured.
-func (c *Config) ReviewModelForAgent(agentName string) (string, bool) {
-	if c == nil {
-		return "", false
+	if model := strings.TrimSpace(c.DefaultReviewModel); model != "" {
+		return model
 	}
-	if model := strings.TrimSpace(c.DefaultReviewModel); model != "" && !c.reviewModelDerived {
-		return model, true
-	}
-	return c.defaultReviewModelFor(agentName), false
+	return strings.TrimSpace(c.DefaultModel)
 }
 
 // defaultReviewModelFor returns the review model used when review_model is
-// unset: the default model of the configured agent's built-in preset. Agents
+// unset: the default model of the review agent's built-in preset. Agents
 // without a preset default keep the historical DefaultReviewModel.
-func (c *Config) defaultReviewModelFor(agentName string) string {
-	agent, err := c.ResolveAgentProvider(strings.TrimSpace(agentName))
+func (c *Config) defaultReviewModelFor(reviewAgent string) string {
+	agent, err := c.ResolveAgentProvider(strings.TrimSpace(reviewAgent))
 	if err == nil {
 		if model := DefaultModelForAgent(agent.Preset); model != "" {
 			return model

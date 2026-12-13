@@ -23,6 +23,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
@@ -259,6 +260,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			if !variantSet {
 				variant = strings.TrimSpace(cfg.Variant)
 			}
+			agentFlag, _ := cmd.Flags().GetString("agent")
 			promptArgsRaw, _ := cmd.Flags().GetStringArray("prompt-arg")
 			promptArgs := make(map[string]string)
 			for _, arg := range promptArgsRaw {
@@ -303,7 +305,10 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				return MarkUsage(fmt.Errorf("--run-id cannot be combined with issue selection, --label, or --query"))
 			}
 
-			agentName := strings.TrimSpace(cfg.DefaultAgent)
+			agentName := strings.TrimSpace(agentFlag)
+			if agentName == "" {
+				agentName = strings.TrimSpace(cfg.DefaultAgent)
+			}
 			if agentName == "" {
 				agentName = strings.TrimSpace(cfg.Agent)
 			}
@@ -311,7 +316,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := validateRunAgentModel(cfg, agentName, modelFlag, agentCfg); err != nil {
+			if err := validateRunAgentModel(cfg, agentName, agentFlag, modelFlag, agentCfg); err != nil {
 				return err
 			}
 
@@ -900,6 +905,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 	cmd.Flags().String("model", "", "Override agent model for built-in presets")
 	cmd.Flags().String("variant", "", "Override implementation model variant")
 	cmd.Flags().String("run-id", "", "Batch-level identifier for prompt-only runs; must start with a letter and contain only alphanumeric characters, hyphens, and underscores (max 64 chars); cannot be combined with issue selection")
+	cmd.Flags().String("agent", "", "Agent to run: a built-in preset ("+strings.Join(scaffold.KnownAgents, ", ")+") or a custom provider under agents")
 	cmd.Flags().String("base-branch", "", "Base branch to fetch from origin before each AgentRun starts")
 	cmd.Flags().StringArray("prompt-arg", nil, "Custom template substitution KEY=VALUE (repeatable)")
 
