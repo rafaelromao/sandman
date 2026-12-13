@@ -73,11 +73,11 @@ sandman run 41 42 43
 
 If #41 is closed and #42 is Implemented, only #43 runs.
 
-A selection that names only closed or Implemented work items fails with `all explicit issues are closed or implemented`, the same way a selection of only closed work items always has. An open-ended range such as `42:` tolerates it, and a label or query that finds nothing left reports `no issues selected`. The picker does not list Implemented work items. A `--query` that asks for closed work items (`is:closed` or `state:closed`) is not filtered by Implemented state.
+A selection that names only closed or Implemented work items fails with `all explicit issues are closed or implemented`, the same way a selection of only closed work items always has. An open-ended range such as `42:` tolerates it, and a label or query that finds nothing left reports `no issues selected`. The picker does not list Implemented work items. Closed results of a `--query` asking for `is:closed` or `state:closed` remain selectable; any open results are still filtered.
 
 A Specification keeps running when some of its children are skipped: an Implemented child leaves the batch like a closed one and the Specification's completion gate stops waiting for it. If every child is skipped, the Specification runs on its own.
 
-Sandman judges Implemented against the same Base branch as the Run: the `--base-branch` flag, else `git.base_branch`, else the repository's default branch (a `--continue` run does not apply `git.base_branch`). If GitHub cannot say whether a work item is Implemented, or cannot name the default branch (set `git.base_branch` or pass `--base-branch`), the command fails instead of guessing. Ready continuations that resume earlier Runs are never filtered.
+Sandman judges fresh work against its Base branch: the `--base-branch` flag, else `git.base_branch`, else the repository's default branch. With `--continue`, newly promoted rows use that same Base; continued rows retain their saved Base. If GitHub cannot say whether a work item is Implemented, or cannot name the default branch (set `git.base_branch` or pass `--base-branch`), the command fails instead of guessing. Ready continuations that resume earlier Runs are never filtered.
 
 Because Sandman skips Implemented work items the way it skips closed ones, rework on an Implemented work item goes in a new work item.
 

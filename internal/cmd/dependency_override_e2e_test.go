@@ -235,6 +235,7 @@ case "${1:-}" in
       case "$number" in
         420) printf '%s\n' '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"nodes":[{"number":42}]}}}}}' ; exit 0 ;;
         1000) printf '%s\n' '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"nodes":[{"number":100}]}}}}}' ; exit 0 ;;
+        "") printf '%s\n' '{"data":{"repository":{}}}' ; exit 0 ;;
       esac
     fi
     ;;

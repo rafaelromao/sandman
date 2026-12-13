@@ -152,3 +152,21 @@ func TestPreparer_ReadyContinuationsAreNeverFilteredByImplementedState(t *testin
 		t.Fatalf("Issues = %v with %d lookups, want the ready continuation kept without a lookup", resolved.Issues, len(live.lookups))
 	}
 }
+
+func TestPreparer_DiscoveredReadyContinuationIsNotFiltered(t *testing.T) {
+	live := &implementedLookupClient{merged: map[string]map[int]int{"main": {11: 70}}, defaultBranch: "main"}
+	var warnings bytes.Buffer
+	resolved, err := preparedSpecification(t, live, &warnings, Preparation{BaseBranch: "main", ReadyIssues: []int{11}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(resolved.Deps[10], []int{11, 12}) {
+		t.Fatalf("parent gate = %v, want both children", resolved.Deps[10])
+	}
+	if !reflect.DeepEqual(live.lookups, []implementedLookupCall{{base: "main", issues: []int{12}}}) {
+		t.Fatalf("lookups = %+v, want only fresh child #12", live.lookups)
+	}
+	if strings.Contains(warnings.String(), "Issue #11") {
+		t.Fatalf("ready continuation was reported skipped: %s", warnings.String())
+	}
+}

@@ -55,6 +55,20 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	if err != nil {
 		return nil, fmt.Errorf("resolve specifications: %w", err)
 	}
+	// A ready continuation can also be discovered as a child. Remove it from
+	// both closure and Implemented filtering before joining it back below.
+	ready := make(map[int]struct{}, len(input.ReadyIssues))
+	for _, n := range input.ReadyIssues {
+		ready[n] = struct{}{}
+	}
+	expanded := issues
+	fresh := make([]int, 0, len(issues))
+	for _, n := range issues {
+		if _, ok := ready[n]; !ok {
+			fresh = append(fresh, n)
+		}
+	}
+	issues = fresh
 	if len(issues) > 0 {
 		// Implemented state is read live for the same reason as below, and one
 		// filter serves every stage so a work item is looked up at most once.
@@ -62,6 +76,19 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 		issues, err = FilterSatisfiedIssuesAfterExpansion(ctx, issues, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, implemented, p.warnings)
 		if err != nil {
 			return nil, err
+		}
+	}
+	admitted := make(map[int]struct{}, len(issues)+len(ready))
+	for _, n := range issues {
+		admitted[n] = struct{}{}
+	}
+	for n := range ready {
+		admitted[n] = struct{}{}
+	}
+	issues = make([]int, 0, len(expanded)+len(input.ReadyIssues))
+	for _, n := range expanded {
+		if _, ok := admitted[n]; ok {
+			issues = append(issues, n)
 		}
 	}
 	issues = uniqueIssues(append(issues, input.ReadyIssues...))

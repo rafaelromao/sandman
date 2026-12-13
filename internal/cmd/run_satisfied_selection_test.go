@@ -319,3 +319,108 @@ func TestRun_AReadyContinuationIsNotFilteredByImplementedState(t *testing.T) {
 		t.Fatalf("looked up %v, want only the selected #44 and never the ready #43", gh.lookedUp)
 	}
 }
+
+func TestRun_SelectedReadyContinuationIsNeverLookedUp(t *testing.T) {
+	for _, args := range [][]string{{"43"}, {"--label", "bug"}, {"43:"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			_, readyRunID := addReadyContinuation(t, f)
+			fake := f.deps.GitHubClient.(*fakeGitHubClient)
+			fake.issues[43] = &github.Issue{Number: 43, State: "open", Title: "Ready", Labels: []string{"bug"}}
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+					fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+					subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+				},
+				merged: map[string]map[int]int{"main": {43: 90}},
+			}
+			f.deps.GitHubClient = gh
+			out, err := f.run(t, args...)
+			if err != nil || !f.spy.called || !f.spy.req.ReadyContinuations[43] || f.spy.req.RunIDs[43] != readyRunID {
+				t.Fatalf("err=%v called=%v request=%+v output=%s", err, f.spy.called, f.spy.req, out)
+			}
+			if slices.Contains(gh.lookedUp, 43) || strings.Contains(out, "Issue #43 is implemented") {
+				t.Fatalf("ready #43 looked up or skipped: %v, %s", gh.lookedUp, out)
+			}
+		})
+	}
+}
+
+func TestRun_PickerOffersReadyContinuationWithoutLookingItUp(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	addReadyContinuation(t, f)
+	fake := f.deps.GitHubClient.(*fakeGitHubClient)
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+			fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+			subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+		},
+		merged: map[string]map[int]int{"main": {43: 90}},
+	}
+	picker := &recordingIssuePicker{}
+	f.deps.GitHubClient = gh
+	f.deps.IssuePicker = picker
+	f.deps.IsTTY = func() bool { return true }
+	out, err := f.run(t)
+	if err != nil || !f.spy.req.ReadyContinuations[43] || !slices.Contains(picker.offered, 43) || slices.Contains(gh.lookedUp, 43) {
+		t.Fatalf("err=%v picker=%v lookups=%v output=%s", err, picker.offered, gh.lookedUp, out)
+	}
+}
+
+func TestRun_ReadyContinuationDiscoveredInSpecificationIsNotLookedUp(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	addReadyContinuation(t, f)
+	fake := f.deps.GitHubClient.(*fakeGitHubClient)
+	fake.issues[10] = &github.Issue{Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #43\n"}
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+			fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+			subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+		},
+		merged: map[string]map[int]int{"main": {43: 90}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "10")
+	if err != nil || !f.spy.req.ReadyContinuations[43] || !slices.Contains(f.spy.req.Dependencies[10], 43) || slices.Contains(gh.lookedUp, 43) {
+		t.Fatalf("err=%v dependencies=%v lookups=%v output=%s", err, f.spy.req.Dependencies, gh.lookedUp, out)
+	}
+}
+
+func TestRun_QuotedClosedTokenFiltersOpenSearchResults(t *testing.T) {
+	gh := newSatisfiedSelectionGitHub()
+	gh.searchIssuesResult = []github.Issue{{Number: 41, State: "closed"}, {Number: 42, State: "open"}, {Number: 43, State: "open"}}
+	gh.merged["main"][41] = 71
+	spy, stderr, err := runSelection(t, gh, nil, "--query", `label:"QA is:closed follow-up"`)
+	requireSelected(t, spy, stderr, err, 41, 43)
+	if !slices.Equal(gh.lookedUp, []int{42, 43}) {
+		t.Fatalf("looked up %v, want only open results", gh.lookedUp)
+	}
+}
+
+func TestRun_EmptySelectedIssuesDoNotBecomePromptOnly(t *testing.T) {
+	gh := newSatisfiedSelectionGitHub()
+	gh.issues[43].State = "closed"
+	spy, stderr, err := runSelection(t, gh, nil, "--label", "bug", "--prompt", "Return only OK.")
+	if err == nil || !strings.Contains(err.Error(), "no issues selected") || spy.called {
+		t.Fatalf("err=%v called=%v stderr=%s", err, spy.called, stderr)
+	}
+}
+
+func TestRun_EmptySelectedIssuesWithPromptStillResumesReadyContinuation(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	addReadyContinuation(t, f)
+	fake := f.deps.GitHubClient.(*fakeGitHubClient)
+	fake.issues[42].Labels = []string{"bug"}
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+			fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+			subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+		},
+		merged: map[string]map[int]int{"main": {42: 70, 43: 90}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--label", "bug", "--prompt", "Return only OK.")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{43}) || !f.spy.req.ReadyContinuations[43] {
+		t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
+	}
+}

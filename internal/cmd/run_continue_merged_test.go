@@ -143,10 +143,8 @@ func (c *failingFindPRClient) FindPRByBranch(_ context.Context, _ string) (*gith
 	return nil, c.err
 }
 
-// A merged continuation is ready work: it is never asked about, and the rest of
-// the selection is judged against the default branch, because --continue does not
-// take the Base branch from git.base_branch.
-func TestRun_Continue_KeepsAMergedContinuationBesideAnImplementedIssueAndJudgesItAgainstTheDefaultBranch(t *testing.T) {
+// Merged continuations retain their saved Base; fresh rows use the configured Base.
+func TestRun_Continue_KeepsAMergedContinuationBesideAnImplementedIssueAndJudgesItAgainstTheConfiguredBranch(t *testing.T) {
 	f := newCompactFixture(t, nil)
 	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
 	gh := &implementedPlanningGitHub{
@@ -167,10 +165,26 @@ func TestRun_Continue_KeepsAMergedContinuationBesideAnImplementedIssueAndJudgesI
 	if err != nil || !f.spy.called || len(f.spy.req.Issues) != 1 || f.spy.req.Issues[0] != 42 {
 		t.Fatalf("err = %v, batch ran = %t with issues %v, want only the merged continuation #42\n%s", err, f.spy.called, f.spy.req.Issues, out)
 	}
-	if !strings.Contains(out, "Issue #43 is implemented (PR #70 merged into main), skipping") {
-		t.Fatalf("output = %q, want #43 skipped as Implemented into the default branch", out)
+	if !strings.Contains(out, "Issue #43 is implemented (PR #71 merged into develop), skipping") {
+		t.Fatalf("output = %q, want #43 skipped as Implemented into the configured branch", out)
 	}
-	if !slices.Equal(gh.lookedUp, []int{43}) || !slices.Equal(gh.lookupBases(), []string{"main"}) {
-		t.Fatalf("looked up %v against %v, want only #43 against main", gh.lookedUp, gh.lookupBases())
+	if !slices.Equal(gh.lookedUp, []int{43}) || !slices.Equal(gh.lookupBases(), []string{"develop"}) {
+		t.Fatalf("looked up %v against %v, want only #43 against develop", gh.lookedUp, gh.lookupBases())
+	}
+}
+
+func TestRun_Continue_PromotedRowsUseConfiguredBaseForSelection(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			43: {Number: 43, State: "open"}, 44: {Number: 44, State: "open"},
+		}),
+		merged: map[string]map[int]int{"main": {43: 70}, "develop": {44: 71}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "43", "44")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{43}) || f.spy.req.BaseBranch != "develop" {
+		t.Fatalf("err=%v called=%v issues=%v base=%q output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.BaseBranch, out)
 	}
 }
