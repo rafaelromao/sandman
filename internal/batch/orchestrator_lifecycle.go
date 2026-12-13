@@ -96,6 +96,10 @@ type implementationPRFacts struct {
 	requireReview      bool
 	blindReview        bool
 	outcomes           continuityTable
+	// ciFailureInconclusive reports that the managed CI evidence for the
+	// PR's failed workflow was read but is inconclusive. While current-head
+	// CI is still running, the failed check is not yet authoritative.
+	ciFailureInconclusive bool
 }
 
 // lifecycleDecision is the outcome of decideImplementationPRLifecycle. The
@@ -204,7 +208,7 @@ func decideImplementationPRLifecycle(in implementationPRFacts) lifecycleDecision
 			completionFailure: true,
 		}
 	case lifecycleGateFailed, lifecycleGatePending, lifecycleGateReady:
-		decision := decideRecoverableLifecycleWithOutcomes(outcomes, gate, in.pr, in.headSHA, in.repository, in.retainedEvidence, in.reviewRequested, in.reviewResolverLive, in.attemptStatus, in.afterAgentAttempt)
+		decision := decideRecoverableLifecycleWithOutcomes(outcomes, gate, in.pr, in.headSHA, in.repository, in.retainedEvidence, in.reviewRequested, in.reviewResolverLive, in.attemptStatus, in.afterAgentAttempt, in.ciFailureInconclusive)
 		if in.blindReview && !in.retainedEvidence.stateError &&
 			strings.EqualFold(in.pr.HeadRefOid, in.headSHA) && in.headSHA != "" &&
 			strings.EqualFold(strings.TrimSpace(in.pr.StatusCheckRollup), "success") &&
@@ -217,7 +221,7 @@ func decideImplementationPRLifecycle(in implementationPRFacts) lifecycleDecision
 				// aggregate reviewDecision need not contain a formal approval,
 				// but approval cannot make a blocked/unknown head mergeable.
 				if strings.EqualFold(strings.TrimSpace(in.pr.MergeStateStatus), "CLEAN") {
-					return decideRecoverableLifecycleWithOutcomes(outcomes, lifecycleGateReady, in.pr, in.headSHA, in.repository, in.retainedEvidence, false, false, in.attemptStatus, in.afterAgentAttempt)
+					return decideRecoverableLifecycleWithOutcomes(outcomes, lifecycleGateReady, in.pr, in.headSHA, in.repository, in.retainedEvidence, false, false, in.attemptStatus, in.afterAgentAttempt, in.ciFailureInconclusive)
 				}
 				return decision
 			}
@@ -365,10 +369,10 @@ func retainedCIRerunPrerequisiteMatches(payload, prerequisite map[string]any) bo
 }
 
 func decideRecoverableLifecycle(gate lifecycleGate, pr *github.PR, headSHA, repository string, evidence retainedReviewEvidence, reviewRequested bool, attemptStatus string, afterAgentAttempt bool) lifecycleDecision {
-	return decideRecoverableLifecycleWithOutcomes(continuityOutcomes, gate, pr, headSHA, repository, evidence, reviewRequested, false, attemptStatus, afterAgentAttempt)
+	return decideRecoverableLifecycleWithOutcomes(continuityOutcomes, gate, pr, headSHA, repository, evidence, reviewRequested, false, attemptStatus, afterAgentAttempt, false)
 }
 
-func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifecycleGate, pr *github.PR, headSHA, repository string, evidence retainedReviewEvidence, reviewRequested, reviewResolverLive bool, attemptStatus string, afterAgentAttempt bool) lifecycleDecision {
+func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifecycleGate, pr *github.PR, headSHA, repository string, evidence retainedReviewEvidence, reviewRequested, reviewResolverLive bool, attemptStatus string, afterAgentAttempt, ciFailureInconclusive bool) lifecycleDecision {
 	if outcomes == nil {
 		outcomes = continuityOutcomes
 	}
@@ -424,6 +428,27 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 			extras[ciRerunActionKey] = action.payload()
 			extras["reason"] = "CI_FAILURE"
 			extras["next_action"] = "wait for the identified current-head workflow run to finish, then resume implementation-owned CI remediation"
+			extras["gate"] = string(lifecycleGatePending)
+			extras["await"] = true
+			return applyResolvingLifecycleOutcome(
+				outcomes, []continuityRow{{gate: continuityGateCurrentHeadCI, cause: causeResolving}},
+				lifecycleDecision{action: lifecycleAwait, gate: lifecycleGatePending, handled: true, extras: extras},
+				string(lifecycleGatePending), evidence.payload,
+			)
+		}
+		if ciFailureInconclusive && ciActive(pr, headSHA) {
+			// The failed workflow's evidence was read but is inconclusive and
+			// current-head CI is still running: a newer execution can
+			// supersede the failed check. Wait on that CI and judge the
+			// evidence again when it finishes (issue #3088).
+			extras := cloneLifecycleExtras(evidence.payload)
+			if extras == nil {
+				extras = map[string]any{}
+			}
+			extras["pull_request"] = pr.Number
+			extras["head_sha"] = pr.HeadRefOid
+			extras["reason"] = "CI_FAILURE"
+			extras["next_action"] = "wait for the running current-head CI to finish, then judge the failed check again"
 			extras["gate"] = string(lifecycleGatePending)
 			extras["await"] = true
 			return applyResolvingLifecycleOutcome(
@@ -1045,6 +1070,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	var managedCISourceFailure map[string]any
 	confirmedIndependentCI := false
 	managedCIObservationUnknown := false
+	var managedCIErr error
+	managedCIReadFailed := false
+	ciFailureInconclusive := false
 	gate := lifecycleGateNone
 	refreshUnavailable := false
 	// errLookup names the read behind err when it is not the PR lookup.
@@ -1167,10 +1195,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			managedCISource = nil
 		}
 		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil && managedCI.Error != nil {
-			err, errLookup = managedCI.Error, managedCIInconclusiveLookupError
-			if managedCI.Failure.ReadFailed {
-				errLookup = managedCIReadFailedLookupError
-			}
+			managedCIErr, managedCIReadFailed = managedCI.Error, managedCI.Failure.ReadFailed
 		}
 		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
 			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
@@ -1188,6 +1213,29 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 				return s.ciShortageUnavailable(branch, logErr)
 			}
 			s.shortageCheckpoint = &state
+		}
+		if managedCIErr != nil {
+			// Inconclusive evidence from a successful read is not a GitHub
+			// outage while a failed check is not yet superseded by
+			// current-head CI that is still running: wait on that CI instead
+			// (issue #3088). Replacement executions and runner-shortage
+			// recovery keep their own handling. Decided after the predecessor
+			// anchor, which can open a shortage window above. Unreadable
+			// history cannot prove that no replacement is retained.
+			retained, _ := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+			_, retainedReplacement := managedCIReplacementWait(retained)
+			if !managedCIReadFailed && strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") &&
+				s.operationHistoryReadable() &&
+				ciActive(pr, headSHA) && managedCIReplacement == nil && !retainedReplacement &&
+				s.managedCIShortage == nil && s.shortageCheckpoint == nil &&
+				(s.shortageAnchor == nil || !s.shortageAnchor.matchesPR(pr, headSHA)) {
+				ciFailureInconclusive = true
+			} else {
+				err, errLookup = managedCIErr, managedCIInconclusiveLookupError
+				if managedCIReadFailed {
+					errLookup = managedCIReadFailedLookupError
+				}
+			}
 		}
 	}
 	if s.shortageCheckpoint != nil && pr != nil {
@@ -1536,6 +1584,8 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		requireReview:      strings.TrimSpace(s.renderCfg.ReviewCommand) != "",
 		blindReview:        s.blindReviewMode(),
 		outcomes:           s.continuityTable(),
+
+		ciFailureInconclusive: ciFailureInconclusive,
 	})
 	deferredDeadlineGate := ""
 	deferredDeadlineEvidence := map[string]any(nil)

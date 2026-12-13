@@ -160,15 +160,11 @@ func (s *WorktreeSandbox) Start(opts SandboxStart) error {
 				}
 			}
 			if s.workDirExists() {
-				addCmd := exec.Command("git", "worktree", "add", "-f", s.workDir, s.branch)
-				addCmd.Dir = s.repoPath
-				if out, err := addCmd.CombinedOutput(); err != nil {
+				if out, err := runWorktreeMutation(s.repoPath, "add", "-f", s.workDir, s.branch); err != nil {
 					return fmt.Errorf("git worktree add (reattach): %w\n%s", err, out)
 				}
 			} else {
-				addCmd := exec.Command("git", "worktree", "add", s.workDir, s.branch)
-				addCmd.Dir = s.repoPath
-				if out, err := addCmd.CombinedOutput(); err != nil {
+				if out, err := runWorktreeMutation(s.repoPath, "add", s.workDir, s.branch); err != nil {
 					return fmt.Errorf("git worktree add (recreate): %w\n%s", err, out)
 				}
 			}
@@ -224,9 +220,7 @@ overrideCleanup:
 		}
 
 		if overrideRecreate {
-			removeCmd := exec.Command("git", "worktree", "remove", "--force", s.workDir)
-			removeCmd.Dir = s.repoPath
-			if out, err := removeCmd.CombinedOutput(); err != nil {
+			if out, err := RemoveGitWorktree(s.repoPath, s.workDir); err != nil {
 				return fmt.Errorf("remove stale worktree: %w\n%s", err, out)
 			}
 		} else if s.workDirExists() {
@@ -311,7 +305,7 @@ overrideCleanup:
 	// eliminates the delete-recreate window entirely (the existing
 	// branch is never deleted) and shrinks the attach window to the
 	// single git command boundary.
-	var addCmd *exec.Cmd
+	var addArgs []string
 	if BranchExists(s.repoPath, s.branch) {
 		// If the parent is on the branch, detach so the branch is
 		// not "checked out" in the parent when we add the worktree.
@@ -323,16 +317,15 @@ overrideCleanup:
 				return fmt.Errorf("detach HEAD in main repo to release %s: %w\n%s", s.branch, err, out)
 			}
 		}
-		addCmd = exec.Command("git", "worktree", "add", "-f", s.workDir, s.branch)
+		addArgs = []string{"-f", s.workDir, s.branch}
 	} else {
 		startPoint, err := s.worktreeStartPoint()
 		if err != nil {
 			return fmt.Errorf("resolve run worktree base: %w", err)
 		}
-		addCmd = exec.Command("git", "worktree", "add", "-b", s.branch, s.workDir, startPoint)
+		addArgs = []string{"-b", s.branch, s.workDir, startPoint}
 	}
-	addCmd.Dir = s.repoPath
-	if out, err := addCmd.CombinedOutput(); err != nil {
+	if out, err := runWorktreeMutation(s.repoPath, "add", addArgs...); err != nil {
 		return fmt.Errorf("git worktree add: %w\n%s", err, out)
 	}
 	return s.configureGitIdentity()
@@ -578,12 +571,12 @@ func fastForwardUnheldBaseBranch(repoPath, sourceBranch, remoteRef string) error
 	if err != nil {
 		return fmt.Errorf("create temporary worktree path: %w", err)
 	}
-	if out, err := runGitCommand(repoPath, "worktree", "add", tempDir, sourceBranch); err != nil {
+	if out, err := runWorktreeMutation(repoPath, "add", tempDir, sourceBranch); err != nil {
 		_ = os.Remove(tempDir)
 		return fmt.Errorf("check out base branch for fast-forward: %w\n%s", err, out)
 	}
 	mergeOut, mergeErr := runGitCommand(tempDir, "merge", "--ff-only", remoteRef)
-	removeOut, removeErr := runGitCommand(repoPath, "worktree", "remove", "--force", tempDir)
+	removeOut, removeErr := RemoveGitWorktree(repoPath, tempDir)
 	if removeErr != nil {
 		return fmt.Errorf("remove temporary base worktree: %w\n%s", removeErr, removeOut)
 	}
@@ -658,6 +651,38 @@ func runGitCommand(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
+}
+
+// RemoveGitWorktree removes the specified worktree without racing Sandman's
+// worktree creation in other processes or linked checkouts of the same repo.
+func RemoveGitWorktree(repoPath, path string) ([]byte, error) {
+	return runWorktreeMutation(repoPath, "remove", "--force", path)
+}
+
+func runWorktreeMutation(repoPath, operation string, args ...string) ([]byte, error) {
+	// Git can remove the empty worktrees directory between add's creation of
+	// that directory and registration of the new worktree. Lock in the stable
+	// common directory, not inside worktrees, and leave the lock file in place
+	// so all processes use the same inode, even across linked checkouts.
+	commonDir, err := runGitCommand(repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return commonDir, fmt.Errorf("resolve Git common directory: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(strings.TrimRight(string(commonDir), "\r\n"), "sandman-worktree.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open worktree mutation lock: %w", err)
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("acquire worktree mutation lock: %w", err)
+	}
+	return runGitCommand(repoPath, append([]string{"worktree", operation}, args...)...)
 }
 
 // Git can lose its view of the worktree registry when a sibling cleans up
@@ -794,9 +819,7 @@ func (s *WorktreeSandbox) Stop() error {
 	if s.workDir == "" {
 		return fmt.Errorf("invalid worktree path: base and branch are required")
 	}
-	cmd := exec.Command("git", "worktree", "remove", "--force", s.workDir)
-	cmd.Dir = s.repoPath
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := RemoveGitWorktree(s.repoPath, s.workDir); err != nil {
 		return fmt.Errorf("git worktree remove: %w\n%s", err, out)
 	}
 	return nil

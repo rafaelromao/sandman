@@ -158,6 +158,15 @@ job still running, a failed job without a classified failure, an unknown
 classification, contradictory identity, or a dependent failure with no
 unexplained failure beside it whose cause cannot be proven.
 
+Evidence that was read but is inconclusive does not wait for GitHub while
+current-head CI is still queued or running and the PR's failed check is not
+yet superseded, for example a cancelled run's quality gate beside a newer run
+of the same workflow. The Run waits on that CI at the ordinary cadence and
+judges the result again when it finishes: green CI continues to review and
+merge, and a failure is classified afresh. A failed read, a runner shortage or
+a replacement execution keeps its own handling, and inconclusive evidence with
+no CI running still waits for GitHub.
+
 A 24-hour window opens at the first verification. The first request is
 immediate unless githubstatus.com reports an Actions outage (an unreachable
 status page is not an outage). Immediately before each request the runtime
