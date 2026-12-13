@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ func TestGitHubRecovery_NilStatusPageClientIsUnreachable(t *testing.T) {
 
 // fakeGitHubStatus is the injected githubstatus.com health check.
 type fakeGitHubStatus struct {
+	mu      sync.Mutex
 	onCheck func()
 	report  github.StatusReport
 	err     error
@@ -49,7 +51,9 @@ type fakeGitHubStatus struct {
 }
 
 func (f *fakeGitHubStatus) GitHubStatus(context.Context) (github.StatusReport, error) {
+	f.mu.Lock()
 	f.calls++
+	f.mu.Unlock()
 	if f.onCheck != nil {
 		f.onCheck()
 	}
@@ -480,6 +484,30 @@ func TestGitHubRecovery_UnreachableStatusAttempts(t *testing.T) {
 			recovery := githubRecoveryOf(t, f.observe(t.Context()))
 			if f.lookups != 3 || recovery.LookupAttempts != 3 || recovery.LastStatus != "unreachable" {
 				t.Fatalf("lookups=%d recovery=%+v, want the lookup attempted on unknown health", f.lookups, recovery)
+			}
+		})
+	}
+}
+
+func TestGitHubRecovery_LastWaitStopsAtOriginalBound(t *testing.T) {
+	for _, outage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outage=%t", outage), func(t *testing.T) {
+			f := newGitHubRecoveryFixture(t)
+			bound := f.now.Add(24 * time.Hour)
+			githubRecoveryOf(t, f.observe(t.Context()))
+			f.status.report.Outage = outage
+			f.now = bound.Add(-5 * time.Minute)
+			wait := f.observe(t.Context())
+			if next, ok := githubRecoveryNextAttempt(wait.Evidence); !ok || !next.Equal(bound) {
+				t.Errorf("last poll = %v, want %v", next, bound)
+			}
+			// Restart from an older scheduler that persisted an overshooting wait.
+			wait.Evidence[githubRecoveryKey].(map[string]any)["next_attempt_unix_seconds"] = bound.Add(5 * time.Minute).Unix()
+			f.session().emitAwait(t.Context(), f.runID, AgentRunResult{Branch: gateTestBranch}, wait.Evidence)
+			checks := f.status.calls
+			f.now = bound
+			if v := f.observe(t.Context()); v.Action != lifecycleFailure || v.Evidence["reason"] != lookupGateReason || f.status.calls != checks+1 {
+				t.Fatalf("at bound: %s/%v, want final gated failure", v.status(), v.Evidence)
 			}
 		})
 	}
