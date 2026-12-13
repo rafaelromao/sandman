@@ -176,8 +176,8 @@ func TestManagedObservationCadenceLeavesOtherSchedulesUnchanged(t *testing.T) {
 	if usageLimitPollInterval != 10*time.Minute {
 		t.Fatalf("provider-quota poll interval = %v, want 10m", usageLimitPollInterval)
 	}
-	if githubRecoveryInterval != time.Hour {
-		t.Fatalf("GitHub recovery interval = %v, want 1h", githubRecoveryInterval)
+	if githubRecoveryInterval != 10*time.Minute {
+		t.Fatalf("GitHub recovery interval = %v, want 10m", githubRecoveryInterval)
 	}
 	if managedObservationInterval != 30*time.Second {
 		t.Fatalf("managed observation interval = %v, want 30s", managedObservationInterval)
