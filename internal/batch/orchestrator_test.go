@@ -7796,6 +7796,46 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 	}
 }
 
+func TestOrchestrator_ReviewAgentMissingFromImageFailsBeforeBuild(t *testing.T) {
+	fakeRuntimePath(t, "podman")
+	dir := testenv.MkdirShort(t, "sm-orch-review-")
+	t.Chdir(dir)
+
+	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
+		t.Fatalf("create .sandman: %v", err)
+	}
+	dockerfile := "# sandman build-tools: generic\n# sandman default-agent: opencode\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"
+	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(dockerfile), 0644); err != nil {
+		t.Fatalf("write Dockerfile: %v", err)
+	}
+
+	starter := &fakeContainerStarter{}
+	cfg := &config.Config{
+		DefaultAgent:       "opencode",
+		Agent:              "opencode",
+		DefaultReviewAgent: "claude",
+		Sandbox:            "podman",
+		WorktreeDir:        ".sandman/worktrees",
+		Git:                config.GitConfig{BaseBranch: "main"},
+		AgentProviders: map[string]config.Agent{
+			"opencode": {Command: "true"},
+			"claude":   {Preset: "claude", Command: "true"},
+		},
+	}
+	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
+		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
+	)
+
+	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Agent: cfg.EffectiveReviewAgent(), Review: true, Sandbox: "podman"})
+	if err == nil || !strings.Contains(err.Error(), `does not include agent "claude"`) {
+		t.Fatalf("expected missing review-agent preset error, got: %v", err)
+	}
+	if starter.buildImageCount != 0 || starter.startCalled {
+		t.Fatalf("refused review built %d images and started=%v; want neither", starter.buildImageCount, starter.startCalled)
+	}
+}
+
 func TestOrchestrator_MetadataFreeDockerfileSkipsDriftValidation(t *testing.T) {
 	if _, err := sandbox.ResolveRuntime("podman"); err != nil {
 		t.Skip("container runtime unavailable")
