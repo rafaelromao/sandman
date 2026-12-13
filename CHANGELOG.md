@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Run whose failed check comes from a cancelled CI run while a newer run of the current head is still building now waits on that CI at the ordinary cadence instead of waiting for GitHub to recover. It continues to review once CI is green, or repairs a failure. A Run already parked this way leaves that wait at its next scheduled attempt, waiting on the CI or continuing normally if CI has finished.
 - A Run whose current-head CI failed for a reason Sandman cannot classify, such as a build step that only exits 1, together with a quality gate that failed because of it, now resumes the implementor to repair CI instead of waiting up to 24 hours for GitHub to recover while GitHub is healthy. A Run already parked this way resumes at its next scheduled attempt. A `github-unavailable` wait's `lookup_error` now names the read behind it: `lookup-failed`, `refresh-failed`, `managed-ci-read-failed`, `managed-ci-inconclusive` or `blind-review-lookup-failed`.
 - Build and scan with Go 1.26.12 to pick up standard-library security fixes.
 - Delegated reviews now use the configured `agent` instead of a separate `review_agent`; select the shared agent with `sandman init --agent`. `sandman run --agent`, `sandman review --agent`, and `sandman config set agent` are no longer supported. `review_model` and `review_variant` remain independent review settings, with an unset model defaulting from the configured preset.
