@@ -124,7 +124,7 @@ duration, abort fencing, or event-sourced lifecycle decisions.
 ### Diagnosed CI recovery
 
 A qualified CI repair stall releases execution capacity into `ci-recovery`.
-The runtime stays quiet until its next hourly attempt. Reported Actions outages
+The runtime waits ten minutes between attempts. Reported Actions outages
 skip the attempt; healthy or unreachable status allows live PR and job
 revalidation. Sandman records mutation intent before rerunning the failed job
 and confirms the replacement job and dependent quality gate by read-back.
@@ -164,7 +164,7 @@ the existing `CI_WAIT_TIMEOUT` hold. If the replacement lookup is
 inconclusive, the runtime only re-reads inside the window. The client reports
 `already-running`, `accepted-unconfirmed` and ambiguous transport results as
 possibly committed: the runtime looks for the replacement and never repeats
-the request for that source attempt. A further request is at most hourly and
+the request for that source attempt. A further request waits at least ten minutes and
 needs fresh shortage evidence on a newer execution. A definitive permission
 or eligibility refusal ends the Run with `CI_RERUN_REFUSED`.
 

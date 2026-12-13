@@ -454,7 +454,7 @@ func TestRowDriverCIRecoveryWaitSleepsUntilNextAttempt(t *testing.T) {
 		PollInterval: func(int) time.Duration { return time.Minute },
 	})
 	if got.Result.Status != "failure" || len(waits) != 1 || waits[0] != ciRecoveryInterval {
-		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next hourly CI recovery attempt", got.Result, waits)
+		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next CI recovery attempt", got.Result, waits)
 	}
 	if gates.acquires != 0 || executor.executeCalls != 0 {
 		t.Fatalf("CI recovery wait admitted execution: acquires=%d executions=%d", gates.acquires, executor.executeCalls)

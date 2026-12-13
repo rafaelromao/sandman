@@ -42,7 +42,7 @@ closed at once. Claim files may be unlinked only while held and only for
 event-terminal Runs; claimants revalidate the locked inode against the path.
 Diagnosed CI recovery is separate from PR lookup recovery. Follow
 [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md): qualify from matching
-confirmed receipts, preserve the hourly schedule and hard bound on restart,
+confirmed receipts, preserve the ten-minute schedule and hard bound on restart,
 and append intent before mutation. Unreadable history authorizes no rerun.
 Verified hosted-runner shortages qualify without a receipt under ADR-0064's
 shortage path. Its intent fence also applies across manual continuations.

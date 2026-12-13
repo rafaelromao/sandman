@@ -181,7 +181,7 @@ func TestCIRerunRecoveryRehydratesSchedulerOperationAndMissingCheckpoint(t *test
 		!wait.NextPollAt.Equal(nextAttempt) ||
 		!wait.LeaseExpiresAt.Equal(awaitedAt.Add(daemon.RunRecoveryGrace)) ||
 		!wait.RecoverableAt(now) {
-		t.Fatalf("reconstructed scheduler wait = %+v, want operation %q, fixed bound, and hourly schedule", wait, wantOperationID)
+		t.Fatalf("reconstructed scheduler wait = %+v, want operation %q, fixed bound, and persisted schedule", wait, wantOperationID)
 	}
 
 	states := events.ProjectRunStates(eventLog)
@@ -268,7 +268,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 	sameRunWait, qualified := sameRunObserver.beginCIRerunRecovery("42-work", "same-run", evidence, false)
 	sameRunState, valid := ciRecoveryFromEvidence(sameRunWait.Evidence)
 	if !qualified || !valid || !sameRunState.Window.NextAttempt.Equal(now.Add(ciRecoveryInterval)) {
-		t.Fatalf("same-RunID stall schedule = qualified %t, evidence %#v; want first recovery in one hour", qualified, sameRunWait.Evidence)
+		t.Fatalf("same-RunID stall schedule = qualified %t, evidence %#v; want first recovery in ten minutes", qualified, sameRunWait.Evidence)
 	}
 
 	for name, mutate := range map[string]func(*ciRerunActionEvidence, *events.Event){
@@ -402,9 +402,9 @@ func TestCIRerunRecoverySkipsMutationDuringActionsOutage(t *testing.T) {
 		t.Fatalf("verdict = %s/%v, want an await", verdict.status(), verdict.Evidence)
 	}
 	recovery, ok := ciRecoveryFromEvidence(verdict.Evidence)
-	if !ok || recovery.Window.NextAttempt != now.Add(time.Hour) || recovery.Window.StatusChecks != 1 ||
+	if !ok || recovery.Window.NextAttempt != now.Add(10*time.Minute) || recovery.Window.StatusChecks != 1 ||
 		recovery.Window.LastStatus != "outage" || recovery.LastRerunOutcome != "skipped-github-actions-outage" {
-		t.Fatalf("outage wait evidence = %#v, want a recorded one-hour skip", verdict.Evidence[ciRecoveryKey])
+		t.Fatalf("outage wait evidence = %#v, want a recorded ten-minute skip", verdict.Evidence[ciRecoveryKey])
 	}
 	if client.findCalls != 0 || client.jobCalls != 0 || len(client.rerunCalls) != 0 {
 		t.Fatalf("outage observation reached GitHub mutation path: PR=%d jobs=%d reruns=%v", client.findCalls, client.jobCalls, client.rerunCalls)
@@ -448,7 +448,7 @@ func TestCIRerunRecoveryPersistsIntentBeforeTargetedRerun(t *testing.T) {
 	recovery, ok := ciRecoveryFromEvidence(verdict.Evidence)
 	if !ok || recovery.RerunAttempts != 1 || recovery.LastRerunOutcome != "confirmed" ||
 		recovery.LastWorkflowAttempt != 2 || recovery.MutationIntent != nil ||
-		!recovery.Window.NextAttempt.Equal(now.Add(time.Hour)) {
+		!recovery.Window.NextAttempt.Equal(now.Add(10*time.Minute)) {
 		t.Fatalf("recovery evidence = %#v", verdict.Evidence[ciRecoveryKey])
 	}
 	if len(client.rerunCalls) != 1 || client.rerunCalls[0] != 21 || !client.intentVisible {

@@ -54,7 +54,7 @@ the time between observations: API-call duration and execution-capacity
 admission delay are not part of it. The faster default applies to default and new
 waits. A retained, valid explicit plan (a persisted review-request `poll_plan`,
 or an explicit test override) keeps its meaning, and a registration created
-before this decision remains valid. Provider-quota polling (ten minutes), hourly
+before this decision remains valid. Provider-quota polling (ten minutes),
 GitHub recovery attempts and the outage gate, the standalone review cycle's own
 plan and budgets, and the rollups that count as passing, failing or pending are
 unchanged.

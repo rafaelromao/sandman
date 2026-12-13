@@ -18,7 +18,7 @@ const (
 	ciRecoveryGate                   = "ci-recovery"
 	ciRecoveryExhaustedReason        = "CI_RECOVERY_EXHAUSTED"
 	ciRecoveryStateUnavailableReason = "CI_RECOVERY_STATE_UNAVAILABLE"
-	ciRecoveryInterval               = time.Hour
+	ciRecoveryInterval               = 10 * time.Minute
 	ciRecoveryBound                  = 24 * time.Hour
 	ciRecoveryPrerequisiteKey        = "ci_recovery_prerequisite"
 	ciRecoveryStatusEvent            = "ci.recovery.status_check"
@@ -451,7 +451,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 	nextAttempt := now.Add(ciRecoveryInterval)
 	if continued {
 		// A manual continuation starts a fresh window and gets an immediate
-		// recovery attempt. A same-RunID stall follows the ordinary hourly
+		// recovery attempt. A same-RunID stall follows the ordinary ten-minute
 		// recovery cadence.
 		nextAttempt = now
 	}
@@ -468,7 +468,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 		"branch": branch, "pull_request": recovery.PullRequest, "head_sha": recovery.HeadSHA,
 		ciRecoveryKey: recovery.payload(), ciRerunActionKey: action.payload(),
 		ciRecoveryPrerequisiteKey: cloneLifecycleExtras(prerequisite),
-		"next_action":             "wait for the hourly diagnosed CI recovery attempt",
+		"next_action":             "wait ten minutes for the next diagnosed CI recovery attempt",
 	}}
 	delete(wait.Evidence, "ci_wait")
 	return o.applyContinuityDisposition(

@@ -249,7 +249,7 @@ _See_: AFK continuity.
 **CI recovery window**:
 A runtime-owned wait (`await_reason: ci-recovery`) for stalled CI repair with a
 confirmed transient rerun receipt matching the current PR head, workflow and
-job. Its hourly attempts skip Actions outages and revalidate the target before
+job. Its ten-minute attempts skip Actions outages and revalidate the target before
 recording intent and requesting a rerun. Restart retains the 24-hour bound and
 next attempt in `ci_recovery`; manual continuation needs matching lineage
 evidence. A green result, new head or different failure returns to ordinary
@@ -261,7 +261,7 @@ A runtime-owned wait (`await_reason: ci-shortage-recovery`) for a verified
 GitHub-hosted runner shortage on the current head, entered without an
 implementor rerun receipt. Within a 24-hour window the runtime sends one
 "rerun failed jobs" request per workflow attempt: immediately at first, then
-hourly, and only for a newer execution. It records the intent first and never
+at least ten minutes apart, and only for a newer execution. It records the intent first and never
 replays a possibly committed request. A verified replacement is followed under
 its ordinary CI wait. A definitive refusal finishes `CI_RERUN_REFUSED`;
 unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.
