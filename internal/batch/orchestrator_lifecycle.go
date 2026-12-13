@@ -1047,6 +1047,8 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	managedCIObservationUnknown := false
 	gate := lifecycleGateNone
 	refreshUnavailable := false
+	// errLookup names the read behind err when it is not the PR lookup.
+	errLookup := ""
 	reviewRegistrationFailure := false
 	var blindEvidence retainedReviewEvidence
 	if err != nil {
@@ -1076,7 +1078,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			if lookupErr != nil {
 				// Use the existing bounded GitHub recovery window, including
 				// failed attempts; missing evidence is not an approval.
-				err = lookupErr
+				err, errLookup = lookupErr, blindReviewLookupError
 			}
 		}
 		// Register a delivered review request before any admission filtering:
@@ -1164,8 +1166,11 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			s.managedCIShortage = nil
 			managedCISource = nil
 		}
-		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil {
-			err = managedCI.Error
+		if managedCIObservationUnknown && !confirmedIndependentCI && ctx.Err() == nil && managedCI.Error != nil {
+			err, errLookup = managedCI.Error, managedCIInconclusiveLookupError
+			if managedCI.Failure.ReadFailed {
+				errLookup = managedCIReadFailedLookupError
+			}
 		}
 		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
 			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
@@ -1252,6 +1257,8 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		lookupError := "lookup-failed"
 		if refreshUnavailable {
 			lookupError = "refresh-failed"
+		} else if errLookup != "" {
+			lookupError = errLookup
 		}
 		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
 		if s.managedCIIdentityChanged {

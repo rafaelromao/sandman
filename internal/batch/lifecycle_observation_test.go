@@ -1597,9 +1597,12 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 	tests := []struct {
 		name           string
 		classification github.ManagedCIFailureClassification
-		wantAction     lifecycleAction
-		wantRepair     bool
-		wantKind       lifecycleVerdictKind
+		// dependentGate adds a quality gate that failed because of the
+		// classified check (issue #3086).
+		dependentGate bool
+		wantAction    lifecycleAction
+		wantRepair    bool
+		wantKind      lifecycleVerdictKind
 	}{
 		{
 			name:           "confirmed failure is repaired against the current rollup",
@@ -1610,6 +1613,11 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 			name:           "unexplained failure remains inconclusive with completed status",
 			classification: github.ManagedCIUnexplainedFailure,
 			wantAction:     lifecycleAwait, wantKind: lifecycleVerdictGitHubUnavailable,
+		},
+		{
+			name:           "unexplained failure with a dependent gate remains inconclusive with completed status",
+			classification: github.ManagedCIUnexplainedFailure, dependentGate: true,
+			wantAction: lifecycleAwait, wantKind: lifecycleVerdictGitHubUnavailable,
 		},
 	}
 	for _, test := range tests {
@@ -1632,6 +1640,20 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 				t.Fatalf("seed replacement wait: %v", err)
 			}
 			failedChecks := failedCIChecks("102", "unit-tests")
+			if test.dependentGate {
+				failedChecks = failedCIChecks("102", "unit-tests", "quality-gate")
+			}
+			failures := []github.ManagedCIFailureEvidence{{
+				JobID: 12, RunID: 102, Attempt: 1, CheckName: "unit-tests",
+				DetailsURL: failedChecks[0].DetailsURL, Classification: test.classification,
+			}}
+			if test.dependentGate {
+				failures = append(failures, github.ManagedCIFailureEvidence{
+					JobID: 13, RunID: 102, Attempt: 1, CheckName: "quality-gate",
+					DetailsURL: failedChecks[1].DetailsURL, Classification: github.ManagedCIDependentFailure,
+					CausedByChecks: []string{"unit-tests"}, CausedByResults: []string{"failure"},
+				})
+			}
 			pr := &github.PR{
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "rollup-b",
@@ -1648,10 +1670,7 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 						WorkflowID: 9, Event: "pull_request", RunID: 102, RunNumber: 52, Attempt: 1,
 						Status: "completed", Conclusion: "failure",
 					},
-					Failures: []github.ManagedCIFailureEvidence{{
-						JobID: 12, RunID: 102, Attempt: 1, CheckName: "unit-tests",
-						DetailsURL: failedChecks[0].DetailsURL, Classification: test.classification,
-					}},
+					Failures: failures,
 				},
 			}
 			runID := "run-current-replacement-source-failure"
@@ -1896,18 +1915,20 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 		wantAction      lifecycleAction
 		wantGate        string
 		wantReplacement bool
+		// wantLookupError names the managed CI read behind a GitHub wait.
+		wantLookupError string
 	}{
 		{
 			name:       "optional lookup failed",
 			err:        errors.New("Actions read unavailable"),
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable,
+			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIReadFailedLookupError,
 		},
 		{
 			name:        "incomplete response",
 			observation: github.ManagedCIObservation{},
 			wantAction:  lifecycleAwait,
-			wantGate:    gateGitHubUnavailable,
+			wantGate:    gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "unknown failure classification",
@@ -1924,7 +1945,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				}},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable,
+			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "dependent failure without confirmed shortage cause",
@@ -1942,7 +1963,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				}},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable,
+			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name:         "confirmed independent source failure survives unknown classification",
@@ -2026,7 +2047,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable,
+			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIReadFailedLookupError,
 		},
 		{
 			name:         "confirmed independent source failure survives contradictory replacement",
@@ -2076,7 +2097,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable,
+			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "shortage has no verified replacement",
@@ -2162,8 +2183,12 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				t.Fatalf("managed CI lookup verdict = %+v, want action %v and gate %q", verdict, test.wantAction, test.wantGate)
 			}
 			if test.wantGate == gateGitHubUnavailable {
-				if _, ok := verdict.Evidence[githubRecoveryKey].(map[string]any); !ok {
+				recovery, ok := verdict.Evidence[githubRecoveryKey].(map[string]any)
+				if !ok {
 					t.Fatalf("inconclusive managed CI observation did not enter bounded GitHub recovery: %#v", verdict.Evidence)
+				}
+				if verdict.Evidence["lookup_error"] != test.wantLookupError || recovery["lookup_error"] != test.wantLookupError {
+					t.Fatalf("lookup_error = %v (recovery %v), want %q", verdict.Evidence["lookup_error"], recovery["lookup_error"], test.wantLookupError)
 				}
 				if _, ok := verdict.Evidence["ci_wait"]; ok {
 					t.Fatalf("inconclusive evidence established a CI execution wait: %#v", verdict.Evidence)
@@ -2212,6 +2237,10 @@ func TestLifecycleObservation_MissingManagedCIObserverWaitsForGitHubRecovery(t *
 	}
 	if _, ok := verdict.Evidence[githubRecoveryKey].(map[string]any); !ok {
 		t.Fatalf("missing Actions observer did not establish GitHub recovery evidence: %#v", verdict.Evidence)
+	}
+	if verdict.Evidence["lookup_error"] != managedCIInconclusiveLookupError {
+		t.Fatalf("missing Actions observer lookup_error = %v, want %q: a missing capability is not a failed read",
+			verdict.Evidence["lookup_error"], managedCIInconclusiveLookupError)
 	}
 	if _, ok := verdict.Evidence["ci_wait"]; ok {
 		t.Fatalf("missing Actions observer established an unverified CI wait: %#v", verdict.Evidence)
@@ -2985,6 +3014,9 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 			if test.jobsErr != nil {
 				if verdict.Action != lifecycleAwait || verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.ciRepairRequired {
 					t.Fatalf("jobs lookup failure authorized repair: %+v", verdict)
+				}
+				if verdict.Evidence["lookup_error"] != managedCIReadFailedLookupError {
+					t.Fatalf("jobs lookup failure lookup_error = %v, want %q", verdict.Evidence["lookup_error"], managedCIReadFailedLookupError)
 				}
 				return
 			}

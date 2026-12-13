@@ -148,6 +148,16 @@ the Run waits on `ci-shortage-recovery` instead of resuming repair. Unexplained
 failures beside the shortage do not veto the rerun; a confirmed code/test
 failure resumes ordinary repair instead.
 
+Without any shortage, a complete current-head read whose failures are
+unexplained is an ordinary `CI_FAILURE`: the implementor repairs it. A
+dependent failure (an aggregate gate that failed because of another job)
+beside an unexplained failure does not change that, because it cannot route
+the Run to shortage recovery, and a finished workflow gives the same verdict
+on every read. Only an inconclusive read waits for GitHub: a failed read, a
+job still running, a failed job without a classified failure, an unknown
+classification, contradictory identity, or a dependent failure with no
+unexplained failure beside it whose cause cannot be proven.
+
 A 24-hour window opens at the first verification. The first request is
 immediate unless githubstatus.com reports an Actions outage (an unreachable
 status page is not an outage). Immediately before each request the runtime
@@ -301,9 +311,15 @@ Before waiting, check githubstatus.com and retry just the failed read once
 unless it reports an outage. A successful read goes straight to normal
 lifecycle selection without replaying registration or CI actions. Otherwise
 the Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
-whether or not a review or CI operation was established; an established
-operation is retained with its deadline unchanged and judged only after
-GitHub answers again. Recovery is attempted every ten minutes. Before each attempt the
+whether or not a review or CI operation was established. An inconclusive
+managed CI observation or a failed blind-review comment listing enters the same
+wait without the immediate retry; its first attempt is ten minutes later. The
+wait's `lookup_error` names the read: `lookup-failed` (pull-request
+lookup), `refresh-failed` (pull-request refresh), `managed-ci-read-failed` (an
+Actions read failed), `managed-ci-inconclusive` (Actions evidence was read but
+is incomplete or contradictory, or the client lacks the capability) or
+`blind-review-lookup-failed`. An established operation is retained with its
+deadline unchanged and judged only after GitHub answers again. Recovery is attempted every ten minutes. Before each attempt the
 runtime reads GitHub's health from githubstatus.com: a major or critical
 incident, or a degraded API Requests, Git Operations, Pull Requests or Actions
 component, skips the attempt; a healthy or unreachable status page lets it

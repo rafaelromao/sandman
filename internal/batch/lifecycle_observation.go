@@ -76,11 +76,15 @@ type lifecycleObserver struct {
 }
 
 type managedCIFailureObservation struct {
-	Repository           string
-	Source               *github.ManagedCIExecution
-	Replacement          *github.ManagedCIExecution
-	IndependentFailure   bool
-	Unknown              bool
+	Repository         string
+	Source             *github.ManagedCIExecution
+	Replacement        *github.ManagedCIExecution
+	IndependentFailure bool
+	Unknown            bool
+	// ReadFailed reports that a GitHub read behind an Unknown observation
+	// failed, as opposed to evidence that was read but is incomplete,
+	// contradictory or needs a client capability that is absent.
+	ReadFailed           bool
 	ReplacementFailures  []github.ManagedCIFailureEvidence
 	ReplacementShortages []github.ManagedCIFailureEvidence
 	SourceFailures       []github.ManagedCIFailureEvidence
@@ -91,6 +95,14 @@ type managedCIFailureObservation struct {
 	VerifiedShortage bool
 	ShortageFailures []github.ManagedCIFailureEvidence
 }
+
+// lookup_error values of a github-unavailable wait whose managed CI
+// observation is unknown: a GitHub read failed, or the evidence read is
+// inconclusive (issue #3086).
+const (
+	managedCIReadFailedLookupError   = "managed-ci-read-failed"
+	managedCIInconclusiveLookupError = "managed-ci-inconclusive"
+)
 
 type managedCILifecycleObservation struct {
 	PR                 *github.PR
@@ -131,8 +143,9 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				result.Failure.Unknown = true
 			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
 				ctx, result.PR.Number,
-			); identityErr != nil ||
-				identity.PullRequest != result.PR.Number ||
+			); identityErr != nil {
+				result.Failure.Unknown, result.Failure.ReadFailed = true, true
+			} else if identity.PullRequest != result.PR.Number ||
 				identity.BaseRefName != result.PR.BaseRefName ||
 				!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
 				result.Failure.Repository != "" &&
@@ -213,7 +226,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				} else if errors.Is(err, github.ErrManagedCIPullRequestChanged) {
 					s.invalidateManagedCIIdentity(&result, err)
 				} else if err != nil {
-					result.Failure.Unknown = true
+					result.Failure.Unknown, result.Failure.ReadFailed = true, true
 				}
 			}
 		}
@@ -229,7 +242,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			if len(sourceFailures) > 0 {
 				readJobs, err := reader.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
 				if err != nil {
-					result.Failure.Unknown = true
+					result.Failure.Unknown, result.Failure.ReadFailed = true, true
 					result.Failure.IndependentFailure = result.ReplacementFailure != nil
 					result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
 					return result
@@ -266,6 +279,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		name, repoErr := s.deps.githubClient.RepoName(ctx)
 		if repoErr != nil || strings.TrimSpace(name) == "" {
 			result.Failure.Unknown = true
+			result.Failure.ReadFailed = repoErr != nil
 			return false, true
 		}
 		result.Failure.Repository = strings.TrimSpace(name)
@@ -303,6 +317,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 	}
 	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
 		result.Failure.Unknown = true
+		result.Failure.ReadFailed = result.Failure.ReadFailed || refreshErr != nil
 		return false, true
 	}
 	result.Failure.Repository = current.Repository
@@ -344,6 +359,7 @@ func (s *lifecycleObserver) applyRetainedManagedCIDiagnosis(
 	diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, execution)
 	if diagnosis.Unknown || diagnosis.Replacement == nil {
 		result.Failure.Unknown = true
+		result.Failure.ReadFailed = result.Failure.ReadFailed || diagnosis.ReadFailed
 		return false
 	}
 	result.Failure.Repository = diagnosis.Repository
@@ -452,7 +468,7 @@ func (s *runSession) observeManagedCIFailure(
 	if strings.TrimSpace(repository) == "" {
 		name, err := s.deps.githubClient.RepoName(ctx)
 		if err != nil {
-			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil}
+			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil}
 		}
 		repository = strings.TrimSpace(name)
 	}
@@ -483,7 +499,9 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	}
 	failures, err := observer.DiagnoseManagedCIExecutionFailure(ctx, execution)
 	if err != nil {
-		return managedCIFailureObservation{Repository: execution.Repository, Unknown: ctx.Err() == nil}
+		return managedCIFailureObservation{
+			Repository: execution.Repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil,
+		}
 	}
 	diagnosis := github.ManagedCIObservation{
 		Replacement: &execution, ReplacementFailures: failures,
@@ -657,6 +675,7 @@ func classifyManagedCIFailureEvidence(
 ) managedCIFailureObservation {
 	if err != nil {
 		uncertain := managedCIUncertainFailureObservation(repository, request, observation)
+		uncertain.ReadFailed = true
 		if _, verifiedShortage, _ := managedCISourceFailureKinds(observation.Failures); verifiedShortage &&
 			uncertain.Source != nil && observation.Replacement != nil &&
 			managedCIReplacementFollows(observation.Source, *observation.Replacement) {
@@ -699,7 +718,15 @@ func classifyManagedCIFailureEvidence(
 		managedCIDependentFailuresMatchShortage(observation.Failures, observation.SourceJobs)
 	// An unproven aggregate cause is not attributed to the shortage. It also
 	// cannot veto following a separately verified same-head replacement.
-	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage {
+	// Beside a completely read unexplained failure, and with no shortage at
+	// all, the aggregate cause cannot route the Run to shortage recovery, so
+	// the observation is conclusive: the PR's failed rollup takes ordinary
+	// repair rather than waiting on a verdict a finished workflow never
+	// changes (issue #3086).
+	unexplainedWithoutShortage := sourceFailureEvidenceComplete &&
+		managedCIHasUnexplainedFailure(observation.Failures)
+	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage &&
+		!unexplainedWithoutShortage {
 		return managedCIUncertainFailureObservation(repository, request, observation)
 	}
 	if !verifiedShortage || !replacementFollows {
@@ -781,6 +808,15 @@ func managedCISourceFailureKinds(
 		}
 	}
 	return independent, shortage, dependent
+}
+
+func managedCIHasUnexplainedFailure(failures []github.ManagedCIFailureEvidence) bool {
+	for _, failure := range failures {
+		if failure.Classification == github.ManagedCIUnexplainedFailure {
+			return true
+		}
+	}
+	return false
 }
 
 func managedCIConfirmedReplacementFailures(

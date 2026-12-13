@@ -76,6 +76,9 @@ type continuityGitHub struct {
 	lookupErr error
 	// runtimeOffset advances the Run's runtime clock.
 	runtimeOffset time.Duration
+	// managedCI is the managed CI evidence of a failed current-head
+	// workflow. Scenarios without one have no failed workflow to observe.
+	managedCI *github.ManagedCIObservation
 }
 
 func newContinuityGitHub(pr github.PR) *continuityGitHub {
@@ -236,6 +239,15 @@ func (g *continuityGitHub) FindPRByBranch(_ context.Context, branch string) (*gi
 	}
 	snapshot := g.pr
 	return &snapshot, nil
+}
+
+func (g *continuityGitHub) ObserveManagedCI(context.Context, github.ManagedCIRequest) (github.ManagedCIObservation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.managedCI == nil {
+		return github.ManagedCIObservation{}, errors.New("no managed CI evidence in this scenario")
+	}
+	return *g.managedCI, nil
 }
 
 func (g *continuityGitHub) FetchIssue(_ context.Context, number int) (*github.Issue, error) {
@@ -1938,6 +1950,58 @@ func TestAFKContinuityContract_GitHubRecoveryPreservesOrdinaryRetryBudget(t *tes
 				t.Fatalf("GitHub recovery waits = %d, want one per failed attempt (%d)\nevents: %s", waits, tc.retries+1, continuityEventSummary(outcome.events))
 			}
 		})
+	}
+}
+
+// #3086: a Run waiting for GitHub to recover whose recovered observation finds
+// the #3083 CI evidence (an unexplained build failure and the quality gate it
+// failed) resumes ordinary CI repair in the same Run. It relaunches the
+// implementor once and spends no ordinary retry.
+func TestAFKContinuityContract_GitHubRecoveryResumesUnexplainedCIRepair(t *testing.T) {
+	workflow, observation := issue3083CI("owner/repo", continuityPR, "head-1")
+	outcome := runContinuityScenario(t, continuityScenario{
+		name: "github recovery resumes unexplained CI repair",
+		pr: github.PR{
+			StatusCheckRollup: "failure", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
+			BaseRefOid: "base-sha", CIExecutionID: "failed-checks", CIFailedWorkflow: workflow,
+		},
+		setup:   func(g *continuityGitHub) { g.managedCI = &observation },
+		retries: 3,
+		launches: []func(*continuityGitHub) string{
+			func(g *continuityGitHub) string {
+				g.mu.Lock()
+				g.lookupErr = errors.New("gh pr list: exit status 1")
+				g.mu.Unlock()
+				return "success"
+			},
+			func(g *continuityGitHub) string {
+				g.merge()
+				return "success"
+			},
+		},
+		polls: []func(*continuityGitHub){func(g *continuityGitHub) {
+			g.mu.Lock()
+			g.lookupErr = nil
+			g.runtimeOffset += githubRecoveryInterval
+			g.mu.Unlock()
+		}},
+		want: "merged", wantLaunches: 2, forbidRetry: true, githubWait: true,
+	})
+	// The repair relaunch is the ready continuation at scheduler re-entry:
+	// one run.capacity_queued CI_FAILURE, then one run.continued, all on the
+	// Run that started once.
+	runIDs := map[string]bool{}
+	repairs := 0
+	for _, event := range outcome.current() {
+		runIDs[event.RunID] = true
+		if event.Type == "run.capacity_queued" && event.Payload["reason"] == "CI_FAILURE" {
+			repairs++
+		}
+	}
+	if repairs != 1 || len(runIDs) != 1 || outcome.count("run.started") != 1 ||
+		outcome.count("run.continued") != 1 || outcome.count("run.resumed") != 0 {
+		t.Fatalf("CI_FAILURE ready continuations = %d over Runs %v, want exactly one continuation of a single started Run\nevents: %s",
+			repairs, runIDs, continuityEventSummary(outcome.events))
 	}
 }
 
