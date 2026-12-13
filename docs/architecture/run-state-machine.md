@@ -312,8 +312,9 @@ unless it reports an outage. A successful read goes straight to normal
 lifecycle selection without replaying registration or CI actions. Otherwise
 the Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
 whether or not a review or CI operation was established. An inconclusive
-managed CI observation or a failed blind-review comment listing waits the same
-way. The wait's `lookup_error` names the read: `lookup-failed` (pull-request
+managed CI observation or a failed blind-review comment listing enters the same
+wait without the immediate retry; its first attempt is ten minutes later. The
+wait's `lookup_error` names the read: `lookup-failed` (pull-request
 lookup), `refresh-failed` (pull-request refresh), `managed-ci-read-failed` (an
 Actions read failed), `managed-ci-inconclusive` (Actions evidence was read but
 is incomplete or contradictory, or the client lacks the capability) or

@@ -52,51 +52,76 @@ func issue3083PR(workflow *github.CIFailedWorkflow) *github.PR {
 	}
 }
 
+// observeManagedCIEvidence runs one lifecycle observation of an open PR whose
+// current-head workflow failed with the given managed CI evidence.
+func observeManagedCIEvidence(t *testing.T, workflow *github.CIFailedWorkflow, observation github.ManagedCIObservation, status *fakeGitHubStatus) lifecycleVerdict {
+	t.Helper()
+	client := &managedCILifecycleClient{
+		fakeGitHubClient: &fakeGitHubClient{
+			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			prs:    map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
+		},
+		observation: observation,
+	}
+	session := &runSession{
+		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard, githubStatus: status},
+		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
+		opts: runSessionOptions{
+			now:         func() time.Time { return time.Unix(6_000, 0).UTC() },
+			currentHead: func(string) (string, error) { return "current-sha", nil },
+		},
+	}
+	return newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+		WorkDir: t.TempDir(), Branch: gateTestBranch, RunID: "run-issue-3083", HostPathsReady: true, AttemptStatus: "success",
+	})
+}
+
 // Issue #3086: a complete managed CI read whose failures are unexplained, or
 // dependent on an unexplained failure, is an ordinary CI failure the
 // implementor repairs. GitHub answered every read, so the Run must not wait
 // for GitHub to recover: the finished workflow would give the same verdict on
 // every retry until the 24-hour bound.
-func TestLifecycleObservation_UnexplainedFailureWithDependentGateRepairsInsteadOfWaiting(t *testing.T) {
-	now := time.Unix(6_000, 0).UTC()
-	workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
-	pr := issue3083PR(workflow)
-	client := &managedCILifecycleClient{
-		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
-		},
-		observation: observation,
-	}
-	status := &fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}
-	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard, githubStatus: status},
-		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
-		opts: runSessionOptions{
-			now:         func() time.Time { return now },
-			currentHead: func(string) (string, error) { return "current-sha", nil },
+func TestLifecycleObservation_UnexplainedFailureRepairsInsteadOfWaiting(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*github.CIFailedWorkflow, *github.ManagedCIObservation)
+	}{
+		{name: "unexplained build failure with a dependent quality gate"},
+		{
+			name: "sole unexplained failure",
+			mutate: func(workflow *github.CIFailedWorkflow, observation *github.ManagedCIObservation) {
+				workflow.FailedChecks, workflow.CheckNames = workflow.FailedChecks[:1], workflow.CheckNames[:1]
+				observation.SourceJobs = observation.SourceJobs[:2]
+				observation.Failures = observation.Failures[:1]
+			},
 		},
 	}
-	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
-		WorkDir: t.TempDir(), Branch: gateTestBranch, RunID: "run-issue-3083", HostPathsReady: true, AttemptStatus: "success",
-	})
-	if verdict.Action != lifecycleResume || verdict.Kind == lifecycleVerdictGitHubUnavailable ||
-		verdict.Evidence["gate"] != "ci-failure" || verdict.Evidence["reason"] != "CI_FAILURE" {
-		t.Fatalf("verdict = %s/%v, want an ordinary CI_FAILURE repair", verdict.status(), verdict.Evidence)
-	}
-	if _, ok := verdict.Evidence[githubRecoveryKey]; ok {
-		t.Fatalf("repair opened a GitHub recovery window: %v", verdict.Evidence)
-	}
-	if status.calls != 0 {
-		t.Fatalf("githubstatus checks = %d, want none: every GitHub read succeeded", status.calls)
-	}
-
-	request, eligible := managedCIRequestForPR(pr, "current-sha", "owner/repo")
-	if !eligible {
-		t.Fatal("the #3083 pull request is not eligible for managed CI observation")
-	}
-	if got := classifyManagedCIFailureObservation("owner/repo", request, observation, nil); got.Unknown || got.IndependentFailure {
-		t.Fatalf("classification = %+v, want a conclusive observation without an independent failure", got)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
+			if test.mutate != nil {
+				test.mutate(workflow, &observation)
+			}
+			status := &fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}
+			verdict := observeManagedCIEvidence(t, workflow, observation, status)
+			if verdict.Action != lifecycleResume || verdict.Kind == lifecycleVerdictGitHubUnavailable ||
+				verdict.Evidence["gate"] != "ci-failure" || verdict.Evidence["reason"] != "CI_FAILURE" {
+				t.Fatalf("verdict = %s/%v, want an ordinary CI_FAILURE repair", verdict.status(), verdict.Evidence)
+			}
+			if _, ok := verdict.Evidence[githubRecoveryKey]; ok {
+				t.Fatalf("repair opened a GitHub recovery window: %v", verdict.Evidence)
+			}
+			if status.calls != 0 {
+				t.Fatalf("githubstatus checks = %d, want none: every GitHub read succeeded", status.calls)
+			}
+			request, eligible := managedCIRequestForPR(issue3083PR(workflow), "current-sha", "owner/repo")
+			if !eligible {
+				t.Fatal("the pull request is not eligible for managed CI observation")
+			}
+			if got := classifyManagedCIFailureObservation("owner/repo", request, observation, nil); got.Unknown || got.IndependentFailure {
+				t.Fatalf("classification = %+v, want a conclusive observation without an independent failure", got)
+			}
+		})
 	}
 }
 
@@ -106,7 +131,7 @@ func TestLifecycleObservation_UnexplainedFailureWithDependentGateRepairsInsteadO
 // ordinary CI repair for the same Run without recording another GitHub wait.
 func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *testing.T) {
 	started := time.Unix(1_800_000_000, 0).UTC()
-	runID := "261213095734-1a2d-42"
+	runID := "run-legacy-3083"
 	workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
 	lookups := 0
 	client := &managedCILifecycleClient{
@@ -216,29 +241,11 @@ func TestLifecycleObservation_IncompleteOrUnattributedDependentEvidenceKeepsWait
 		t.Run(test.name, func(t *testing.T) {
 			workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
 			test.mutate(workflow, &observation)
-			pr := issue3083PR(workflow)
-			client := &managedCILifecycleClient{
-				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
-				},
-				observation: observation,
-			}
-			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
-				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
-				opts: runSessionOptions{
-					now:         func() time.Time { return time.Unix(6_100, 0).UTC() },
-					currentHead: func(string) (string, error) { return "current-sha", nil },
-				},
-			}
-			verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
-				WorkDir: t.TempDir(), Branch: gateTestBranch, RunID: "run-incomplete-3083", HostPathsReady: true, AttemptStatus: "success",
-			})
+			verdict := observeManagedCIEvidence(t, workflow, observation, &fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}})
 			if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable {
 				t.Fatalf("verdict = %s/%v, want a github-unavailable wait", verdict.status(), verdict.Evidence)
 			}
-			request, _ := managedCIRequestForPR(pr, "current-sha", "owner/repo")
+			request, _ := managedCIRequestForPR(issue3083PR(workflow), "current-sha", "owner/repo")
 			if got := classifyManagedCIFailureObservation("owner/repo", request, observation, nil); !got.Unknown {
 				t.Fatalf("classification = %+v, want an inconclusive observation", got)
 			}

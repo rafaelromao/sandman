@@ -1987,18 +1987,20 @@ func TestAFKContinuityContract_GitHubRecoveryResumesUnexplainedCIRepair(t *testi
 		}},
 		want: "merged", wantLaunches: 2, forbidRetry: true, githubWait: true,
 	})
-	// The repair relaunch is in-session (run.resumed) or at scheduler re-entry
-	// (the ready continuation's run.capacity_queued); either keeps the RunID.
+	// The repair relaunch is the ready continuation at scheduler re-entry:
+	// one run.capacity_queued CI_FAILURE, then one run.continued, all on the
+	// Run that started once.
 	runIDs := map[string]bool{}
 	repairs := 0
 	for _, event := range outcome.current() {
 		runIDs[event.RunID] = true
-		if (event.Type == "run.resumed" || event.Type == "run.capacity_queued") && event.Payload["reason"] == "CI_FAILURE" {
+		if event.Type == "run.capacity_queued" && event.Payload["reason"] == "CI_FAILURE" {
 			repairs++
 		}
 	}
-	if repairs != 1 || len(runIDs) != 1 || outcome.count("run.started") != 1 {
-		t.Fatalf("CI_FAILURE relaunches = %d over Runs %v, want exactly one in a single started Run\nevents: %s",
+	if repairs != 1 || len(runIDs) != 1 || outcome.count("run.started") != 1 ||
+		outcome.count("run.continued") != 1 || outcome.count("run.resumed") != 0 {
+		t.Fatalf("CI_FAILURE ready continuations = %d over Runs %v, want exactly one continuation of a single started Run\nevents: %s",
 			repairs, runIDs, continuityEventSummary(outcome.events))
 	}
 }

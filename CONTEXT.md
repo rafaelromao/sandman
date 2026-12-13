@@ -231,9 +231,9 @@ _See_: GitHub recovery window, CI recovery window.
 **GitHub recovery window**:
 The bounded wait (`await_reason: github-unavailable`) a Run enters when a
 pull-request lookup or refresh fails and immediate verification cannot recover
-it, or when a managed CI or blind-review read fails or is inconclusive; its
-`lookup_error` names the read. Complete CI evidence that is merely unexplained
-is an ordinary CI failure, not a GitHub wait. Retry the read once immediately, then every ten minutes on the **Recovery
+it, or when a managed CI read fails or is inconclusive or a blind-review read
+fails. A failed pull-request read is retried once immediately; every wait then
+attempts recovery every ten minutes on the **Recovery
 window**, skipping attempts while githubstatus.com reports a GitHub
 outage in a pull-request lookup component (API Requests, Git Operations, Pull
 Requests or Actions); an unreachable status page attempts anyway. The window
