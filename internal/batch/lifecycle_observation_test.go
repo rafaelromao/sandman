@@ -1597,9 +1597,12 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 	tests := []struct {
 		name           string
 		classification github.ManagedCIFailureClassification
-		wantAction     lifecycleAction
-		wantRepair     bool
-		wantKind       lifecycleVerdictKind
+		// dependentGate adds a quality gate that failed because of the
+		// classified check (issue #3086).
+		dependentGate bool
+		wantAction    lifecycleAction
+		wantRepair    bool
+		wantKind      lifecycleVerdictKind
 	}{
 		{
 			name:           "confirmed failure is repaired against the current rollup",
@@ -1610,6 +1613,11 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 			name:           "unexplained failure remains inconclusive with completed status",
 			classification: github.ManagedCIUnexplainedFailure,
 			wantAction:     lifecycleAwait, wantKind: lifecycleVerdictGitHubUnavailable,
+		},
+		{
+			name:           "unexplained failure with a dependent gate remains inconclusive with completed status",
+			classification: github.ManagedCIUnexplainedFailure, dependentGate: true,
+			wantAction: lifecycleAwait, wantKind: lifecycleVerdictGitHubUnavailable,
 		},
 	}
 	for _, test := range tests {
@@ -1632,6 +1640,20 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 				t.Fatalf("seed replacement wait: %v", err)
 			}
 			failedChecks := failedCIChecks("102", "unit-tests")
+			if test.dependentGate {
+				failedChecks = failedCIChecks("102", "unit-tests", "quality-gate")
+			}
+			failures := []github.ManagedCIFailureEvidence{{
+				JobID: 12, RunID: 102, Attempt: 1, CheckName: "unit-tests",
+				DetailsURL: failedChecks[0].DetailsURL, Classification: test.classification,
+			}}
+			if test.dependentGate {
+				failures = append(failures, github.ManagedCIFailureEvidence{
+					JobID: 13, RunID: 102, Attempt: 1, CheckName: "quality-gate",
+					DetailsURL: failedChecks[1].DetailsURL, Classification: github.ManagedCIDependentFailure,
+					CausedByChecks: []string{"unit-tests"}, CausedByResults: []string{"failure"},
+				})
+			}
 			pr := &github.PR{
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "rollup-b",
@@ -1648,10 +1670,7 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 						WorkflowID: 9, Event: "pull_request", RunID: 102, RunNumber: 52, Attempt: 1,
 						Status: "completed", Conclusion: "failure",
 					},
-					Failures: []github.ManagedCIFailureEvidence{{
-						JobID: 12, RunID: 102, Attempt: 1, CheckName: "unit-tests",
-						DetailsURL: failedChecks[0].DetailsURL, Classification: test.classification,
-					}},
+					Failures: failures,
 				},
 			}
 			runID := "run-current-replacement-source-failure"

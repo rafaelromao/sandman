@@ -699,7 +699,15 @@ func classifyManagedCIFailureEvidence(
 		managedCIDependentFailuresMatchShortage(observation.Failures, observation.SourceJobs)
 	// An unproven aggregate cause is not attributed to the shortage. It also
 	// cannot veto following a separately verified same-head replacement.
-	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage {
+	// Beside a completely read unexplained failure, and with no shortage at
+	// all, the aggregate cause cannot route the Run to shortage recovery, so
+	// the observation is conclusive: the PR's failed rollup takes ordinary
+	// repair rather than waiting on a verdict a finished workflow never
+	// changes (issue #3086).
+	unexplainedWithoutShortage := sourceFailureEvidenceComplete &&
+		managedCIHasUnexplainedFailure(observation.Failures)
+	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage &&
+		!unexplainedWithoutShortage {
 		return managedCIUncertainFailureObservation(repository, request, observation)
 	}
 	if !verifiedShortage || !replacementFollows {
@@ -781,6 +789,15 @@ func managedCISourceFailureKinds(
 		}
 	}
 	return independent, shortage, dependent
+}
+
+func managedCIHasUnexplainedFailure(failures []github.ManagedCIFailureEvidence) bool {
+	for _, failure := range failures {
+		if failure.Classification == github.ManagedCIUnexplainedFailure {
+			return true
+		}
+	}
+	return false
 }
 
 func managedCIConfirmedReplacementFailures(
