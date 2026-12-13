@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
@@ -96,6 +97,87 @@ func TestLifecycleObservation_UnexplainedFailureWithDependentGateRepairsInsteadO
 	}
 	if got := classifyManagedCIFailureObservation("owner/repo", request, observation, nil); got.Unknown || got.IndependentFailure {
 		t.Fatalf("classification = %+v, want a conclusive observation without an independent failure", got)
+	}
+}
+
+// A Run that an earlier binary parked on github-unavailable for the #3083
+// evidence leaves the wait at its next scheduled attempt: before it nothing is
+// read; at it one githubstatus check runs and the live decision resumes
+// ordinary CI repair for the same Run without recording another GitHub wait.
+func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *testing.T) {
+	started := time.Unix(1_800_000_000, 0).UTC()
+	runID := "261213095734-1a2d-42"
+	workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
+	lookups := 0
+	client := &managedCILifecycleClient{
+		fakeGitHubClient: &fakeGitHubClient{
+			issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			prs:        map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
+			findPRHook: func() { lookups++ },
+		},
+		observation: observation,
+	}
+	status := &fakeGitHubStatus{report: github.StatusReport{Indicator: "none", Description: "All Systems Operational"}}
+	window := map[string]any{
+		"protocol":                    githubRecoveryProtocol,
+		"window_started_unix_seconds": started.Unix(),
+		"next_attempt_unix_seconds":   started.Add(10 * time.Minute).Unix(),
+		"bound_unix_seconds":          started.Add(24 * time.Hour).Unix(),
+		"lookup_attempts":             1,
+		"lookup_error":                "lookup-failed",
+		"status_checks":               0,
+	}
+	log := &spyEventLog{events: []events.Event{
+		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
+		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
+			"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
+			"reason": githubUnavailableReason, "lookup_error": "lookup-failed", "branch": gateTestBranch,
+			githubRecoveryKey: window,
+		}},
+	}}
+	observe := func(now time.Time) lifecycleVerdict {
+		session := &runSession{
+			issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
+			deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+			renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
+			opts: runSessionOptions{
+				now:         func() time.Time { return now },
+				currentHead: func(string) (string, error) { return "current-sha", nil },
+			},
+		}
+		return newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
+			WorkDir: t.TempDir(), Branch: gateTestBranch, RunID: runID, HostPathsReady: true, AttemptStatus: "success",
+		})
+	}
+
+	early := observe(started.Add(10*time.Minute - time.Second))
+	if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
+		t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
+	}
+	if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {
+		t.Fatalf("before the next attempt: PR lookups=%d managed CI reads=%d status checks=%d, want none",
+			lookups, len(client.requests), status.calls)
+	}
+
+	due := observe(started.Add(10 * time.Minute))
+	if due.Action != lifecycleResume || due.Kind == lifecycleVerdictGitHubUnavailable ||
+		due.Evidence["gate"] != "ci-failure" || due.Evidence["reason"] != "CI_FAILURE" {
+		t.Fatalf("due verdict = %s/%v, want ordinary CI_FAILURE repair", due.status(), due.Evidence)
+	}
+	if status.calls != 1 {
+		t.Fatalf("status checks = %d, want exactly one gating the scheduled attempt", status.calls)
+	}
+	waits := 0
+	for _, event := range log.events {
+		if event.Type == "run.await" {
+			waits++
+		}
+		if event.RunID != runID {
+			t.Fatalf("observation recorded an event for another Run: %+v", event)
+		}
+	}
+	if waits != 1 {
+		t.Fatalf("run.await events = %d, want only the legacy wait", waits)
 	}
 }
 
