@@ -382,7 +382,7 @@ func (s opencodeV2Strategy) NewOutputParsers(warnings io.Writer, quota agentquot
 	return s.opencodeStrategy.newOutputParsers(warnings, true, quota)
 }
 
-var opencodeV2SessionKind = agentSessionKind{protocol: "opencode-session/v2", provider: "opencode-v2"}
+var opencodeV2SessionKind = agentSessionKind{protocol: "opencode-session/v2", provider: "opencode", providerAlias: "opencode-v2"}
 
 func (s opencodeV2Strategy) PrepareLaunch(run *AgentRun) (string, bool) {
 	return s.prepareSession(run, opencodeV2SessionKind)

@@ -5,7 +5,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -16,7 +16,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -27,7 +27,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -38,7 +38,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -49,7 +49,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -81,7 +81,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -92,7 +92,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -104,7 +104,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-fallback"
 }
 run.log: [run-1] HH:MM:SS Error: Session not found
@@ -116,7 +116,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-old"
 }
 run.log: [run-1] HH:MM:SS Error: provider exploded
@@ -127,7 +127,7 @@ usage_limit_reached: true
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
@@ -200,7 +200,7 @@ usage_limit_reached: false
 context_exhausted: false
 session.json: {
   "protocol": "opencode-session/v2",
-  "provider": "opencode-v2",
+  "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working

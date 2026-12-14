@@ -74,6 +74,13 @@ printf '%s\n' '{"type":"text","sessionID":"ses-v2","part":{"text":"done"}}'
 			if err != nil || !strings.Contains(string(data), "ses-v2") {
 				t.Fatalf("v2 session not captured: %s %v", data, err)
 			}
+			var identity agentSessionIdentity
+			if err := json.Unmarshal(data, &identity); err != nil {
+				t.Fatal(err)
+			}
+			if identity.Protocol != "opencode-session/v2" || identity.Provider != "opencode" {
+				t.Fatalf("noncanonical v2 identity: %+v", identity)
+			}
 		})
 	}
 }
@@ -242,6 +249,36 @@ func TestOpenCodeV2_DoesNotReuseV1Identity(t *testing.T) {
 	}
 	if !strings.Contains(warnings.String(), "v1") {
 		t.Fatalf("expected v1 session warning, got %q", warnings.String())
+	}
+}
+
+func TestOpenCodeV2_ResumesBothProviderNames(t *testing.T) {
+	for _, provider := range []string{"opencode", "opencode-v2"} {
+		t.Run(provider, func(t *testing.T) {
+			root := t.TempDir()
+			layout := paths.NewLayout(&config.Config{}, root)
+			path := layout.RunSessionPath("prior", "run")
+			data, err := json.Marshal(agentSessionIdentity{Protocol: "opencode-session/v2", Provider: provider, SessionID: "ses-existing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			identity, err := readAgentSession(path, opencodeV2SessionKind)
+			if err != nil || identity.Provider != "opencode" {
+				t.Fatalf("read v2 identity = %+v, %v; want canonical provider", identity, err)
+			}
+			run := NewAgentRunWithLayout(nil, "", nil, layout)
+			run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
+			session, fallback := strategyForPreset("opencode-v2").PrepareLaunch(run)
+			if session != "ses-existing" || fallback {
+				t.Fatalf("session = %q, fallback = %t; want exact v2 session", session, fallback)
+			}
+		})
 	}
 }
 

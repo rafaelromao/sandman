@@ -22,8 +22,9 @@ const agentSessionFile = "session.json"
 // a Run's session.json. Each strategy validates only its own kind, so a record
 // written by another agent is never selected for a launch.
 type agentSessionKind struct {
-	protocol string
-	provider string
+	protocol      string
+	provider      string
+	providerAlias string
 }
 
 type agentSessionIdentity struct {
@@ -37,7 +38,7 @@ type agentSessionIdentity struct {
 var errForeignSession = errors.New("session recorded by another agent")
 
 func (k agentSessionKind) validate(id agentSessionIdentity) error {
-	if id.Protocol != k.protocol || id.Provider != k.provider {
+	if id.Protocol != k.protocol || (id.Provider != k.provider && (k.providerAlias == "" || id.Provider != k.providerAlias)) {
 		// Only a well-formed record of another kind is foreign; a damaged
 		// one is invalid.
 		if agentSessionProtocolPattern.MatchString(id.Protocol) && id.Provider != "" {
@@ -71,6 +72,7 @@ func readAgentSession(path string, kind agentSessionKind) (agentSessionIdentity,
 	if err := kind.validate(identity); err != nil {
 		return identity, err
 	}
+	identity.Provider = kind.provider
 	return identity, nil
 }
 
