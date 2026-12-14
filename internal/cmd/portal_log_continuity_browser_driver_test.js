@@ -121,26 +121,28 @@
       pollInput.value = '500';
       pollInput.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    const beforeBackoff304 = (await json('status')).summaryNotModified;
+    const cursorBeforeRetry = window.sandmanPortalLogs.get(config.runKey).cursor;
     await control('close-next?count=3');
     tabButton(config.tab).click();
     await waitFor('tab leaving before explicit replacement', () => !pane());
     tabButton('log').click();
-    await waitFor('permanently closed EventSource response', async () => {
-      const status = await json('status');
-      return status.connections === expectedConnections + 1 && status.forcedCloses === 1;
+    // Observe the final state, then verify the server's ordered evidence.
+    // The browser can miss any intermediate counter value between polls.
+    const wantedCloses = [1, 2, 3].map((offset) => expectedConnections + offset);
+    const recoveryConnection = expectedConnections + 4;
+    let recovered;
+    await waitFor('accepted-cursor retry after bounded backoff', async () => {
+      recovered = await json('status');
+      return recovered.connections >= recoveryConnection;
     });
-    await waitFor('bounded closed-source retry sequence', async () => {
-      const status = await json('status');
-      return status.connections === expectedConnections + 3 && status.forcedCloses === 3;
-    });
-    await waitFor('unchanged 304 poll while retry backoff is pending', async () => {
-      const status = await json('status');
-      return status.connections === expectedConnections + 3 && status.summaryNotModified > beforeBackoff304;
-    });
-    expectedConnections += 4;
-    await waitFor('accepted-cursor retry after bounded backoff', async () => (await json('status')).connections === expectedConnections);
-    if (!window.sandmanPortalLogs.get(config.runKey).cursor) throw new Error('closed-source recovery lost the accepted cursor');
+    if (recovered.connections !== recoveryConnection || recovered.forcedCloses !== 3
+        || JSON.stringify(recovered.forcedCloseConnections) !== JSON.stringify(wantedCloses)
+        || !recovered.backoffNotModified
+        || recovered.resumeCursors[recoveryConnection - 1] !== cursorBeforeRetry
+        || !window.sandmanPortalLogs.get(config.runKey).cursor) {
+      throw new Error('unexpected closed-source recovery sequence: ' + JSON.stringify(recovered));
+    }
+    expectedConnections = recoveryConnection;
     let appendedBlocks = 0;
 
     if (config.reviewKey) {
