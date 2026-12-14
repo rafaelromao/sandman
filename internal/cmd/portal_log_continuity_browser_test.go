@@ -826,13 +826,15 @@ type portalContinuityBrowserResult struct {
 }
 
 type portalContinuityStreamStatus struct {
-	Connections        int      `json:"connections"`
-	Closed             int      `json:"closed"`
-	ResumeCursors      []string `json:"resumeCursors"`
-	LastEventIDs       []string `json:"lastEventIds"`
-	SummaryNotModified int      `json:"summaryNotModified"`
-	ForcedCloses       int      `json:"forcedCloses"`
-	Error              string   `json:"error,omitempty"`
+	Connections            int      `json:"connections"`
+	Closed                 int      `json:"closed"`
+	ResumeCursors          []string `json:"resumeCursors"`
+	LastEventIDs           []string `json:"lastEventIds"`
+	SummaryNotModified     int      `json:"summaryNotModified"`
+	ForcedCloses           int      `json:"forcedCloses"`
+	ForcedCloseConnections []int    `json:"forcedCloseConnections"`
+	BackoffNotModified     bool     `json:"backoffNotModified"`
+	Error                  string   `json:"error,omitempty"`
 }
 
 type portalLogContinuityFixture struct {
@@ -957,7 +959,21 @@ func (f *portalLogContinuityFixture) rawRangeFor(runID string, start, end int64)
 func (f *portalLogContinuityFixture) status() portalContinuityStreamStatus {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.streamStatus
+	status := f.streamStatus
+	status.ForcedCloseConnections = append([]int{}, status.ForcedCloseConnections...)
+	return status
+}
+
+func (f *portalLogContinuityFixture) recordNotModified() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamStatus.SummaryNotModified++
+	closed := f.streamStatus.ForcedCloseConnections
+	// Record the 304 while the last forced close is still the latest
+	// connection, so the driver need not sample the backoff window.
+	if f.closeNext == 0 && len(closed) > 0 && f.streamStatus.Connections == closed[len(closed)-1] {
+		f.streamStatus.BackoffNotModified = true
+	}
 }
 
 func (f *portalLogContinuityFixture) handler(stream http.Handler) http.Handler {
@@ -981,9 +997,7 @@ func (f *portalLogContinuityFixture) handler(stream http.Handler) http.Handler {
 		if r.URL.Query().Get("summary") == "1" {
 			w.Header().Set("ETag", `"continuity-fixture"`)
 			if r.Header.Get("If-None-Match") == `"continuity-fixture"` {
-				f.mu.Lock()
-				f.streamStatus.SummaryNotModified++
-				f.mu.Unlock()
+				f.recordNotModified()
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
@@ -1038,6 +1052,8 @@ func (f *portalLogContinuityFixture) addTestRoutes(mux *http.ServeMux) {
 		}
 		f.mu.Lock()
 		f.closeNext = count
+		f.streamStatus.ForcedCloseConnections = nil
+		f.streamStatus.BackoffNotModified = false
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1155,9 +1171,7 @@ func (w *portalContinuityStatusWriter) WriteHeader(status int) {
 	}
 	w.wrote = true
 	if status == http.StatusNotModified {
-		w.fixture.mu.Lock()
-		w.fixture.streamStatus.SummaryNotModified++
-		w.fixture.mu.Unlock()
+		w.fixture.recordNotModified()
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
@@ -1180,6 +1194,7 @@ func (f *portalLogContinuityFixture) trackStream(stream http.Handler) http.Handl
 		if closeStream {
 			f.closeNext--
 			f.streamStatus.ForcedCloses++
+			f.streamStatus.ForcedCloseConnections = append(f.streamStatus.ForcedCloseConnections, f.streamStatus.Connections)
 		}
 		f.mu.Unlock()
 		defer func() {
