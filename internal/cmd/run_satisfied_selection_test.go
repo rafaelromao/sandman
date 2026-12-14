@@ -391,9 +391,22 @@ func TestRun_QuotedClosedTokenFiltersOpenSearchResults(t *testing.T) {
 	gh.searchIssuesResult = []github.Issue{{Number: 41, State: "closed"}, {Number: 42, State: "open"}, {Number: 43, State: "open"}}
 	gh.merged["main"][41] = 71
 	spy, stderr, err := runSelection(t, gh, nil, "--query", `label:"QA is:closed follow-up"`)
-	requireSelected(t, spy, stderr, err, 41, 43)
+	requireSelected(t, spy, stderr, err, 43)
 	if !slices.Equal(gh.lookedUp, []int{42, 43}) {
 		t.Fatalf("looked up %v, want only open results", gh.lookedUp)
+	}
+}
+
+func TestBuildIssueQuery_QuotedAndNegatedState(t *testing.T) {
+	for query, want := range map[string]string{
+		`label:"QA is:closed follow-up"`: `label:"QA is:closed follow-up" is:open`,
+		`-is:closed`:                     `-is:closed is:open`,
+		`is:closed`:                      `is:closed`,
+		`state:closed`:                   `state:closed`,
+	} {
+		if got := buildIssueQuery("", query); got != want {
+			t.Errorf("query %q = %q, want %q", query, got, want)
+		}
 	}
 }
 

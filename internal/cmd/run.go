@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/batchindex"
@@ -504,8 +505,10 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				for _, n := range mergedContinuations {
 					exempt[n] = struct{}{}
 				}
+				var eligible []int
 				for _, n := range issues {
 					if _, ready := readySet[n]; ready {
+						eligible = append(eligible, n)
 						continue
 					}
 					state, ok := resultStates[n]
@@ -520,10 +523,14 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						state = issue.State
 					}
 					if strings.EqualFold(strings.TrimSpace(state), "closed") {
+						if !queryAsksForClosed(query) {
+							continue
+						}
 						exempt[n] = struct{}{}
 					}
+					eligible = append(eligible, n)
 				}
-				issues, err = skipImplementedExceptReady(cmd.Context(), implemented, issues, exempt)
+				issues, err = skipImplementedExceptReady(cmd.Context(), implemented, eligible, exempt)
 				if err != nil {
 					return err
 				}
@@ -554,7 +561,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
-				BaseBranch: selectionBase, BaseBranches: implemented.bases,
+				BaseBranch: selectionBase, BaseBranches: implemented.bases, MergedContinuations: implemented.Merged,
 			})
 			if err != nil {
 				return err
@@ -1045,7 +1052,7 @@ func buildIssueQuery(label, query string) string {
 // token of its own. A negation such as -is:closed, or a label that merely
 // contains the text, does not ask for closed work items.
 func queryAsksForClosed(query string) bool {
-	for _, token := range strings.Fields(query) {
+	for _, token := range queryStateTokens(query) {
 		if token == "is:closed" || token == "state:closed" {
 			return true
 		}
@@ -1054,7 +1061,7 @@ func queryAsksForClosed(query string) bool {
 }
 
 func queryHasOpenState(query string) bool {
-	for _, token := range strings.Fields(strings.TrimSpace(query)) {
+	for _, token := range queryStateTokens(query) {
 		if token == "is:open" || token == "state:open" {
 			return true
 		}
@@ -1063,13 +1070,45 @@ func queryHasOpenState(query string) bool {
 }
 
 func queryHasExplicitState(query string) bool {
-	for _, token := range strings.Fields(strings.TrimSpace(query)) {
+	for _, token := range queryStateTokens(query) {
 		switch token {
 		case "is:open", "state:open", "is:closed", "state:closed":
 			return true
 		}
 	}
 	return false
+}
+
+// queryStateTokens splits on whitespace outside quotes, preserving quotes so
+// text inside a quoted search term is never treated as a state qualifier.
+func queryStateTokens(query string) []string {
+	var tokens []string
+	start := -1
+	quoted, escaped := false, false
+	for i, r := range query {
+		if start < 0 {
+			if unicode.IsSpace(r) {
+				continue
+			}
+			start = i
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' && quoted {
+			escaped = true
+		} else if r == '"' {
+			quoted = !quoted
+		} else if unicode.IsSpace(r) && !quoted {
+			tokens = append(tokens, query[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		tokens = append(tokens, query[start:])
+	}
+	return tokens
 }
 
 func requiresOpenDefault(label, query string) bool {

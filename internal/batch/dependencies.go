@@ -62,6 +62,7 @@ type DependencyResolver struct {
 	// resolveBase names the Base branch external blockers are Implemented
 	// into; nil means the repository's default branch.
 	resolveBase  baseBranchResolver
+	defaultBase  string
 	baseBranches map[int]string
 }
 
@@ -103,6 +104,16 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 	}
 	satisfaction := newBlockerSatisfaction(lookup, resolveBase)
 	byBase := make(map[string]*blockerSatisfaction)
+	forBase := func(base string) *blockerSatisfaction {
+		base = strings.TrimSpace(base)
+		if base == "" || base == strings.TrimSpace(r.defaultBase) {
+			return satisfaction
+		}
+		if byBase[base] == nil {
+			byBase[base] = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
+		}
+		return byBase[base]
+	}
 
 	deps := make(map[int][]int, len(requested))
 	blocked := make(map[int][]int)
@@ -153,19 +164,37 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				external[blocker] = entry.issue.State
 			}
 		}
-		rowSatisfaction := satisfaction
-		if base := strings.TrimSpace(r.baseBranches[issueNum]); base != "" {
-			rowSatisfaction = byBase[base]
-			if rowSatisfaction == nil {
-				rowSatisfaction = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
-				byBase[base] = rowSatisfaction
-			}
-		}
+		rowSatisfaction := forBase(r.baseBranches[issueNum])
 		satisfied, err := rowSatisfaction.satisfied(ctx, external)
 		if err != nil {
 			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
 		}
 
+		// A blocker can be unsatisfied for its dependent while already
+		// Implemented on the Base where its own Run would execute.
+		ownSatisfied := map[int]bool{}
+		if includeDeps {
+			groups := map[string]map[int]string{}
+			for n, state := range external {
+				if satisfied[n] {
+					continue
+				}
+				base := strings.TrimSpace(r.baseBranches[n])
+				if groups[base] == nil {
+					groups[base] = map[int]string{}
+				}
+				groups[base][n] = state
+			}
+			for base, states := range groups {
+				result, lookupErr := forBase(base).satisfied(ctx, states)
+				if lookupErr != nil {
+					return nil, fmt.Errorf("check candidate blockers of #%d: %w", issueNum, lookupErr)
+				}
+				for n := range result {
+					ownSatisfied[n] = true
+				}
+			}
+		}
 		for _, blocker := range blockers {
 			if blocker == issueNum {
 				continue
@@ -194,7 +223,7 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				}
 				continue
 			}
-			if !includeDeps {
+			if !includeDeps || ownSatisfied[blocker] {
 				blocked[issueNum] = append(blocked[issueNum], blocker)
 				continue
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -278,5 +279,87 @@ func TestRun_Continue_GroupsSelectionByEffectiveBase(t *testing.T) {
 	}
 	if got := gh.lookupBases(); !slices.Equal(got, []string{"main", "develop"}) {
 		t.Fatalf("lookup bases = %v, want one grouped lookup per base", got)
+	}
+}
+
+func TestRun_ContinueInvalidSelectionDoesNotRewriteUnrelatedWorktree(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	worktree := filepath.Dir(filepath.Dir(f.taskPath))
+	gitPath := filepath.Join(worktree, ".git")
+	content, err := os.ReadFile(gitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	containerPointer := strings.Replace(string(content), f.deps.RepoRoot, "/workspace", 1)
+	if containerPointer == string(content) {
+		t.Fatalf("fixture pointer %q does not contain repo root", content)
+	}
+	if err := os.WriteFile(gitPath, []byte(containerPointer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.run(t, "--continue", "invalid-number")
+	if err == nil {
+		t.Fatal("invalid selection unexpectedly succeeded")
+	}
+	got, err := os.ReadFile(gitPath)
+	if err != nil || string(got) != containerPointer {
+		t.Fatalf("unrelated worktree pointer changed: %q, err=%v", got, err)
+	}
+}
+
+func TestRun_ContinuePromotedRowUsesSavedBaseForSelection(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	worktree := filepath.Dir(filepath.Dir(f.taskPath))
+	if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
+		t.Fatalf("detach fixture worktree: %v: %s", err, out)
+	}
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open"},
+		}),
+		merged: map[string]map[int]int{"main": {42: 70}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "42")
+	if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called || !strings.Contains(out, "merged into main") {
+		t.Fatalf("err=%v called=%v output=%s", err, f.spy.called, out)
+	}
+}
+
+func TestRun_ContinueDoesNotReaddSkippedBlockerOnAnotherBase(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open", BlockedBy: []int{50}},
+			50: {Number: 50, State: "open"},
+		}),
+		merged: map[string]map[int]int{"develop": {50: 70}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "--include-dependencies", "42", "50")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || !slices.Equal(f.spy.req.Blocked[42], []int{50}) {
+		t.Fatalf("err=%v called=%v issues=%v blocked=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.Blocked, out)
+	}
+}
+
+func TestRun_ContinueDiscoversMergedContinuation(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			10: {Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #42\n- #50\n"},
+			42: {Number: 42, State: "open", Title: "Continued child"},
+			50: {Number: 50, State: "open", Title: "Other child"},
+		}),
+		merged: map[string]map[int]int{"main": {42: 9, 50: 70}},
+	}
+	gh.prs = map[string]*github.PR{"42-fix-bug": {
+		Number: 9, State: "MERGED", Merged: true, Body: "Closes #42", HeadRefName: "42-fix-bug", BaseRefName: "main",
+	}}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "10")
+	if err != nil || !f.spy.called || !slices.Contains(f.spy.req.Issues, 42) || slices.Contains(f.spy.req.Issues, 50) || !slices.Contains(f.spy.req.Dependencies[10], 42) || f.spy.req.Mode[42] != batch.ModeContinue {
+		t.Fatalf("err=%v called=%v issues=%v deps=%v modes=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.Dependencies, f.spy.req.Mode, out)
 	}
 }

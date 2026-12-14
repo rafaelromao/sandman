@@ -29,18 +29,20 @@ func filterSelectionSatisfied(ctx context.Context, numbers []int, metadata, live
 // selectionFilter groups fresh and continued candidates by the Base each row
 // will actually use. Merged continuations remain visible to the lifecycle.
 type selectionFilter struct {
-	client   github.Client
-	warnings io.Writer
-	base     string
-	bases    map[int]string
-	merged   map[int]struct{}
-	branches map[int]string
-	checked  map[int]bool
-	filters  map[string]*batch.ImplementedFilter
+	client      github.Client
+	warnings    io.Writer
+	base        string
+	bases       map[int]string
+	merged      map[int]struct{}
+	branches    map[int]string
+	checked     map[int]bool
+	filters     map[string]*batch.ImplementedFilter
+	repoRoot    string
+	worktreeDir string
 }
 
 func newSelectionFilter(client github.Client, warnings io.Writer, base string, log []events.Event, continuing bool, repoRoot, worktreeDir string) *selectionFilter {
-	f := &selectionFilter{client: client, warnings: warnings, base: base, bases: map[int]string{}, merged: map[int]struct{}{}, branches: map[int]string{}, checked: map[int]bool{}, filters: map[string]*batch.ImplementedFilter{}}
+	f := &selectionFilter{client: client, warnings: warnings, base: base, bases: map[int]string{}, merged: map[int]struct{}{}, branches: map[int]string{}, checked: map[int]bool{}, filters: map[string]*batch.ImplementedFilter{}, repoRoot: repoRoot, worktreeDir: worktreeDir}
 	if !continuing {
 		return f
 	}
@@ -53,10 +55,11 @@ func newSelectionFilter(client github.Client, warnings io.Writer, base string, l
 	if strings.TrimSpace(worktreeDir) == "" {
 		worktreeDir = ".sandman/worktrees"
 	}
+	f.worktreeDir = worktreeDir
 	for n, event := range last {
 		branch, _ := payloadString(event.Payload, "branch")
 		saved, _ := payloadString(event.Payload, "base_branch")
-		if strings.TrimSpace(branch) != "" && strings.TrimSpace(saved) != "" && continuesInPreservedWorktree(repoRoot, worktreeDir, strings.TrimSpace(branch)) {
+		if strings.TrimSpace(branch) != "" && strings.TrimSpace(saved) != "" {
 			f.bases[n] = strings.TrimSpace(saved)
 			f.branches[n] = strings.TrimSpace(branch)
 		}
@@ -65,19 +68,12 @@ func newSelectionFilter(client github.Client, warnings io.Writer, base string, l
 }
 
 func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, error) {
+	if _, err := f.Merged(ctx, numbers); err != nil {
+		return nil, 0, err
+	}
 	groups := map[string][]int{}
 	var order []string
 	for _, n := range numbers {
-		if branch := f.branches[n]; branch != "" && !f.checked[n] {
-			merged, err := batch.CheckPRMergedAtHead(ctx, f.client, branch, "")
-			if err != nil {
-				return nil, 0, fmt.Errorf("check merged status for issue #%d: %w", n, err)
-			}
-			f.checked[n] = true
-			if merged {
-				f.merged[n] = struct{}{}
-			}
-		}
 		if _, ok := f.merged[n]; ok {
 			continue
 		}
@@ -117,4 +113,27 @@ func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, 
 		}
 	}
 	return kept, skipped, nil
+}
+
+// Merged classifies only candidates, without mutating their worktrees.
+func (f *selectionFilter) Merged(ctx context.Context, numbers []int) ([]int, error) {
+	var result []int
+	for _, n := range numbers {
+		if branch := f.branches[n]; branch != "" && !f.checked[n] {
+			if continuesInPreservedWorktree(f.repoRoot, f.worktreeDir, branch) {
+				merged, err := batch.CheckPRMergedAtHead(ctx, f.client, branch, "")
+				if err != nil {
+					return nil, fmt.Errorf("check merged status for issue #%d: %w", n, err)
+				}
+				if merged {
+					f.merged[n] = struct{}{}
+				}
+			}
+			f.checked[n] = true
+		}
+		if _, ok := f.merged[n]; ok {
+			result = append(result, n)
+		}
+	}
+	return result, nil
 }

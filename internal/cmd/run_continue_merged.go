@@ -65,9 +65,6 @@ func continuesInPreservedWorktree(repoRoot, worktreeBase, branch string) bool {
 	if info, err := os.Stat(worktreePath); err != nil || !info.IsDir() {
 		return false
 	}
-	if err := sandbox.RestoreWorktreeGitPaths(repoRoot, worktreePath); err != nil {
-		return false
-	}
-	state, actualRef := sandbox.ContinuationWorktreeStatus(repoRoot, worktreeBase, branch)
+	state, actualRef := sandbox.ContinuationWorktreeStatusReadOnly(repoRoot, worktreeBase, branch)
 	return continuationPromotionReason(state, actualRef, branch) == ""
 }

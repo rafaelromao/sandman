@@ -229,6 +229,60 @@ func ContinuationWorktreeStatus(repoPath, worktreeBase, branch string) (Continua
 	return ContinuationWorktreeMissing, ""
 }
 
+// ContinuationWorktreeStatusReadOnly also recognizes a registration whose
+// pointers currently use the container mount. It never rewrites either side.
+func ContinuationWorktreeStatusReadOnly(repoPath, worktreeBase, branch string) (ContinuationWorktreeState, string) {
+	state, ref := ContinuationWorktreeStatus(repoPath, worktreeBase, branch)
+	if state != ContinuationWorktreeMissing {
+		return state, ref
+	}
+	repo, err := filepath.Abs(repoPath)
+	if err != nil {
+		return state, ref
+	}
+	if !filepath.IsAbs(worktreeBase) {
+		worktreeBase = filepath.Join(repo, worktreeBase)
+	}
+	target := filepath.Join(resolveBase(worktreeBase), branch)
+	gitlink := filepath.Join(target, ".git")
+	data, err := os.ReadFile(gitlink)
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(data)), "gitdir: ") {
+		return state, ref
+	}
+	mapped := func(path string) string {
+		path = strings.TrimSpace(path)
+		if path == "/workspace" || strings.HasPrefix(path, "/workspace/") {
+			return filepath.Join(repo, strings.TrimPrefix(path, "/workspace"))
+		}
+		return path
+	}
+	registration := mapped(strings.TrimPrefix(strings.TrimSpace(string(data)), "gitdir: "))
+	if !filepath.IsAbs(registration) {
+		registration = filepath.Join(target, registration)
+	}
+	back, err := os.ReadFile(filepath.Join(registration, "gitdir"))
+	if err != nil || filepath.Clean(mapped(string(back))) != filepath.Clean(gitlink) {
+		return state, ref
+	}
+	entries, err := listWorktrees(repoPath)
+	if err != nil {
+		return state, ref
+	}
+	for _, entry := range entries {
+		if filepath.Clean(mapped(entry.path)) != filepath.Clean(target) {
+			continue
+		}
+		if entry.detached {
+			return ContinuationWorktreeDetached, ""
+		}
+		if entry.branch != "refs/heads/"+branch {
+			return ContinuationWorktreeWrongBranch, entry.branch
+		}
+		return ContinuationWorktreeReusable, ""
+	}
+	return state, ref
+}
+
 // issueDrivenDir matches directory names that come from issue-driven
 // branches (e.g. "907-foo" or "feat/foo/907-bar" stored as the
 // worktree directory name). The basename of a feature-branch-prefixed

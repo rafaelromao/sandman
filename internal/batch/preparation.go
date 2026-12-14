@@ -23,6 +23,9 @@ type Preparation struct {
 	BaseBranch string
 	// BaseBranches overrides BaseBranch for preserved continuation rows.
 	BaseBranches map[int]string
+	// MergedContinuations identifies discovered rows that must reach lifecycle
+	// verification even if their own pull request is already merged.
+	MergedContinuations func(context.Context, []int) ([]int, error)
 }
 
 // Preparer owns Specification discovery, closed-child filtering, and declared
@@ -56,6 +59,23 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	issues, parents, err := specs.resolve(ctx, input.Issues, fetches)
 	if err != nil {
 		return nil, fmt.Errorf("resolve specifications: %w", err)
+	}
+	if input.MergedContinuations != nil {
+		existing := make(map[int]struct{}, len(input.Issues)+len(input.ReadyIssues))
+		for _, n := range append(append([]int(nil), input.Issues...), input.ReadyIssues...) {
+			existing[n] = struct{}{}
+		}
+		var introduced []int
+		for _, n := range issues {
+			if _, ok := existing[n]; !ok {
+				introduced = append(introduced, n)
+			}
+		}
+		merged, classifyErr := input.MergedContinuations(ctx, introduced)
+		if classifyErr != nil {
+			return nil, classifyErr
+		}
+		input.ReadyIssues = append(input.ReadyIssues, merged...)
 	}
 	// A ready continuation can also be discovered as a child. Remove it from
 	// both closure and Implemented filtering before joining it back below.
@@ -99,6 +119,7 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	// what the command read earlier, and the default branch is not part of it.
 	dependencies.lookupClient = p.live
 	dependencies.resolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
+	dependencies.defaultBase = input.BaseBranch
 	dependencies.baseBranches = input.BaseBranches
 	resolved, err := dependencies.resolve(ctx, issues, input.IncludeDependencies, parents, fetches)
 	if err != nil {
