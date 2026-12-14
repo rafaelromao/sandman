@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rafaelromao/sandman/internal/github"
 )
 
 // The observed sequence: the current head is approved, its checks are green
@@ -67,5 +69,35 @@ func TestBackMergeObservation_ApprovedIdleGateNeverRequiresReviewRequest(t *test
 				}
 			}
 		})
+	}
+}
+
+func TestBackMergeObservation_ExpiredRequestDoesNotOutrankCIRepairOfBehindPR(t *testing.T) {
+	s, client, pr, workDir, now := informalApprovalLifecycleFixture(t, "")
+	markInformalApprovalRequestTimedOut(t, workDir)
+	client.comments = client.comments[:1]
+	*now = now.Add(32 * time.Minute)
+	pr.StatusCheckRollup = "failure"
+	pr.MergeStateStatus = "BEHIND"
+
+	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
+
+	next, _ := verdict.Evidence["next_action"].(string)
+	if status := verdict.status(); status != "resume" || !strings.HasPrefix(next, "the pull request is behind") {
+		t.Fatalf("verdict = (%s, %v), want a repair that starts with the back-merge", status, verdict.Evidence)
+	}
+}
+
+// A runner-shortage rerun would only repeat CI for a head that has to be
+// replaced by the back-merge.
+func TestBackMergeObservation_BehindPRIsNotRerunForRunnerShortage(t *testing.T) {
+	h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
+	h.client.prs[gateTestBranch].MergeStateStatus = "BEHIND"
+
+	verdict := h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
+
+	next, _ := verdict.Evidence["next_action"].(string)
+	if len(h.client.reruns) != 0 || verdict.Action != lifecycleResume || !strings.HasPrefix(next, "the pull request is behind") {
+		t.Fatalf("verdict = %+v with %d reruns, want the back-merge and no rerun", verdict, len(h.client.reruns))
 	}
 }

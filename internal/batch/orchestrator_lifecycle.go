@@ -148,6 +148,35 @@ func decidedAwait(gate lifecycleGate) lifecycleDecision {
 // lifecycle state and retained review evidence into one decision. It is pure:
 // callers gather live PR facts and decode local evidence before invoking it.
 func decideImplementationPRLifecycle(in implementationPRFacts) lifecycleDecision {
+	return startWithBackMerge(decidePRLifecycleGate(in), in.pr, in.headSHA)
+}
+
+// startWithBackMerge makes every relaunch on a BEHIND current head begin with
+// the back-merge, whatever else it is for, so that no such Run can use up its
+// repairs and end without having been told to merge the base.
+func startWithBackMerge(d lifecycleDecision, pr *github.PR, headSHA string) lifecycleDecision {
+	if d.action != lifecycleResume || d.gate == "merge-conflict" ||
+		!baseBehind(pr) || !strings.EqualFold(pr.HeadRefOid, headSHA) {
+		return d
+	}
+	extras := cloneLifecycleExtras(d.extras)
+	if extras == nil {
+		extras = map[string]any{}
+	}
+	next := stringEvidence(extras, "next_action")
+	if next == "" && d.gate == lifecycleGate(gateActionableFeedback) {
+		next = actionableFeedbackNextAction
+	}
+	action := backMergeFirstAction(pr)
+	if next != "" {
+		action += ", then " + next
+	}
+	extras["next_action"] = action
+	d.extras = extras
+	return d
+}
+
+func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 	if in.pr == nil {
 		return unhandled(lifecycleGateNone)
 	}
@@ -462,13 +491,7 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 				string(lifecycleGatePending), evidence.payload,
 			)
 		}
-		repair := "inspect current-head CI with gh pr checks and repair the failing checks"
-		if baseBehind(pr) {
-			// Start with the back-merge: the repair would otherwise be spent on
-			// a head that has to be replaced, and could end the Run without it.
-			repair = backMergeFirstAction(pr) + ", then " + repair
-		}
-		decision := lifecycleRemediationDecision("ci-failure", "CI_FAILURE", repair, pr, evidence.payload)
+		decision := lifecycleRemediationDecision("ci-failure", "CI_FAILURE", "inspect current-head CI with gh pr checks and repair the failing checks", pr, evidence.payload)
 		decision.ciRepairRequired = true
 		decision.ciExecutionID = strings.TrimSpace(pr.CIExecutionID)
 		return decision
@@ -1249,7 +1272,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if s.shortageCheckpoint == nil && s.shortageAnchor != nil && s.shortageAnchor.matchesPR(pr, headSHA) &&
 			s.shortageAnchor.Intent != nil && s.shortageAnchor.Intent.blocks(s.shortageAnchor.Source) &&
 			managedCIReplacement == nil && !confirmedIndependentCI &&
-			!strings.EqualFold(pr.StatusCheckRollup, "success") && !ciRecoveryMergeConflict(pr) {
+			!strings.EqualFold(pr.StatusCheckRollup, "success") && !ciRecoveryNeedsBaseMerge(pr) {
 			// The predecessor supplies identity and a replay fence, not the
 			// new Run's deadline. Persist this window before waiting on reads.
 			now := s.runtimeNow()
@@ -1299,7 +1322,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			}
 		}
 		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
-			strings.EqualFold(pr.State, "merged") || ciRecoveryMergeConflict(pr) ||
+			strings.EqualFold(pr.State, "merged") || ciRecoveryNeedsBaseMerge(pr) ||
 			pr.Number != s.shortageCheckpoint.PullRequest ||
 			pr.BaseRefName != "" && pr.BaseRefName != s.shortageCheckpoint.Source.BaseRefName ||
 			pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, s.shortageCheckpoint.Source.BaseSHA) ||
@@ -1663,9 +1686,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// CI repair or merge-conflict action. Its wait bound is diagnostic.
 			delete(deadlines, "review_request")
 		}
-		if baseBehind(pr) && decision.gate == "merge-conflict" {
+		if baseBehind(pr) && decision.action == lifecycleResume {
 			// The back-merge replaces the requested head, so the expiry of a
-			// request for it cannot replace that repair.
+			// request for it cannot replace the work that starts with it.
 			delete(deadlines, "review_request")
 		}
 		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !s.deadlineObservationTime(gate, evidence.clock).Before(deadline) {

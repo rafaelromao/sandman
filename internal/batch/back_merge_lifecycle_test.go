@@ -124,3 +124,24 @@ func TestBackMergeLifecycle_CIRepairOfBehindPRStartsWithBackMerge(t *testing.T) 
 		t.Fatalf("decision = %+v, want CI repair that starts with the back-merge", d)
 	}
 }
+
+// An implementor with nothing to change for the feedback never reaches the
+// request helper, so the feedback relaunch itself has to carry the back-merge.
+func TestBackMergeLifecycle_FeedbackOnBehindPRStartsWithBackMerge(t *testing.T) {
+	for name, evidence := range map[string]retainedReviewEvidence{
+		"actionable": {present: true, actionable: true},
+		"informal":   {present: true, informalFeedback: []informalFeedbackEvidence{{Body: "Fix `worker`."}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := behindFacts()
+			in.retainedEvidence = evidence
+
+			d := decideImplementationPRLifecycle(in)
+
+			next, _ := d.extras["next_action"].(string)
+			if d.action != lifecycleResume || d.gate != gateActionableFeedback || !strings.HasPrefix(next, "the pull request is behind `main`") {
+				t.Fatalf("decision = %+v, want the feedback resume to start with the back-merge", d)
+			}
+		})
+	}
+}

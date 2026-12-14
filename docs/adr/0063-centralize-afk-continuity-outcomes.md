@@ -103,6 +103,10 @@ CI wait (`CI_WAIT_TIMEOUT`), merge-conflict repair, the missing-publication
 owned stall, and the idle gate when no review command is configured. Formal
 requested changes left unrepaired remain terminal.
 
+An idle gate whose current head is already approved also keeps its wait, with or
+without a review command: asking for another review would discard the approval,
+and failing would abandon approved work.
+
 ## Consequences
 
 ### Positive
