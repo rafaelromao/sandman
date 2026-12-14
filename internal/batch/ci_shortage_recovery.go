@@ -369,7 +369,7 @@ func managedCIShortageCandidateFor(
 		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") ||
 		strings.TrimSpace(headSHA) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) ||
-		ciRecoveryMergeConflict(pr) {
+		ciRecoveryNeedsBaseMerge(pr) {
 		return nil
 	}
 	if failure.Replacement != nil && len(failure.ReplacementShortages) > 0 {
@@ -590,7 +590,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 	}
 	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(candidate.Source.HeadSHA)) ||
-		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") || ciRecoveryMergeConflict(pr) {
+		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") || ciRecoveryNeedsBaseMerge(pr) {
 		return "pre-mutation-pull-request-changed"
 	}
 	if strings.TrimSpace(pr.BaseRefOid) == "" {
