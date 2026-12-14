@@ -31,20 +31,28 @@ var prewarmImageFunc = prewarmSmokeImage
 // variants (generic, go, python, elixir, node, dotnet, rust, java, ruby).
 // Claude prewarming is opt-in with local live validation.
 var smokePrewarmVariants = []smokePrewarmVariant{
-	{provider: "opencode", buildTools: "generic"},
-	{provider: "opencode", buildTools: "go"},
-	{provider: "opencode", buildTools: "python"},
-	{provider: "opencode", buildTools: "elixir"},
-	{provider: "opencode", buildTools: "node"},
-	{provider: "opencode", buildTools: "dotnet"},
-	{provider: "opencode", buildTools: "rust"},
-	{provider: "opencode", buildTools: "java"},
-	{provider: "opencode", buildTools: "ruby"},
+	{provider: "opencode-v2", buildTools: "generic"},
+	{provider: "opencode-v2", buildTools: "go"},
+	{provider: "opencode-v2", buildTools: "python"},
+	{provider: "opencode-v2", buildTools: "elixir"},
+	{provider: "opencode-v2", buildTools: "node"},
+	{provider: "opencode-v2", buildTools: "dotnet"},
+	{provider: "opencode-v2", buildTools: "rust"},
+	{provider: "opencode-v2", buildTools: "java"},
+	{provider: "opencode-v2", buildTools: "ruby"},
 }
 
 type smokePrewarmVariant struct {
 	provider   string
 	buildTools string
+}
+
+func TestSmokePrewarmUsesOpenCodeV2(t *testing.T) {
+	for _, variant := range smokePrewarmVariants {
+		if variant.provider != "opencode-v2" {
+			t.Errorf("prewarm %s uses %q, want opencode-v2", variant.buildTools, variant.provider)
+		}
+	}
 }
 
 // TestMain runs the pre-warm phase before any test executes, when the
@@ -160,7 +168,7 @@ func TestPrewarmFailureIsolation(t *testing.T) {
 	defer func() { prewarmImageFunc = realFunc }()
 
 	prewarmImageFunc = func(provider, buildTools string) (string, error) {
-		if provider == "opencode" && buildTools == "elixir" {
+		if provider == "opencode-v2" && buildTools == "elixir" {
 			return "", fmt.Errorf("synthetic elixir build failure")
 		}
 		return "sandman-smoke-" + provider + "-" + buildTools + ":prewarm", nil
@@ -171,14 +179,14 @@ func TestPrewarmFailureIsolation(t *testing.T) {
 	prewarmSmokeImages()
 
 	okVariants := []struct{ provider, buildTools string }{
-		{"opencode", "generic"},
-		{"opencode", "go"},
-		{"opencode", "python"},
-		{"opencode", "node"},
-		{"opencode", "dotnet"},
-		{"opencode", "rust"},
-		{"opencode", "java"},
-		{"opencode", "ruby"},
+		{"opencode-v2", "generic"},
+		{"opencode-v2", "go"},
+		{"opencode-v2", "python"},
+		{"opencode-v2", "node"},
+		{"opencode-v2", "dotnet"},
+		{"opencode-v2", "rust"},
+		{"opencode-v2", "java"},
+		{"opencode-v2", "ruby"},
 	}
 	for _, v := range okVariants {
 		tag := smokePrewarmLookup(v.provider, v.buildTools)
@@ -188,7 +196,7 @@ func TestPrewarmFailureIsolation(t *testing.T) {
 		}
 	}
 
-	if tag := smokePrewarmLookup("opencode", "elixir"); tag != "" {
+	if tag := smokePrewarmLookup("opencode-v2", "elixir"); tag != "" {
 		t.Errorf("expected no prebuilt image for failed elixir variant, got %q", tag)
 	}
 }
@@ -204,15 +212,15 @@ func BenchmarkPrewarmParallelism(b *testing.B) {
 	defer func() { prewarmImageFunc = realFunc }()
 
 	variantDelays := map[string]time.Duration{
-		"opencode-generic": 10 * time.Millisecond,
-		"opencode-go":      20 * time.Millisecond,
-		"opencode-python":  30 * time.Millisecond,
-		"opencode-elixir":  40 * time.Millisecond,
-		"opencode-node":    50 * time.Millisecond,
-		"opencode-dotnet":  60 * time.Millisecond,
-		"opencode-rust":    70 * time.Millisecond,
-		"opencode-java":    80 * time.Millisecond,
-		"opencode-ruby":    90 * time.Millisecond,
+		"opencode-v2-generic": 10 * time.Millisecond,
+		"opencode-v2-go":      20 * time.Millisecond,
+		"opencode-v2-python":  30 * time.Millisecond,
+		"opencode-v2-elixir":  40 * time.Millisecond,
+		"opencode-v2-node":    50 * time.Millisecond,
+		"opencode-v2-dotnet":  60 * time.Millisecond,
+		"opencode-v2-rust":    70 * time.Millisecond,
+		"opencode-v2-java":    80 * time.Millisecond,
+		"opencode-v2-ruby":    90 * time.Millisecond,
 	}
 
 	prewarmImageFunc = func(provider, buildTools string) (string, error) {
@@ -258,8 +266,8 @@ func TestPrewarmSmokeLookup(t *testing.T) {
 	prebuiltSmokeImages = sync.Map{}
 	prewarmSmokeImages()
 
-	expected := "sandman-smoke-opencode-generic:prewarm"
-	if tag := smokePrewarmLookup("opencode", "generic"); tag != expected {
-		t.Errorf("smokePrewarmLookup(opencode, generic) = %q, want %q", tag, expected)
+	expected := "sandman-smoke-opencode-v2-generic:prewarm"
+	if tag := smokePrewarmLookup("opencode-v2", "generic"); tag != expected {
+		t.Errorf("smokePrewarmLookup(opencode-v2, generic) = %q, want %q", tag, expected)
 	}
 }

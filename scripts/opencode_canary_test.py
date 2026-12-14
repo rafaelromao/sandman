@@ -31,7 +31,7 @@ class CanaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             cli = Path(root, "opencode")
             cli.write_text(
-                f'#!/bin/sh\nif [ "$1" = "--version" ]; then printf "{pin}\\n"; exit; fi\n'
+                f'#!/bin/sh\nif [ "$1" = "--version" ]; then printf "opencode v{pin}\\n"; exit; fi\n'
                 'sleep 10\n')
             cli.chmod(0o755)
             messages = StringIO()

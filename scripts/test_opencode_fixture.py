@@ -9,10 +9,30 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from opencode_fixture import MODEL_REF, Tool, Turn, serve
+from opencode_fixture import MODEL_REF, Tool, Turn, cli_version_matches, serve
 
 
 class FixtureTest(unittest.TestCase):
+    def test_version_requires_the_v2_cli_version(self):
+        self.assertTrue(cli_version_matches("opencode v2.1.2\n", "2.1.2"))
+        self.assertFalse(cli_version_matches("2.1.2", "2.1.2"))
+        self.assertFalse(cli_version_matches("opencode v2.1.20", "2.1.2"))
+
+    def test_config_uses_v2_provider_and_permission_rules(self):
+        with serve([]) as fixture:
+            config = json.loads(fixture.config({"bash": "allow", "task": "deny"}))
+            self.assertEqual(config["model"], MODEL_REF)
+            self.assertEqual(config["providers"]["fixture"]["settings"]["baseURL"], fixture.url)
+            self.assertEqual(config["providers"]["fixture"]["package"],
+                             "@opencode/ai/providers/openai-compatible")
+            self.assertEqual(config["permissions"], [
+                {"action": "bash", "resource": "*", "effect": "allow"},
+                {"action": "task", "resource": "*", "effect": "deny"},
+            ])
+            self.assertNotIn("enabled_providers", config)
+            self.assertNotIn("permission", config)
+            self.assertNotIn("provider", config)
+
     def test_streams_a_tool_then_checks_its_result(self):
         with serve([
             Turn("user", "Run the local build", Tool("bash", {"command": "make"})),
@@ -95,10 +115,10 @@ class FixtureTest(unittest.TestCase):
     def test_pinned_cli_executes_a_real_build_tool(self):
         manifest = json.loads(Path(__file__).with_name("release_scenarios.json").read_text())
         pin = manifest["providers"]["opencode"]["cli"]
-        self.assertEqual(subprocess.check_output(["opencode", "--version"], text=True).strip(), pin)
+        self.assertTrue(cli_version_matches(subprocess.check_output(["opencode", "--version"], text=True), pin))
         with tempfile.TemporaryDirectory() as root, serve([
-            Turn("user", "Run the local tracer build", Tool("bash", {
-                "command": "make", "description": "Run the tracer build", "timeout": 10000,
+            Turn("user", "Run the local tracer build", Tool("shell", {
+                "command": "make", "timeout": 10000,
             })),
             Turn("tool", "TRACER_BUILD_OK", "Tracer complete"),
         ]) as fixture:
@@ -122,29 +142,31 @@ class FixtureTest(unittest.TestCase):
                             str(workspace)], check=True)
             prompt = render_review_prompt(root, workspace)
             with serve([
-                Turn("user", "Delegate the tracer review", Tool("task", {
-                    "description": "Review fixture", "prompt": prompt, "subagent_type": "general",
+                Turn("user", "Delegate the tracer review", Tool("subagent", {
+                    "description": "Review fixture", "prompt": prompt, "agent": "general",
                 })),
                 Turn("user", prompt, "Child reviewed the fixture"),
                 Turn("tool", "Child reviewed the fixture", "Parent complete"),
             ]) as fixture:
-                env = self.run_cli(root, workspace, fixture, "Delegate the tracer review", "Parent complete")
+                self.run_cli(root, workspace, fixture, "Delegate the tracer review", "Parent complete")
             db = Path(root, "data", "opencode", "opencode.db")
             with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
                 children = connection.execute(
-                    "select id from session where parent_id is not null"
+                    "select id from session_v2 where parent_id is not null"
                 ).fetchall()
-            self.assertEqual(len(children), 1)
-            exported = subprocess.check_output(["opencode", "export", children[0][0]],
-                                               cwd=workspace, env=env, text=True, timeout=10)
-            messages = json.loads(exported)["messages"]
-            first_user = next(message for message in messages if message["info"]["role"] == "user")
-            self.assertEqual([part["text"] for part in first_user["parts"] if part["type"] == "text"], [prompt])
+                self.assertEqual(len(children), 1)
+                first_user = connection.execute(
+                    "select data from session_message where session_id = ? and type = 'user' order by seq limit 1",
+                    (children[0][0],),
+                ).fetchone()
+            self.assertIsNotNone(first_user)
+            text = json.loads(first_user[0])["text"]
+            self.assertEqual(text, "You are a subagent spawned by another session.\n" + prompt)
 
     def run_cli(self, root, workspace, fixture, prompt, result):
-        env = fixture.environment(root, {"bash": "allow", "task": "allow"})
+        env = fixture.environment(root, {"shell": "allow", "subagent": "allow"})
         cli = subprocess.run(
-            ["opencode", "run", "--format", "json", "--title", "tracer",
+            ["opencode", "run", "--standalone", "--format", "json", "--title", "tracer",
              "--model", MODEL_REF, prompt],
             cwd=workspace, env=env, capture_output=True, text=True, timeout=45,
         )

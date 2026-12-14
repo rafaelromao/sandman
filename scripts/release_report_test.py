@@ -65,6 +65,17 @@ class ReleaseReportTests(unittest.TestCase):
 
 
 class ReleasePipelineTests(unittest.TestCase):
+    def test_smoke_manifest_requires_v2_build_for_each_toolchain(self):
+        manifest = json.loads(Path(__file__).with_name('release_scenarios.json').read_text())
+        for preset in ['Elixir', 'Python', 'Dotnet', 'Go', 'Node', 'Ruby', 'Java', 'Rust', 'Generic']:
+            prefix = f'TestInit_{preset}PresetBuildsForEveryBuiltInAgentProvider/'
+            cases = [row for row in manifest['scenarios']
+                     if row['tier'] == 'smoke' and row['test'].startswith(prefix)]
+            self.assertEqual(sorted(row['test'] for row in cases),
+                             [prefix + 'claude', prefix + 'opencode-v2'])
+            for case in cases:
+                self.assertNotIn('permitted_skip', case)
+
     def test_report_records_sha_versions_and_setup_failure(self):
         script = Path(__file__).with_name('release_report.py').resolve()
         with tempfile.TemporaryDirectory() as directory:

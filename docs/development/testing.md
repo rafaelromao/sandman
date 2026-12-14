@@ -266,8 +266,10 @@ The five independent jobs call `release-regression-tier.yml` and have no
 dependency on each other. The final gate checks each job explicitly, preserving
 sibling failures when only one tier is rerun.
 Unit includes `visual` tests and Node production-module coverage. Smoke builds
-all preset containers and includes a real OpenCode smoke run with a scripted
-loopback model. Integration excludes separately selected scenarios and uses
+the v2 OpenCode and Claude containers for every build-tools preset and includes
+a real OpenCode smoke run with a scripted loopback model. V1 keeps separate
+compatibility coverage without a release smoke image build.
+Integration excludes separately selected scenarios and uses
 fake agents, local Git remotes and real containers.
 The subagent permission fixture isolates HOME/config snapshots from runner state
 while retaining the runner's XDG data directory for Podman's container store.
@@ -276,7 +278,10 @@ using real OpenCode in rootless Podman with `--network none`. The scripted host
 tier runs remediation and managed review using real OpenCode in a loopback-only
 network namespace. The provider fixture must see every expected exchange; it
 never executes tools or creates the artifacts asserted by tests. Ordinary PR
-CI's OpenCode canary uses the same local scripted endpoint.
+CI's OpenCode canary uses the same local scripted endpoint. These runs select
+the `opencode-v2` AgentPreset and `@opencode/cli@2.1.2`; the manifest retains
+the provider key `opencode`. The fixture supplies v2 provider and permission
+configuration and verifies the real CLI's tool calls and results.
 
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
 with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
@@ -491,8 +496,8 @@ SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
   go test -tags e2e -timeout 90m ./...
 ```
 
-Install the OpenCode CLI pin from `scripts/release_scenarios.json` and use rootless
-Podman for the matrix. The host-agent scenarios verify the CLI version and run
+Install `@opencode/cli@2.1.2` (the pin in `scripts/release_scenarios.json`) and
+use rootless Podman for the matrix. The host-agent scenarios verify the CLI version and run
 on Linux in a loopback-only network namespace. Direct runs use `unshare` and
 `ip` to isolate these tests when they are not already running on loopback only.
 
@@ -505,7 +510,10 @@ bash scripts/local_live_provider.sh opencode
 bash scripts/local_live_provider.sh claude
 ```
 
-OpenCode uses `~/.local/share/opencode/auth.json`; Claude uses
+OpenCode v2 exports credentials from its standard data directory with the pinned
+CLI and imports them into a test-owned HOME, without copying session history.
+The default `opencode/big-pickle` can run without credentials or `auth.json`;
+authenticated model overrides need credentials in the v2 store. Claude uses
 `~/.claude/.credentials.json` or `CLAUDE_CODE_OAUTH_TOKEN`. Live diagnostics
 can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE` or
 `SANDMAN_TEST_MODEL_CLAUDE`. Neither command contributes release evidence.
