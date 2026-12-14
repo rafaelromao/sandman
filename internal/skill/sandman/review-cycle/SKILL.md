@@ -183,9 +183,11 @@ Before each CI poll, compare the current time with `ci_deadline`. On a failed ch
 
 > **Prerequisite**: `gh` ≥ 2.0 (released 2021) for `gh pr checks --json ... --jq`. Verify with `gh --version | awk '{print $1, $3}'` before relying on the loop. On older `gh` the `--json` flag is unknown; fall back to plain `gh pr checks "$pr_number" --repo "$repo"` and parse the first column instead.
 
-Before polling, if `mergeStateStatus` is `DIRTY` or `CONFLICTING`, load
-`sandman-back-merge` with `$base_branch`, resolve the conflicts, and push.
+Before polling, if `mergeStateStatus` is `BEHIND`, `DIRTY` or `CONFLICTING`, load
+`sandman-back-merge` with `$base_branch`, resolve any conflicts, and push.
 After a successful back-merge, refresh the live PR state and restart Step 1.
+`REVIEW_BACK_MERGE_REQUIRED` from a request block means the base moved after
+this check. It is not a stop condition: back-merge, push, and restart Step 1.
 If conflicts remain, record `REVIEW_CONFLICT_UNRESOLVED` and stop the cycle.
 A skill load is an agent action, not a shell command.
 
@@ -363,8 +365,11 @@ Re-read the PR comments and capture the exact server
 : "${review_command:?resolve the review context first}" "${skill_root:?resolve the review context first}"
 request_result=$(sh "$skill_root/review-request/review-request-v1.sh" \
   --repository "$repo" --pull-request "$pr_number" --head-sha "$head_sha" \
-  --trigger-prefix "$review_command" --request-file "$request_file") ||
+  --trigger-prefix "$review_command" --request-file "$request_file") || {
+  [ "$(printf '%s' "$request_result" | jq -r '.reason? // ""')" != "back-merge-required" ] ||
+    record REVIEW_BACK_MERGE_REQUIRED
   record REVIEW_TIMEOUT_STATE_ERROR
+}
 trigger_url=$(printf '%s' "$request_result" | jq -er '.comment_url') || record REVIEW_TIMEOUT_STATE_ERROR
 trigger_id="$trigger_url"
 trigger_created_at=$(gh pr view "$pr_number" --repo "$repo" --json headRefOid,comments |
@@ -556,8 +561,11 @@ clarification_result=$(sh "$skill_root/review-request/review-request-v1.sh" \
   --repository "$repo" --pull-request "$pr_number" --head-sha "$head_sha" \
   --trigger-prefix "$review_command" \
   --request-file "$request_file" \
-  --context "please clarify which finding is actionable") ||
+  --context "please clarify which finding is actionable") || {
+  [ "$(printf '%s' "$clarification_result" | jq -r '.reason? // ""')" != "back-merge-required" ] ||
+    record REVIEW_BACK_MERGE_REQUIRED
   record REVIEW_TRIGGER_GUARD_UNCERTAIN
+}
 clarification_url=$(printf '%s' "$clarification_result" | jq -er '.comment_url') ||
   record REVIEW_TRIGGER_GUARD_UNCERTAIN
 clarification_created_at=$(printf '%s' "$clarification_result" | jq -er '.created_at') ||
@@ -599,15 +607,16 @@ printf '%s\n' "$head_sha" >"$head_tmp" && mv -f "$head_tmp" "$cycle_head_file" |
 }
 ```
 
-#### Step 5a: DIRTY handling — every coordinator result
+#### Step 5a: Back-merge handling — every coordinator result
 
 > **Prerequisite**: a DIRTY (`mergeable == CONFLICTING`) PR cannot run CI, cannot be reviewed on its diff cleanly, and cannot be merged. The Step 2 pre-check catches the initial state, but a PR can drift to DIRTY while the coordinator is waiting. This section remains the per-result guard.
 
 On every `responded` or `pending` result, inspect the `mergeStateStatus` field
 in the returned snapshot (do **not** make a separate change-request view call).
-If `mergeStateStatus == "DIRTY"`:
+If `mergeStateStatus == "DIRTY"`, or it is `"BEHIND"` on a `responded` result
+that leaves no feedback to address:
 
-1. Stop polling for review feedback. The PR is unmergeable until the conflict is resolved; reviewer comments posted on a DIRTY PR do not produce a usable review.
+1. Stop polling for review feedback. The PR is unmergeable until the base branch is merged in; an approval of the current head cannot be used.
 2. Load `sandman-back-merge` (see the `sandman-back-merge` skill). Run it on the current branch with `$base_branch` as its base branch. It performs the disciplined 3-way merge of the base branch into the working branch and resolves conflicts without history rewrites.
 3. If back-merge succeeds, push the updated branch with `git push`. Preserve the
    confirmed request envelope and its matching `$cycle_head_file`;

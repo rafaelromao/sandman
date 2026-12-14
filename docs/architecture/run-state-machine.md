@@ -54,7 +54,8 @@ queued → running ⇄ waiting → success / failure / aborted
 | Verified current-head GitHub-hosted runner shortage, no verified replacement and no confirmed code/test failure | Stay **waiting** (`ci-shortage-recovery`): the runtime reruns the attempt's failed jobs with one request, then follows the replacement under its ordinary CI wait; spend no implementor slot or repair allowance |
 | GitHub definitively refuses the runner-shortage rerun (permission or eligibility) | Finish **failure** (`CI_RERUN_REFUSED`) naming the workflow, run, attempt, cause and next action |
 | Runner-shortage recovery reaches its 24-hour bound unresolved | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with the shortage evidence and the last rerun or lookup outcome in `ci_shortage_recovery` |
-| Merge conflict | Resume bounded repair; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Merge conflict, or a current head behind a base that requires up-to-date branches (`BEHIND`) with no running CI, unanswered live review request or retained feedback | Resume bounded repair as `merge-conflict` / `MERGE_CONFLICT`, ahead of any review request or blind round; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Current head already approved, idle gate (for example `BLOCKED` or `UNKNOWN`) | Resume merge work as `implementor-work-required` / `EXTERNAL_GATE_IDLE`, never `REVIEW_REQUEST_REQUIRED`; exhaustion stays **waiting** |
 | Missing PR, or an undelivered review request when a review command is configured | Perform bounded owned-work remediation (`run.retry` reason `lifecycle-owned-work`), then failure; never invent external waiting |
 | Review request delivered by an attempt that exited non-success | Register it and stay **waiting**; spend no ordinary retry |
 | Informal-feedback relaunch leaves head, request and responses unchanged | Finish **failure** (`REVIEW_FEEDBACK_STALLED`): the evidence names the feedback (source, locator, body) and the stalled resume signature, and the next action is `sandman run --continue`; never relaunch on the same evidence |
@@ -290,8 +291,8 @@ ends on its next observation, without a relaunch, because its recorded
 read failure ends the same way once the ledger is readable again. Exhausted
 review-request delivery (the final ordinary owned-work attempt) is already
 terminal as `REVIEW_REQUEST_REQUIRED`. Merge-conflict repair, the expired CI wait
-(`CI_WAIT_TIMEOUT`) and the idle gate without a review command keep their
-waits. Newly actionable merge
+(`CI_WAIT_TIMEOUT`), the idle gate without a review command and the idle gate
+of an already approved head keep their waits. Newly actionable merge
 conflicts must not be hidden behind unchanged failed CI: conflict remediation
 takes priority, allowing integration to produce a new head
 whose checks and review must be revalidated. A continuity hold

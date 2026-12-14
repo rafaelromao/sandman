@@ -32,11 +32,30 @@ refuse() {
 [ -n "$head_sha" ] || refuse "head-sha-missing"
 [ -n "$trigger_prefix" ] || refuse "trigger-prefix-missing"
 
-pr_data=$(gh pr view "$pull_request" --repo "$repository" --json state,headRefOid) || refuse "pull-request-lookup-failed"
-pr_state=$(printf '%s' "$pr_data" | jq -er '.state') || refuse "pull-request-state-invalid"
-live_head=$(printf '%s' "$pr_data" | jq -er '.headRefOid') || refuse "pull-request-head-invalid"
-[ "$pr_state" = "OPEN" ] || refuse "pull-request-not-open"
-[ "$live_head" = "$head_sha" ] || refuse "head-changed"
+read_pull_request() {
+  pr_data=$(gh pr view "$pull_request" --repo "$repository" --json state,headRefOid,mergeStateStatus,mergeable) || refuse "pull-request-lookup-failed"
+  pr_state=$(printf '%s' "$pr_data" | jq -er '.state') || refuse "pull-request-state-invalid"
+  live_head=$(printf '%s' "$pr_data" | jq -er '.headRefOid') || refuse "pull-request-head-invalid"
+  merge_state=$(printf '%s' "$pr_data" | jq -r '.mergeStateStatus // ""') || refuse "pull-request-merge-state-invalid"
+  mergeable=$(printf '%s' "$pr_data" | jq -r '.mergeable // ""') || refuse "pull-request-merge-state-invalid"
+  [ "$pr_state" = "OPEN" ] || refuse "pull-request-not-open"
+  [ "$live_head" = "$head_sha" ] || refuse "head-changed"
+}
+
+read_pull_request
+# GitHub reports UNKNOWN for a short while after the base moves, so read again
+# before trusting that no back-merge is needed.
+attempts=0
+while [ "$merge_state" = "UNKNOWN" ] && [ "$mergeable" != "CONFLICTING" ] && [ "$attempts" -lt 3 ]; do
+  sleep 5
+  attempts=$((attempts + 1))
+  read_pull_request
+done
+# A head that still needs its base merged is replaced by that merge, so a
+# review of it would be wasted.
+case "$merge_state:$mergeable" in
+  BEHIND:* | DIRTY:* | *:CONFLICTING) refuse "back-merge-required" ;;
+esac
 
 # The guard ships next to this helper in the same skill tree, wherever that
 # tree is installed (shared under HOME or scoped to a repository). Always use
