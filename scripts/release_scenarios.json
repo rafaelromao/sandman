@@ -872,6 +872,11 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "test": "TestPRFlow_V2BuildFixtureScaffolds",
+      "tier": "integration"
+    },
+    {
+      "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestPRFlow_PodmanSandboxBinaryCommitsAndPushes/opencode",
       "tier": "integration"
     },
