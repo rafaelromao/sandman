@@ -276,7 +276,10 @@ using real OpenCode in rootless Podman with `--network none`. The scripted host
 tier runs remediation and managed review using real OpenCode in a loopback-only
 network namespace. The provider fixture must see every expected exchange; it
 never executes tools or creates the artifacts asserted by tests. Ordinary PR
-CI's OpenCode canary uses the same local scripted endpoint.
+CI's OpenCode canary uses the same local scripted endpoint. These runs select
+the `opencode-v2` AgentPreset and `@opencode/cli@2.1.2`; the manifest retains
+the provider key `opencode`. The fixture supplies v2 provider and permission
+configuration and verifies the real CLI's tool calls and results.
 
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
 with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
@@ -491,8 +494,8 @@ SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
   go test -tags e2e -timeout 90m ./...
 ```
 
-Install the OpenCode CLI pin from `scripts/release_scenarios.json` and use rootless
-Podman for the matrix. The host-agent scenarios verify the CLI version and run
+Install `@opencode/cli@2.1.2` (the pin in `scripts/release_scenarios.json`) and
+use rootless Podman for the matrix. The host-agent scenarios verify the CLI version and run
 on Linux in a loopback-only network namespace. Direct runs use `unshare` and
 `ip` to isolate these tests when they are not already running on loopback only.
 

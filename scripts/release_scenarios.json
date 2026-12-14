@@ -8,7 +8,7 @@
   },
   "providers": {
     "opencode": {
-      "cli": "1.19.3",
+      "cli": "2.1.2",
       "scripted_model": "fixture/scripted",
       "local_live_model": "opencode/big-pickle"
     },

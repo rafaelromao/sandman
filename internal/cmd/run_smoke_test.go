@@ -159,6 +159,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	t.Helper()
 	scripted := tc.name == "opencode" && !localLiveProvider("opencode")
 	if scripted {
+		tc.name = "opencode-v2"
 		tc.model = scriptedOpenCodeModel
 		tc.requiredAuth, tc.authPaths = nil, nil
 		prepareContainerModel(t, []scriptedOpenCodeTurn{
@@ -240,7 +241,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	}
 	if scripted && reuseSession {
 		agent := depsCfg.Agents[tc.name]
-		agent.Command = config.BuiltInAgentPresets["opencode"].Command
+		agent.Command = config.BuiltInAgentPresets["opencode-v2"].Command
 		depsCfg.Agents[tc.name], depsCfg.AgentProviders[tc.name] = agent, agent
 	}
 	if authToken != "" {
@@ -743,11 +744,15 @@ func customizeSmokeConfig(repoDir, provider, model string) (*config.Config, erro
 	// The built-in claude command receives the model through --model, and a
 	// run without --model forwards the global model, so pin it there too.
 	cfg.DefaultModel = model
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
+		command := openCodeRunCommand(model)
+		if provider == "opencode-v2" {
+			command = openCodeV2RunCommand(model)
+		}
 		resolved.Command = strings.Join([]string{
 			fmt.Sprintf(`test "$(git config user.name)" = %q`, smokeGitName),
 			fmt.Sprintf(`test "$(git config user.email)" = %q`, smokeGitEmail),
-			openCodeRunCommand(model),
+			command,
 		}, " && ")
 		pinOpenCodeToModel(&resolved, model)
 		for _, dir := range []string{"~/.cache/opencode", "~/.cache/opencode/bin"} {
@@ -780,6 +785,10 @@ const openCodeTestTitle = "sandman-e2e"
 // model such a test ever requests.
 func openCodeRunCommand(model string) string {
 	return fmt.Sprintf(`opencode run --pure --dangerously-skip-permissions --title %s -m %s "$(cat {{.PromptFile}})"`, openCodeTestTitle, model)
+}
+
+func openCodeV2RunCommand(model string) string {
+	return fmt.Sprintf(`opencode run --standalone --auto --title %s -m %s < "{{.PromptFile}}"`, openCodeTestTitle, model)
 }
 
 // pinOpenCodeToModel makes model the small model of agent's OpenCode runs too,
@@ -819,7 +828,7 @@ func ensureSmokeWritableDirs(t *testing.T, homeDir, provider string) {
 	t.Helper()
 
 	dirs := []string{"~/.cache"}
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
 		dirs = append(dirs, "~/.cache/opencode", "~/.cache/opencode/bin")
 	}
 	for _, rel := range dirs {
@@ -886,7 +895,7 @@ func preflightSmokeContainer(t *testing.T, runtime, imageTag, repoDir, homeDir, 
 		}
 		startOpts.AgentConfigFiles = append(startOpts.AgentConfigFiles, path)
 	}
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
 		startOpts.AgentConfigDirs = append(startOpts.AgentConfigDirs,
 			homePath(homeDir, "~/.cache/opencode"),
 			homePath(homeDir, "~/.cache/opencode/bin"),

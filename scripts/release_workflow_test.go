@@ -334,7 +334,7 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 	for _, required := range []string{
 		`SANDMAN_FULL_REGRESSION: "1"`,
 		"tier: unit", "tier: smoke", "tier: integration", "tier: scripted", "tier: scripted-host",
-		"name: Install pinned OpenCode CLI", "opencode-ai@$(", "unshare --net",
+		"name: Install pinned OpenCode CLI", "@opencode/cli@$(", "unshare --net",
 		"name: Set up Node", "name: Set up Chromium",
 		"name: Validate prerequisites and record versions",
 		"python3 scripts/release_report.py", "if: ${{ always() }}",
@@ -1148,13 +1148,19 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := manifest.Providers["opencode"].CLI
-	if pin != scaffold.DefaultBuiltInAgentVersion("opencode") {
-		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode"))
+	if pin != scaffold.DefaultBuiltInAgentVersion("opencode-v2") {
+		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
 	}
 	workflow := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
-	if !strings.Contains(workflow, "npm install -g \"opencode-ai@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
+	if !strings.Contains(workflow, "npm install -g \"@opencode/cli@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
 		!strings.Contains(workflow, `["providers"]["opencode"]["cli"]`) {
 		t.Fatal("release installation and prerequisite check must match the manifest pin")
+	}
+	for _, path := range []string{"go.yml", "pr-release-validation.yml"} {
+		source := readRepositoryFile(t, "../.github/workflows/"+path)
+		if !strings.Contains(source, `npm install -g "@opencode/cli@$(`) {
+			t.Errorf("%s must install the v2 package at the manifest pin", path)
+		}
 	}
 	if model := manifest.Providers["opencode"].Model; model != "fixture/scripted" {
 		t.Fatalf("release OpenCode model %q must match the scripted model", model)
