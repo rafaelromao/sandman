@@ -302,10 +302,10 @@ func TestSmoke_AllPresetImagesExposeRuntimeTools(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.preset, func(t *testing.T) {
-			tag := smokePrewarmLookup("opencode", tt.preset)
+			tag := smokePrewarmLookup("opencode-v2", tt.preset)
 			if tag == "" {
 				var err error
-				tag, err = prewarmSmokeImage("opencode", tt.preset)
+				tag, err = prewarmSmokeImage("opencode-v2", tt.preset)
 				if err != nil {
 					t.Fatalf("build %s preset image: %v", tt.preset, err)
 				}

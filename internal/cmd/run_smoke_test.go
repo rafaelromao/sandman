@@ -983,7 +983,7 @@ func TestSmoke_ContainerBuildFailure(t *testing.T) {
 	runGit(t, repoDir, "remote", "set-url", "origin", "git@github.com:rafaelromao/sandman.git")
 
 	s := &scaffold.Scaffolder{}
-	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode"}, smokePrompter{}); err != nil {
+	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode-v2"}, smokePrompter{}); err != nil {
 		t.Fatalf("scaffold repo: %v", err)
 	}
 
