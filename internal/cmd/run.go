@@ -378,7 +378,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						if err != nil {
 							// A fully closed remainder is not an error while an unbounded
 							// range or a merged continuation still carries the selection.
-							if (hasUnboundedEnd || len(mergedContinuations) > 0 || len(readySet) > 0) && errors.Is(err, errAllExplicitClosed) {
+							if (hasUnboundedEnd || len(mergedContinuations) > 0 || len(selectedReady) > 0) && errors.Is(err, errAllExplicitClosed) {
 								issues = nil
 							} else {
 								return err
@@ -562,6 +562,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
 				BaseBranch: selectionBase, BaseBranches: implemented.bases, MergedContinuations: implemented.Merged,
+				ExcludedIssues: implemented.excluded, ImplementedFilters: implemented.filters,
 			})
 			if err != nil {
 				return err

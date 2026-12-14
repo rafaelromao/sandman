@@ -13,6 +13,15 @@ import (
 
 func filterSelectionSatisfied(ctx context.Context, numbers []int, metadata, live github.Client, filter *selectionFilter, warnings io.Writer) ([]int, error) {
 	open, err := batch.FilterClosedIssues(ctx, numbers, metadata.SearchIssues, live.FetchIssue, warnings)
+	openSet := make(map[int]struct{}, len(open))
+	for _, n := range open {
+		openSet[n] = struct{}{}
+	}
+	for _, n := range numbers {
+		if _, ok := openSet[n]; !ok {
+			filter.excluded[n] = struct{}{}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -37,12 +46,13 @@ type selectionFilter struct {
 	branches    map[int]string
 	checked     map[int]bool
 	filters     map[string]*batch.ImplementedFilter
+	excluded    map[int]struct{}
 	repoRoot    string
 	worktreeDir string
 }
 
 func newSelectionFilter(client github.Client, warnings io.Writer, base string, log []events.Event, continuing bool, repoRoot, worktreeDir string) *selectionFilter {
-	f := &selectionFilter{client: client, warnings: warnings, base: base, bases: map[int]string{}, merged: map[int]struct{}{}, branches: map[int]string{}, checked: map[int]bool{}, filters: map[string]*batch.ImplementedFilter{}, repoRoot: repoRoot, worktreeDir: worktreeDir}
+	f := &selectionFilter{client: client, warnings: warnings, base: base, bases: map[int]string{}, merged: map[int]struct{}{}, branches: map[int]string{}, checked: map[int]bool{}, filters: map[string]*batch.ImplementedFilter{}, excluded: map[int]struct{}{}, repoRoot: repoRoot, worktreeDir: worktreeDir}
 	if !continuing {
 		return f
 	}
@@ -110,6 +120,8 @@ func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, 
 	for _, n := range numbers {
 		if _, ok := allowed[n]; ok {
 			kept = append(kept, n)
+		} else {
+			f.excluded[n] = struct{}{}
 		}
 	}
 	return kept, skipped, nil

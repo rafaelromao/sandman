@@ -61,9 +61,11 @@ type DependencyResolver struct {
 	lookupClient github.Client
 	// resolveBase names the Base branch external blockers are Implemented
 	// into; nil means the repository's default branch.
-	resolveBase  baseBranchResolver
-	defaultBase  string
-	baseBranches map[int]string
+	resolveBase             baseBranchResolver
+	defaultBase             string
+	baseBranches            map[int]string
+	implementedFilters      map[string]*ImplementedFilter
+	resolveFilteredChildren bool
 }
 
 func NewDependencyResolver(githubClient github.Client) *DependencyResolver {
@@ -103,6 +105,9 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		resolveBase = repositoryBaseBranch("", lookup)
 	}
 	satisfaction := newBlockerSatisfaction(lookup, resolveBase)
+	if filter := r.implementedFilters[r.defaultBase]; filter != nil {
+		satisfaction = filter.satisfaction
+	}
 	byBase := make(map[string]*blockerSatisfaction)
 	forBase := func(base string) *blockerSatisfaction {
 		base = strings.TrimSpace(base)
@@ -110,7 +115,11 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 			return satisfaction
 		}
 		if byBase[base] == nil {
-			byBase[base] = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
+			if filter := r.implementedFilters[base]; filter != nil {
+				byBase[base] = filter.satisfaction
+			} else {
+				byBase[base] = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
+			}
 		}
 		return byBase[base]
 	}
@@ -148,19 +157,53 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		}
 
 		blockers := uniqueSortedIssues(issue.BlockedBy)
-		blockerEntries := fetchBlockersParallel(ctx, fetches, r.githubClient, blockers, issueNum, r.maxConcurrentFetches)
+		var externalChildren []int
+		for _, child := range uniqueSortedIssues(parentChildren[issueNum]) {
+			if child == issueNum {
+				continue
+			}
+			_, present := known[child]
+			if !present && !r.resolveFilteredChildren {
+				continue
+			}
+			parentBase, childBase := strings.TrimSpace(r.baseBranches[issueNum]), strings.TrimSpace(r.baseBranches[child])
+			if parentBase == "" {
+				parentBase = strings.TrimSpace(r.defaultBase)
+			}
+			if childBase == "" {
+				childBase = strings.TrimSpace(r.defaultBase)
+			}
+			if present && parentBase != childBase && (parentBase == "" || childBase == "") {
+				resolvedBase, baseErr := satisfaction.baseBranch(ctx)
+				if baseErr != nil {
+					return nil, fmt.Errorf("resolve parent gate Base: %w", baseErr)
+				}
+				if parentBase == "" {
+					parentBase = resolvedBase
+				}
+				if childBase == "" {
+					childBase = resolvedBase
+				}
+			}
+			if !present || parentBase != childBase {
+				externalChildren = append(externalChildren, child)
+			}
+		}
+		allBlockers := uniqueSortedIssues(append(append([]int(nil), blockers...), externalChildren...))
+		blockerEntries := fetchBlockersParallel(ctx, fetches, r.githubClient, allBlockers, issueNum, r.maxConcurrentFetches)
 		activeBlockers := make([]int, 0, len(blockers))
 
 		// Blockers outside the batch are satisfied by closure or by being
 		// Implemented into the Base branch; both are decided together so one
 		// grouped lookup covers every open blocker of this issue.
 		external := make(map[int]string, len(blockers))
-		for _, blocker := range blockers {
+		for _, blocker := range allBlockers {
 			entry := blockerEntries[blocker]
 			if blocker == issueNum || entry.err != nil || entry.issue == nil {
 				continue
 			}
-			if _, ok := known[blocker]; !ok {
+			_, knownBlocker := known[blocker]
+			if !knownBlocker || containsNumber(externalChildren, blocker) {
 				external[blocker] = entry.issue.State
 			}
 		}
@@ -213,7 +256,8 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				continue
 			}
 
-			if _, ok := known[blocker]; ok {
+			_, knownBlocker := known[blocker]
+			if knownBlocker && !containsNumber(externalChildren, blocker) {
 				activeBlockers = append(activeBlockers, blocker)
 				continue
 			}
@@ -223,7 +267,7 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				}
 				continue
 			}
-			if !includeDeps || ownSatisfied[blocker] {
+			if !includeDeps || ownSatisfied[blocker] || knownBlocker {
 				blocked[issueNum] = append(blocked[issueNum], blocker)
 				continue
 			}
@@ -242,7 +286,26 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		// is never persisted to GitHub and only lives in
 		// ResolvedBatch.Deps. See ADR-0047.
 		if synthetic, ok := parentChildren[issueNum]; ok {
-			activeBlockers = mergeSyntheticBlockers(activeBlockers, synthetic, known)
+			var localChildren []int
+			for _, child := range synthetic {
+				if containsNumber(externalChildren, child) {
+					entry := blockerEntries[child]
+					if entry.err != nil || entry.issue == nil {
+						missing[child] = struct{}{}
+						continue
+					}
+					if satisfied[child] {
+						if !github.IsClosedState(entry.issue.State) {
+							released[issueNum] = append(released[issueNum], child)
+						}
+					} else {
+						blocked[issueNum] = append(blocked[issueNum], child)
+					}
+					continue
+				}
+				localChildren = append(localChildren, child)
+			}
+			activeBlockers = mergeSyntheticBlockers(activeBlockers, localChildren, known)
 		}
 
 		if len(activeBlockers) == 0 {
@@ -265,7 +328,22 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		return nil, err
 	}
 
+	for issue := range blocked {
+		blocked[issue] = uniqueSortedIssues(blocked[issue])
+	}
+	for issue := range released {
+		released[issue] = uniqueSortedIssues(released[issue])
+	}
 	return &ResolvedBatch{Issues: ordered, Deps: deps, Blocked: blocked, Released: released}, nil
+}
+
+func containsNumber(numbers []int, n int) bool {
+	for _, number := range numbers {
+		if number == n {
+			return true
+		}
+	}
+	return false
 }
 
 // mergeSyntheticBlockers unions the declared activeBlockers with the

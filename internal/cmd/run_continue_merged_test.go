@@ -363,3 +363,20 @@ func TestRun_ContinueDiscoversMergedContinuation(t *testing.T) {
 		t.Fatalf("err=%v called=%v issues=%v deps=%v modes=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.Dependencies, f.spy.req.Mode, out)
 	}
 }
+
+func TestRun_ContinueSpecificationDoesNotReleaseChildMergedIntoAnotherBase(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open", Title: "Specification", Body: "## Children\n\n- #50\n"},
+			50: {Number: 50, State: "open", Title: "Child"},
+		}),
+		merged: map[string]map[int]int{"develop": {50: 70}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "42")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || !slices.Equal(f.spy.req.Blocked[42], []int{50}) || f.spy.req.BaseBranches[42] != "main" {
+		t.Fatalf("err=%v called=%v issues=%v blocked=%v bases=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.Blocked, f.spy.req.BaseBranches, out)
+	}
+}

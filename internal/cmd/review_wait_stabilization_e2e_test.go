@@ -476,6 +476,10 @@ if [ "${1:-}" = "repo" ] && [ "${2:-}" = "view" ]; then
   exit 0
 fi
 if [ "${1:-}" = "api" ]; then
+  if [ "${2:-}" = "graphql" ]; then
+    printf '%s\n' '{"data":{"repository":{}}}'
+    exit 0
+  fi
   path=""
   for arg in "$@"; do
     case "$arg" in
@@ -576,6 +580,10 @@ if [ "${1:-}" = "repo" ] && [ "${2:-}" = "view" ]; then
   exit 0
 fi
 if [ "${1:-}" = "api" ]; then
+  if [ "${2:-}" = "graphql" ]; then
+    printf '%s\n' '{"data":{"repository":{}}}'
+    exit 0
+  fi
   path=""
   for arg in "$@"; do
     case "$arg" in

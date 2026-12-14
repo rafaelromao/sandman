@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -203,10 +204,79 @@ func TestPreparer_UsesSavedBaseForDiscoveredContinuedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(resolved.Deps[10], []int{11, 12}) {
-		t.Fatalf("parent gate = %v, want both children", resolved.Deps[10])
+	if !reflect.DeepEqual(resolved.Deps[10], []int{12}) || !reflect.DeepEqual(resolved.Released[10], []int{11}) {
+		t.Fatalf("parent gate = %v, released = %v, want only #12 gated and #11 released on develop", resolved.Deps[10], resolved.Released[10])
 	}
-	if !reflect.DeepEqual(live.lookups, []implementedLookupCall{{base: "main", issues: []int{11}}, {base: "develop", issues: []int{12}}}) {
-		t.Fatalf("lookups = %+v, want one group per effective base", live.lookups)
+	if !reflect.DeepEqual(live.lookups, []implementedLookupCall{{base: "main", issues: []int{11}}, {base: "develop", issues: []int{12}}, {base: "develop", issues: []int{11}}}) {
+		t.Fatalf("lookups = %+v, want selection and parent gate judged against their respective bases", live.lookups)
+	}
+}
+
+func TestPreparer_ParentGatesUseEachParentsBase(t *testing.T) {
+	issues := map[int]*github.Issue{
+		10: {Number: 10, State: "open", Title: "Main Specification", Body: "## Children\n\n- #50\n", BlockedBy: []int{50}},
+		20: {Number: 20, State: "open", Title: "Develop Specification", Body: "## Children\n\n- #50\n"},
+		50: {Number: 50, State: "open", Title: "Child"},
+	}
+	live := &implementedLookupClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{
+			{Number: 10, State: "open"}, {Number: 20, State: "open"}, {Number: 50, State: "open"},
+		}},
+		merged: map[string]map[int]int{"develop": {50: 70}},
+	}
+	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
+		Issues: []int{10, 20}, BaseBranch: "develop", BaseBranches: map[int]string{10: "main"},
+		IncludeDependencies: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(resolved.Issues, 50) || !reflect.DeepEqual(resolved.Blocked[10], []int{50}) || len(resolved.Blocked[20]) != 0 {
+		t.Fatalf("issues=%v blocked=%v released=%v deps=%v", resolved.Issues, resolved.Blocked, resolved.Released, resolved.Deps)
+	}
+	if !reflect.DeepEqual(resolved.Released[20], []int{50}) {
+		t.Fatalf("develop parent released=%v, want #50", resolved.Released[20])
+	}
+}
+
+func TestPreparer_ParentGateHandlesClosedAndImplementedChildren(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		childState string
+		parentBase string
+		merged     map[string]map[int]int
+		blocked    bool
+		released   bool
+	}{
+		{name: "same base", childState: "open", parentBase: "develop", merged: map[string]map[int]int{"develop": {50: 70}}, released: true},
+		{name: "other base", childState: "open", parentBase: "main", merged: map[string]map[int]int{"develop": {50: 70}}, blocked: true},
+		{name: "closed", childState: "closed", parentBase: "main"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := map[int]*github.Issue{
+				10: {Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #50\n"},
+				50: {Number: 50, State: tc.childState, Title: "Child"},
+			}
+			open := []github.Issue{{Number: 10, State: "open"}}
+			if tc.childState == "open" {
+				open = append(open, github.Issue{Number: 50, State: "open"})
+			}
+			live := &implementedLookupClient{
+				fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: open},
+				merged:           tc.merged,
+			}
+			resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
+				Issues: []int{10}, BaseBranch: "develop", BaseBranches: map[int]string{10: tc.parentBase},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(resolved.Issues, 50) || (len(resolved.Blocked[10]) > 0) != tc.blocked || (len(resolved.Released[10]) > 0) != tc.released {
+				t.Fatalf("issues=%v blocked=%v released=%v", resolved.Issues, resolved.Blocked, resolved.Released)
+			}
+			if tc.childState == "closed" && len(live.lookups) != 0 {
+				t.Fatalf("closed child looked up: %+v", live.lookups)
+			}
+		})
 	}
 }

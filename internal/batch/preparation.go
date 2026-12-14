@@ -26,6 +26,12 @@ type Preparation struct {
 	// MergedContinuations identifies discovered rows that must reach lifecycle
 	// verification even if their own pull request is already merged.
 	MergedContinuations func(context.Context, []int) ([]int, error)
+	// ExcludedIssues are candidates already rejected at selection; never
+	// re-admit them if discovery finds them again.
+	ExcludedIssues map[int]struct{}
+	// ImplementedFilters preserve base-scoped answers across selection,
+	// expansion and gate evaluation.
+	ImplementedFilters map[string]*ImplementedFilter
 }
 
 // Preparer owns Specification discovery, closed-child filtering, and declared
@@ -54,6 +60,9 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	if (len(input.Issues) > 0 || len(input.ReadyIssues) > 0) && (p.metadata == nil || p.live == nil) {
 		return nil, fmt.Errorf("github client is required")
 	}
+	if input.ImplementedFilters == nil {
+		input.ImplementedFilters = make(map[string]*ImplementedFilter)
+	}
 	fetches := newIssueFetchGroup()
 	specs := NewSpecificationResolver(p.metadata, p.warnings)
 	issues, parents, err := specs.resolve(ctx, input.Issues, fetches)
@@ -67,7 +76,8 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 		}
 		var introduced []int
 		for _, n := range issues {
-			if _, ok := existing[n]; !ok {
+			_, excluded := input.ExcludedIssues[n]
+			if _, ok := existing[n]; !ok && !excluded {
 				introduced = append(introduced, n)
 			}
 		}
@@ -86,7 +96,8 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	expanded := issues
 	fresh := make([]int, 0, len(issues))
 	for _, n := range issues {
-		if _, ok := ready[n]; !ok {
+		_, excluded := input.ExcludedIssues[n]
+		if _, ok := ready[n]; !ok && !excluded {
 			fresh = append(fresh, n)
 		}
 	}
@@ -121,6 +132,8 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	dependencies.resolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
 	dependencies.defaultBase = input.BaseBranch
 	dependencies.baseBranches = input.BaseBranches
+	dependencies.implementedFilters = input.ImplementedFilters
+	dependencies.resolveFilteredChildren = true
 	resolved, err := dependencies.resolve(ctx, issues, input.IncludeDependencies, parents, fetches)
 	if err != nil {
 		return nil, fmt.Errorf("resolve dependencies: %w", err)
@@ -158,7 +171,14 @@ func (p *Preparer) filterExpansionByBase(ctx context.Context, expanded []int, in
 		groups[base] = append(groups[base], n)
 	}
 	for _, base := range bases {
-		kept, _, err := NewImplementedFilter(p.live, base, p.warnings).Skip(ctx, groups[base])
+		filter := input.ImplementedFilters[base]
+		if filter == nil {
+			filter = NewImplementedFilter(p.live, base, p.warnings)
+			if input.ImplementedFilters != nil {
+				input.ImplementedFilters[base] = filter
+			}
+		}
+		kept, _, err := filter.Skip(ctx, groups[base])
 		if err != nil {
 			return nil, err
 		}

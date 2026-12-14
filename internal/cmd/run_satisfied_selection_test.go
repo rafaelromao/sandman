@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -476,4 +477,61 @@ func TestBuildIssueQuery_RespectsExplicitClosedState(t *testing.T) {
 	if got := buildIssueQuery("", "is:closed"); got != "is:closed" {
 		t.Fatalf("query = %q, want is:closed", got)
 	}
+}
+
+func TestRun_UnrelatedReadyDoesNotOverrideAllSatisfiedSelection(t *testing.T) {
+	for _, state := range []string{"open", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			addReadyContinuation(t, f)
+			fake := f.deps.GitHubClient.(*fakeGitHubClient)
+			fake.issues[42].State = state
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: &specDiscoveryGitHubClient{
+					fakeGitHubClient: fake, comments: make(map[int][]github.IssueComment),
+					subIssues: make(map[int][]int), mentions: make(map[int][]github.Issue),
+				},
+				merged: map[string]map[int]int{"main": {42: 70}},
+			}
+			f.deps.GitHubClient = gh
+			out, err := f.run(t, "42")
+			if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called {
+				t.Fatalf("state=%s err=%v called=%v output=%s", state, err, f.spy.called, out)
+			}
+		})
+	}
+}
+
+func TestRun_ExplicitlySkippedChildIsNotRejudgedAfterExpansion(t *testing.T) {
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			10: {Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #42\n- #43\n"},
+			42: {Number: 42, State: "open", Title: "Implemented"},
+			43: {Number: 43, State: "open", Title: "Child"},
+		}),
+		merged: map[string]map[int]int{"main": {42: 70}},
+	}
+	changing := &changingImplementedGitHub{implementedPlanningGitHub: gh}
+	spy, stderr, err := runSelection(t, changing, nil, "10", "42")
+	requireSelected(t, spy, stderr, err, 10, 43)
+	if strings.Count(stderr, implementedSkipMessage) != 1 {
+		t.Errorf("skip message count: %s", stderr)
+	}
+	if count := slices.DeleteFunc(slices.Clone(gh.lookedUp), func(n int) bool { return n != 42 }); len(count) != 1 {
+		t.Errorf("#42 lookups = %v, want once", gh.lookedUp)
+	}
+}
+
+type changingImplementedGitHub struct {
+	*implementedPlanningGitHub
+	calls int
+}
+
+func (c *changingImplementedGitHub) FindImplementingPRs(ctx context.Context, base string, issues []int) (map[int]github.ImplementingPR, error) {
+	c.calls++
+	found, err := c.implementedPlanningGitHub.FindImplementingPRs(ctx, base, issues)
+	if c.calls > 1 {
+		delete(found, 42)
+	}
+	return found, err
 }
