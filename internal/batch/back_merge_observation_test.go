@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +100,65 @@ func TestBackMergeObservation_BehindPRIsNotRerunForRunnerShortage(t *testing.T) 
 	next, _ := verdict.Evidence["next_action"].(string)
 	if len(h.client.reruns) != 0 || verdict.Action != lifecycleResume || !strings.HasPrefix(next, "the pull request is behind") {
 		t.Fatalf("verdict = %+v with %d reruns, want the back-merge and no rerun", verdict, len(h.client.reruns))
+	}
+}
+
+// The base can advance during any attempt, after the Run has already spent
+// relaunches on other work. A back-merge is then still due before any terminal
+// outcome, and running out of relaunches waits instead of failing.
+func TestBackMergeObservation_HeadBecomingBehindNeverFailsBeforeBackMerge(t *testing.T) {
+	const changes = "## Findings\n\n### Important\n- The retry loop in worker.go never stops.\n\n## Decision\n**CHANGES_REQUESTED**"
+	for _, tc := range []struct {
+		name          string
+		review        string
+		rollup        string
+		decision      string
+		cleanLaunches int
+	}{
+		{"informal feedback", changes, "success", "", 1},
+		{"formal feedback", changes, "success", "CHANGES_REQUESTED", 1},
+		{"failing CI with the allowance used", "", "failure", "", defaultAwaitResumeMax},
+		{"informal feedback with the allowance used", changes, "success", "", defaultAwaitResumeMax},
+		{"already behind with changes requested", changes, "success", "CHANGES_REQUESTED", 0},
+	} {
+		for _, final := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s final=%t", tc.name, final), func(t *testing.T) {
+				s, _, pr, workDir, _ := informalApprovalLifecycleFixture(t, tc.review)
+				pr.StatusCheckRollup = tc.rollup
+				pr.ReviewDecision = tc.decision
+				observe := func() lifecycleVerdict {
+					return s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
+				}
+				for i := 0; i < tc.cleanLaunches; i++ {
+					verdict := observe()
+					if verdict.status() != "resume" {
+						break
+					}
+					s.recordResume(verdict.Evidence, false)
+				}
+				pr.MergeStateStatus = "BEHIND"
+				s.finalOwnedWorkAttempt = final
+
+				resumes := 0
+				for i := 0; i < defaultAwaitResumeMax+2; i++ {
+					verdict := observe()
+					status, extras := verdict.status(), verdict.Evidence
+					if status == "failure" || extras["reason"] == "REVIEW_REQUEST_REQUIRED" {
+						t.Fatalf("observation %d = (%s, %v), want a back-merge or a wait", i, status, extras)
+					}
+					next, _ := extras["next_action"].(string)
+					if status == "resume" {
+						if extras["gate"] != "merge-conflict" || !strings.HasPrefix(next, "the pull request is behind") {
+							t.Fatalf("observation %d = %v, want the back-merge resume", i, extras)
+						}
+						resumes++
+						s.recordResume(extras, false)
+					}
+				}
+				if resumes == 0 || resumes > defaultAwaitResumeMax {
+					t.Fatalf("back-merge relaunches = %d, want at least one and a bounded number", resumes)
+				}
+			})
+		}
 	}
 }

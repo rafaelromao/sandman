@@ -107,6 +107,11 @@ An idle gate whose current head is already approved also keeps its wait, with or
 without a review command: asking for another review would discard the approval,
 and failing would abandon approved work.
 
+Every relaunch on a `BEHIND` current head is the merge-conflict repair, so it
+holds where CI repair, feedback or requested changes would end the Run. Those
+outcomes apply again once the base is merged. Such a head gets one back-merge
+relaunch even when its allowance is already used up.
+
 ## Consequences
 
 ### Positive

@@ -119,8 +119,10 @@ type lifecycleDecision struct {
 	completionFailure bool
 	needMergeFacts    bool
 	ciRepairRequired  bool
-	ciExecutionID     string
-	extras            map[string]any
+	// backMerge marks the relaunch that merges the base of a BEHIND head.
+	backMerge     bool
+	ciExecutionID string
+	extras        map[string]any
 	// failureExtras carries structured terminal-failure evidence (reason,
 	// next_action) for policy failures. It never carries "gate" or "await":
 	// terminal run.finished events must not look like waits.
@@ -151,29 +153,26 @@ func decideImplementationPRLifecycle(in implementationPRFacts) lifecycleDecision
 	return startWithBackMerge(decidePRLifecycleGate(in), in.pr, in.headSHA)
 }
 
-// startWithBackMerge makes every relaunch on a BEHIND current head begin with
-// the back-merge, whatever else it is for, so that no such Run can use up its
-// repairs and end without having been told to merge the base.
+// startWithBackMerge turns every relaunch on a BEHIND current head into the
+// back-merge repair, with CI repair or review feedback as its follow-up. The
+// back-merge holds where other owned work ends the Run, so no Run fails on a
+// head whose base was never merged.
 func startWithBackMerge(d lifecycleDecision, pr *github.PR, headSHA string) lifecycleDecision {
-	if d.action != lifecycleResume || d.gate == "merge-conflict" ||
-		!baseBehind(pr) || !strings.EqualFold(pr.HeadRefOid, headSHA) {
+	if d.action != lifecycleResume || !baseBehind(pr) || !strings.EqualFold(pr.HeadRefOid, headSHA) {
 		return d
 	}
-	extras := cloneLifecycleExtras(d.extras)
-	if extras == nil {
-		extras = map[string]any{}
+	next := backMergeNextAction(pr)
+	switch d.gate {
+	case "ci-failure", lifecycleGate(gateActionableFeedback):
+		followUp := stringEvidence(d.extras, "next_action")
+		if followUp == "" {
+			followUp = actionableFeedbackNextAction
+		}
+		next = backMergeFirstAction(pr) + ", then " + followUp
 	}
-	next := stringEvidence(extras, "next_action")
-	if next == "" && d.gate == lifecycleGate(gateActionableFeedback) {
-		next = actionableFeedbackNextAction
-	}
-	action := backMergeFirstAction(pr)
-	if next != "" {
-		action += ", then " + next
-	}
-	extras["next_action"] = action
-	d.extras = extras
-	return d
+	merge := lifecycleRemediationDecision("merge-conflict", "MERGE_CONFLICT", next, pr, d.extras)
+	merge.backMerge = true
+	return merge
 }
 
 func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
@@ -1783,6 +1782,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") && !ciActive(pr, headSHA) {
 			decision = blindReviewRequiredDecision(pr, evidence.payload)
 		}
+		decision = startWithBackMerge(decision, pr, headSHA)
 		decision.extras["external_gate"] = string(previousGate)
 		decision.extras["expected_head_sha"] = headSHA
 		decision.extras["review_decision"] = strings.TrimSpace(pr.ReviewDecision)
@@ -1876,6 +1876,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	return lifecycleVerdict{
 		Action: decision.action, Evidence: extras,
 		ciRepairRequired: decision.ciRepairRequired, ciExecutionID: decision.ciExecutionID,
+		backMerge: decision.backMerge,
 	}
 }
 

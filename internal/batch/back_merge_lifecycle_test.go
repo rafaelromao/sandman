@@ -86,10 +86,6 @@ func TestBackMergeLifecycle_OtherWorkKeepsPrecedence(t *testing.T) {
 		{"running CI", func(in *implementationPRFacts) { in.pr.StatusCheckRollup = "pending" }, lifecycleGatePending},
 		{"unanswered review request", func(in *implementationPRFacts) { in.reviewRequested = true }, lifecycleGatePending},
 		{"live reviewer", func(in *implementationPRFacts) { in.reviewResolverLive = true }, lifecycleGatePending},
-		{"failing CI", func(in *implementationPRFacts) { in.pr.StatusCheckRollup = "failure" }, "ci-failure"},
-		{"actionable feedback", func(in *implementationPRFacts) {
-			in.retainedEvidence = retainedReviewEvidence{present: true, actionable: true}
-		}, gateActionableFeedback},
 		{"up-to-date not required", func(in *implementationPRFacts) {
 			in.pr.MergeStateStatus = "CLEAN"
 			in.retainedEvidence = retainedReviewEvidence{present: true, outcome: retainedReviewApproval}
@@ -111,36 +107,33 @@ func TestBackMergeLifecycle_OtherWorkKeepsPrecedence(t *testing.T) {
 	}
 }
 
-// Failing CI is repaired first, but the repair of a BEHIND pull request starts
-// with the back-merge so the Run cannot end without having attempted it.
-func TestBackMergeLifecycle_CIRepairOfBehindPRStartsWithBackMerge(t *testing.T) {
-	in := behindFacts()
-	in.pr.StatusCheckRollup = "failure"
-
-	d := decideImplementationPRLifecycle(in)
-
-	next, _ := d.extras["next_action"].(string)
-	if d.gate != "ci-failure" || !strings.Contains(next, "behind `main`") || !strings.Contains(next, "gh pr checks") {
-		t.Fatalf("decision = %+v, want CI repair that starts with the back-merge", d)
-	}
-}
-
-// An implementor with nothing to change for the feedback never reaches the
-// request helper, so the feedback relaunch itself has to carry the back-merge.
-func TestBackMergeLifecycle_FeedbackOnBehindPRStartsWithBackMerge(t *testing.T) {
-	for name, evidence := range map[string]retainedReviewEvidence{
-		"actionable": {present: true, actionable: true},
-		"informal":   {present: true, informalFeedback: []informalFeedbackEvidence{{Body: "Fix `worker`."}}},
+// Failing CI and review feedback are still handled, but as the follow-up of the
+// back-merge: an implementor with nothing else to change must still merge the
+// base, and the Run cannot end on their relaunch allowance before it has.
+func TestBackMergeLifecycle_OtherRepairsFollowTheBackMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mutate   func(*implementationPRFacts)
+		followUp string
+	}{
+		{"failing CI", func(in *implementationPRFacts) { in.pr.StatusCheckRollup = "failure" }, "gh pr checks"},
+		{"actionable feedback", func(in *implementationPRFacts) {
+			in.retainedEvidence = retainedReviewEvidence{present: true, actionable: true}
+		}, actionableFeedbackNextAction},
+		{"informal feedback", func(in *implementationPRFacts) {
+			in.retainedEvidence = retainedReviewEvidence{present: true, informalFeedback: []informalFeedbackEvidence{{Body: "Fix `worker`."}}}
+		}, actionableFeedbackNextAction},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			in := behindFacts()
-			in.retainedEvidence = evidence
+			tc.mutate(&in)
 
 			d := decideImplementationPRLifecycle(in)
 
 			next, _ := d.extras["next_action"].(string)
-			if d.action != lifecycleResume || d.gate != gateActionableFeedback || !strings.HasPrefix(next, "the pull request is behind `main`") {
-				t.Fatalf("decision = %+v, want the feedback resume to start with the back-merge", d)
+			if d.action != lifecycleResume || d.gate != "merge-conflict" ||
+				!strings.HasPrefix(next, "the pull request is behind `main`") || !strings.Contains(next, tc.followUp) {
+				t.Fatalf("decision = %+v, want the back-merge followed by %q", d, tc.followUp)
 			}
 		})
 	}
