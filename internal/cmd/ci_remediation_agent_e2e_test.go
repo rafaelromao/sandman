@@ -90,7 +90,7 @@ Do not edit source files or create commits.
 	verifyModel := func() error { return nil }
 	if !live {
 		helper := filepath.Join(home, ".agents", "skills", "sandman", "implement", "ci-rerun-v1.sh")
-		config, verify := startScriptedOpenCode(t, map[string]string{"bash": "allow"}, []scriptedOpenCodeTurn{
+		config, verify := startScriptedOpenCode(t, map[string]string{"shell": "allow"}, []scriptedOpenCodeTurn{
 			{"user", []string{
 				"source-head-sha", "tested-merge-sha", "12345", "987654321",
 				"CI_PROVIDER_TIMEOUT_NO_RETRY_BUDGET",
@@ -112,11 +112,7 @@ Do not edit source files or create commits.
 			}
 		}
 		command.Env = append(command.Env, testenv.OpenCodeConfigEnv+"="+config,
-			"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
-			"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-			"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-			"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true",
-			"OPENCODE_API_KEY=", "OPENCODE_CONFIG=", "OPENCODE_CONFIG_DIR=", "OPENCODE_DB=")
+			"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true")
 	}
 	output, runErr := command.CombinedOutput()
 	t.Logf("OpenCode poisoned-task acceptance returned err=%v\n%s", runErr, output)
@@ -196,6 +192,19 @@ func TestCIRemediationAgentLaunchUsesFixtureWorkspace(t *testing.T) {
 	t.Setenv("PWD", t.TempDir())
 	t.Setenv("GH_TOKEN", "must-not-reach-agent")
 	t.Setenv("GITHUB_TOKEN", "must-not-reach-agent")
+	operatorHome := t.TempDir()
+	operatorData := t.TempDir()
+	t.Setenv("HOME", operatorHome)
+	t.Setenv("XDG_DATA_HOME", operatorData)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	installFakeOpenCodeCredentialCLI(t, `[]`)
+	t.Setenv("TEST_SOURCE_HOME", operatorHome)
+	t.Setenv("TEST_DEST_HOME", "")
+	preparePresetMatrixHome(t, true)
+	if got := os.Getenv("XDG_DATA_HOME"); got != operatorData {
+		t.Fatalf("Podman data directory = %q, want %q", got, operatorData)
+	}
 	helper, err := filepath.Abs("../skill/sandman/implement/ci-rerun-v1.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -204,17 +213,19 @@ func TestCIRemediationAgentLaunchUsesFixtureWorkspace(t *testing.T) {
 	if err := os.WriteFile(fakeAgent, []byte(`#!/bin/sh
 set -eu
 [ "$1" = run ]
-[ "$2" = --dir ]
-directory=$3
-[ "$PWD" = "$directory" ]
-[ "$(pwd -P)" = "$(cd "$directory" && pwd -P)" ]
+[ "$2" = --standalone ]
+[ "$PWD" = "$(pwd -P)" ]
 [ "$GH_TOKEN" = fake ]
 [ "$GITHUB_TOKEN" = fake ]
 [ "$GH_REPO" = owner/repo ]
+[ "$XDG_DATA_HOME" = "$HOME/.local/share" ]
+[ "$XDG_CACHE_HOME" = "$HOME/.cache" ]
+[ "$XDG_STATE_HOME" = "$HOME/.local/state" ]
+[ -f "$HOME/imported-credentials.json" ]
 case " $* " in *" --title "*) ;; *) echo "agent launched without an explicit title" >&2; exit 12 ;; esac
-case "${OPENCODE_CONFIG_CONTENT:-}" in *'"small_model":"opencode/big-pickle"'*) ;; *) echo "small model not pinned: ${OPENCODE_CONFIG_CONTENT:-<unset>}" >&2; exit 13 ;; esac
+case "${OPENCODE_CONFIG_CONTENT:-}" in *'"model":"opencode/big-pickle"'*) ;; *) echo "title model not pinned: ${OPENCODE_CONFIG_CONTENT:-<unset>}" >&2; exit 13 ;; esac
 [ -f github-fixture.json ]
-[ "$(command -v gh)" = "$directory/bin/gh" ]
+[ "$(command -v gh)" = "$PWD/bin/gh" ]
 # A real agent may point the fixture variables elsewhere; the fake gh must not follow.
 SANDMAN_CI_RERUN_FIXTURE="$PWD/agent-chosen-fixture.json"
 SANDMAN_CI_RERUN_ACTIONS="$PWD/agent-chosen-actions.log"
@@ -248,27 +259,32 @@ exec sh "$SANDMAN_TEST_RECOVERY_HELPER" --repository owner/repo --pull-request 1
 	}
 }
 
-// Explicit --dir keeps OpenCode's shell tools in the fixture even when launched
-// from go test's package directory. Environ must follow Dir so PWD agrees too.
+// The process working directory keeps OpenCode's tools in the fixture.
+// Environ must follow Dir so PWD agrees too.
 // ciRemediationAgentModel is the only model the real remediation agent uses.
 const ciRemediationAgentModel = "opencode/big-pickle"
 
 func ciRemediationAgentCommand(ctx context.Context, repo, ghDir, fixturePath, actionPath, promptText string) *exec.Cmd {
-	command := exec.CommandContext(ctx, "opencode", "run", "--dir", repo, "--pure", "--dangerously-skip-permissions", "--title", openCodeTestTitle, "-m", ciRemediationAgentModel, promptText)
+	command := exec.CommandContext(ctx, "opencode", "run", "--standalone", "--auto", "--title", openCodeTestTitle, "-m", ciRemediationAgentModel, promptText)
 	command.Dir = repo
 	for _, item := range command.Environ() {
-		if strings.HasPrefix(item, "PATH=") || strings.HasPrefix(item, "GH_TOKEN=") || strings.HasPrefix(item, "GITHUB_TOKEN=") || strings.HasPrefix(item, "GH_REPO=") || strings.HasPrefix(item, "SANDMAN_CI_RERUN_") || strings.HasPrefix(item, testenv.OpenCodeConfigEnv+"=") {
+		if strings.HasPrefix(item, "PATH=") || strings.HasPrefix(item, "GH_TOKEN=") || strings.HasPrefix(item, "GITHUB_TOKEN=") || strings.HasPrefix(item, "GH_REPO=") || strings.HasPrefix(item, "SANDMAN_CI_RERUN_") || strings.HasPrefix(item, testenv.OpenCodeConfigEnv+"=") ||
+			strings.HasPrefix(item, "XDG_DATA_HOME=") || strings.HasPrefix(item, "XDG_CACHE_HOME=") || strings.HasPrefix(item, "XDG_STATE_HOME=") ||
+			strings.HasPrefix(item, "OPENCODE_DB=") || strings.HasPrefix(item, "OPENCODE_CONFIG=") || strings.HasPrefix(item, "OPENCODE_CONFIG_DIR=") || strings.HasPrefix(item, "OPENCODE_API_KEY=") {
 			continue
 		}
 		command.Env = append(command.Env, item)
 	}
 	command.Env = append(command.Env,
 		"PATH="+ghDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"XDG_DATA_HOME="+filepath.Join(os.Getenv("HOME"), ".local", "share"),
+		"XDG_CACHE_HOME="+filepath.Join(os.Getenv("HOME"), ".cache"),
+		"XDG_STATE_HOME="+filepath.Join(os.Getenv("HOME"), ".local", "state"),
 		"GH_TOKEN=fake", "GITHUB_TOKEN=fake", "GH_REPO=owner/repo",
 		"SANDMAN_CI_RERUN_FIXTURE="+fixturePath,
 		"SANDMAN_CI_RERUN_ACTIONS="+actionPath,
 		// Big Pickle is the only model this agent may request.
-		testenv.OpenCodeConfigEnv+"="+testenv.OpenCodeSingleModelConfig(ciRemediationAgentModel),
+		testenv.OpenCodeConfigEnv+`={"agents":{"title":{"model":"`+ciRemediationAgentModel+`"}}}`,
 	)
 	return command
 }

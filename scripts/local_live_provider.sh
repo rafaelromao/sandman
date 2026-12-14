@@ -23,7 +23,13 @@ command -v podman >/dev/null
 pin=$(python3 -c 'import json,sys; print(json.load(open("scripts/release_scenarios.json"))["providers"][sys.argv[1]]["cli"])' "$1")
 default_model=$(python3 -c 'import json,sys; print(json.load(open("scripts/release_scenarios.json"))["providers"][sys.argv[1]]["local_live_model"])' "$1")
 version=$("$1" --version)
-if [[ ${version%% *} != "$pin" ]]; then
+expected=$pin
+if [[ $1 == opencode ]]; then
+  expected="opencode v$pin"
+else
+  version=${version%% *}
+fi
+if [[ $version != "$expected" ]]; then
   echo "Expected $1 $pin, got $version." >&2
   exit 2
 fi
