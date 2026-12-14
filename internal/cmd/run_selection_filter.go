@@ -71,8 +71,8 @@ func newSelectionFilter(client github.Client, warnings io.Writer, base string, l
 		saved, _ := payloadString(event.Payload, "base_branch")
 		if strings.TrimSpace(branch) != "" && strings.TrimSpace(saved) != "" {
 			f.bases[n] = strings.TrimSpace(saved)
-			f.branches[n] = strings.TrimSpace(branch)
 		}
+		f.branches[n] = strings.TrimSpace(branch)
 	}
 	return f
 }
@@ -80,6 +80,9 @@ func newSelectionFilter(client github.Client, warnings io.Writer, base string, l
 func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, error) {
 	if _, err := f.Merged(ctx, numbers); err != nil {
 		return nil, 0, err
+	}
+	if _, ok := f.client.(github.ImplementedPRFinder); !ok {
+		return numbers, 0, nil
 	}
 	groups := map[string][]int{}
 	var order []string
@@ -89,6 +92,11 @@ func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, 
 		}
 		base := f.bases[n]
 		if base == "" {
+			if f.base == "" {
+				if err := f.resolveBase(ctx); err != nil {
+					return nil, 0, err
+				}
+			}
 			base = f.base
 		}
 		if _, ok := groups[base]; !ok {
@@ -127,6 +135,25 @@ func (f *selectionFilter) Skip(ctx context.Context, numbers []int) ([]int, int, 
 	return kept, skipped, nil
 }
 
+func (f *selectionFilter) resolveBase(ctx context.Context) error {
+	if f.base != "" {
+		return nil
+	}
+	base, err := batch.RepositoryDefaultBranch(ctx, f.client)
+	if err != nil {
+		return batch.UnknownDefaultBranchError(err)
+	}
+	f.base = base
+	return nil
+}
+
+func (f *selectionFilter) defaultBase(ctx context.Context) (string, error) {
+	if err := f.resolveBase(ctx); err != nil {
+		return "", err
+	}
+	return f.base, nil
+}
+
 // Merged classifies only candidates, without mutating their worktrees.
 func (f *selectionFilter) Merged(ctx context.Context, numbers []int) ([]int, error) {
 	var result []int
@@ -140,6 +167,9 @@ func (f *selectionFilter) Merged(ctx context.Context, numbers []int) ([]int, err
 				if merged {
 					f.merged[n] = struct{}{}
 				}
+			} else {
+				// A promoted override runs on the batch Base, not its saved Base.
+				delete(f.bases, n)
 			}
 			f.checked[n] = true
 		}

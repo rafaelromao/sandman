@@ -307,7 +307,7 @@ func TestRun_ContinueInvalidSelectionDoesNotRewriteUnrelatedWorktree(t *testing.
 	}
 }
 
-func TestRun_ContinuePromotedRowUsesSavedBaseForSelection(t *testing.T) {
+func TestRun_ContinuePromotedRowUsesBatchBaseForSelection(t *testing.T) {
 	f := newCompactFixture(t, nil)
 	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
 	worktree := filepath.Dir(filepath.Dir(f.taskPath))
@@ -318,12 +318,62 @@ func TestRun_ContinuePromotedRowUsesSavedBaseForSelection(t *testing.T) {
 		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
 			42: {Number: 42, State: "open"},
 		}),
-		merged: map[string]map[int]int{"main": {42: 70}},
+		merged: map[string]map[int]int{"develop": {42: 70}},
 	}
 	f.deps.GitHubClient = gh
 	out, err := f.run(t, "--continue", "42")
-	if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called || !strings.Contains(out, "merged into main") {
+	if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called || !strings.Contains(out, "merged into develop") {
 		t.Fatalf("err=%v called=%v output=%s", err, f.spy.called, out)
+	}
+}
+
+func TestRun_ContinuePromotedRowBesideFreshUsesSameBaseForSelectionAndLaunch(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+	worktree := filepath.Dir(filepath.Dir(f.taskPath))
+	if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
+		t.Fatalf("detach fixture worktree: %v: %s", err, out)
+	}
+	gh := &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+		}),
+		merged: map[string]map[int]int{"develop": {42: 71}},
+	}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "42", "43")
+	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{43}) ||
+		!strings.Contains(out, "Issue #42 is implemented (PR #71 merged into develop), skipping") {
+		t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
+	}
+}
+
+func TestRun_ContinuePromotedRowIsNotSkippedForAnotherBase(t *testing.T) {
+	for _, withFresh := range []bool{false, true} {
+		t.Run(fmt.Sprint("fresh=", withFresh), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			worktree := filepath.Dir(filepath.Dir(f.taskPath))
+			if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
+				t.Fatalf("detach fixture worktree: %v: %s", err, out)
+			}
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+					42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+				}),
+				merged: map[string]map[int]int{"main": {42: 70}},
+			}
+			f.deps.GitHubClient = gh
+			args := []string{"--continue", "42"}
+			if withFresh {
+				args = append(args, "43")
+			}
+			out, err := f.run(t, args...)
+			if err != nil || !f.spy.called || !slices.Contains(f.spy.req.Issues, 42) ||
+				f.spy.req.Mode[42] != batch.ModeOverride || f.spy.req.BaseBranch != "develop" {
+				t.Fatalf("err=%v called=%v issues=%v base=%q output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.BaseBranch, out)
+			}
+		})
 	}
 }
 

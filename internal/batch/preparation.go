@@ -21,6 +21,8 @@ type Preparation struct {
 	// into to release their dependents. Empty means the repository's default
 	// branch, read from the live client only when a blocker needs it.
 	BaseBranch string
+	// ResolveBase shares a lazy default-branch resolution with selection and launch.
+	ResolveBase func(context.Context) (string, error)
 	// BaseBranches overrides BaseBranch for preserved continuation rows.
 	BaseBranches map[int]string
 	// MergedContinuations identifies discovered rows that must reach lifecycle
@@ -62,6 +64,21 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	}
 	if input.ImplementedFilters == nil {
 		input.ImplementedFilters = make(map[string]*ImplementedFilter)
+	}
+	if input.ResolveBase == nil {
+		input.ResolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
+	}
+	resolveBase := input.ResolveBase
+	var resolvedBase string
+	input.ResolveBase = func(ctx context.Context) (string, error) {
+		if resolvedBase != "" {
+			return resolvedBase, nil
+		}
+		base, err := resolveBase(ctx)
+		if err == nil {
+			resolvedBase = base
+		}
+		return base, err
 	}
 	fetches := newIssueFetchGroup()
 	specs := NewSpecificationResolver(p.metadata, p.warnings)
@@ -129,7 +146,7 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	// Implemented state is read live: the metadata snapshot only ever holds
 	// what the command read earlier, and the default branch is not part of it.
 	dependencies.lookupClient = p.live
-	dependencies.resolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
+	dependencies.resolveBase = input.ResolveBase
 	dependencies.defaultBase = input.BaseBranch
 	dependencies.baseBranches = input.BaseBranches
 	dependencies.implementedFilters = input.ImplementedFilters
@@ -164,6 +181,14 @@ func (p *Preparer) filterExpansionByBase(ctx context.Context, expanded []int, in
 		base := input.BaseBranches[n]
 		if base == "" {
 			base = input.BaseBranch
+			if base == "" {
+				if _, ok := p.live.(github.ImplementedPRFinder); ok {
+					base, err = input.ResolveBase(ctx)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
 		}
 		if _, ok := groups[base]; !ok {
 			bases = append(bases, base)

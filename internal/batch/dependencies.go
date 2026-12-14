@@ -109,10 +109,24 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		satisfaction = filter.satisfaction
 	}
 	byBase := make(map[string]*blockerSatisfaction)
-	forBase := func(base string) *blockerSatisfaction {
+	forBase := func(base string, states map[int]string) (*blockerSatisfaction, error) {
 		base = strings.TrimSpace(base)
+		if base == "" && r.defaultBase == "" && len(r.implementedFilters) > 0 {
+			for _, state := range states {
+				if !github.IsClosedState(state) {
+					if _, ok := lookup.(github.ImplementedPRFinder); ok {
+						resolved, err := satisfaction.baseBranch(ctx)
+						if err != nil {
+							return nil, err
+						}
+						base = resolved
+					}
+					break
+				}
+			}
+		}
 		if base == "" || base == strings.TrimSpace(r.defaultBase) {
-			return satisfaction
+			return satisfaction, nil
 		}
 		if byBase[base] == nil {
 			if filter := r.implementedFilters[base]; filter != nil {
@@ -121,7 +135,7 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				byBase[base] = newBlockerSatisfaction(lookup, explicitBaseBranch(base))
 			}
 		}
-		return byBase[base]
+		return byBase[base], nil
 	}
 
 	deps := make(map[int][]int, len(requested))
@@ -207,7 +221,10 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				external[blocker] = entry.issue.State
 			}
 		}
-		rowSatisfaction := forBase(r.baseBranches[issueNum])
+		rowSatisfaction, err := forBase(r.baseBranches[issueNum], external)
+		if err != nil {
+			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
+		}
 		satisfied, err := rowSatisfaction.satisfied(ctx, external)
 		if err != nil {
 			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
@@ -229,7 +246,11 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				groups[base][n] = state
 			}
 			for base, states := range groups {
-				result, lookupErr := forBase(base).satisfied(ctx, states)
+				candidateSatisfaction, lookupErr := forBase(base, states)
+				if lookupErr != nil {
+					return nil, fmt.Errorf("check candidate blockers of #%d: %w", issueNum, lookupErr)
+				}
+				result, lookupErr := candidateSatisfaction.satisfied(ctx, states)
 				if lookupErr != nil {
 					return nil, fmt.Errorf("check candidate blockers of #%d: %w", issueNum, lookupErr)
 				}

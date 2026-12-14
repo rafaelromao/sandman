@@ -239,6 +239,35 @@ func TestPreparer_ParentGatesUseEachParentsBase(t *testing.T) {
 	}
 }
 
+func TestPreparer_ImplicitDefaultSharesSelectionEvidenceWithSavedBase(t *testing.T) {
+	issues := map[int]*github.Issue{
+		10: {Number: 10, State: "open", Title: "Specification", Body: "## Children\n\n- #50\n"},
+		50: {Number: 50, State: "open", Title: "Child"},
+	}
+	live := &implementedLookupClient{
+		fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{
+			{Number: 10, State: "open"}, {Number: 50, State: "open"},
+		}},
+		merged: map[string]map[int]int{"main": {50: 70}}, defaultBranch: "main",
+	}
+	filter := NewImplementedFilter(live, "main", &bytes.Buffer{})
+	if _, _, err := filter.Skip(context.Background(), []int{50}); err != nil {
+		t.Fatal(err)
+	}
+	live.merged = nil // A second lookup would lose the selection's evidence.
+	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
+		Issues: []int{10}, BaseBranches: map[int]string{50: "main"},
+		ExcludedIssues:     map[int]struct{}{50: {}},
+		ImplementedFilters: map[string]*ImplementedFilter{"main": filter},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(resolved.Released[10], []int{50}) || len(resolved.Blocked[10]) != 0 || len(live.lookups) != 1 {
+		t.Fatalf("released=%v blocked=%v lookups=%v", resolved.Released, resolved.Blocked, live.lookups)
+	}
+}
+
 func TestPreparer_ParentGateHandlesClosedAndImplementedChildren(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -559,14 +559,16 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			readyIssues = append(readyIssues, mergedContinuations...)
 			selectedBeforeReady := slices.Clone(issues)
 
+			selectionBase = implemented.base
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
 				BaseBranch: selectionBase, BaseBranches: implemented.bases, MergedContinuations: implemented.Merged,
-				ExcludedIssues: implemented.excluded, ImplementedFilters: implemented.filters,
+				ExcludedIssues: implemented.excluded, ImplementedFilters: implemented.filters, ResolveBase: implemented.defaultBase,
 			})
 			if err != nil {
 				return err
 			}
+			selectionBase = implemented.base
 			if issueSelectionProvided && len(resolvedBatch.Issues) == 0 {
 				return MarkUsage(fmt.Errorf("no issues selected"))
 			}
@@ -757,7 +759,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				Model:                      resolveModel(modelFlag, cfg, agentCfg),
 				Variant:                    variant,
 				VariantSet:                 variantSet,
-				BaseBranch:                 baseBranch,
+				BaseBranch:                 selectionBase,
 				Mode:                       modes,
 				PreviousRunIDs:             previousRunIDs,
 				PreviousRunBatchIDs:        previousRunBatchIDs,
