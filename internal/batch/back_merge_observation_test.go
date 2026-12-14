@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,6 +58,9 @@ func TestBackMergeObservation_ApprovedIdleGateNeverRequiresReviewRequest(t *test
 				status, extras := verdict.status(), verdict.Evidence
 				if extras["reason"] == "REVIEW_REQUEST_REQUIRED" || status == "failure" {
 					t.Fatalf("observation %d = (%s, %v), want no review request and no failure", i, status, extras)
+				}
+				if next, _ := extras["next_action"].(string); status == "resume" && !strings.Contains(next, "only if GitHub reports") {
+					t.Fatalf("next_action = %q, want a back-merge only when GitHub requires it", next)
 				}
 				if status == "resume" {
 					s.recordResume(extras, false)

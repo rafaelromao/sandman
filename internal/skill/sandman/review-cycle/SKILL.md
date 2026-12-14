@@ -183,11 +183,13 @@ Before each CI poll, compare the current time with `ci_deadline`. On a failed ch
 
 > **Prerequisite**: `gh` ≥ 2.0 (released 2021) for `gh pr checks --json ... --jq`. Verify with `gh --version | awk '{print $1, $3}'` before relying on the loop. On older `gh` the `--json` flag is unknown; fall back to plain `gh pr checks "$pr_number" --repo "$repo"` and parse the first column instead.
 
-Before polling, if `mergeStateStatus` is `BEHIND`, `DIRTY` or `CONFLICTING`, load
-`sandman-back-merge` with `$base_branch`, resolve any conflicts, and push.
+Before polling, if `mergeStateStatus` is `DIRTY` or `CONFLICTING`, load
+`sandman-back-merge` with `$base_branch`, resolve the conflicts, and push.
 After a successful back-merge, refresh the live PR state and restart Step 1.
-`REVIEW_BACK_MERGE_REQUIRED` from a request block means the base moved after
-this check. It is not a stop condition: back-merge, push, and restart Step 1.
+A `BEHIND` pull request is left to finish its CI and any unanswered request.
+`REVIEW_BACK_MERGE_REQUIRED` from a request block then means the base must be
+merged before this head can be reviewed. It is not a stop condition:
+back-merge, push, and restart Step 1.
 If conflicts remain, record `REVIEW_CONFLICT_UNRESOLVED` and stop the cycle.
 A skill load is an agent action, not a shell command.
 

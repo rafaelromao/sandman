@@ -110,3 +110,17 @@ func TestBackMergeLifecycle_OtherWorkKeepsPrecedence(t *testing.T) {
 		})
 	}
 }
+
+// Failing CI is repaired first, but the repair of a BEHIND pull request starts
+// with the back-merge so the Run cannot end without having attempted it.
+func TestBackMergeLifecycle_CIRepairOfBehindPRStartsWithBackMerge(t *testing.T) {
+	in := behindFacts()
+	in.pr.StatusCheckRollup = "failure"
+
+	d := decideImplementationPRLifecycle(in)
+
+	next, _ := d.extras["next_action"].(string)
+	if d.gate != "ci-failure" || !strings.Contains(next, "behind `main`") || !strings.Contains(next, "gh pr checks") {
+		t.Fatalf("decision = %+v, want CI repair that starts with the back-merge", d)
+	}
+}

@@ -51,11 +51,6 @@ while [ "$merge_state" = "UNKNOWN" ] && [ "$mergeable" != "CONFLICTING" ] && [ "
   attempts=$((attempts + 1))
   read_pull_request
 done
-# A head that still needs its base merged is replaced by that merge, so a
-# review of it would be wasted.
-case "$merge_state:$mergeable" in
-  BEHIND:* | DIRTY:* | *:CONFLICTING) refuse "back-merge-required" ;;
-esac
 
 # The guard ships next to this helper in the same skill tree, wherever that
 # tree is installed (shared under HOME or scoped to a repository). Always use
@@ -75,6 +70,12 @@ else
 fi
 guard_decision=$(printf '%s' "$guard_result" | jq -er '.decision') || refuse "trigger-guard-result-invalid"
 [ "$guard_decision" = "allow" ] || refuse "trigger-guard-blocked"
+# A head that still needs its base merged is replaced by that merge, so a
+# review of it would be wasted. This follows the guard so that an unanswered
+# request is left to be answered.
+case "$merge_state:$mergeable" in
+  BEHIND:* | DIRTY:* | *:CONFLICTING) refuse "back-merge-required" ;;
+esac
 
 body=$trigger_prefix
 if [ -n "$context" ]; then

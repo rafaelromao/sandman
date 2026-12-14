@@ -12,9 +12,14 @@ import (
 // the given GitHub merge state and reports its output and whether it posted.
 func requestAgainstMergeState(t *testing.T, mergeState, mergeable string) (string, bool) {
 	t.Helper()
+	return requestWithGuardDecision(t, mergeState, mergeable, "allow")
+}
+
+func requestWithGuardDecision(t *testing.T, mergeState, mergeable, decision string) (string, bool) {
+	t.Helper()
 	_, root, emptyHome := installProjectOnlySkill(t)
 	guard := filepath.Join(root, "pr-review", "review-trigger-guard-v1.sh")
-	if err := os.WriteFile(guard, []byte("#!/bin/sh\nprintf '%s\\n' '{\"protocol\":\"review-trigger/v1\",\"decision\":\"allow\",\"reason\":\"no-prior-request\"}'\n"), 0o700); err != nil {
+	if err := os.WriteFile(guard, []byte("#!/bin/sh\nprintf '%s\\n' '{\"protocol\":\"review-trigger/v1\",\"decision\":\""+decision+"\",\"reason\":\"test\"}'\n"), 0o700); err != nil {
 		t.Fatalf("write guard shim: %v", err)
 	}
 	bin := t.TempDir()
@@ -103,5 +108,15 @@ func TestReviewCycleAsksForBackMergeWhenDeliveryNeedsIt(t *testing.T) {
 				t.Fatalf("err = %v, output = %s; want REVIEW_BACK_MERGE_REQUIRED", err, output)
 			}
 		})
+	}
+}
+
+// An unanswered request for a BEHIND head is left to be answered; the helper
+// must not turn it into an immediate back-merge.
+func TestReviewRequestKeepsUnansweredRequestOfBehindHead(t *testing.T) {
+	output, posted := requestWithGuardDecision(t, "BEHIND", "MERGEABLE", "block")
+
+	if posted || !strings.Contains(output, `"reason":"trigger-guard-blocked"`) {
+		t.Fatalf("posted = %t, output = %s; want the guard refusal", posted, output)
 	}
 }

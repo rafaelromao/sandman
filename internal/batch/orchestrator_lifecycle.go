@@ -259,7 +259,7 @@ const (
 	// approvedHeadKey marks idle-gate evidence whose current head is already
 	// approved: it never asks for a review and exhaustion holds the Run.
 	approvedHeadKey        = "head_approved"
-	approvedIdleNextAction = "the current head is already approved: re-read the pull request, merge the base branch first if it is behind, then run the merge gate; do not request another review"
+	approvedIdleNextAction = "the current head is already approved: re-read the pull request, merge the base branch first only if GitHub reports it BEHIND, DIRTY or CONFLICTING, then run the merge gate; do not request another review"
 	missingPRReason        = "PULL_REQUEST_MISSING"
 	missingPRNextAction    = "push the implementation branch and create the pull request before yielding to review or CI"
 	stateErrorReason       = "REVIEW_STATE_ERROR"
@@ -387,7 +387,7 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 	// Resolve conflicts first: failed checks on the old head must not hide
 	// newly actionable integration work behind a stalled CI repair signature.
 	if pr != nil && (strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING")) {
-		return lifecycleRemediationDecision("merge-conflict", "MERGE_CONFLICT", "rebase or merge the base branch, resolve conflicts, and push a new head", pr, evidence.payload)
+		return lifecycleRemediationDecision("merge-conflict", "MERGE_CONFLICT", "merge the base branch (no rebase), resolve conflicts, and push a new head", pr, evidence.payload)
 	}
 	rollup := ""
 	if pr != nil {
@@ -462,7 +462,13 @@ func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifec
 				string(lifecycleGatePending), evidence.payload,
 			)
 		}
-		decision := lifecycleRemediationDecision("ci-failure", "CI_FAILURE", "inspect current-head CI with gh pr checks and repair the failing checks", pr, evidence.payload)
+		repair := "inspect current-head CI with gh pr checks and repair the failing checks"
+		if baseBehind(pr) {
+			// Start with the back-merge: the repair would otherwise be spent on
+			// a head that has to be replaced, and could end the Run without it.
+			repair = backMergeFirstAction(pr) + ", then " + repair
+		}
+		decision := lifecycleRemediationDecision("ci-failure", "CI_FAILURE", repair, pr, evidence.payload)
 		decision.ciRepairRequired = true
 		decision.ciExecutionID = strings.TrimSpace(pr.CIExecutionID)
 		return decision
@@ -679,11 +685,15 @@ func backMergeRequired(pr *github.PR, headSHA string, evidence retainedReviewEvi
 }
 
 func backMergeNextAction(pr *github.PR) string {
+	return backMergeFirstAction(pr) + ", push the new head, and wait for CI on it before any review request or merge work"
+}
+
+func backMergeFirstAction(pr *github.PR) string {
 	base := strings.TrimSpace(pr.BaseRefName)
 	if base == "" {
 		base = "the base branch"
 	}
-	return "the pull request is behind `" + base + "`: merge it into the branch (no rebase), push the new head, and wait for CI on it before any review request or merge work"
+	return "the pull request is behind `" + base + "`: merge it into the branch (no rebase)"
 }
 
 func reviewChangesRequestedFor(pr *github.PR) bool {
