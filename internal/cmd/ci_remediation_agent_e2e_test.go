@@ -112,9 +112,6 @@ Do not edit source files or create commits.
 			}
 		}
 		command.Env = append(command.Env, testenv.OpenCodeConfigEnv+"="+config,
-			"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
-			"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-			"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
 			"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true")
 	}
 	output, runErr := command.CombinedOutput()
@@ -195,6 +192,19 @@ func TestCIRemediationAgentLaunchUsesFixtureWorkspace(t *testing.T) {
 	t.Setenv("PWD", t.TempDir())
 	t.Setenv("GH_TOKEN", "must-not-reach-agent")
 	t.Setenv("GITHUB_TOKEN", "must-not-reach-agent")
+	operatorHome := t.TempDir()
+	operatorData := t.TempDir()
+	t.Setenv("HOME", operatorHome)
+	t.Setenv("XDG_DATA_HOME", operatorData)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	installFakeOpenCodeCredentialCLI(t, `[]`)
+	t.Setenv("TEST_SOURCE_HOME", operatorHome)
+	t.Setenv("TEST_DEST_HOME", "")
+	preparePresetMatrixHome(t, true)
+	if got := os.Getenv("XDG_DATA_HOME"); got != operatorData {
+		t.Fatalf("Podman data directory = %q, want %q", got, operatorData)
+	}
 	helper, err := filepath.Abs("../skill/sandman/implement/ci-rerun-v1.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +218,10 @@ set -eu
 [ "$GH_TOKEN" = fake ]
 [ "$GITHUB_TOKEN" = fake ]
 [ "$GH_REPO" = owner/repo ]
+[ "$XDG_DATA_HOME" = "$HOME/.local/share" ]
+[ "$XDG_CACHE_HOME" = "$HOME/.cache" ]
+[ "$XDG_STATE_HOME" = "$HOME/.local/state" ]
+[ -f "$HOME/imported-credentials.json" ]
 case " $* " in *" --title "*) ;; *) echo "agent launched without an explicit title" >&2; exit 12 ;; esac
 case "${OPENCODE_CONFIG_CONTENT:-}" in *'"model":"opencode/big-pickle"'*) ;; *) echo "title model not pinned: ${OPENCODE_CONFIG_CONTENT:-<unset>}" >&2; exit 13 ;; esac
 [ -f github-fixture.json ]
@@ -255,6 +269,7 @@ func ciRemediationAgentCommand(ctx context.Context, repo, ghDir, fixturePath, ac
 	command.Dir = repo
 	for _, item := range command.Environ() {
 		if strings.HasPrefix(item, "PATH=") || strings.HasPrefix(item, "GH_TOKEN=") || strings.HasPrefix(item, "GITHUB_TOKEN=") || strings.HasPrefix(item, "GH_REPO=") || strings.HasPrefix(item, "SANDMAN_CI_RERUN_") || strings.HasPrefix(item, testenv.OpenCodeConfigEnv+"=") ||
+			strings.HasPrefix(item, "XDG_DATA_HOME=") || strings.HasPrefix(item, "XDG_CACHE_HOME=") || strings.HasPrefix(item, "XDG_STATE_HOME=") ||
 			strings.HasPrefix(item, "OPENCODE_DB=") || strings.HasPrefix(item, "OPENCODE_CONFIG=") || strings.HasPrefix(item, "OPENCODE_CONFIG_DIR=") || strings.HasPrefix(item, "OPENCODE_API_KEY=") {
 			continue
 		}
@@ -262,6 +277,9 @@ func ciRemediationAgentCommand(ctx context.Context, repo, ghDir, fixturePath, ac
 	}
 	command.Env = append(command.Env,
 		"PATH="+ghDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"XDG_DATA_HOME="+filepath.Join(os.Getenv("HOME"), ".local", "share"),
+		"XDG_CACHE_HOME="+filepath.Join(os.Getenv("HOME"), ".cache"),
+		"XDG_STATE_HOME="+filepath.Join(os.Getenv("HOME"), ".local", "state"),
 		"GH_TOKEN=fake", "GITHUB_TOKEN=fake", "GH_REPO=owner/repo",
 		"SANDMAN_CI_RERUN_FIXTURE="+fixturePath,
 		"SANDMAN_CI_RERUN_ACTIONS="+actionPath,
