@@ -266,8 +266,10 @@ The five independent jobs call `release-regression-tier.yml` and have no
 dependency on each other. The final gate checks each job explicitly, preserving
 sibling failures when only one tier is rerun.
 Unit includes `visual` tests and Node production-module coverage. Smoke builds
-all preset containers and includes a real OpenCode smoke run with a scripted
-loopback model. Integration excludes separately selected scenarios and uses
+the v2 OpenCode and Claude containers for every build-tools preset and includes
+a real OpenCode smoke run with a scripted loopback model. V1 keeps separate
+compatibility coverage without a release smoke image build.
+Integration excludes separately selected scenarios and uses
 fake agents, local Git remotes and real containers.
 The subagent permission fixture isolates HOME/config snapshots from runner state
 while retaining the runner's XDG data directory for Podman's container store.
@@ -508,7 +510,10 @@ bash scripts/local_live_provider.sh opencode
 bash scripts/local_live_provider.sh claude
 ```
 
-OpenCode uses `~/.local/share/opencode/auth.json`; Claude uses
+OpenCode v2 exports credentials from its standard data directory with the pinned
+CLI and imports them into a test-owned HOME, without copying session history.
+The default `opencode/big-pickle` can run without credentials or `auth.json`;
+authenticated model overrides need credentials in the v2 store. Claude uses
 `~/.claude/.credentials.json` or `CLAUDE_CODE_OAUTH_TOKEN`. Live diagnostics
 can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE` or
 `SANDMAN_TEST_MODEL_CLAUDE`. Neither command contributes release evidence.

@@ -1047,6 +1047,11 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "test": "TestPresetMatrixLiveHostKeepsCredentialCLI",
+      "tier": "integration"
+    },
+    {
+      "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestPythonBuildSecretIsTransient",
       "tier": "integration"
     },

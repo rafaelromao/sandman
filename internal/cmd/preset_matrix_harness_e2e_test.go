@@ -339,8 +339,8 @@ func runE2EScaffoldNode(t *testing.T, preset, dockerfileAppend string) (string, 
 const presetMatrixBranch = "1-fix-failing-test"
 
 // requirePresetMatrixE2E gates the real-opencode preset-matrix run tests.
-// They need a container runtime AND a working opencode install with auth on
-// the host (the host opencode config is snapshotted into the container), and
+// They need a container runtime and, for live runs, a working opencode CLI. Its
+// credentials are imported into an isolated test-owned data directory, and
 // they never run in CI (CI does not build the e2e tag and has no provider
 // auth). Each precondition skips cleanly so the suite degrades gracefully on
 // a machine that cannot run the real agent.
@@ -355,14 +355,6 @@ func requirePresetMatrixE2E(t *testing.T) {
 	}
 	if _, err := exec.LookPath("opencode"); err != nil {
 		t.Skipf("skip preset-matrix e2e: opencode unavailable on PATH: %v", err)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("resolve home dir: %v", err)
-	}
-	authPath := filepath.Join(home, ".local", "share", "opencode", "auth.json")
-	if _, err := os.Stat(authPath); err != nil {
-		t.Skipf("skip preset-matrix e2e: no opencode auth at %s", authPath)
 	}
 }
 
@@ -664,10 +656,30 @@ func prFlowDepsForPresetMatrix(t *testing.T, repoDir string) Dependencies {
 	return prFlowDeps(repoDir)
 }
 
-// pinPresetMatrixHost pins the host probe to the v2 catalog release.
+// Scripted builds pin the probe; live diagnostics must retain the actual CLI
+// for the credential export and import performed after scaffolding.
 func pinPresetMatrixHost(t *testing.T) {
 	t.Helper()
+	if localLiveProvider("opencode") {
+		return
+	}
 	installInitHostVersion(t, "opencode v"+scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
+}
+
+func TestPresetMatrixLiveHostKeepsCredentialCLI(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("SANDMAN_LOCAL_LIVE_PROVIDER", "opencode")
+	installFakeOpenCodeCredentialCLI(t, `[]`)
+	before, err := exec.LookPath("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinPresetMatrixHost(t)
+	after, err := exec.LookPath("opencode")
+	if err != nil || before != after {
+		t.Fatalf("live OpenCode CLI changed: before=%q after=%q err=%v", before, after, err)
+	}
 }
 
 // runPresetMatrixInit runs `sandman init` and reports its own error instead of
@@ -850,9 +862,8 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	return baseline
 }
 
-// Pure real-agent tests need the operator's credentials, not live plugins,
-// dependency installations, or session databases. Keep Podman's real storage
-// location while giving the agent an authentication-only, test-owned HOME.
+// Live tests import credentials without the operator's plugins or session
+// history. Podman retains its real storage location.
 func preparePresetMatrixAgentHome(t *testing.T) string {
 	return preparePresetMatrixHome(t, true)
 }
@@ -864,8 +875,8 @@ func preparePresetMatrixHome(t *testing.T, live bool) string {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	if live && !copySmokeAuthLayout(t, realHome, home, smokeProviderCases[0].authPaths) {
-		t.Fatal("authenticated preset run has no authentication snapshot")
+	if live {
+		copyOpenCodeV2Credentials(t, realHome, home)
 	}
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if dataHome == "" {
@@ -881,15 +892,13 @@ func TestPresetMatrixAgentHomeIsolatesStateAndPreservesContainerStorage(t *testi
 	for _, dataHome := range []string{"", "/shared/container-storage"} {
 		t.Run(dataHome, func(t *testing.T) {
 			realHome := t.TempDir()
-			authPath := homePath(realHome, "~/.local/share/opencode/auth.json")
-			if err := os.MkdirAll(filepath.Dir(authPath), 0755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(authPath, []byte(`{"test-provider":{"type":"api","key":"test"}}`), 0600); err != nil {
-				t.Fatal(err)
-			}
+			installFakeOpenCodeCredentialCLI(t, `[]`)
 			t.Setenv("HOME", realHome)
 			t.Setenv("XDG_DATA_HOME", dataHome)
+			t.Setenv("TEST_SOURCE_HOME", realHome)
+			// The destination is allocated by preparePresetMatrixHome; use a
+			// fake CLI that captures it without requiring a preselected path.
+			t.Setenv("TEST_DEST_HOME", "")
 			preparePresetMatrixAgentHome(t)
 			home, err := os.UserHomeDir()
 			if err != nil || home == realHome || os.Getenv("XDG_CONFIG_HOME") != filepath.Join(home, ".config") {
@@ -902,7 +911,7 @@ func TestPresetMatrixAgentHomeIsolatesStateAndPreservesContainerStorage(t *testi
 			if os.Getenv("XDG_DATA_HOME") != wantData {
 				t.Fatal("test redirected Podman's real container store into its temporary HOME")
 			}
-			if _, err := os.Stat(homePath(home, "~/.local/share/opencode/auth.json")); err != nil {
+			if _, err := os.Stat(filepath.Join(home, "imported-credentials.json")); err != nil {
 				t.Fatal(err)
 			}
 		})
