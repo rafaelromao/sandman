@@ -998,6 +998,10 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 		}
 		required[key] = scenario.Test
 	}
+	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/cmd:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
+	if required[portalBinaryScenario] == "" {
+		t.Fatal("release coverage must reject a skipped built-binary Portal continuity scenario")
+	}
 	err := filepath.WalkDir("../internal", func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -1089,6 +1093,16 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 		if !strings.Contains(block, "needs: candidate") || !strings.Contains(block, "uses: ./.github/workflows/") {
 			t.Errorf("%s must validate the caller source through a local reusable workflow", job)
 		}
+	}
+	// The release branch push and the post-merge publication must both run
+	// the same mandatory browser scenario, not just separate green suites.
+	regression := extractCIJob(t, release, "regression")
+	if !strings.Contains(regression, "uses: ./.github/workflows/full-regression-linux.yml") {
+		t.Fatal("publication must reuse the release-branch Linux regression workflow")
+	}
+	tier := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	if !strings.Contains(tier, `SANDMAN_RUN_PORTAL_BINARY_E2E: "1"`) {
+		t.Fatal("release regression must enable the built-binary Portal continuity test")
 	}
 	gate := extractCIJob(t, release, "publication-gate")
 	for _, required := range []string{"always()", "needs: [candidate, quality, regression, native]", "toJSON(needs)", "python3 scripts/publication_gate.py"} {
