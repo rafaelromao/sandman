@@ -90,7 +90,7 @@ jobs:
         id: agents
         if: inputs.tier == 'smoke' || inputs.tier == 'scripted' || inputs.tier == 'scripted-host'
         timeout-minutes: 5
-        run: npm install -g "opencode-ai@$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+        run: npm install -g "@opencode/cli@$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
 
       - name: Validate prerequisites and record versions
         id: prerequisites
@@ -102,7 +102,7 @@ jobs:
           node --version
           "$SANDMAN_PORTAL_CHROMIUM" --version
           if [ "$RELEASE_TIER" = scripted-host ] || [ "$RELEASE_TIER" = scripted ] || [ "$RELEASE_TIER" = smoke ]; then
-            test "$(opencode --version)" = "$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+            test "$(opencode --version)" = "opencode v$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
           fi
           {
             go version

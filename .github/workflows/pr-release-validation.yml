@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned OpenCode CLI
-        run: npm install -g "opencode-ai@$(jq -r '.providers.opencode.cli' scripts/release_scenarios.json)"
+        run: npm install -g "@opencode/cli@$(jq -r '.providers.opencode.cli' scripts/release_scenarios.json)"
       - name: Run reviewer and grader
         run: python3 scripts/review_skill_eval.py --output review-eval-results
       - name: Upload decisions and grades

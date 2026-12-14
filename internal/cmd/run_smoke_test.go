@@ -96,14 +96,8 @@ var smokeProviderCases = []smokeProviderCase{
 			Body:   "Reply with exactly SMOKE_OK.",
 		},
 		wantBranch: "421-smoke-opencode",
-		requiredAuth: []string{
-			"~/.local/share/opencode/auth.json",
-		},
-		authPaths: []string{
-			// Real-agent fixtures need credentials, not the operator's live
-			// plugins, dependency installations, sessions, or MCP settings.
-			"~/.local/share/opencode/auth.json",
-		},
+		// Retained for the legacy authentication snapshot compatibility test.
+		authPaths: []string{"~/.local/share/opencode/auth.json"},
 	},
 	{
 		name:       "claude",
@@ -149,6 +143,22 @@ func pinBuildOnlySmokeOpenCodeProbe(t *testing.T, agent string) {
 	}
 }
 
+func smokeAgentPreset(provider string) string {
+	if provider == "opencode" {
+		return "opencode-v2"
+	}
+	return provider
+}
+
+func TestSmokeAgentPresetUsesOpenCodeV2(t *testing.T) {
+	if got := smokeAgentPreset("opencode"); got != "opencode-v2" {
+		t.Fatalf("OpenCode smoke preset = %q, want opencode-v2", got)
+	}
+	if got := smokeAgentPreset("claude"); got != "claude" {
+		t.Fatalf("Claude smoke preset = %q, want claude", got)
+	}
+}
+
 // prepareSmokeProvider builds the real-agent smoke harness. The CLI and the
 // orchestrator normally get unconnected fakes, which suits a fresh or
 // overridden Run. A continuation finds its predecessor through the event log
@@ -158,6 +168,7 @@ func pinBuildOnlySmokeOpenCodeProbe(t *testing.T, agent string) {
 func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reuseSession bool) (runtime string, repoDir string, deps Dependencies, issue github.Issue, gh *smokeGitHub) {
 	t.Helper()
 	scripted := tc.name == "opencode" && !localLiveProvider("opencode")
+	tc.name = smokeAgentPreset(tc.name)
 	if scripted {
 		tc.model = scriptedOpenCodeModel
 		tc.requiredAuth, tc.authPaths = nil, nil
@@ -190,14 +201,16 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	if tc.authEnv != "" {
 		authToken = os.Getenv(tc.authEnv)
 	}
-	if !scripted && authToken == "" && !hasSmokeAuth(realHome, tc.requiredAuth, tc.authPaths) {
+	if !scripted && tc.name == "opencode-v2" {
+		copyOpenCodeV2Credentials(t, realHome, homeDir)
+	} else if !scripted && authToken == "" && !hasSmokeAuth(realHome, tc.requiredAuth, tc.authPaths) {
 		probePaths := tc.requiredAuth
 		if len(probePaths) == 0 {
 			probePaths = tc.authPaths
 		}
 		t.Skipf("missing file-backed auth for %s; expected one of %s under %s", tc.name, strings.Join(probePaths, ", "), realHome)
 	}
-	if !scripted && !copySmokeAuthLayout(t, realHome, homeDir, tc.authPaths) && authToken == "" {
+	if !scripted && tc.name != "opencode-v2" && !copySmokeAuthLayout(t, realHome, homeDir, tc.authPaths) && authToken == "" {
 		t.Skipf("missing file-backed auth for %s; expected one of %s under %s", tc.name, strings.Join(tc.authPaths, ", "), realHome)
 	}
 	ensureSmokeWritableDirs(t, homeDir, tc.name)
@@ -240,7 +253,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	}
 	if scripted && reuseSession {
 		agent := depsCfg.Agents[tc.name]
-		agent.Command = config.BuiltInAgentPresets["opencode"].Command
+		agent.Command = config.BuiltInAgentPresets["opencode-v2"].Command
 		depsCfg.Agents[tc.name], depsCfg.AgentProviders[tc.name] = agent, agent
 	}
 	if authToken != "" {
@@ -536,6 +549,100 @@ func writeSmokeGitConfig(homeDir, remoteDir string) error {
 	return os.WriteFile(filepath.Join(homeDir, ".gitconfig"), []byte(gitConfig), 0644)
 }
 
+// Export credentials through the pinned CLI rather than copying its database:
+// the latter also contains the operator's sessions. Empty exports are valid for
+// credential-free models. Never include exported data or command output in logs.
+func copyOpenCodeV2Credentials(t *testing.T, realHome, tempHome string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	export := exec.CommandContext(ctx, "opencode", "auth", "export", "--standalone")
+	export.Env = openCodeCredentialEnv(realHome, tempHome, filepath.Join(realHome, ".local", "share"))
+	credentials, err := export.Output()
+	if err != nil {
+		t.Fatalf("export OpenCode v2 credentials: %v", err)
+	}
+	importCmd := exec.CommandContext(ctx, "opencode", "auth", "import", "--standalone")
+	importCmd.Env = openCodeCredentialEnv(tempHome, tempHome, filepath.Join(tempHome, ".local", "share"))
+	importCmd.Stdin = bytes.NewReader(credentials)
+	if err := importCmd.Run(); err != nil {
+		t.Fatalf("import OpenCode v2 credentials into isolated HOME: %v", err)
+	}
+}
+
+func openCodeCredentialEnv(home, isolationHome, dataHome string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "HOME" || strings.HasPrefix(key, "XDG_") || strings.HasPrefix(key, "OPENCODE_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env,
+		"HOME="+home,
+		"XDG_DATA_HOME="+dataHome,
+		"XDG_CONFIG_HOME="+filepath.Join(isolationHome, ".config"),
+		"XDG_CACHE_HOME="+filepath.Join(isolationHome, ".cache"),
+		"XDG_STATE_HOME="+filepath.Join(isolationHome, ".local", "state"),
+	)
+}
+
+func installFakeOpenCodeCredentialCLI(t *testing.T, exported string) {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+set -eu
+case "$1 $2 $3" in
+  "auth export --standalone")
+    test "$HOME" = "$TEST_SOURCE_HOME"
+    test "$XDG_DATA_HOME" = "$TEST_SOURCE_HOME/.local/share"
+    if [ -n "$TEST_DEST_HOME" ]; then test "$XDG_CONFIG_HOME" = "$TEST_DEST_HOME/.config"; fi
+    test -z "${OPENCODE_DB:-}"
+    printf '%s' "$TEST_CREDENTIAL_EXPORT"
+    ;;
+  "auth import --standalone")
+    if [ -n "$TEST_DEST_HOME" ]; then test "$HOME" = "$TEST_DEST_HOME"; fi
+    test "$XDG_DATA_HOME" = "$HOME/.local/share"
+    test -z "${OPENCODE_DB:-}"
+    cat > "$HOME/imported-credentials.json"
+    ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TEST_CREDENTIAL_EXPORT", exported)
+}
+
+func TestOpenCodeV2CredentialTransferIsolated(t *testing.T) {
+	for _, exported := range []string{`[]`, `[{"provider":"example","credential":"fixture"}]`} {
+		t.Run(exported, func(t *testing.T) {
+			source, dest := t.TempDir(), t.TempDir()
+			installFakeOpenCodeCredentialCLI(t, exported)
+			t.Setenv("TEST_SOURCE_HOME", source)
+			t.Setenv("TEST_DEST_HOME", dest)
+			t.Setenv("OPENCODE_DB", "/operator/session.db")
+			if err := os.WriteFile(filepath.Join(source, "session-history"), []byte("private"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			copyOpenCodeV2Credentials(t, source, dest)
+			got, err := os.ReadFile(filepath.Join(dest, "imported-credentials.json"))
+			if err != nil || string(got) != exported {
+				t.Fatalf("credential transfer = %q, %v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(dest, "session-history")); !os.IsNotExist(err) {
+				t.Fatalf("operator session history copied: %v", err)
+			}
+			if _, err := os.Stat(homePath(source, "~/.local/share/opencode/auth.json")); !os.IsNotExist(err) {
+				t.Fatalf("test requires no legacy auth.json: %v", err)
+			}
+		})
+	}
+}
+
 func copySmokeAuthLayout(t *testing.T, realHome, tempHome string, paths []string) bool {
 	t.Helper()
 
@@ -743,11 +850,15 @@ func customizeSmokeConfig(repoDir, provider, model string) (*config.Config, erro
 	// The built-in claude command receives the model through --model, and a
 	// run without --model forwards the global model, so pin it there too.
 	cfg.DefaultModel = model
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
+		command := openCodeRunCommand(model)
+		if provider == "opencode-v2" {
+			command = openCodeV2RunCommand(model)
+		}
 		resolved.Command = strings.Join([]string{
 			fmt.Sprintf(`test "$(git config user.name)" = %q`, smokeGitName),
 			fmt.Sprintf(`test "$(git config user.email)" = %q`, smokeGitEmail),
-			openCodeRunCommand(model),
+			command,
 		}, " && ")
 		pinOpenCodeToModel(&resolved, model)
 		for _, dir := range []string{"~/.cache/opencode", "~/.cache/opencode/bin"} {
@@ -780,6 +891,10 @@ const openCodeTestTitle = "sandman-e2e"
 // model such a test ever requests.
 func openCodeRunCommand(model string) string {
 	return fmt.Sprintf(`opencode run --pure --dangerously-skip-permissions --title %s -m %s "$(cat {{.PromptFile}})"`, openCodeTestTitle, model)
+}
+
+func openCodeV2RunCommand(model string) string {
+	return fmt.Sprintf(`opencode run --standalone --auto --title %s -m %s < "{{.PromptFile}}"`, openCodeTestTitle, model)
 }
 
 // pinOpenCodeToModel makes model the small model of agent's OpenCode runs too,
@@ -819,7 +934,7 @@ func ensureSmokeWritableDirs(t *testing.T, homeDir, provider string) {
 	t.Helper()
 
 	dirs := []string{"~/.cache"}
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
 		dirs = append(dirs, "~/.cache/opencode", "~/.cache/opencode/bin")
 	}
 	for _, rel := range dirs {
@@ -886,7 +1001,7 @@ func preflightSmokeContainer(t *testing.T, runtime, imageTag, repoDir, homeDir, 
 		}
 		startOpts.AgentConfigFiles = append(startOpts.AgentConfigFiles, path)
 	}
-	if provider == "opencode" {
+	if provider == "opencode" || provider == "opencode-v2" {
 		startOpts.AgentConfigDirs = append(startOpts.AgentConfigDirs,
 			homePath(homeDir, "~/.cache/opencode"),
 			homePath(homeDir, "~/.cache/opencode/bin"),
@@ -958,7 +1073,7 @@ func TestSmoke_ContainerBuildFailure(t *testing.T) {
 	runGit(t, repoDir, "remote", "set-url", "origin", "git@github.com:rafaelromao/sandman.git")
 
 	s := &scaffold.Scaffolder{}
-	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode"}, smokePrompter{}); err != nil {
+	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode-v2"}, smokePrompter{}); err != nil {
 		t.Fatalf("scaffold repo: %v", err)
 	}
 
