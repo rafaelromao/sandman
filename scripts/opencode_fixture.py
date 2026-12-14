@@ -13,6 +13,10 @@ MODEL = "scripted"
 MODEL_REF = f"fixture/{MODEL}"
 
 
+def cli_version_matches(output, pin):
+    return output.strip() == f"opencode v{pin}"
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -35,14 +39,21 @@ class Script:
         self.lock = Lock()
 
     def config(self, permissions):
-        # These keys target the OpenCode v1 pin in release_scenarios.json.
         return json.dumps({
-            "model": MODEL_REF, "small_model": MODEL_REF,
-            "enabled_providers": ["fixture"], "permission": permissions,
-            "provider": {"fixture": {
-                "name": "Local fixture", "npm": "@ai-sdk/openai-compatible",
-                "options": {"baseURL": self.url, "apiKey": "local-fixture"},
-                "models": {MODEL: {"name": "Scripted", "tool_call": True}},
+            "model": MODEL_REF,
+            "agents": {"title": {"model": MODEL_REF}},
+            "policies": [
+                {"action": "provider.use", "resource": "*", "effect": "deny"},
+                {"action": "provider.use", "resource": "fixture", "effect": "allow"},
+            ],
+            "permissions": [
+                {"action": action, "resource": "*", "effect": effect}
+                for action, effect in permissions.items()
+            ],
+            "providers": {"fixture": {
+                "name": "Local fixture", "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": self.url, "apiKey": "local-fixture"},
+                "models": {MODEL: {"name": "Scripted", "capabilities": {"tools": True}}},
             }},
         })
 
@@ -203,7 +214,7 @@ def main():
             for key in ("OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_DB"):
                 env.pop(key, None)
             version = subprocess.check_output([sys.argv[2], "--version"], env=env, text=True, timeout=10).strip()
-            if version != spec["cli"]:
+            if not cli_version_matches(version, spec["cli"]):
                 raise ValueError(f"expected OpenCode CLI {spec['cli']}, got {version}")
             result = subprocess.run(sys.argv[2:], env=env, timeout=90)
             fixture.verify()

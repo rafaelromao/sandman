@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -41,7 +42,7 @@ func TestOpencodeSubagentPermissionAllowAll(t *testing.T) {
 	ghShimDir := t.TempDir()
 	writeMergedFakeGHShim(t, ghShimDir)
 	prependPath(t, ghShimDir)
-	installInitHostVersion(t, "opencode v1.19.3")
+	installInitHostVersion(t, "opencode v"+scaffold.DefaultBuiltInAgentVersion("opencode"))
 
 	// This fixture exercises V1's OPENCODE_PERMISSION protocol, not the
 	// default agent selected for newly initialized projects.

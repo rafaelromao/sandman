@@ -7,7 +7,7 @@ import signal
 import subprocess
 import tempfile
 
-from opencode_fixture import MODEL_REF, Turn, serve
+from opencode_fixture import MODEL_REF, Turn, cli_version_matches, serve
 
 TIMEOUT = 60
 PROMPT = "Reply with exactly SANDMAN_CANARY_OK. Do not use tools."
@@ -65,9 +65,9 @@ def main():
             env = fixture.environment(root, {})
             version = subprocess.check_output(["opencode", "--version"], cwd=root, env=env,
                                               text=True, timeout=10).strip()
-            if version != pin:
+            if not cli_version_matches(version, pin):
                 raise ValueError(f"expected OpenCode CLI {pin}, got {version}")
-            command = ["opencode", "run", "--format", "json", "-m", MODEL_REF,
+            command = ["opencode", "run", "--standalone", "--format", "json", "-m", MODEL_REF,
                        "--title", "sandman-canary", PROMPT]
             with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, start_new_session=True) as cli:

@@ -28,14 +28,15 @@ def complete(system, prompt):
             "PATH", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
             "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
         ) if name in os.environ}
+        env["HOME"] = str(runtime)
         for kind in ("CONFIG", "DATA", "CACHE", "STATE"):
             env[f"XDG_{kind}_HOME"] = str(runtime / kind.lower())
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
-            "permission": "deny",
-            "agent": {"eval": {"mode": "primary", "permission": "deny"}},
+            "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+            "agents": {"eval": {"mode": "primary"}},
         })
         completed = subprocess.run(
-            ["opencode", "run", "--pure", "--format", "json", "--agent", "eval",
+            ["opencode", "run", "--standalone", "--format", "json", "--title", "review-eval", "--agent", "eval",
              "--model", MODEL, "--", f"{system}\n\n{prompt}"],
             cwd=runtime, env=env, capture_output=True, text=True, timeout=150,
         )
