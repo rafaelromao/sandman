@@ -149,6 +149,22 @@ func pinBuildOnlySmokeOpenCodeProbe(t *testing.T, agent string) {
 	}
 }
 
+func smokeAgentPreset(provider string) string {
+	if provider == "opencode" {
+		return "opencode-v2"
+	}
+	return provider
+}
+
+func TestSmokeAgentPresetUsesOpenCodeV2(t *testing.T) {
+	if got := smokeAgentPreset("opencode"); got != "opencode-v2" {
+		t.Fatalf("OpenCode smoke preset = %q, want opencode-v2", got)
+	}
+	if got := smokeAgentPreset("claude"); got != "claude" {
+		t.Fatalf("Claude smoke preset = %q, want claude", got)
+	}
+}
+
 // prepareSmokeProvider builds the real-agent smoke harness. The CLI and the
 // orchestrator normally get unconnected fakes, which suits a fresh or
 // overridden Run. A continuation finds its predecessor through the event log
@@ -158,8 +174,8 @@ func pinBuildOnlySmokeOpenCodeProbe(t *testing.T, agent string) {
 func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reuseSession bool) (runtime string, repoDir string, deps Dependencies, issue github.Issue, gh *smokeGitHub) {
 	t.Helper()
 	scripted := tc.name == "opencode" && !localLiveProvider("opencode")
+	tc.name = smokeAgentPreset(tc.name)
 	if scripted {
-		tc.name = "opencode-v2"
 		tc.model = scriptedOpenCodeModel
 		tc.requiredAuth, tc.authPaths = nil, nil
 		prepareContainerModel(t, []scriptedOpenCodeTurn{
