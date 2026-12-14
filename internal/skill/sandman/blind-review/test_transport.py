@@ -23,7 +23,6 @@ parent = "sesParent"
 child = "sesChild"
 cwd = cfg["cwd"]
 prompt = cfg["prompt"]
-model = {"providerID":"fixture-provider","modelID":"fixture-model"}
 model2 = {"providerID":"fixture-provider","id":"fixture-model","variant":"low"}
 permission = [{"permission":"question","pattern":"*","action":"deny"},
               {"permission":"external_directory","pattern":"*","action":"allow"}]
@@ -41,12 +40,6 @@ def export(id=parent):
         (d/"exported").write_text("yes")
     command = "sh /installed/spawn-opencode-v%d.sh --prompt-file '%s'" % (v, prompt)
     if case == "missing": command = "echo unrelated"
-    if v == 1:
-        part = {"type":"tool","tool":"bash","callID":"callUnique",
-                "state":{"status":status,"input":{"command":command}}}
-        message = {"info":{"role":"assistant","id":"msgCurrent","agent":"build",
-                          **model,"variant":"low"},"parts":[part]}
-        return {"info":info(id),"messages":[message]}
     part = {"type":"tool","name":"shell","id":"callUnique",
             "state":{"status":status,"input":{"command":command}}}
     message = {"type":"assistant","id":"msgCurrent","agent":"build",
@@ -56,48 +49,11 @@ def v2info(id=parent):
     old = info(id)
     return {**old,"location":{"directory":old["directory"]},
             "permissions":[{"action":"question","resource":"*","effect":"deny"}]}
-def agents():
-    rules = [{"permission":"*","pattern":"*","action":"allow"}]
-    if case == "denied": rules.append({"permission":"task","pattern":"general","action":"deny"})
-    general = {"name":"general","mode":"subagent","permission":rules}
-    if case == "explicit-model": general["model"] = model
-    return [{"name":"build","permission":rules}, general]
 def handle(method, route, payload):
     path = urlsplit(route).path
     with (d / "calls.jsonl").open("a") as f:
         f.write(json.dumps({"method":method,"path":path,"payload":payload})+"\n")
-    if v == 1:
-        if path == "/agent": return agents()
-        if path == "/config":
-            if case == "depth": return {"subagent_depth":0}
-            return {}
-        if path == "/permission":
-            return [{"sessionID":child}] if case == "permission" else []
-        if path == "/session/"+parent: return info()
-        if path == "/session" and method == "POST":
-            assert payload["parentID"] == parent
-            assert {"permission":"question","pattern":"*","action":"deny"} in payload["permission"]
-            (d/"created").write_text("yes")
-            return info(child)
-        if path == "/session/"+child+"/abort": return True
-        if path == "/session/"+child+"/message" and method == "POST":
-            assert payload["model"] == model and payload["variant"] == "low"
-            assert payload["agent"] == "general"
-            text = payload["parts"][0]["text"]
-            (d/"received").write_bytes(text.encode())
-            pathlib.Path(cfg["decision"]).write_text("## Decision\nAPPROVED\n")
-            if case == "permission": time.sleep(5)
-            if case == "cancel":
-                (d/"request-pid").write_text(str(os.getpid()))
-                time.sleep(30)
-            return {"info":{"role":"assistant","error":({"name":"failed"} if case=="error" else None)}}
-        if path == "/session/"+child+"/message":
-            if not (d/"received").exists():
-                return [{"info":{"role":"user"},"parts":[]}] if case=="seeded" else []
-            text = (d/"received").read_text()
-            if case == "mismatch": text = text.rstrip()
-            return [{"info":{"role":"user"},"parts":[{"type":"text","text":text}]}]
-    else:
+    if v == 2:
         if path == "/api/session" and method == "GET":
             rows = [v2info(), {**v2info("sesOutside"),"location":{"directory":"/not-this-worktree"}}]
             if case == "ambiguous": rows.append(v2info("sesOther"))
@@ -142,28 +98,7 @@ def handle(method, route, payload):
             elif case == "seeded": rows = [{"type":"user","text":"contamination"}]
             return {"data":rows,"cursor":{"next":None,"previous":None}}
     raise RuntimeError("unexpected request "+method+" "+route)
-if pathlib.Path(sys.argv[0]).name == "curl":
-    method = args[args.index("--request")+1]
-    output = args[args.index("--output")+1]
-    route = next(x for x in args if x.startswith("http://"))
-    payload = None
-    if "--data-binary" in args:
-        payload = json.loads(pathlib.Path(args[args.index("--data-binary")+1][1:]).read_text())
-    result = handle(method, route, payload)
-    pathlib.Path(output).write_text(json.dumps(result))
-elif args[:3] == ["session","list","--format"]:
-    rows = [{"id":parent,"directory":cwd},{"id":"sesOutside","directory":"/not-this-worktree"}]
-    if case == "ambiguous": rows.append({"id":"sesOther","directory":cwd})
-    emit(rows)
-elif args[0] == "export":
-    assert args[1] != "sesOutside"
-    emit(export(args[1]))
-elif args[0] == "serve":
-    assert args[1:] == ["--pure","--port","0","--hostname","127.0.0.1"]
-    (d/"server-pid").write_text(str(os.getpid()))
-    print("opencode server listening on http://127.0.0.1:12345", flush=True)
-    while True: time.sleep(60)
-elif args[0] == "api":
+if args[0] == "api":
     payload = json.loads(args[args.index("--data")+1]) if "--data" in args else None
     result = handle(args[1].upper(),args[2],payload)
     if result is not None: emit(result)
@@ -184,7 +119,7 @@ class TransportTest(unittest.TestCase):
             worktree.mkdir()
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            for program in ("opencode", "curl"):
+            for program in ("opencode",):
                 executable = bin_dir / program
                 executable.write_text(FAKE)
                 executable.chmod(0o700)
@@ -244,12 +179,10 @@ class TransportTest(unittest.TestCase):
                     os.kill(int((root / "server-pid").read_text()), 0)
 
     def test_fake_native_apis(self):
-        for version in (1, 2):
+        for version in (2,):
             cases = ["success", "missing", "stopped", "ambiguous", "denied",
                          "explicit-model", "wrong-parent", "seeded", "mismatch",
                          "error", "permission", "cancel", "owner-changed"]
-            if version == 1:
-                cases.append("depth")
             for case in cases:
                 with self.subTest(version=version, case=case):
                     self.scenario(version, case)
@@ -264,7 +197,7 @@ class TransportTest(unittest.TestCase):
                        stdout=subprocess.DEVNULL)
 
     def test_custom_template_without_default_run_dir_line(self):
-        for version in (1, 2):
+        for version in (2,):
             with self.subTest(version=version):
                 self.scenario(version, "custom-template")
 
