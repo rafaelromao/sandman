@@ -32,13 +32,44 @@ func (buildPrompter) Select(string, []string) (string, error) { return "", nil }
 // budget and builds missing variants on demand; those builds must not skip.
 const buildPresetImageSkipRationale = "smoke pre-warm image not available for this (agent, preset) pair; per-test build skipped to stay inside the 10m timeout"
 
+// The release matrix exercises the current OpenCode generation; v1 retains
+// separate compatibility coverage without building its legacy image here.
+func smokeBuildAgents() []string {
+	var agents []string
+	for agent := range config.BuiltInAgentPresets {
+		if agent != "opencode" {
+			agents = append(agents, agent)
+		}
+	}
+	return agents
+}
+
+func TestSmokeBuildAgentsUseOpenCodeV2(t *testing.T) {
+	agents := smokeBuildAgents()
+	seen := map[string]bool{}
+	for _, agent := range agents {
+		if seen[agent] {
+			t.Fatalf("duplicate smoke build agent %q", agent)
+		}
+		seen[agent] = true
+	}
+	if seen["opencode"] || !seen["opencode-v2"] || !seen["claude"] {
+		t.Fatalf("smoke build agents = %v, want v2 and Claude without v1", agents)
+	}
+	for agent := range config.BuiltInAgentPresets {
+		if agent != "opencode" && !seen[agent] {
+			t.Errorf("built-in agent %q missing from smoke builds", agent)
+		}
+	}
+}
+
 func TestInit_ElixirPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 	runtime, err := sandbox.ResolveRuntime("podman")
 	if err != nil {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "mix.exs"), []byte("defmodule Demo.MixProject do\n  use Mix.Project\n\n  def project do\n    [\n      app: :demo,\n      version: \"0.1.0\",\n      elixir: \"~> 1.18\",\n      elixirc_paths: elixirc_paths(Mix.env())\n    ]\n  end\n\n  defp deps do\n    [{:plug, \"~> 1.11\"}]\n  end\nend\n"), 0644); err != nil {
@@ -62,7 +93,7 @@ func TestInit_PythonPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nname = \"demo\"\n"), 0644); err != nil {
@@ -86,7 +117,7 @@ func TestInit_DotnetPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "global.json"), []byte(`{"sdk":{"version":"8.0.100"}}`), 0644); err != nil {
@@ -110,7 +141,7 @@ func TestInit_GoPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/demo\n\ngo 1.24\n"), 0644); err != nil {
@@ -134,7 +165,7 @@ func TestInit_NodePresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"demo","engines":{"node":"20"}}`), 0644); err != nil {
@@ -158,7 +189,7 @@ func TestInit_RubyPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "Gemfile"), []byte("source 'https://rubygems.org'\ngem 'rails'\n"), 0644); err != nil {
@@ -182,7 +213,7 @@ func TestInit_JavaPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "pom.xml"), []byte("<project><properties><java.version>21</java.version></properties></project>\n"), 0644); err != nil {
@@ -206,7 +237,7 @@ func TestInit_RustPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nrust-version = \"1.77.0\"\n"), 0644); err != nil {
@@ -230,7 +261,7 @@ func TestInit_GenericPresetBuildsForEveryBuiltInAgentProvider(t *testing.T) {
 		t.Skipf("container runtime unavailable: %v", err)
 	}
 
-	for agent := range config.BuiltInAgentPresets {
+	for _, agent := range smokeBuildAgents() {
 		t.Run(agent, func(t *testing.T) {
 			dir := t.TempDir()
 
