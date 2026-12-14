@@ -33,6 +33,10 @@ sibling review rows, all with `UnknownError` stdout).
 
 ## Decision
 
+> **Later decision (proposed in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> The supported OpenCode pin is for `@opencode/cli`; a v1 host uses the
+> bundled v2 pin and receives a warning instead of selecting a v1 image.
+
 Two cooperating changes, scoped together:
 
 1. **Detection** — a non-fatal stderr warning at the start of every
