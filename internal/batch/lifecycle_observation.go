@@ -1865,7 +1865,8 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 
 func finalOwnedWorkContinuityRow(evidence map[string]any, reviewCommand string) continuityRow {
 	reason := continuityOutcomeReason(evidence, causeExhausted)
-	if reason == idleGateReason &&
+	approved, _ := evidence[approvedHeadKey].(bool)
+	if reason == idleGateReason && !approved &&
 		(strings.TrimSpace(reviewCommand) != "" || !idleGateAwaitsReview(evidence)) {
 		reason = implementorActionRequiredReason
 	}
