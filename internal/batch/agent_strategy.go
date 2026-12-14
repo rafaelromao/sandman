@@ -272,8 +272,9 @@ func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
 // prepareSession selects the exact prior session of kind. When reuse is
 // requested but the previous Run recorded no identity, the launch falls back
 // to OpenCode's own --continue; so does a record written by another agent
-// kind. Any other lookup failure cannot prove the session missing, so it
-// starts a fresh session instead.
+// kind, except that v2 must not continue an incompatible v1 conversation.
+// Any other lookup failure cannot prove the session missing, so it starts a
+// fresh session instead.
 func (s opencodeStrategy) prepareSession(run *AgentRun, kind agentSessionKind) (string, bool) {
 	if !s.builtInCommand || !run.reuseSession {
 		return "", false
@@ -281,6 +282,9 @@ func (s opencodeStrategy) prepareSession(run *AgentRun, kind agentSessionKind) (
 	identity, found, err := priorAgentSession(run.layout, run.previousBatchID, run.previousRunID, kind)
 	if err != nil {
 		run.warnSession(err)
+		if kind == opencodeV2SessionKind && identity.Protocol == "opencode-session/v1" {
+			return "", false
+		}
 		return "", errors.Is(err, errForeignSession)
 	}
 	if found {

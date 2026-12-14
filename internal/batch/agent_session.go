@@ -69,7 +69,7 @@ func readAgentSession(path string, kind agentSessionKind) (agentSessionIdentity,
 		return agentSessionIdentity{}, err
 	}
 	if err := kind.validate(identity); err != nil {
-		return agentSessionIdentity{}, err
+		return identity, err
 	}
 	return identity, nil
 }
@@ -93,7 +93,7 @@ func priorAgentSession(layout paths.Layout, batchID, runID string, kind agentSes
 		return identity, true, nil
 	}
 	if !os.IsNotExist(err) {
-		return agentSessionIdentity{}, false, err
+		return identity, false, err
 	}
 	identity, err = readAgentSession(layout.LegacyRunSessionPath(runID), kind)
 	if err == nil {
@@ -102,7 +102,7 @@ func priorAgentSession(layout paths.Layout, batchID, runID string, kind agentSes
 	if os.IsNotExist(err) {
 		return agentSessionIdentity{}, false, nil
 	}
-	return agentSessionIdentity{}, false, err
+	return identity, false, err
 }
 
 func writeAgentSession(path string, kind agentSessionKind, sessionID string) error {

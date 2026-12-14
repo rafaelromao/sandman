@@ -233,11 +233,15 @@ func TestOpenCodeV2_DoesNotReuseV1Identity(t *testing.T) {
 	}
 	run := NewAgentRunWithLayout(nil, "", nil, layout)
 	run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
-	run.sessionWarning = &bytes.Buffer{}
+	warnings := &bytes.Buffer{}
+	run.sessionWarning = warnings
 	strategy := strategyForPreset("opencode-v2")
 	session, useContinue := strategy.PrepareLaunch(run)
-	if session != "" || !useContinue {
-		t.Fatalf("v2 reused v1 identity: %q %t", session, useContinue)
+	if session != "" || useContinue {
+		t.Fatalf("v2 must start fresh for v1 identity: %q %t", session, useContinue)
+	}
+	if !strings.Contains(warnings.String(), "v1") {
+		t.Fatalf("expected v1 session warning, got %q", warnings.String())
 	}
 }
 
