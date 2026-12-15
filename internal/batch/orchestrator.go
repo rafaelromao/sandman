@@ -3049,6 +3049,10 @@ type runSession struct {
 	// latestMergeConflictSignature is the newest merge-conflict review identity
 	// the session knows; every wait and relaunch it writes records it.
 	latestMergeConflictSignature string
+	// backMergedHead is the last BEHIND head a relaunch was sent to back-merge;
+	// pendingBackMergeHead is the one the current decision would send.
+	backMergedHead       string
+	pendingBackMergeHead string
 	// decisionPRHead is the pull-request head the latest lifecycle decision
 	// observed; it identifies progress in a resume signature.
 	decisionPRHead string

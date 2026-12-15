@@ -34,6 +34,7 @@ type lifecycleVerdict struct {
 	Kind             lifecycleVerdictKind
 	ImplementorWork  bool
 	ciRepairRequired bool
+	backMerge        bool
 	ciExecutionID    string
 }
 
@@ -1724,6 +1725,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	allowanceRound := o.knownRoundRequest(resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead)), knownSignature, stalled)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
+	o.pendingBackMergeHead = ""
+	if verdict.backMerge {
+		o.pendingBackMergeHead = o.decisionPRHead
+	}
 	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
 		o.lastResumeRound = adopted
 	}
@@ -1820,7 +1825,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		used = 0
 	}
 	repeated := signature == o.lastResumeSignature && stallsOnRepeat(verdict.Evidence)
-	if !repeated && used < o.resumeCapFor() {
+	// The base can advance after other work has used up the head's relaunches;
+	// the back-merge still gets one of its own.
+	backMergeOwed := verdict.backMerge && o.backMergedHead != o.decisionPRHead
+	if !repeated && (used < o.resumeCapFor() || backMergeOwed) {
 		return verdict
 	}
 	cause := causeExhausted
@@ -1865,7 +1873,8 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 
 func finalOwnedWorkContinuityRow(evidence map[string]any, reviewCommand string) continuityRow {
 	reason := continuityOutcomeReason(evidence, causeExhausted)
-	if reason == idleGateReason &&
+	approved, _ := evidence[approvedHeadKey].(bool)
+	if reason == idleGateReason && !approved &&
 		(strings.TrimSpace(reviewCommand) != "" || !idleGateAwaitsReview(evidence)) {
 		reason = implementorActionRequiredReason
 	}

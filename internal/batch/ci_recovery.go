@@ -777,7 +777,7 @@ func ciRecoveryLeavesWindow(recovery ciRecoveryState, pr *github.PR) bool {
 	if pr == nil {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") || ciRecoveryMergeConflict(pr) {
+	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") || ciRecoveryNeedsBaseMerge(pr) {
 		return true
 	}
 	if pr.Number != recovery.PullRequest || !strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), recovery.HeadSHA) {
@@ -802,7 +802,7 @@ func ciRecoveryBoundaryLeavesWindow(recovery ciRecoveryState, pr *github.PR) boo
 		return false
 	}
 	if pr.Merged || strings.EqualFold(strings.TrimSpace(pr.State), "merged") ||
-		strings.EqualFold(strings.TrimSpace(pr.State), "closed") || ciRecoveryMergeConflict(pr) {
+		strings.EqualFold(strings.TrimSpace(pr.State), "closed") || ciRecoveryNeedsBaseMerge(pr) {
 		return true
 	}
 	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") {
@@ -824,9 +824,11 @@ func ciRecoveryBoundaryLeavesWindow(recovery ciRecoveryState, pr *github.PR) boo
 	}
 }
 
-func ciRecoveryMergeConflict(pr *github.PR) bool {
+// ciRecoveryNeedsBaseMerge reports a head that has to be replaced by merging
+// its base, so recovering its CI execution would be wasted.
+func ciRecoveryNeedsBaseMerge(pr *github.PR) bool {
 	switch strings.ToUpper(strings.TrimSpace(pr.MergeStateStatus)) {
-	case "DIRTY", "CONFLICTING":
+	case "BEHIND", "DIRTY", "CONFLICTING":
 		return true
 	}
 	return false
