@@ -20,7 +20,7 @@ branch in the run loop, the orchestrator, the review daemon, and the scaffold.
 
 ## Decision
 
-> **Later decision (proposed in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
 > OpenCode v2 becomes the single `opencode` preset. Removal of custom
 > providers, custom commands, and the passthrough strategy is a separate follow-up.
 
