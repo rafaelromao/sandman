@@ -109,14 +109,6 @@ func TestAgentRun_ClaudeWritableModesRunNormally(t *testing.T) {
 	}
 }
 
-func TestAgentRun_ClaudeCustomCommandIsNotInspected(t *testing.T) {
-	sb := &stoppableSandbox{records: claudeSessionRecords("plan")}
-	result, _ := runStoppableClaudeLaunch(t, context.Background(), sb, `claude -p "$(cat {{.PromptFile}})"`)
-	if result.Status != "success" || result.OperationalError != nil || sb.written != 3 {
-		t.Fatalf("status=%q err=%v written=%d, want a custom command left alone", result.Status, result.OperationalError, sb.written)
-	}
-}
-
 func TestAgentRun_ClaudePlanModeStopKeepsCleanupFailure(t *testing.T) {
 	cleanupFail := errors.New("container kill failed")
 	sb := &stoppableSandbox{records: claudeSessionRecords("plan"), cleanupErr: cleanupFail}
@@ -257,7 +249,7 @@ func TestRunBatch_MergedCompletionOutranksPermissionModeStop(t *testing.T) {
 // The stdout and stderr parsers share one session: a read-only mode seen on
 // both streams stops the launch once and is reported once.
 func TestClaudeOutput_ReadOnlyModeStopsOnceAcrossStreams(t *testing.T) {
-	stdout, stderr := strategyForPreset("claude").NewOutputParsers(io.Discard, agentquota.Default())
+	stdout, stderr := strategyFor("claude").NewOutputParsers(io.Discard, agentquota.Default())
 	var log bytes.Buffer
 	stops := 0
 	for _, parser := range []outputParser{stdout, stderr} {

@@ -20,6 +20,12 @@ daemon still waited for the recorded time, up to the provider's next reset.
 
 ## Decision
 
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> Custom agent commands and preset-less providers were removed, so every launch
+> uses a built-in strategy's structural gate and the custom-command `error`
+> record rule no longer exists. Read the custom-command and preset-less remarks
+> below as history.
+
 - Quota-limit phrases live in `.sandman/agent-quota.md`, one per repository.
   The binary embeds the shipped default and writes it only when the file is
   missing, at `sandman init` or on first use; an existing file is never

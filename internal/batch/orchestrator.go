@@ -1632,9 +1632,6 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		return nil, err
 	}
 	if model := strings.TrimSpace(req.Model); model != "" {
-		if agentCfg.Preset == "" {
-			return nil, fmt.Errorf("model override is only supported for built-in presets")
-		}
 		agentCfg.Model = model
 	}
 	variant := strings.TrimSpace(req.Variant)
@@ -2712,8 +2709,7 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 // Dockerfile metadata. The image must install the run agent's preset. The
 // default-agent header is compared with config only when the run uses the
 // config default agent: a run that selects another agent with --agent does not
-// depend on the default agent at all. Preset-less custom providers add no
-// install requirement because Sandman cannot know which binary they run.
+// depend on the default agent at all.
 func dockerfileAgentExpectations(defaultAgent, runAgent string, runAgentCfg config.Agent) (string, []string) {
 	var required []string
 	if runAgentCfg.Preset != "" {
@@ -2795,7 +2791,7 @@ func buildStartOptions(agentCfg config.Agent, lookupEnv func(string) (string, bo
 		opts.LiveMounts = append(opts.LiveMounts, expanded...)
 		opts.LiveMountDirs = append(opts.LiveMountDirs, expanded...)
 
-		if name := preset.CredentialEnv; name != "" && agentCfg.Command == preset.Command {
+		if name := preset.CredentialEnv; name != "" {
 			if value, ok := lookupEnv(name); ok && strings.TrimSpace(value) != "" {
 				expanded, err = expandPaths(preset.CredentialFiles, "credential file")
 				if err != nil {
@@ -2811,11 +2807,10 @@ func buildStartOptions(agentCfg config.Agent, lookupEnv func(string) (string, bo
 }
 
 // credentialFiles returns the host credential files of agentCfg's preset
-// whose snapshot copies are reconciled with the host. A custom command may
-// not be the preset's agent, so it reconciles nothing.
+// whose snapshot copies are reconciled with the host.
 func credentialFiles(agentCfg config.Agent) []string {
 	preset, ok := config.BuiltInAgentPresets[agentCfg.Preset]
-	if !ok || agentCfg.Command != preset.Command {
+	if !ok {
 		return nil
 	}
 	files, err := expandPaths(preset.CredentialFiles, "credential file")
@@ -4386,7 +4381,7 @@ func (s *runSession) shouldAwaitUsageLimit(result AgentRunResult) bool {
 
 func (s *runSession) usageLimitLifecycleDecision(result AgentRunResult) lifecycleVerdict {
 	eligible := s.isIssueDriven() &&
-		strategyFor(s.agentCfg.Preset, s.agentCfg.Command).AwaitsUsageLimit() &&
+		AwaitsUsageLimit(s.agentCfg.Preset) &&
 		result.UsageLimitReached &&
 		!result.ContextExhausted &&
 		!events.RunStatusFromPayload(result.Status).IsSuccess() &&

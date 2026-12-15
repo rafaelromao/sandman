@@ -15,7 +15,7 @@ the first session identity in each Run's `session.json` while rendering text,
 tool, and error events into the normal readable output. A runtime-owned re-entry
 uses that exact session. An operator must pass `--continue --reuse-session` to
 request the same behavior for an ordinary continuation; plain `--continue` is
-fresh. Custom agent commands are not rewritten or placed on this state path.
+fresh.
 
 The `claude` preset runs the unmodified Claude Code CLI in print mode. It is the
 way to use a Claude Pro, Max, Team, or Enterprise subscription with Sandman; see
@@ -23,24 +23,17 @@ way to use a Claude Pro, Max, Team, or Enterprise subscription with Sandman; see
 
 Each preset's agent-specific behaviour (command flags, session reuse, output
 handling, and failure classification) is selected once per launch from the
-preset. A custom `command` under a built-in preset keeps that preset's failure
-classification and environment rules, but Sandman injects no model, variant, or
-session flags into it and does not parse its output.
+preset, and every launch runs the preset's own built-in command. Custom agent
+providers and custom `command` values are not supported
+([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)):
+a config that still sets `command` or `preset` under `agents`, or names an agent
+other than `opencode` or `claude`, fails to load and names the key to remove.
+Tune a built-in agent with `model`, `env`, `config_dirs`, `config_files`,
+`keychain_auth` and `permission_mode` instead; see
+[Configuration](configuration.md#built-in-presets).
 
 Every built-in command reads the Task on stdin (`< ".sandman/task.md"`), so a
-long prompt is not limited by Linux's 128 KiB maximum for one argument. A custom
-command should do the same with `< "{{.PromptFile}}"`. A `command` that spells
-out a preset's earlier built-in command, which passed the prompt as
-`"$(cat {{.PromptFile}})"`, still means the built-in command.
-
-A custom command under an OpenCode preset has no parser. For launches that serve
-no work item (reviews, the review quota probe and other prompt-only runs),
-Sandman also matches OpenCode's raw `type: "error"` usage-limit record, whatever
-status the command exits with, so the review daemon pauses even when a wrapper
-exits zero. Implementation runs do not wait for usage limits on a custom
-command. The record must start its own line: in a container, whose terminal
-merges stdout and stderr, a custom command should end its own messages with a
-newline.
+long prompt is not limited by Linux's 128 KiB maximum for one argument.
 
 ## Usage-limit phrases
 
@@ -61,7 +54,7 @@ Each bullet (`-`, `*` or `+`, then a space) is one phrase, matched as a literal,
 case-insensitive substring. One list serves every built-in preset
 (`opencode`, `claude`), but each preset only looks inside its own
 terminal error: Claude Code's final `result` record with `"is_error":true`, and
-OpenCode's `Error:` line (or the raw `error` record of a custom command). Agent
+OpenCode's `Error:` line. Agent
 text and tool output that quote a phrase never count. List only limits that
 reset on their own; spend and budget limits are deliberately absent.
 
@@ -112,7 +105,7 @@ Only the agent invocation changes:
 When `opencode` receives a variant without a resolved model, Sandman attaches it
 to the preset's default model (`opencode/big-pickle`). An explicitly configured
 model still takes precedence. With neither model nor variant set, OpenCode keeps
-using its own CLI default. Custom commands retain their configured invocation.
+using its own CLI default.
 
 ## OpenCode
 
@@ -312,9 +305,9 @@ container mode for every preset.
 Inside Claude Code, a cloud provider configuration wins over
 `ANTHROPIC_AUTH_TOKEN`, which wins over `ANTHROPIC_API_KEY`, then `apiKeyHelper`,
 then `CLAUDE_CODE_OAUTH_TOKEN`, then the `/login` credentials. An exported
-`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login. Do
-not add `--bare` to a custom command: bare mode ignores the subscription login
-and `CLAUDE_CODE_OAUTH_TOKEN`.
+`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login.
+Sandman's command never uses `--bare`: bare mode ignores the subscription login
+and `CLAUDE_CODE_OAUTH_TOKEN`, so the preset does not pass it.
 
 ### Subscription use
 
@@ -371,9 +364,8 @@ agents:
 
 Sandman accepts Claude Code's modes `acceptEdits`, `auto`, `bypassPermissions`,
 `dontAsk`, and `manual`. It rejects `plan`, which cannot make changes, and it
-rejects `permission_mode` on agents whose command line takes no mode (OpenCode,
-custom providers) and on a custom `command` (put `--permission-mode` in the
-command instead). Pick a mode your administrator allows: Claude Code refuses a
+rejects `permission_mode` on agents whose command line takes no mode (OpenCode).
+Pick a mode your administrator allows: Claude Code refuses a
 disabled mode such as `bypassPermissions` under `disableBypassPermissionsMode`.
 In print mode, prompts that a mode does not pre-approve are denied, so
 `acceptEdits` allows edits but denies shell commands that are not allowed by
@@ -397,21 +389,11 @@ Podman runs the agent as root inside the container, and Claude Code refuses
 `--dangerously-skip-permissions` as root outside a recognized sandbox. The preset
 exports `IS_SANDBOX=1` for that check, which Claude Code 2.1.283 honours: the
 session starts in `bypassPermissions` mode. If a later version refuses again,
-use a custom command that pre-approves tools instead of skipping permission
-checks:
-
-```yaml
-agents:
-  claude:
-    preset: claude
-    command: >-
-      claude -p --output-format stream-json --verbose
-      --allowedTools "Bash" "Edit" "Write" "Read" "Glob" "Grep"
-      --permission-mode dontAsk < "{{.PromptFile}}"
-```
-
-A custom command receives no `--model`, `--effort`, or `--continue` from Sandman;
-add `--model <alias>` to it directly.
+set `permission_mode` (for example `dontAsk`) to run without skipping
+permission checks: a configured mode replaces `--dangerously-skip-permissions`
+on the command line. `dontAsk` denies every tool the user's Claude Code
+permission settings (`permissions.allow`) have not pre-approved, so allow the
+tools a run needs there.
 
 Bypass mode does not disable every check. Claude Code still denies some compound
 shell commands (`Permission denied: Bash` followed by `This Bash command
@@ -498,8 +480,6 @@ raw `result` record before it is rendered. Dropped records still refresh
 `run.log`'s modification time, so a long tool call or long thinking keeps
 counting as activity for `run_idle_timeout`.
 
-A custom `command` under the `claude` preset keeps its own output unchanged.
-
 ### Supported and limited capabilities
 
 | Capability | `claude` preset |
@@ -514,7 +494,7 @@ A custom `command` under the `claude` preset keeps its own output unchanged.
 | Exact-ID session identity (`session.json`), shown in Portal Run details | Supported |
 | Session transcripts visible to host Claude Code | Supported: container runs live-mount `~/.claude/projects` (every host transcript is visible inside the container) |
 | Context-limit rollover and the `context-exhausted` retry reason | Limitation by design: Claude Code compacts automatically; a failed compaction takes the ordinary retry path |
-| Readable `run.log` rendering | Supported for the built-in command; custom commands keep raw output |
+| Readable `run.log` rendering | Supported |
 | Host/sandbox version-drift warning | Limitation: OpenCode only; the image pins a version and disables auto-update |
 | macOS Keychain credentials in containers | Limitation for every preset: use `claude setup-token` |
 | `context_error_phrases` | OpenCode only |
