@@ -1142,8 +1142,9 @@ func TestHostedProviderValidationIsLocalOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scenario := range manifest.Scenarios {
-		if scenario.Test == "TestPresetMatrixHarness_RealClaudeAgentReuseSession" && scenario.Tier != "local-live" {
-			t.Fatal("Claude provider scenario must belong only to local validation")
+		if (scenario.Test == "TestPresetMatrixHarness_RealClaudeAgentReuseSession" ||
+			scenario.Test == "TestPresetMatrixHarness_RealOpenCodeClaudeAgent") && scenario.Tier != "local-live" {
+			t.Fatalf("%s provider scenario must belong only to local validation", scenario.Test)
 		}
 	}
 }

@@ -22,7 +22,7 @@ VERSION ?= $(shell git -C . describe --tags --always --dirty 2>/dev/null || git 
 
 LDFLAGS := -ldflags '-X main.version=$(VERSION)'
 
-.PHONY: check build install fmt fmt-check build-check test test-ci test-browser contracts vet staticcheck clean
+.PHONY: check build install fmt fmt-check build-check test test-ci test-browser test-local-e2e contracts vet staticcheck clean
 
 # Keep Staticcheck on the repository's supported Go toolchain. Newer local
 # toolchains may emit export data that v0.7.0 cannot consume.
@@ -53,6 +53,13 @@ test-ci:
 
 test-browser:
 	SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/cmd -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m
+
+# Local-only live-provider scenarios (they use real agent CLIs, Podman and
+# provider quota, so the script refuses to run under CI or GITHUB_ACTIONS).
+# They run in turn; PROVIDER=opencode, claude or opencode-claude-agent narrows
+# the run to one.
+test-local-e2e:
+	bash scripts/local_live_provider.sh $(PROVIDER)
 
 # Default race coverage still runs every architecture guard; this focused job
 # makes contracts independently visible without relying on an exclusion list.

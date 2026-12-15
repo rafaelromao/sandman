@@ -22,9 +22,19 @@ import (
 
 const scriptedOpenCodeModel = "fixture/scripted"
 
+// openCodeClaudeAgentProvider names the local live scenario that runs a
+// claude-agent model through OpenCode in a container that installs both
+// agents. It is selected with SANDMAN_LOCAL_LIVE_PROVIDER like the others.
+const openCodeClaudeAgentProvider = "opencode-claude-agent"
+
 func localLiveProvider(provider string) bool {
-	return os.Getenv("CI") == "" && os.Getenv("GITHUB_ACTIONS") == "" &&
-		os.Getenv("SANDMAN_LOCAL_LIVE_PROVIDER") == provider
+	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		return false
+	}
+	selected := os.Getenv("SANDMAN_LOCAL_LIVE_PROVIDER")
+	// The claude-agent scenario drives the live OpenCode CLI, so it selects the
+	// live OpenCode mode of the shared harness too.
+	return selected == provider || (provider == "opencode" && selected == openCodeClaudeAgentProvider)
 }
 
 func TestLiveProvidersRequireExplicitLocalSelection(t *testing.T) {
@@ -33,10 +43,10 @@ func TestLiveProvidersRequireExplicitLocalSelection(t *testing.T) {
 	}
 	t.Setenv("SANDMAN_TEST_PROVIDERS", "all")
 	t.Setenv("SANDMAN_FULL_REGRESSION", "1")
-	if localLiveProvider("opencode") || localLiveProvider("claude") {
+	if localLiveProvider("opencode") || localLiveProvider("claude") || localLiveProvider(openCodeClaudeAgentProvider) {
 		t.Fatal("full regression must not activate a hosted provider")
 	}
-	for _, provider := range []string{"opencode", "claude"} {
+	for _, provider := range []string{"opencode", "claude", openCodeClaudeAgentProvider} {
 		t.Run(provider, func(t *testing.T) {
 			t.Setenv("SANDMAN_LOCAL_LIVE_PROVIDER", provider)
 			if !localLiveProvider(provider) {
@@ -45,12 +55,31 @@ func TestLiveProvidersRequireExplicitLocalSelection(t *testing.T) {
 			for _, env := range []string{"CI", "GITHUB_ACTIONS"} {
 				t.Run(env, func(t *testing.T) {
 					t.Setenv(env, "true")
-					if localLiveProvider(provider) {
+					if localLiveProvider(provider) || localLiveProvider("opencode") {
 						t.Fatal("live provider must remain disabled in CI")
 					}
 				})
 			}
 		})
+	}
+}
+
+// The claude-agent scenario runs the live OpenCode CLI but never the live
+// OpenCode or Claude scenarios of their own providers.
+func TestOpenCodeClaudeAgentSelectionRunsOnlyItsOwnScenario(t *testing.T) {
+	for _, env := range []string{"CI", "GITHUB_ACTIONS"} {
+		t.Setenv(env, "")
+	}
+	t.Setenv("SANDMAN_LOCAL_LIVE_PROVIDER", openCodeClaudeAgentProvider)
+	if !localLiveProvider("opencode") {
+		t.Fatal("the claude-agent scenario drives the live OpenCode harness")
+	}
+	if localLiveProvider("claude") {
+		t.Fatal("the claude-agent scenario must not select the live Claude scenario")
+	}
+	t.Setenv("SANDMAN_LOCAL_LIVE_PROVIDER", "opencode")
+	if localLiveProvider(openCodeClaudeAgentProvider) {
+		t.Fatal("the live OpenCode provider must not select the claude-agent scenario")
 	}
 }
 

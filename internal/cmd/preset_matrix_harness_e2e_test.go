@@ -415,9 +415,12 @@ func TestPresetMatrixHarness_RealClaudeAgentReuseSession(t *testing.T) {
 // customizePresetMatrixOpencodeAgent selects the isolated v2 CLI, the
 // in-container gh shim and the resolved test model. Scripted executions
 // ignore operator model overrides.
-func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir string) {
+func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir, modelOverride string) {
 	t.Helper()
 	model := testenv.ResolveTestModel("opencode", config.DefaultModel)
+	if modelOverride != "" {
+		model = modelOverride
+	}
 	if !localLiveProvider("opencode") {
 		model = scriptedOpenCodeModel
 	}
@@ -739,7 +742,7 @@ func presetMatrixRunContext(t interface{ Deadline() (time.Time, bool) }) (contex
 // path passes an empty dockerfileAppend; the edited-Dockerfile path
 // passes a single `RUN ...` line to append after scaffolding. The
 // toolVersion param is passed as --tool-version when non-empty.
-func runE2EScaffold(t *testing.T, preset, toolVersion, dockerfileAppend string) (string, string) {
+func runE2EScaffold(t *testing.T, preset, toolVersion, dockerfileAppend string, extraInitArgs ...string) (string, string) {
 	t.Helper()
 	containerRuntimeAvailable(t)
 	binPath := buildSandmanBinary(t)
@@ -750,6 +753,7 @@ func runE2EScaffold(t *testing.T, preset, toolVersion, dockerfileAppend string) 
 	if toolVersion != "" {
 		initArgs = append(initArgs, "--tool-version", toolVersion)
 	}
+	initArgs = append(initArgs, extraInitArgs...)
 	runPresetMatrixInit(t, repoDir, initArgs...)
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
@@ -768,8 +772,33 @@ func runE2EScaffold(t *testing.T, preset, toolVersion, dockerfileAppend string) 
 // its branch beyond it.
 func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	t.Helper()
+	return runE2ERunWith(t, binPath, repoDir, preset, e2eRunOptions{})
+}
+
+// e2eRunOptions varies runE2ERun for a scenario that is not the plain preset
+// run: the model of the run, the pooled image's tag (an image installing other
+// agents is not the preset's pooled image) and extra preparation of the
+// test-owned HOME.
+type e2eRunOptions struct {
+	// model, when set, is the model of the agent and of `sandman run --model`.
+	model string
+	// imageTag, when set, replaces the preset's pooled image tag.
+	imageTag string
+	// prepareHome runs once the test-owned HOME exists.
+	prepareHome func(t *testing.T, realHome, home string)
+}
+
+func runE2ERunWith(t *testing.T, binPath, repoDir, preset string, opts e2eRunOptions) string {
+	t.Helper()
 	requirePresetMatrixE2E(t)
 	realHome := preparePresetMatrixHome(t, localLiveProvider("opencode"))
+	if opts.prepareHome != nil {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.prepareHome(t, realHome, home)
+	}
 	seedPresetMatrixProject(t, repoDir, preset)
 	if !localLiveProvider("opencode") {
 		path, _ := presetMatrixSeed(t, preset)
@@ -792,7 +821,7 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	}
 	// Managed runs cut their worktree from origin/main, not local main.
 	runGit(t, repoDir, "push", "origin", "main")
-	customizePresetMatrixOpencodeAgent(t, repoDir)
+	customizePresetMatrixOpencodeAgent(t, repoDir, opts.model)
 	taskTemplate := writePresetMatrixTaskTemplate(t, repoDir)
 
 	ghShimDir := t.TempDir()
@@ -814,6 +843,9 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	}
 
 	imageTag := "sandman-preset-matrix-v2-" + strings.ToLower(preset)
+	if opts.imageTag != "" {
+		imageTag = opts.imageTag
+	}
 	// Each preset image carries a full language toolchain (rust/java/dotnet
 	// images are multiple GB), and the matrix builds one per preset.
 	// The full preset-matrix run tests should build at most one image per
@@ -850,7 +882,11 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	}
 	baseline := strings.TrimSpace(string(baselineOut))
 
-	runArgs := []string{"run", "--sandbox", "podman", "--agent", "opencode", "--template", taskTemplate, "1"}
+	runArgs := []string{"run", "--sandbox", "podman", "--agent", "opencode", "--template", taskTemplate}
+	if opts.model != "" {
+		runArgs = append(runArgs, "--model", opts.model)
+	}
+	runArgs = append(runArgs, "1")
 	out, err := runSandmanBinaryWithEnv(t, binPath, repoDir, ghShimDir, runArgs)
 	t.Logf("sandman run returned err=%v\noutput:\n%s", err, out)
 	if err != nil {

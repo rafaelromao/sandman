@@ -15,6 +15,10 @@
     "claude": {
       "cli": "2.1.283",
       "local_live_model": "claude-haiku-4-5-20251001"
+    },
+    "opencode-claude-agent": {
+      "requires": ["opencode", "claude"],
+      "local_live_model": "claude-agent/claude-haiku-4-5-20251001"
     }
   },
   "scenarios": [
@@ -412,6 +416,11 @@
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestPresetMatrixHarness_RealClaudeAgentReuseSession",
+      "tier": "local-live"
+    },
+    {
+      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "test": "TestPresetMatrixHarness_RealOpenCodeClaudeAgent",
       "tier": "local-live"
     },
     {
