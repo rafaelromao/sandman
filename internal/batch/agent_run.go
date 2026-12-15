@@ -57,7 +57,6 @@ type AgentRun struct {
 	// permissionMode is the operator-configured agent permission mode ("" for
 	// the preset's built-in permission handling).
 	permissionMode          string
-	opencodePermissionMode  string
 	sessionName             string
 	sandbox                 sandbox.Sandbox
 	status                  string
@@ -325,7 +324,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		r.status = "failure"
 		return r.Result()
 	}
-	renderedCmd, err = r.prependEnv(strategy, renderedCmd)
+	renderedCmd, err = r.prependEnv(renderedCmd)
 	if err != nil {
 		// The typed *shellenv.InvalidKeyError from shellenv.Build is
 		// intentionally not surfaced to the run result: the run is
@@ -498,7 +497,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		if ctx.Err() == nil && attemptCtx.Err() == nil {
 			renderedCmd, err = render("", true)
 			if err == nil {
-				renderedCmd, err = r.prependEnv(strategy, renderedCmd)
+				renderedCmd, err = r.prependEnv(renderedCmd)
 			}
 			if err == nil {
 				fallbackUsed = true
@@ -598,17 +597,14 @@ func (r *AgentRun) persistSession(kind agentSessionKind, sessionID string) {
 }
 
 // prependEnv returns command prefixed with `export KEY=VALUE; ...` entries
-// for the environment the strategy exports for this launch (for example, the
-// OpenCode strategy drops its built-in OPENCODE_PERMISSION allow-list from
-// runs that keep permission prompts). The *shellenv.InvalidKeyError returned
-// by shellenv.Build is propagated unchanged so the caller can surface a
-// typed failure.
-func (r *AgentRun) prependEnv(strategy agentStrategy, command string) (string, error) {
+// for the environment this launch exports. The *shellenv.InvalidKeyError
+// returned by shellenv.Build is propagated unchanged so the caller can surface
+// a typed failure.
+func (r *AgentRun) prependEnv(command string) (string, error) {
 	env := make(map[string]string, len(r.env)+2)
 	for key, value := range r.env {
 		env[key] = value
 	}
-	env = strategy.LaunchEnv(env, r.opencodePermissionMode, command)
 	if guard, ok := r.sandbox.(sandbox.AgentGitGuardProvider); ok {
 		guardDir, err := guard.AgentGitGuardPath()
 		if err != nil {

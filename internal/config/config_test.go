@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -314,11 +313,11 @@ func TestConfig_ResolveAgentProvider_BuiltInPreset(t *testing.T) {
 	if agent.Preset != "opencode" {
 		t.Errorf("preset: got %q, want %q", agent.Preset, "opencode")
 	}
-	wantCmd := `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`
+	wantCmd := `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} < "{{.PromptFile}}"`
 	if agent.Command != wantCmd {
 		t.Errorf("command: got %q, want %q", agent.Command, wantCmd)
 	}
-	wantDirs := []string{"~/.config/opencode", "~/.local/share/opencode", "~/.claude", "~/.agents"}
+	wantDirs := []string{"~/.config/opencode", "~/.claude", "~/.agents"}
 	if !reflect.DeepEqual(agent.ConfigDirs, wantDirs) {
 		t.Errorf("config_dirs: got %v, want %v", agent.ConfigDirs, wantDirs)
 	}
@@ -327,114 +326,32 @@ func TestConfig_ResolveAgentProvider_BuiltInPreset(t *testing.T) {
 	}
 }
 
-func TestBuiltInAgentPresets_OpencodeExcludesMutableState(t *testing.T) {
-	preset, ok := BuiltInAgentPresets["opencode"]
-	if !ok {
-		t.Fatal("expected opencode preset to exist")
-	}
-
-	wantExcluded := []string{
-		"~/.local/share/opencode/token-optimizer",
-		"~/.local/share/opencode/storage",
-		"~/.local/share/opencode/snapshot",
-		"~/.local/share/opencode/tool-output",
-		"~/.local/share/opencode/repos",
-		"~/.local/share/opencode/log",
-		"~/.local/share/opencode/node_modules",
-		"~/.local/share/opencode/opencode.db",
-		"~/.local/share/opencode/opencode.db-shm",
-		"~/.local/share/opencode/opencode.db-wal",
-	}
-	for _, want := range wantExcluded {
-		if !slices.Contains(preset.SnapshotExcludes, want) {
-			t.Errorf("expected SnapshotExcludes to contain %q, got %v", want, preset.SnapshotExcludes)
-		}
-	}
-}
-
-func TestBuiltInAgentPresets_OpencodeLiveMountsDatabase(t *testing.T) {
-	preset, ok := BuiltInAgentPresets["opencode"]
-	if !ok {
-		t.Fatal("expected opencode preset to exist")
-	}
-
-	wantLive := []string{
-		"~/.local/share/opencode/opencode.db",
-		"~/.local/share/opencode/opencode.db-shm",
-		"~/.local/share/opencode/opencode.db-wal",
-	}
-	for _, want := range wantLive {
-		if !slices.Contains(preset.LiveMounts, want) {
-			t.Errorf("expected LiveMounts to contain %q, got %v", want, preset.LiveMounts)
-		}
-	}
-}
-
-func TestBuiltInAgentPresets_OpencodeEnvPermissionAllowAll(t *testing.T) {
-	preset, ok := BuiltInAgentPresets["opencode"]
-	if !ok {
-		t.Fatal("expected opencode preset to exist")
-	}
-
-	raw, ok := preset.Env["OPENCODE_PERMISSION"]
-	if !ok {
-		t.Fatal("expected opencode preset to set OPENCODE_PERMISSION")
-	}
-
-	var parsed map[string]string
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		t.Fatalf("OPENCODE_PERMISSION must be valid JSON object: %v\nraw=%s", err, raw)
-	}
-
-	wantKeys := []string{"external_directory"}
-	if len(parsed) != len(wantKeys) {
-		t.Errorf("OPENCODE_PERMISSION map size: got %d, want %d (keys=%v)", len(parsed), len(wantKeys), keysOf(parsed))
-	}
-	for _, key := range wantKeys {
-		value, present := parsed[key]
-		if !present {
-			t.Errorf("OPENCODE_PERMISSION missing key %q (got keys=%v)", key, keysOf(parsed))
-			continue
-		}
-		if value != "allow" {
-			t.Errorf("OPENCODE_PERMISSION[%q]: got %q, want %q", key, value, "allow")
-		}
-	}
-
-	if _, ok := parsed["external_directory"]; !ok {
-		t.Error("OPENCODE_PERMISSION must contain external_directory (the key that caused the observed subagent hang)")
-	}
-}
-
 func TestAgentWithOverrides_MergesPresetEnv(t *testing.T) {
 	preset := AgentPreset{
 		DisplayName: "OpenCode",
 		Command:     "opencode",
-		Env:         map[string]string{"OPENCODE_PERMISSION": OpencodePermissionExternalDirectoryAllow},
+		Env:         map[string]string{"PRESET_SETTING": "on"},
 	}
 
 	agent := preset.AgentWithOverrides("opencode", Agent{Env: map[string]string{"API_KEY": "abc123"}})
-	if agent.Env["OPENCODE_PERMISSION"] != OpencodePermissionExternalDirectoryAllow {
-		t.Fatalf("expected preset OPENCODE_PERMISSION to be preserved, got %#v", agent.Env)
+	if agent.Env["PRESET_SETTING"] != "on" {
+		t.Fatalf("expected preset env to be preserved, got %#v", agent.Env)
 	}
 	if agent.Env["API_KEY"] != "abc123" {
 		t.Fatalf("expected override env to be merged, got %#v", agent.Env)
 	}
 }
 
-func TestAgentWithOverrides_UserOpencodePermissionOverridesPreset(t *testing.T) {
+func TestAgentWithOverrides_UserEnvOverridesPreset(t *testing.T) {
 	preset := AgentPreset{
 		DisplayName: "OpenCode",
 		Command:     "opencode",
-		Env:         map[string]string{"OPENCODE_PERMISSION": OpencodePermissionExternalDirectoryAllow},
+		Env:         map[string]string{"PRESET_SETTING": "on"},
 	}
 
-	agent := preset.AgentWithOverrides("opencode", Agent{Env: map[string]string{"OPENCODE_PERMISSION": `{"external_directory":"allow","read":"allow"}`}})
-	if got := agent.Env["OPENCODE_PERMISSION"]; got != `{"external_directory":"allow","read":"allow"}` {
-		t.Fatalf("expected user OPENCODE_PERMISSION to override preset, got %q", got)
-	}
-	if agent.OpencodePermissionMode != "custom" {
-		t.Fatalf("expected custom permission mode, got %q", agent.OpencodePermissionMode)
+	agent := preset.AgentWithOverrides("opencode", Agent{Env: map[string]string{"PRESET_SETTING": "off"}})
+	if got := agent.Env["PRESET_SETTING"]; got != "off" {
+		t.Fatalf("expected user env to override preset, got %q", got)
 	}
 }
 
@@ -927,7 +844,7 @@ func TestConfig_GetAndSetBaseBranch(t *testing.T) {
 }
 
 func TestBuiltInPresets_AreOnlySupportedAgents(t *testing.T) {
-	want := []string{"claude", "opencode", "opencode-v2"}
+	want := []string{"claude", "opencode"}
 	got := make([]string, 0, len(BuiltInAgentPresets))
 	for name := range BuiltInAgentPresets {
 		got = append(got, name)

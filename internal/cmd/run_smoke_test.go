@@ -133,29 +133,12 @@ func applySmokeModelOverrides() {
 	}
 }
 
-// Smoke covers both OpenCode generations in one process. The installed host
-// CLI cannot serve as the version probe for both generated images.
+// Build-only smoke runs pin the host OpenCode probe to the bundled version, so
+// the generated image does not depend on the CLI installed on the machine.
 func pinBuildOnlySmokeOpenCodeProbe(t *testing.T, agent string) {
 	t.Helper()
-	switch agent {
-	case "opencode", "opencode-v2":
+	if agent == "opencode" {
 		installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-	}
-}
-
-func smokeAgentPreset(provider string) string {
-	if provider == "opencode" {
-		return "opencode-v2"
-	}
-	return provider
-}
-
-func TestSmokeAgentPresetUsesOpenCodeV2(t *testing.T) {
-	if got := smokeAgentPreset("opencode"); got != "opencode-v2" {
-		t.Fatalf("OpenCode smoke preset = %q, want opencode-v2", got)
-	}
-	if got := smokeAgentPreset("claude"); got != "claude" {
-		t.Fatalf("Claude smoke preset = %q, want claude", got)
 	}
 }
 
@@ -168,7 +151,6 @@ func TestSmokeAgentPresetUsesOpenCodeV2(t *testing.T) {
 func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reuseSession bool) (runtime string, repoDir string, deps Dependencies, issue github.Issue, gh *smokeGitHub) {
 	t.Helper()
 	scripted := tc.name == "opencode" && !localLiveProvider("opencode")
-	tc.name = smokeAgentPreset(tc.name)
 	if scripted {
 		tc.model = scriptedOpenCodeModel
 		tc.requiredAuth, tc.authPaths = nil, nil
@@ -201,7 +183,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	if tc.authEnv != "" {
 		authToken = os.Getenv(tc.authEnv)
 	}
-	if !scripted && tc.name == "opencode-v2" {
+	if !scripted && tc.name == "opencode" {
 		copyOpenCodeV2Credentials(t, realHome, homeDir)
 	} else if !scripted && authToken == "" && !hasSmokeAuth(realHome, tc.requiredAuth, tc.authPaths) {
 		probePaths := tc.requiredAuth
@@ -210,7 +192,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 		}
 		t.Skipf("missing file-backed auth for %s; expected one of %s under %s", tc.name, strings.Join(probePaths, ", "), realHome)
 	}
-	if !scripted && tc.name != "opencode-v2" && !copySmokeAuthLayout(t, realHome, homeDir, tc.authPaths) && authToken == "" {
+	if !scripted && tc.name != "opencode" && !copySmokeAuthLayout(t, realHome, homeDir, tc.authPaths) && authToken == "" {
 		t.Skipf("missing file-backed auth for %s; expected one of %s under %s", tc.name, strings.Join(tc.authPaths, ", "), realHome)
 	}
 	ensureSmokeWritableDirs(t, homeDir, tc.name)
@@ -253,7 +235,7 @@ func prepareSmokeProvider(t *testing.T, tc smokeProviderCase, continuation, reus
 	}
 	if scripted && reuseSession {
 		agent := depsCfg.Agents[tc.name]
-		agent.Command = config.BuiltInAgentPresets["opencode-v2"].Command
+		agent.Command = config.BuiltInAgentPresets["opencode"].Command
 		depsCfg.Agents[tc.name], depsCfg.AgentProviders[tc.name] = agent, agent
 	}
 	if authToken != "" {
@@ -824,14 +806,14 @@ func TestAddSmokeDockerDepsUsesPresetCommandExecutable(t *testing.T) {
 	if err := os.WriteFile(dockerfilePath, []byte("FROM debian:stable-slim\n"), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
-	if err := addSmokeDockerDeps(repoDir, "opencode-v2", "generic"); err != nil {
+	if err := addSmokeDockerDeps(repoDir, "opencode", "generic"); err != nil {
 		t.Fatalf("add smoke dependencies: %v", err)
 	}
 	got, err := os.ReadFile(dockerfilePath)
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(got), "RUN command -v opencode >/dev/null\n") || strings.Contains(string(got), "RUN command -v opencode-v2 >/dev/null\n") {
+	if !strings.Contains(string(got), "RUN command -v opencode >/dev/null\n") || strings.Contains(string(got), "RUN command -v opencode >/dev/null\n") {
 		t.Fatalf("OpenCode v2 smoke executable assertion = %q, want the preset command executable opencode", got)
 	}
 }
@@ -850,11 +832,8 @@ func customizeSmokeConfig(repoDir, provider, model string) (*config.Config, erro
 	// The built-in claude command receives the model through --model, and a
 	// run without --model forwards the global model, so pin it there too.
 	cfg.DefaultModel = model
-	if provider == "opencode" || provider == "opencode-v2" {
+	if provider == "opencode" {
 		command := openCodeRunCommand(model)
-		if provider == "opencode-v2" {
-			command = openCodeV2RunCommand(model)
-		}
 		resolved.Command = strings.Join([]string{
 			fmt.Sprintf(`test "$(git config user.name)" = %q`, smokeGitName),
 			fmt.Sprintf(`test "$(git config user.email)" = %q`, smokeGitEmail),
@@ -890,10 +869,6 @@ const openCodeTestTitle = "sandman-e2e"
 // an agent for model. Together with pinOpenCodeToModel it keeps model the only
 // model such a test ever requests.
 func openCodeRunCommand(model string) string {
-	return fmt.Sprintf(`opencode run --pure --dangerously-skip-permissions --title %s -m %s "$(cat {{.PromptFile}})"`, openCodeTestTitle, model)
-}
-
-func openCodeV2RunCommand(model string) string {
 	return fmt.Sprintf(`opencode run --standalone --auto --title %s -m %s < "{{.PromptFile}}"`, openCodeTestTitle, model)
 }
 
@@ -934,7 +909,7 @@ func ensureSmokeWritableDirs(t *testing.T, homeDir, provider string) {
 	t.Helper()
 
 	dirs := []string{"~/.cache"}
-	if provider == "opencode" || provider == "opencode-v2" {
+	if provider == "opencode" {
 		dirs = append(dirs, "~/.cache/opencode", "~/.cache/opencode/bin")
 	}
 	for _, rel := range dirs {
@@ -1001,7 +976,7 @@ func preflightSmokeContainer(t *testing.T, runtime, imageTag, repoDir, homeDir, 
 		}
 		startOpts.AgentConfigFiles = append(startOpts.AgentConfigFiles, path)
 	}
-	if provider == "opencode" || provider == "opencode-v2" {
+	if provider == "opencode" {
 		startOpts.AgentConfigDirs = append(startOpts.AgentConfigDirs,
 			homePath(homeDir, "~/.cache/opencode"),
 			homePath(homeDir, "~/.cache/opencode/bin"),
@@ -1073,7 +1048,7 @@ func TestSmoke_ContainerBuildFailure(t *testing.T) {
 	runGit(t, repoDir, "remote", "set-url", "origin", "git@github.com:rafaelromao/sandman.git")
 
 	s := &scaffold.Scaffolder{}
-	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode-v2"}, smokePrompter{}); err != nil {
+	if err := s.Scaffold(repoDir, scaffold.Options{BuildTools: "generic", Agent: "opencode"}, smokePrompter{}); err != nil {
 		t.Fatalf("scaffold repo: %v", err)
 	}
 

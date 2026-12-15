@@ -143,7 +143,7 @@ func TestCIRerunEveryStrategyCapturesEveryTransientDiagnosisFromTheInstalledHelp
 	for _, agent := range []struct {
 		preset       string
 		claudeStream bool
-	}{{"opencode", false}, {"opencode-v2", false}, {"claude", true}} {
+	}{{"opencode", false}, {"claude", true}} {
 		preset := agent.preset
 		for index, diagnosis := range ciRerunTransientDiagnoses {
 			t.Run(preset+"/"+diagnosis, func(t *testing.T) {

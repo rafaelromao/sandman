@@ -169,7 +169,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 				return fmt.Errorf("--all is mutually exclusive with --archived, --stale, and --orphaned")
 			}
 
-			cfg, err := deps.ConfigStore.Load()
+			cfg, err := loadConfig(cmd, deps.ConfigStore)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}

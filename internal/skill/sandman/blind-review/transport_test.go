@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestRetiredOpenCodeV1TransportIsNotShipped(t *testing.T) {
+	for _, name := range []string{"spawn-opencode-v1.sh", "opencode-parent-v1.jq"} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Errorf("%s must not be shipped; stat error = %v", name, err)
+		}
+	}
+}
+
 // Keep the portable, credential-free transport fixtures in the normal Go suite.
 // The fake CLIs never contact a provider or a real OpenCode service.
 func TestNativePromptTransport(t *testing.T) {
@@ -16,8 +24,8 @@ func TestNativePromptTransport(t *testing.T) {
 	}
 	// Go's test cache cannot observe files opened only by the Python child.
 	for _, name := range []string{
-		"test_transport.py", "spawn-opencode-v1.sh", "spawn-opencode-v2.sh",
-		"opencode-parent-v1.jq", "opencode-parent-v2.jq", "permission-v1.jq",
+		"test_transport.py", "spawn-opencode-v2.sh",
+		"opencode-parent-v2.jq", "permission-v1.jq",
 		"review-prompt.md",
 	} {
 		if _, err := os.ReadFile(name); err != nil {

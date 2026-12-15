@@ -65,7 +65,7 @@ func TestLoad_RejectsUnusablePermissionModes(t *testing.T) {
 		{
 			name:   "agent without a command-line permission mode",
 			agents: "  opencode:\n    permission_mode: acceptEdits\n",
-			want:   []string{"agents.opencode.permission_mode", "OpenCode", "OPENCODE_PERMISSION"},
+			want:   []string{"agents.opencode.permission_mode", "OpenCode", "OpenCode config"},
 		},
 		{
 			name:   "preset-less custom provider",

@@ -279,8 +279,8 @@ tier runs remediation and managed review using real OpenCode in a loopback-only
 network namespace. The provider fixture must see every expected exchange; it
 never executes tools or creates the artifacts asserted by tests. Ordinary PR
 CI's OpenCode canary uses the same local scripted endpoint. These runs select
-the `opencode-v2` AgentPreset and `@opencode/cli@2.1.2`; the manifest retains
-the provider key `opencode`. The fixture supplies v2 provider and permission
+the `opencode` AgentPreset and `@opencode/cli@2.1.2`; the manifest uses the
+same provider key. The fixture supplies v2 provider and permission
 configuration and verifies the real CLI's tool calls and results.
 
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
@@ -371,7 +371,7 @@ completed-wait accounting, restart reconstruction, cancellation, cumulative
 RunID duration, exclusive claims, held dependencies, terminal preservation, and
 launch-boundary quota revalidation. Strategy tests cover authoritative reset
 sources, timezone/date interpretation, malformed and conflicting evidence, and
-the seven-day bound, for Claude and OpenCode v1/v2. Every phrase in the shipped
+the seven-day bound, for Claude and OpenCode. Every phrase in the shipped
 `internal/agentquota/default.md` must trigger every built-in preset, loaded from
 that file rather than a second copy, and a source scan keeps quota phrase
 literals out of Go code. Cover probe-first continuation: a new batch probes once
@@ -461,7 +461,6 @@ Expensive scenarios are selected with `SANDMAN_E2E_GATES`. The value can be a si
 |----------|---------|---------------|
 | `batch` | `internal/batch` | `TestRunBatch_EndToEnd` |
 | `continue_multi` | `internal/cmd` | none: no gated test currently references this scenario |
-| `opencode_subagent` | `internal/cmd` | `TestOpencodeSubagentPermissionAllowAll` |
 | `badge` | `internal/cmd` | badge scenario tests |
 | `pathlen` | `internal/cmd` | path-length scenario tests |
 | `batch_id_rules` | `internal/cmd` | `TestBatchIDRules_*` |
@@ -479,7 +478,7 @@ require `go test -tags e2e`.
 SANDMAN_E2E_GATES=batch go test -timeout 30m -run TestRunBatch_EndToEnd ./internal/batch
 
 # Multiple scenarios (tagged tier)
-SANDMAN_E2E_GATES=batch,opencode_subagent,review_wait \
+SANDMAN_E2E_GATES=batch,badge,review_wait \
   go test -tags e2e -timeout 30m ./...
 
 # All scenarios
@@ -510,7 +509,7 @@ bash scripts/local_live_provider.sh opencode
 bash scripts/local_live_provider.sh claude
 ```
 
-OpenCode v2 exports credentials from its standard data directory with the pinned
+OpenCode exports credentials from its standard data directory with the pinned
 CLI and imports them into a test-owned HOME, without copying session history.
 The default `opencode/big-pickle` can run without credentials or `auth.json`;
 authenticated model overrides need credentials in the v2 store. Claude uses
@@ -880,11 +879,10 @@ availability or version acceptance. Diagnose a canary failure as a fixture,
 installation, or CLI compatibility failure; it is not evidence of a hosted
 provider outage.
 
-The regular Linux build also runs the credential-free fake subagent permission
-scenario (`TestOpencodeSubagentPermissionAllowAll`) with Podman. Its minimal image
-installs both shell fakes (`gh` and `opencode`) on the image PATH, so container
-auth setup succeeds before the agent adds the worktree's shim directory. This
-exercises the real container startup and permission forwarding without a provider
+The regular Linux build also runs two credential-free Podman fixtures:
+`TestPermissionFakeAgentHomeIsolatedFromHostState` (the real container startup
+path must not snapshot host agent state) and `TestPythonBuildSecretIsTransient`
+(the build secret never persists in the image). Neither makes a provider
 request. Diagnostics are included as `container-permissions` in the existing
 Linux build reports; the broader provider suites remain release-only.
 

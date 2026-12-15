@@ -19,15 +19,14 @@ func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 		name, preset, model, variant, want, forbidden string
 		custom                                        bool
 	}{
-		{name: "v1", preset: "opencode", model: "provider/model", variant: "high", want: "-m provider/model --variant 'high'", forbidden: "--effort"},
-		{name: "v2", preset: "opencode-v2", model: "provider/model", variant: "high", want: "--model 'provider/model#high'", forbidden: "--variant"},
+		{name: "opencode", preset: "opencode", model: "provider/model", variant: "high", want: "--model 'provider/model#high'", forbidden: "--variant"},
 		{name: "claude", preset: "claude", model: "sonnet", variant: "high", want: "--model 'sonnet' --effort 'high'", forbidden: "--variant"},
-		{name: "v2-variant-only", preset: "opencode-v2", variant: "high", want: "--model '" + config.DefaultModel + "#high'", forbidden: "--variant"},
-		{name: "v2-no-model-or-variant", preset: "opencode-v2", forbidden: "--model"},
-		{name: "v2-replace-suffix", preset: "opencode-v2", model: "provider/model#old", variant: "high", want: "--model 'provider/model#high'", forbidden: "#old"},
-		{name: "v2-retain-suffix", preset: "opencode-v2", model: "provider/model#old", want: "--model 'provider/model#old'", forbidden: "--variant"},
-		{name: "v2-quote-variant", preset: "opencode-v2", model: "provider/model", variant: "high effort", want: "--model 'provider/model#high effort'", forbidden: "--variant"},
-		{name: "v2-custom-command", preset: "opencode-v2", variant: "high", custom: true, forbidden: "--model"},
+		{name: "opencode-variant-only", preset: "opencode", variant: "high", want: "--model '" + config.DefaultModel + "#high'", forbidden: "--variant"},
+		{name: "opencode-no-model-or-variant", preset: "opencode", forbidden: "--model"},
+		{name: "opencode-replace-suffix", preset: "opencode", model: "provider/model#old", variant: "high", want: "--model 'provider/model#high'", forbidden: "#old"},
+		{name: "opencode-retain-suffix", preset: "opencode", model: "provider/model#old", want: "--model 'provider/model#old'", forbidden: "--variant"},
+		{name: "opencode-quote-variant", preset: "opencode", model: "provider/model", variant: "high effort", want: "--model 'provider/model#high effort'", forbidden: "--variant"},
+		{name: "opencode-custom-command", preset: "opencode", variant: "high", custom: true, forbidden: "--model"},
 	} {
 		for _, review := range []bool{false, true} {
 			phase := "run"

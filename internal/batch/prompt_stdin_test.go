@@ -32,7 +32,7 @@ func TestBuiltInCommands_DeliverLargePromptOnStdin(t *testing.T) {
 	if len(task) <= 128*1024 {
 		t.Fatalf("test prompt is only %d bytes", len(task))
 	}
-	binaries := map[string]string{"opencode": "opencode", "opencode-v2": "opencode", "claude": "claude"}
+	binaries := map[string]string{"opencode": "opencode", "claude": "claude"}
 	for name, preset := range config.BuiltInAgentPresets {
 		binary, ok := binaries[name]
 		if !ok {

@@ -102,7 +102,7 @@ func launchInWorktree(t *testing.T, root string, renderCfg prompt.RenderConfig, 
 	recordTestNonce(t, sb.WorkDir())
 	launch := compactionLaunch{workDir: sb.WorkDir(), runFolder: filepath.Join(root, "run")}
 	run := NewAgentRunWithLayout(&github.Issue{Number: 7, Title: "Compaction"}, "compaction", sb, paths.NewLayout(&config.Config{}, root))
-	run.preset, run.runID = "opencode-v2", "261127100000-abcd-7"
+	run.preset, run.runID = "opencode", "261127100000-abcd-7"
 	run.runFolder, run.outputWriter, run.sessionWarning = launch.runFolder, &bytes.Buffer{}, &bytes.Buffer{}
 	run.taskCompactBytes = threshold
 	run.now = func() time.Time { return time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC) }
@@ -118,7 +118,7 @@ func launchInWorktree(t *testing.T, root string, renderCfg prompt.RenderConfig, 
 		apply(run)
 	}
 
-	launch.result = run.Run(context.Background(), renderer, config.BuiltInAgentPresets["opencode-v2"].Command, renderCfg)
+	launch.result = run.Run(context.Background(), renderer, config.BuiltInAgentPresets["opencode"].Command, renderCfg)
 
 	if launch.result.Status != "success" {
 		t.Fatalf("launch failed: %+v\n%s", launch.result, run.outputWriter)

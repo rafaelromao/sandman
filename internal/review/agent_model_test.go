@@ -20,17 +20,17 @@ func TestDaemon_RunFailsFastOnClaudeAgentModelForAnotherAgent(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "--model on a configured opencode-v2 reviewer",
-			config: &config.Config{DefaultReviewAgent: "opencode-v2", DefaultReviewModel: "openai/gpt-6.1-sol"},
+			name:   "--model on a configured opencode reviewer",
+			config: &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "openai/gpt-6.1-sol"},
 			model:  "claude-agent/opus",
-			want:   `--model "claude-agent/opus" cannot run on agent "opencode-v2"`,
+			want:   `--model "claude-agent/opus" cannot run on agent "opencode"`,
 		},
 		{
 			name:   "--agent and --model away from a configured claude reviewer",
 			config: &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "claude-agent/opus"},
-			agent:  "opencode-v2",
+			agent:  "opencode",
 			model:  "claude-agent/opus",
-			want:   `--model "claude-agent/opus" cannot run on agent "opencode-v2"`,
+			want:   `--model "claude-agent/opus" cannot run on agent "opencode"`,
 		},
 	}
 	for _, tc := range cases {

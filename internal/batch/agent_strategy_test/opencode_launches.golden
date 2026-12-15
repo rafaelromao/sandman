@@ -4,57 +4,46 @@ status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
 == builtin-model-variant-session-name
-command[0]: opencode run --format json --title 'Sandman run-1: ' -m opencode/big-pickle --variant 'high effort' < ".sandman/task.md"
+command[0]: opencode run --format json --title 'Sandman run-1: ' --model 'opencode/big-pickle#high effort' < ".sandman/task.md"
 status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
-== builtin-dangerous-builtin-permission
-command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json --dangerously-skip-permissions < ".sandman/task.md"
+== builtin-dangerous-configured-env
+command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json --auto < ".sandman/task.md"
 status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
-== builtin-safe-builtin-permission
-command[0]: export EXTRA_FLAG='value with space'; opencode run --format json < ".sandman/task.md"
-status: success
-usage_limit_reached: false
-context_exhausted: false
-session.json: {
-  "protocol": "opencode-session/v1",
-  "provider": "opencode",
-  "session_id": "ses-new"
-}
-run.log: [run-1] HH:MM:SS working
-== builtin-safe-custom-permission
+== builtin-safe-configured-env
 command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json < ".sandman/task.md"
 status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
 run.log: [run-1] HH:MM:SS working
 == custom-command-opencode-preset
-command[0]: export EXTRA_FLAG='value with space'; opencode run --format json "$(cat .sandman/task.md)"
+command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json "$(cat .sandman/task.md)"
 status: success
 usage_limit_reached: false
 context_exhausted: false
@@ -80,7 +69,7 @@ status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
@@ -91,7 +80,7 @@ status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
@@ -103,7 +92,7 @@ status: success
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-fallback"
 }
@@ -115,7 +104,7 @@ status: failure
 usage_limit_reached: false
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-old"
 }
@@ -126,7 +115,7 @@ status: failure
 usage_limit_reached: true
 context_exhausted: false
 session.json: {
-  "protocol": "opencode-session/v1",
+  "protocol": "opencode-session/v2",
   "provider": "opencode",
   "session_id": "ses-new"
 }
@@ -193,3 +182,14 @@ run.log: [run-1] HH:MM:SS not json
 run.log: [run-1] HH:MM:SS plain stderr
 warning: warning: malformed OpenCode event: invalid character 'o' in literal null (expecting 'u')
 warning: warning: malformed OpenCode event: invalid character 'p' looking for beginning of value
+== builtin-review-model-variant
+command[0]: opencode run --format json --title 'Sandman run-1: ' --model 'opencode/big-pickle#high effort' < ".sandman/task.md"
+status: success
+usage_limit_reached: false
+context_exhausted: false
+session.json: {
+  "protocol": "opencode-session/v2",
+  "provider": "opencode",
+  "session_id": "ses-new"
+}
+run.log: [run-1] HH:MM:SS working

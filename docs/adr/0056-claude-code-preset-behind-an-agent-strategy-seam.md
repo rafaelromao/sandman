@@ -20,6 +20,10 @@ branch in the run loop, the orchestrator, the review daemon, and the scaffold.
 
 ## Decision
 
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> OpenCode v2 becomes the single `opencode` preset. Removal of custom
+> providers, custom commands, and the passthrough strategy is a separate follow-up.
+
 > Amended by [ADR-0065](0065-deliver-prompts-on-stdin-and-bound-review-relaunch-loops.md):
 > built-in commands read the prompt on stdin, a former built-in command still
 > means built-in, and launches of a custom OpenCode command that serve no work
