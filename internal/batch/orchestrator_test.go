@@ -13121,22 +13121,6 @@ func TestBuildStartOptions_ClaudeWithoutOAuthTokenKeepsSnapshotCredentials(t *te
 	}
 }
 
-func TestBuildStartOptions_CustomClaudeCommandGetsNoTokenPassthrough(t *testing.T) {
-	claudeCredentialHome(t)
-	agentCfg := config.BuiltInAgentPresets["claude"].Agent("claude")
-	agentCfg.Command = "my-wrapper"
-	startOpts, err := buildStartOptions(agentCfg, lookupEnvFrom(map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sentinel"}))
-	if err != nil {
-		t.Fatalf("build start options: %v", err)
-	}
-	if len(startOpts.PassEnv) != 0 {
-		t.Fatalf("PassEnv = %v, want none for a custom command", startOpts.PassEnv)
-	}
-	if !snapshotHasClaudeCredentials(t, &startOpts) {
-		t.Fatal("custom command lost .credentials.json")
-	}
-}
-
 // TestRunBatch_ClaudeOAuthTokenNeverLeaves pins the token passthrough end to
 // end: the container receives the variable by name, and its value appears in
 // no container start option, rendered agent command, or file under .sandman/.

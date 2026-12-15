@@ -25,7 +25,7 @@ func TestOpenCodePrepareLaunch_StartsFreshWhenThePreviousBatchCannotBeLocated(t 
 	var warnings bytes.Buffer
 	run := &AgentRun{layout: layout, reuseSession: true, previousBatchID: "batch-0", previousRunID: "run-0", sessionWarning: &warnings}
 
-	session, continueFallback := (opencodeStrategy{builtInCommand: true}).PrepareLaunch(run)
+	session, continueFallback := (opencodeStrategy{}).PrepareLaunch(run)
 
 	if session != "" || continueFallback {
 		t.Fatalf("PrepareLaunch = (%q, %t), want a fresh session without the --continue fallback", session, continueFallback)
@@ -38,7 +38,7 @@ func TestOpenCodePrepareLaunch_StartsFreshWhenThePreviousBatchCannotBeLocated(t 
 // A previous Run that recorded no session keeps the narrow --continue fallback.
 func TestOpenCodePrepareLaunch_ContinuesWhenNoSessionWasRecorded(t *testing.T) {
 	run := &AgentRun{layout: paths.NewLayout(&config.Config{}, t.TempDir()), reuseSession: true, previousBatchID: "batch-0", previousRunID: "run-0"}
-	if session, continueFallback := (opencodeStrategy{builtInCommand: true}).PrepareLaunch(run); session != "" || !continueFallback {
+	if session, continueFallback := (opencodeStrategy{}).PrepareLaunch(run); session != "" || !continueFallback {
 		t.Fatalf("PrepareLaunch = (%q, %t), want the --continue fallback", session, continueFallback)
 	}
 }
@@ -60,7 +60,7 @@ func TestOpenCodePrepareLaunch_ForeignAndDamagedRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			run := &AgentRun{layout: layout, reuseSession: true, previousBatchID: "batch-0", previousRunID: "run-0", sessionWarning: &bytes.Buffer{}}
-			if session, continueFallback := (opencodeStrategy{builtInCommand: true}).PrepareLaunch(run); session != "" || continueFallback != tc.wantContinue {
+			if session, continueFallback := (opencodeStrategy{}).PrepareLaunch(run); session != "" || continueFallback != tc.wantContinue {
 				t.Fatalf("PrepareLaunch = (%q, %t), want (\"\", %t)", session, continueFallback, tc.wantContinue)
 			}
 		})

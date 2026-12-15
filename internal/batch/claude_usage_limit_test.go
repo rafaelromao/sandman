@@ -205,15 +205,11 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 	}
 }
 
-func TestUsageLimitAwait_ExcludesCustomClaudeCommand(t *testing.T) {
+func TestUsageLimitAwait_IncludesBuiltInClaude(t *testing.T) {
 	session := runSession{
 		issueNumber: 42,
-		agentCfg:    config.Agent{Preset: "claude", Command: "claude -p {{.PromptFile}} | jq ."},
+		agentCfg:    config.BuiltInAgentPresets["claude"].Agent("claude"),
 	}
-	if session.shouldAwaitUsageLimit(AgentRunResult{UsageLimitReached: true}) {
-		t.Fatal("custom claude-preset command unexpectedly entered usage-limit waiting")
-	}
-	session.agentCfg.Command = config.BuiltInAgentPresets["claude"].Command
 	if !session.shouldAwaitUsageLimit(AgentRunResult{UsageLimitReached: true}) {
 		t.Fatal("built-in claude command did not enter usage-limit waiting")
 	}

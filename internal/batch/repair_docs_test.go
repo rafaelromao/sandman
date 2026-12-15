@@ -10,7 +10,7 @@ import (
 // The unattended repair policy is documented for operators; the documentation
 // must name what the strategy seam actually renders for a repair launch.
 func TestHealthRepairDocsMatchRepairPolicy(t *testing.T) {
-	scope := strategyForPreset("claude").PermissionFlag("", repairEditScope)
+	scope := strategyFor("claude").PermissionFlag("", repairEditScope)
 	if scope == "" {
 		t.Fatal("claude preset renders no repair edit scope")
 	}
