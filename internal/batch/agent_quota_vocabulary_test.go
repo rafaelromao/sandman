@@ -13,7 +13,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/agentquota"
 )
 
-var builtInQuotaPresets = []string{"opencode", "opencode-v2", "claude"}
+var builtInQuotaPresets = []string{"opencode", "claude"}
 
 func shippedQuotaVocabulary(t *testing.T) agentquota.Vocabulary {
 	t.Helper()
@@ -132,7 +132,6 @@ func TestShippedQuotaPhrasesKeepEachPresetsStructuralGate(t *testing.T) {
 				mustJSON(t, map[string]any{"type": "tool_use", "part": map[string]any{"tool": "bash", "state": map[string]any{"status": "completed", "output": "Error: " + phrase}}}),
 			},
 		}
-		echoes["opencode-v2"] = echoes["opencode"]
 		for _, preset := range builtInQuotaPresets {
 			for _, echo := range echoes[preset] {
 				if classifiesUsageLimit(t, strategyForPreset(preset), quota, echo+"\n") {
@@ -146,7 +145,6 @@ func TestShippedQuotaPhrasesKeepEachPresetsStructuralGate(t *testing.T) {
 func TestCustomCommandsAndPassthroughProvidersDoNotAwaitQuotaPhrases(t *testing.T) {
 	for _, strategy := range []agentStrategy{
 		strategyFor("opencode", "opencode-wrapper {{.PromptFile}}"),
-		strategyFor("opencode-v2", "opencode2-wrapper {{.PromptFile}}"),
 		strategyFor("claude", "claude -p {{.PromptFile}}"),
 		strategyFor("custom", "custom-agent"),
 	} {
@@ -174,15 +172,13 @@ func TestAnEditedQuotaVocabularyReplacesTheShippedPhrasesForEveryPreset(t *testi
 
 func TestOpenCodeCustomCommandRecordRuleUsesTheVocabulary(t *testing.T) {
 	quota := shippedQuotaVocabulary(t)
-	for _, preset := range []string{"opencode", "opencode-v2"} {
-		rule := strategyFor(preset, "opencode-wrapper {{.PromptFile}}").UsageLimitRecordRule(quota)
-		if rule == nil {
-			t.Fatalf("%s custom command has no record rule", preset)
-		}
-		for _, phrase := range quota.Phrases() {
-			if !rule(strings.TrimSpace(quotaTerminalError(t, preset, phrase))) {
-				t.Errorf("%s record rule missed %q", preset, phrase)
-			}
+	rule := strategyFor("opencode", "opencode-wrapper {{.PromptFile}}").UsageLimitRecordRule(quota)
+	if rule == nil {
+		t.Fatal("opencode custom command has no record rule")
+	}
+	for _, phrase := range quota.Phrases() {
+		if !rule(strings.TrimSpace(quotaTerminalError(t, "opencode", phrase))) {
+			t.Errorf("opencode record rule missed %q", phrase)
 		}
 	}
 }

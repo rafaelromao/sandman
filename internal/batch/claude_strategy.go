@@ -67,10 +67,6 @@ func (s claudeStrategy) PermissionFlag(mode, editDir string) string {
 	return ""
 }
 
-func (claudeStrategy) LaunchEnv(env map[string]string, _, _ string) map[string]string {
-	return env
-}
-
 // PrepareLaunch selects the exact session recorded in the prior Run's
 // session.json, rendered as --resume. Claude Code's working-directory-scoped
 // --continue is never used: every container worktree lives under the same

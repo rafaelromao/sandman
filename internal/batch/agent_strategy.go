@@ -35,9 +35,6 @@ type agentStrategy interface {
 	// when neither is set or the agent takes no such permission from its
 	// command line. A non-empty flag replaces the skip-permissions flag.
 	PermissionFlag(mode, editDir string) string
-	// LaunchEnv returns the environment exported in front of renderedCmd.
-	// permissionMode is the resolved agent's OpencodePermissionMode.
-	LaunchEnv(env map[string]string, permissionMode, renderedCmd string) map[string]string
 
 	// PrepareLaunch chooses how the first launch selects a prior session: an
 	// exact session ID rendered as {{.SessionFlag}}, the agent's own continue
@@ -123,11 +120,8 @@ type usageLimitObserver interface {
 // rules, but receives no agent flags, session selection, output parsing, or
 // usage-limit awaiting.
 var agentStrategies = map[string]func(preset config.AgentPreset, builtInCommand bool) agentStrategy{
-	"opencode": func(_ config.AgentPreset, builtInCommand bool) agentStrategy {
-		return opencodeStrategy{builtInCommand: builtInCommand}
-	},
-	"opencode-v2": func(preset config.AgentPreset, builtInCommand bool) agentStrategy {
-		return opencodeV2Strategy{opencodeStrategy: opencodeStrategy{builtInCommand: builtInCommand}, defaultModel: preset.DefaultModel}
+	"opencode": func(preset config.AgentPreset, builtInCommand bool) agentStrategy {
+		return opencodeStrategy{builtInCommand: builtInCommand, defaultModel: preset.DefaultModel}
 	},
 	"claude": func(preset config.AgentPreset, builtInCommand bool) agentStrategy {
 		return claudeStrategy{builtInCommand: builtInCommand, readOnlyModes: preset.ReadOnlyPermissionModes}
@@ -191,10 +185,6 @@ func (passthroughStrategy) ModelFlag(string, string) string      { return "" }
 func (passthroughStrategy) VariantFlag(string) string            { return "" }
 func (passthroughStrategy) PermissionFlag(string, string) string { return "" }
 
-func (passthroughStrategy) LaunchEnv(env map[string]string, _, _ string) map[string]string {
-	return env
-}
-
 func (passthroughStrategy) PrepareLaunch(*AgentRun) (string, bool) { return "", false }
 
 func (passthroughStrategy) RetryAfterMissingSession(*AgentRun, string, error, outputParser, outputParser) bool {
@@ -223,66 +213,59 @@ func (passthroughStrategy) UsageLimitResetAt(outputParser, outputParser, time.Ti
 }
 
 // opencodeStrategy runs the OpenCode CLI (`opencode run --format json`). It
-// owns exact session reuse through session.json with one narrow --continue
-// fallback, the JSON event parser, context-rollover detection, and the
-// OpenCode usage-limit rule.
+// owns the model selector, exact session reuse through session.json with one
+// narrow --continue fallback, the JSON event parser, context-rollover
+// detection, and the OpenCode usage-limit rule. Selecting the preset
+// determines the protocol; launch rendering never guesses from the host
+// version.
 type opencodeStrategy struct {
 	builtInCommand bool
+	defaultModel   string
 }
 
-func (s opencodeStrategy) ModelFlag(model, _ string) string {
-	if model == "" || !s.builtInCommand {
+func (s opencodeStrategy) ModelFlag(model, variant string) string {
+	if !s.builtInCommand {
 		return ""
 	}
-	return "-m " + model
+	// OpenCode encodes variants inside the model selector. A variant-only
+	// Sandman request needs a model to attach it to; use the preset default
+	// without changing launches that leave both choices to the agent CLI.
+	if model == "" && variant != "" {
+		model = s.defaultModel
+	}
+	if model == "" {
+		return ""
+	}
+	if variant != "" {
+		model, _, _ = strings.Cut(model, "#")
+		model += "#" + variant
+	}
+	return "--model " + shellenv.Quote(model)
 }
 
-func (s opencodeStrategy) VariantFlag(variant string) string {
-	if variant == "" || !s.builtInCommand {
-		return ""
-	}
-	return "--variant " + shellenv.Quote(variant)
-}
+// VariantFlag renders nothing: the variant travels in the model selector.
+func (opencodeStrategy) VariantFlag(string) string { return "" }
 
 // PermissionFlag renders nothing: OpenCode reads permissions from its own
-// configuration (OPENCODE_PERMISSION, see LaunchEnv), not from the command
-// line.
+// configuration, and the command template's --auto flag covers unattended
+// launches.
 func (opencodeStrategy) PermissionFlag(string, string) string { return "" }
 
-// LaunchEnv drops the preset's OPENCODE_PERMISSION allow-list ("builtin"
-// mode) unless the rendered command skips permission prompts. A value the
-// operator configured ("custom" mode) is always exported.
-func (opencodeStrategy) LaunchEnv(env map[string]string, permissionMode, renderedCmd string) map[string]string {
-	applyPermission := strings.Contains(renderedCmd, "--dangerously-skip-permissions")
-	filtered := make(map[string]string, len(env))
-	for key, value := range env {
-		if key == "OPENCODE_PERMISSION" && permissionMode == "builtin" && !applyPermission {
-			continue
-		}
-		filtered[key] = value
-	}
-	return filtered
-}
-
 // PrepareLaunch selects the exact prior session recorded in session.json.
-func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
-	return s.prepareSession(run, opencodeSessionKind)
-}
-
-// prepareSession selects the exact prior session of kind. When reuse is
-// requested but the previous Run recorded no identity, the launch falls back
-// to OpenCode's own --continue; so does a record written by another agent
-// kind, except that v2 must not continue an incompatible v1 conversation.
+// When reuse is requested but the previous Run recorded no identity, the
+// launch falls back to OpenCode's own --continue; so does a record written by
+// another agent kind. A record of the retired v1 session protocol cannot be
+// resumed, and neither can a continuation of it, so the launch starts fresh.
 // Any other lookup failure cannot prove the session missing, so it starts a
 // fresh session instead.
-func (s opencodeStrategy) prepareSession(run *AgentRun, kind agentSessionKind) (string, bool) {
+func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
 	if !s.builtInCommand || !run.reuseSession {
 		return "", false
 	}
-	identity, found, err := priorAgentSession(run.layout, run.previousBatchID, run.previousRunID, kind)
+	identity, found, err := priorAgentSession(run.layout, run.previousBatchID, run.previousRunID, opencodeSessionKind)
 	if err != nil {
 		run.warnSession(err)
-		if kind == opencodeV2SessionKind && identity.Protocol == "opencode-session/v1" {
+		if identity.Protocol == retiredOpenCodeSessionProtocol {
 			return "", false
 		}
 		return "", errors.Is(err, errForeignSession)
@@ -306,15 +289,11 @@ func (opencodeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActio
 }
 
 func (s opencodeStrategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
-	return s.newOutputParsers(warnings, false, quota)
-}
-
-func (s opencodeStrategy) newOutputParsers(warnings io.Writer, includeFilter bool, quota agentquota.Vocabulary) (outputParser, outputParser) {
 	if !s.builtInCommand {
 		return nil, nil
 	}
 	capture := &opencodeSessionCapture{quota: quota}
-	return newSharedOpenCodeOutputWithIncludeFilter(nil, warnings, false, capture, includeFilter), newSharedOpenCodeOutputWithIncludeFilter(nil, warnings, true, capture, includeFilter)
+	return newSharedOpenCodeOutput(nil, warnings, false, capture), newSharedOpenCodeOutput(nil, warnings, true, capture)
 }
 
 func (opencodeStrategy) ContextRolloverDetector(literals []string, onTrigger func()) *contextRolloverDetector {
@@ -347,48 +326,6 @@ func (s opencodeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Tim
 		return time.Time{}
 	}
 	return parser.UsageLimitResetAt(now)
-}
-
-// opencodeV2Strategy shares OpenCode's JSON stream and failure detectors, but
-// owns the v2 model selector and session identity. Selecting a preset determines
-// the protocol; launch rendering never guesses from the host version.
-type opencodeV2Strategy struct {
-	opencodeStrategy
-	defaultModel string
-}
-
-func (s opencodeV2Strategy) ModelFlag(model, variant string) string {
-	if !s.builtInCommand {
-		return ""
-	}
-	// V2 encodes variants inside the model selector. A variant-only Sandman
-	// request needs a model to attach it to; use the preset default without
-	// changing launches that leave both choices to the agent CLI.
-	if model == "" && variant != "" {
-		model = s.defaultModel
-	}
-	if model == "" {
-		return ""
-	}
-	if variant != "" {
-		model, _, _ = strings.Cut(model, "#")
-		model += "#" + variant
-	}
-	return "--model " + shellenv.Quote(model)
-}
-func (opencodeV2Strategy) VariantFlag(string) string                                      { return "" }
-func (opencodeV2Strategy) LaunchEnv(env map[string]string, _, _ string) map[string]string { return env }
-func (s opencodeV2Strategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
-	return s.opencodeStrategy.newOutputParsers(warnings, true, quota)
-}
-
-var opencodeV2SessionKind = agentSessionKind{protocol: "opencode-session/v2", provider: "opencode", providerAlias: "opencode-v2"}
-
-func (s opencodeV2Strategy) PrepareLaunch(run *AgentRun) (string, bool) {
-	return s.prepareSession(run, opencodeV2SessionKind)
-}
-func (opencodeV2Strategy) PersistSession(run *AgentRun, stdout, stderr outputParser) {
-	run.persistSession(opencodeV2SessionKind, firstSessionID(stdout, stderr))
 }
 
 // sessionObserver is implemented by parsers that report the first session

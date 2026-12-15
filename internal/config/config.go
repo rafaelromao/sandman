@@ -81,6 +81,9 @@ type Config struct {
 	Git              GitConfig        `yaml:"git"`
 	Agent            string           `yaml:"-"`
 	AgentProviders   map[string]Agent `yaml:"-"`
+	// Warnings are the one-line notices Load collected about a config that
+	// still loads, such as a deprecated agent name. Commands print them.
+	Warnings []string `yaml:"-"`
 }
 
 // GitConfig holds git-specific settings.
@@ -102,11 +105,9 @@ type Agent struct {
 	KeychainAuth  bool              `yaml:"keychain_auth,omitempty"`
 	// PermissionMode is the operator's permission mode for agents whose
 	// command line takes one (the preset's PermissionModes). Unset keeps the
-	// preset's built-in permission handling, as OpencodePermissionMode
-	// "builtin" does for OpenCode; set, it is the custom mode every launch
-	// renders.
-	PermissionMode         string `yaml:"permission_mode,omitempty"`
-	OpencodePermissionMode string `yaml:"-"`
+	// preset's built-in permission handling; set, it is the custom mode every
+	// launch renders.
+	PermissionMode string `yaml:"permission_mode,omitempty"`
 }
 
 // AgentPreset defines the built-in defaults for a provider preset.
@@ -168,76 +169,36 @@ type AgentPreset struct {
 	ExclusiveModelProviders []string
 }
 
-// OpencodePermissionExternalDirectoryAllow is the OPENCODE_PERMISSION value
-// shipped with the opencode preset. It only allow-lists the subagent
-// external_directory permission that was hanging, so it avoids overwriting
-// unrelated explicit deny rules in OpenCode config while still preventing the
-// subagent permission.asked hang observed in Sandman containers.
-const OpencodePermissionExternalDirectoryAllow = `{"external_directory":"allow"}`
-
 // The built-in commands while they passed the prompt as one argument, which
 // Linux limits to 128 KiB. They are pinned as written: operators copied them
 // into config.yaml, and changing a preset's command must not turn such a copy
 // into a custom command.
 const (
-	argumentOpenCodeCommand   = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
-	argumentOpenCodeV2Command = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} "$(cat {{.PromptFile}})"`
-	argumentClaudeCommand     = `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
+	argumentOpenCodeCommand = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} "$(cat {{.PromptFile}})"`
+	argumentClaudeCommand   = `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
 )
+
+// retiredOpenCodeCommands are the commands of the removed OpenCode v1 preset,
+// as operators copied them into config.yaml. A config that spells one out
+// still means the built-in command, which now runs OpenCode v2.
+var retiredOpenCodeCommands = []string{
+	`opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`,
+	`opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
+}
 
 // BuiltInAgentPresets lists the provider presets Sandman knows about without repo-specific config.
 var BuiltInAgentPresets = map[string]AgentPreset{
+	// The opencode preset runs OpenCode v2 (@opencode/cli). Selecting the preset
+	// selects the v2 command line, output protocol, and session protocol;
+	// Sandman never infers them from the OpenCode version on the host.
 	"opencode": {
 		DisplayName:    "OpenCode",
 		DefaultModel:   DefaultModel,
-		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
-		FormerCommands: []string{argumentOpenCodeCommand},
-		Env: map[string]string{
-			"OPENCODE_PERMISSION": OpencodePermissionExternalDirectoryAllow,
-		},
-		PermissionHint: "configure OPENCODE_PERMISSION under its env instead",
-		ConfigDirs: []string{
-			"~/.config/opencode",
-			"~/.local/share/opencode",
-			"~/.claude",
-			"~/.agents",
-		},
-		// Mutable runtime state under ~/.local/share/opencode/ is too large to
-		// snapshot (hundreds of MB) and not needed for agent invocation.
-		// opencode.db* are also listed here so the snapshot copy skips them;
-		// the live database files are exposed to the container via LiveMounts
-		// instead, so host-side OpenCode sessions can inspect them after the
-		// container run.
-		SnapshotExcludes: []string{
-			"~/.local/share/opencode/token-optimizer",
-			"~/.local/share/opencode/storage",
-			"~/.local/share/opencode/snapshot",
-			"~/.local/share/opencode/tool-output",
-			"~/.local/share/opencode/repos",
-			"~/.local/share/opencode/log",
-			"~/.local/share/opencode/node_modules",
-			"~/.local/share/opencode/opencode.db",
-			"~/.local/share/opencode/opencode.db-shm",
-			"~/.local/share/opencode/opencode.db-wal",
-		},
-		// Bind-mount the SQLite database (and its WAL/SHM siblings, when
-		// present) directly so writes from the container are visible to host-
-		// side OpenCode after the run completes. Concurrent agents sharing one
-		// container share the same host DB; SQLite WAL mode serialises writes.
-		LiveMounts: []string{
-			"~/.local/share/opencode/opencode.db",
-			"~/.local/share/opencode/opencode.db-shm",
-			"~/.local/share/opencode/opencode.db-wal",
-		},
-	},
-	"opencode-v2": {
-		DisplayName:    "OpenCode v2",
-		DefaultModel:   DefaultModel,
 		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} < "{{.PromptFile}}"`,
-		FormerCommands: []string{argumentOpenCodeV2Command},
-		PermissionHint: "configure permissions in OpenCode v2 config instead",
+		FormerCommands: append([]string{argumentOpenCodeCommand}, retiredOpenCodeCommands...),
+		PermissionHint: "configure permissions in OpenCode config instead",
 		ConfigDirs:     []string{"~/.config/opencode", "~/.claude", "~/.agents"},
-		// V2 credentials and sessions live in SQLite. Mount the entire data
+		// Credentials and sessions live in SQLite. Mount the entire data
 		// directory so sidecars created after launch and database replacements
 		// persist even when the host service is stopped or no database exists yet.
 		LiveMountDirs: []string{"~/.local/share/opencode"},
@@ -318,6 +279,59 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 		// of a claude-agent model fails every launch.
 		ExclusiveModelProviders: []string{"claude-agent"},
 	},
+}
+
+// DeprecatedOpenCodeV2Agent is the name the OpenCode v2 preset had while
+// OpenCode v1 was still built in. It remains accepted as an alias of
+// OpenCodeAgent and is never listed to operators.
+const (
+	DeprecatedOpenCodeV2Agent = "opencode-v2"
+	OpenCodeAgent             = "opencode"
+)
+
+// CanonicalAgentName maps a deprecated built-in agent name to the preset that
+// replaced it and returns every other name unchanged.
+func CanonicalAgentName(name string) string {
+	if strings.TrimSpace(name) == DeprecatedOpenCodeV2Agent {
+		return OpenCodeAgent
+	}
+	return name
+}
+
+// canonicalizeAgentNames rewrites deprecated agent names in the loaded config
+// to their canonical names, records one deprecation warning when it did, and
+// refuses a config whose agents map holds both spellings, because merging the
+// two entries could silently drop settings.
+func (c *Config) canonicalizeAgentNames() error {
+	deprecated := false
+	canonical := func(name string) string {
+		renamed := CanonicalAgentName(name)
+		if renamed != name {
+			deprecated = true
+		}
+		return renamed
+	}
+	c.DefaultAgent = canonical(c.DefaultAgent)
+	c.DefaultReviewAgent = canonical(c.DefaultReviewAgent)
+	if entry, ok := c.Agents[DeprecatedOpenCodeV2Agent]; ok {
+		if _, clash := c.Agents[OpenCodeAgent]; clash {
+			return fmt.Errorf("agents.%s and agents.%s both configure the %s agent; %s is a deprecated alias, so move its settings into agents.%s",
+				OpenCodeAgent, DeprecatedOpenCodeV2Agent, OpenCodeAgent, DeprecatedOpenCodeV2Agent, OpenCodeAgent)
+		}
+		delete(c.Agents, DeprecatedOpenCodeV2Agent)
+		c.Agents[OpenCodeAgent] = entry
+		deprecated = true
+	}
+	for name, entry := range c.Agents {
+		if preset := canonical(entry.Preset); preset != entry.Preset {
+			entry.Preset = preset
+			c.Agents[name] = entry
+		}
+	}
+	if deprecated {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("agent %q is deprecated and loaded as %q; saving the config rewrites it", DeprecatedOpenCodeV2Agent, OpenCodeAgent))
+	}
+	return nil
 }
 
 // DefaultModelForAgent returns the default model of the named built-in agent
@@ -426,6 +440,9 @@ func Load(path string) (*Config, error) {
 	for name, agent := range cfg.Agents {
 		agent.PermissionMode = strings.TrimSpace(agent.PermissionMode)
 		cfg.Agents[name] = agent
+	}
+	if err := cfg.canonicalizeAgentNames(); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
 
 	if raw.Git.LegacyBranch != nil {
@@ -657,6 +674,7 @@ func Save(path string, cfg *Config) error {
 
 // ResolveAgentProvider returns the configured agent provider, applying preset defaults when needed.
 func (c *Config) ResolveAgentProvider(name string) (Agent, error) {
+	name = CanonicalAgentName(name)
 	if c != nil && c.AgentProviders != nil {
 		if agent, ok := c.AgentProviders[name]; ok {
 			return resolveAgentOverride(name, agent)
@@ -677,8 +695,9 @@ func (c *Config) ResolveAgentProvider(name string) (Agent, error) {
 }
 
 func resolveAgentOverride(name string, agent Agent) (Agent, error) {
-	if preset := agent.Preset; preset != "" {
+	if preset := CanonicalAgentName(agent.Preset); preset != "" {
 		if builtin, ok := BuiltInAgentPresets[preset]; ok {
+			agent.Preset = preset
 			return builtin.AgentWithOverrides(preset, agent), nil
 		}
 	}
@@ -699,9 +718,6 @@ func (p AgentPreset) Agent(preset string) Agent {
 		ConfigDirs:   append([]string(nil), p.ConfigDirs...),
 		ConfigFiles:  append([]string(nil), p.ConfigFiles...),
 		KeychainAuth: p.KeychainAuth,
-	}
-	if _, ok := p.Env["OPENCODE_PERMISSION"]; ok {
-		agent.OpencodePermissionMode = "builtin"
 	}
 	return agent
 }
@@ -734,9 +750,6 @@ func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 		}
 		for k, v := range override.Env {
 			agent.Env[k] = v
-		}
-		if _, ok := override.Env["OPENCODE_PERMISSION"]; ok {
-			agent.OpencodePermissionMode = "custom"
 		}
 	}
 	if len(override.ConfigDirs) > 0 {
@@ -850,20 +863,22 @@ func (c *Config) SetValue(key, value string) error {
 	}
 	switch normalized {
 	case "agent":
-		if _, err := c.ResolveAgentProvider(strings.TrimSpace(value)); err != nil {
+		value = CanonicalAgentName(strings.TrimSpace(value))
+		if _, err := c.ResolveAgentProvider(value); err != nil {
 			return err
 		}
-		c.DefaultAgent = strings.TrimSpace(value)
+		c.DefaultAgent = value
 		c.Agent = c.DefaultAgent
 	case "model":
 		c.DefaultModel = value
 	case "variant":
 		c.Variant = strings.TrimSpace(value)
 	case "review_agent":
-		if _, err := c.ResolveAgentProvider(strings.TrimSpace(value)); err != nil {
+		value = CanonicalAgentName(strings.TrimSpace(value))
+		if _, err := c.ResolveAgentProvider(value); err != nil {
 			return err
 		}
-		c.DefaultReviewAgent = strings.TrimSpace(value)
+		c.DefaultReviewAgent = value
 	case "review_model":
 		c.DefaultReviewModel = value
 	case "review_variant":

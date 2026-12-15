@@ -479,7 +479,7 @@ func TestAgentRun_Run_IncludesModelFlagForBuiltInPreset(t *testing.T) {
 		t.Fatalf("expected success, got %s", res.Status)
 	}
 
-	want := `opencode run --format json -m gpt-4.1 < ".sandman/task.md"`
+	want := `opencode run --format json --model 'gpt-4.1' < ".sandman/task.md"`
 	if sb.execCommand != want {
 		t.Errorf("expected command %q, got %q", want, sb.execCommand)
 	}
@@ -548,7 +548,7 @@ func TestAgentRun_RunQuotesOpaqueVariantAsOneArgument(t *testing.T) {
 	if res.Status != "success" {
 		t.Fatalf("expected success, got %s", res.Status)
 	}
-	want := `opencode run --format json --variant ` + shellenv.Quote(run.variant) + ` < ".sandman/task.md"`
+	want := `opencode run --format json --model ` + shellenv.Quote(config.DefaultModel+"#"+run.variant) + ` < ".sandman/task.md"`
 	if sb.execCommand != want {
 		t.Errorf("expected command %q, got %q", want, sb.execCommand)
 	}
@@ -978,13 +978,9 @@ func TestAgentRun_PrependEnvKeepsGitGuardAheadOfConfiguredPath(t *testing.T) {
 		guardPath:   "/workspace/.sandman/agent-bin",
 	}
 	run := NewAgentRun(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb)
-	run.env = map[string]string{
-		"PATH":                "/custom/tools",
-		"OPENCODE_PERMISSION": "builtin permission settings",
-	}
-	run.opencodePermissionMode = "builtin"
+	run.env = map[string]string{"PATH": "/custom/tools"}
 
-	command, err := run.prependEnv(opencodeStrategy{builtInCommand: true}, "opencode run")
+	command, err := run.prependEnv("opencode run")
 	if err != nil {
 		t.Fatalf("prependEnv: %v", err)
 	}
@@ -993,9 +989,6 @@ func TestAgentRun_PrependEnvKeepsGitGuardAheadOfConfiguredPath(t *testing.T) {
 	}
 	if !strings.Contains(command, `export SANDMAN_GIT_GUARD_DIR=/workspace/.sandman/agent-bin`) {
 		t.Errorf("guard directory is not exported to agent children: %q", command)
-	}
-	if strings.Contains(command, "OPENCODE_PERMISSION") {
-		t.Errorf("built-in permission variable should still be filtered: %q", command)
 	}
 }
 
@@ -1176,78 +1169,17 @@ func TestAgentRun_Run_ExportsSortedQuotedVariables(t *testing.T) {
 	}
 }
 
-func TestAgentRun_Run_OpencodePresetExportsPermissionForDangerousRuns(t *testing.T) {
-	dir := t.TempDir()
-	issue := &github.Issue{Number: 42, Title: "Fix bug"}
-	sb := &fakeSandbox{workDir: dir}
-	spy := &spyRenderer{result: "rendered prompt"}
-
-	preset, ok := config.BuiltInAgentPresets["opencode"]
-	if !ok {
-		t.Fatal("expected opencode preset to exist")
-	}
-	agent := preset.Agent("opencode")
-	if _, ok := preset.Env["OPENCODE_PERMISSION"]; !ok {
-		t.Fatal("expected opencode preset env to carry OPENCODE_PERMISSION")
-	}
-
-	run := NewAgentRun(issue, "42-fix-bug", sb)
-	run.preset = "opencode"
-	run.env = agent.Env
-	run.opencodePermissionMode = agent.OpencodePermissionMode
-
-	res := run.Run(context.Background(), spy, `opencode run --dangerously-skip-permissions {{.PromptFile}}`, prompt.RenderConfig{})
-
-	if res.Status != "success" {
-		t.Fatalf("expected success, got %s", res.Status)
-	}
-	wantPrefix := "export OPENCODE_PERMISSION='"
-	if !strings.HasPrefix(sb.execCommand, wantPrefix) {
-		t.Fatalf("expected rendered opencode command to start with %q, got:\n%s", wantPrefix, sb.execCommand)
-	}
-	if !strings.HasSuffix(sb.execCommand, "'; opencode run --dangerously-skip-permissions .sandman/task.md") {
-		t.Fatalf("expected rendered opencode command to end with the opencode run invocation, got:\n%s", sb.execCommand)
-	}
-}
-
-func TestAgentRun_Run_OpencodePresetSkipsPermissionForNonDangerousRuns(t *testing.T) {
-	issue := &github.Issue{Number: 42, Title: "Fix bug"}
-	sb := &fakeSandbox{workDir: t.TempDir()}
-	spy := &spyRenderer{result: "rendered prompt"}
-
-	preset, ok := config.BuiltInAgentPresets["opencode"]
-	if !ok {
-		t.Fatal("expected opencode preset to exist")
-	}
-	agent := preset.Agent("opencode")
-
-	run := NewAgentRun(issue, "42-fix-bug", sb)
-	run.preset = "opencode"
-	run.env = agent.Env
-	run.opencodePermissionMode = agent.OpencodePermissionMode
-
-	res := run.Run(context.Background(), spy, `opencode run {{.PromptFile}}`, prompt.RenderConfig{})
-
-	if res.Status != "success" {
-		t.Fatalf("expected success, got %s", res.Status)
-	}
-	want := `opencode run .sandman/task.md`
-	if sb.execCommand != want {
-		t.Fatalf("expected non-dangerous opencode command to stay unchanged, got:\n%s", sb.execCommand)
-	}
-}
-
-func TestAgentRun_Run_PreservesUserOpencodePermissionOverride(t *testing.T) {
+func TestAgentRun_Run_OpenCodeExportsConfiguredEnvironmentUnfiltered(t *testing.T) {
 	dir := t.TempDir()
 	issue := &github.Issue{Number: 42, Title: "Fix bug"}
 	sb := &fakeSandbox{workDir: dir}
 	spy := &spyRenderer{result: "rendered prompt"}
 
 	run := NewAgentRun(issue, "42-fix-bug", sb)
+	run.preset = "opencode"
 	run.env = map[string]string{
 		"OPENCODE_PERMISSION": `{"external_directory":"allow"}`,
 	}
-	run.opencodePermissionMode = "custom"
 
 	res := run.Run(context.Background(), spy, `opencode run {{.PromptFile}}`, prompt.RenderConfig{})
 
@@ -1255,7 +1187,7 @@ func TestAgentRun_Run_PreservesUserOpencodePermissionOverride(t *testing.T) {
 		t.Fatalf("expected success, got %s", res.Status)
 	}
 	if !strings.HasPrefix(sb.execCommand, "export OPENCODE_PERMISSION='") {
-		t.Fatalf("expected user OPENCODE_PERMISSION to be preserved, got:\n%s", sb.execCommand)
+		t.Fatalf("expected the configured environment to be exported without permission flags, got:\n%s", sb.execCommand)
 	}
 }
 

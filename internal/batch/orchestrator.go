@@ -4023,7 +4023,6 @@ loop:
 				agentRun.modelProvider = s.agentCfg.ModelProvider
 				agentRun.modelName = s.agentCfg.ModelName
 				agentRun.variant = s.variant
-				agentRun.opencodePermissionMode = s.agentCfg.OpencodePermissionMode
 				agentRun.permissionMode = s.agentCfg.PermissionMode
 				agentRun.baseBranch = s.baseBranch
 				agentRun.runID = runID
