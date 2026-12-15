@@ -311,6 +311,11 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "test": "TestPresetMatrixHarness_ScriptedModelSurvivesScaffoldDefaults",
+      "tier": "integration"
+    },
+    {
+      "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestPresetMatrixHarness_GenericScaffolds",
       "tier": "integration"
     },
