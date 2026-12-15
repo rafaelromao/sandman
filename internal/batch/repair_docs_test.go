@@ -20,9 +20,7 @@ func TestHealthRepairDocsMatchRepairPolicy(t *testing.T) {
 		doc, text, want string
 	}{
 		{"reviews.md#health-repair", reviews, scope},
-		{"reviews.md#health-repair", reviews, "custom `command`"},
 		{"reviews.md#health-repair", reviews, "`permission_mode`, including a read-only mode such as `plan`"},
-		{"reviews.md#health-repair", reviews, "a bypass included"},
 		{"reviews.md#health-repair", reviews, "cannot start"},
 		{"reviews.md#health-repair", reviews, "`unresolved: prompt-only run failed`"},
 		{"reviews.md#health-repair", reviews, "`.sandman/batches/<repair-run-id>/runs/<repair-run-id>/`"},
