@@ -431,7 +431,7 @@ func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir string) {
 		t.Fatalf("resolve opencode agent: %v", err)
 	}
 	agent.Model = model
-	agent.Command = `PATH=/workspace/.sandman/bin:${PATH} ` + openCodeRunCommand(model)
+	putContainerShimsOnPath(t, repoDir)
 	pinOpenCodeToModel(&agent, model)
 	if cfg.AgentProviders == nil {
 		cfg.AgentProviders = map[string]config.Agent{}
@@ -1505,4 +1505,24 @@ func TestPresetMatrixHarness_PythonRunExecutesRealTask(t *testing.T) {
 func TestPresetMatrixHarness_PythonBuildsWithEditedDockerfile(t *testing.T) {
 	binPath, repoDir := runE2EScaffold(t, "python", "lts", "RUN touch /etc/sandman-preset-matrix-python-edited")
 	runE2EBuild(t, binPath, repoDir, "python")
+}
+
+// putContainerShimsOnPath makes the shims the e2e scenarios mount at
+// /workspace/.sandman/bin (a gh stand-in) win over the image's own tools. A
+// config can no longer prefix the agent command with a PATH assignment, so the
+// scaffolded Dockerfile sets the path instead.
+func putContainerShimsOnPath(t *testing.T, repoDir string) {
+	t.Helper()
+	dockerfile := filepath.Join(repoDir, ".sandman", "Dockerfile")
+	data, err := os.ReadFile(dockerfile)
+	if err != nil {
+		t.Fatalf("read Dockerfile: %v", err)
+	}
+	const line = "ENV PATH=/workspace/.sandman/bin:${PATH}"
+	if strings.Contains(string(data), line) {
+		return
+	}
+	if err := os.WriteFile(dockerfile, append(data, []byte("\n"+line+"\n")...), 0o644); err != nil {
+		t.Fatalf("write Dockerfile: %v", err)
+	}
 }
