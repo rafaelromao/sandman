@@ -35,8 +35,14 @@ func TestRun_RefusesClaudeAgentModelOnAnotherAgentBeforeAnyWork(t *testing.T) {
 		{
 			name:   "--agent and --model away from a claude default",
 			config: &config.Config{DefaultAgent: "claude", DefaultModel: "claude-agent/sonnet", ReviewCommand: "/oc review"},
+			args:   []string{"--agent", "opencode", "--model", "claude-agent/sonnet", "42"},
+			wants:  []string{`--model "claude-agent/sonnet" cannot run on agent "opencode"`},
+		},
+		{
+			name:   "the deprecated alias names the agent it loads as",
+			config: &config.Config{DefaultAgent: "claude", DefaultModel: "claude-agent/sonnet", ReviewCommand: "/oc review"},
 			args:   []string{"--agent", "opencode-v2", "--model", "claude-agent/sonnet", "42"},
-			wants:  []string{`--model "claude-agent/sonnet" cannot run on agent "opencode-v2"`},
+			wants:  []string{`--model "claude-agent/sonnet" cannot run on agent "opencode"`},
 		},
 	}
 	for _, tc := range cases {
@@ -79,12 +85,12 @@ func TestRun_AgentFlagAloneDoesNotInheritAClaudeAgentModel(t *testing.T) {
 	cmd := NewRunCmd(deps)
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--agent", "opencode-v2", "42"})
+	cmd.SetArgs([]string{"--agent", "opencode", "42"})
 
 	if err := cmd.Execute(); err != nil {
-		t.Fatalf("sandman run --agent opencode-v2: %v", err)
+		t.Fatalf("sandman run --agent opencode: %v", err)
 	}
-	if want := config.DefaultModelForAgent("opencode-v2"); spy.req.Model != want {
-		t.Fatalf("model = %q, want the opencode-v2 preset default %q", spy.req.Model, want)
+	if want := config.DefaultModelForAgent("opencode"); spy.req.Model != want {
+		t.Fatalf("model = %q, want the opencode preset default %q", spy.req.Model, want)
 	}
 }

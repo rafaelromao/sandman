@@ -84,7 +84,7 @@ string names the tracking file instead of "follow-up work".
 | Var | Helper | Purpose |
 |-----|--------|---------|
 | `SANDMAN_TEST_PROVIDERS` | `ResolveProviderAllowlist` / `ParseList` | Provider allowlist for smoke and prflow tests |
-| `SANDMAN_E2E_GATES` | `E2EGateAllowed` / `E2EGateListAllowed` | Stable e2e scenario identifiers (`batch`, `continue_multi`, `opencode_subagent`, `badge`, `pathlen`) |
+| `SANDMAN_E2E_GATES` | `E2EGateAllowed` / `E2EGateListAllowed` | Stable e2e scenario identifiers (`batch`, `continue_multi`, `badge`, `pathlen`) |
 | `SANDMAN_TEST_MODEL_<AGENT>` | `ResolveTestModel` | Per-agent model override for smoke/e2e tests |
 
 When the gate vars are unset, helpers return the skip-friendly default

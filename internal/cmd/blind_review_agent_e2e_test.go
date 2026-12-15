@@ -158,7 +158,7 @@ func runBlindReviewManagedScenario(t *testing.T, home, reviewCommand string) {
 	}
 
 	agent := config.Agent{
-		Name: "opencode-v2", Model: model,
+		Name: "opencode", Model: model,
 		Command: blindReviewOpenCodeCommand(model, ""),
 		Env: map[string]string{
 			testenv.OpenCodeConfigEnv: providerConfig,
@@ -166,11 +166,11 @@ func runBlindReviewManagedScenario(t *testing.T, home, reviewCommand string) {
 	}
 	cleanup := false
 	cfg := &config.Config{
-		DefaultAgent: "opencode-v2", Agent: "opencode-v2", DefaultModel: model,
+		DefaultAgent: "opencode", Agent: "opencode", DefaultModel: model,
 		ReviewCommand: reviewCommand, ReviewCommandSet: true,
 		Sandbox: "worktree", WorktreeDir: filepath.Join(repo, ".sandman", "worktrees"),
 		CleanupWorktrees: &cleanup, Git: config.GitConfig{BaseBranch: "main"},
-		AgentProviders: map[string]config.Agent{"opencode-v2": agent},
+		AgentProviders: map[string]config.Agent{"opencode": agent},
 	}
 	store := &fakeStore{config: cfg}
 	client := &blindReviewManagedGitHub{
@@ -205,7 +205,7 @@ Retain the round's prompt and report files for the caller's test verification.
 	cmd := NewRunCmd(deps)
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
-	cmd.SetArgs([]string{"--sandbox", "worktree", "--agent", "opencode-v2", "--prompt", task, "42"})
+	cmd.SetArgs([]string{"--sandbox", "worktree", "--agent", "opencode", "--prompt", task, "42"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		t.Fatalf("real managed review: %v\n%s", err, output.String())
 	}
@@ -458,7 +458,7 @@ func blindReviewOpenCodeCommand(model, variant string) string {
 	if variant != "" {
 		model += "#" + variant
 	}
-	return openCodeV2RunCommand(shellQuote(model))
+	return openCodeRunCommand(shellQuote(model))
 }
 
 // Match the full rendered command line, not the instructions for either

@@ -448,7 +448,7 @@ func TestScaffold_DotnetPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "RUN mise use -g --pin dotnet@"+wantDotnetVersion) {
 		t.Fatalf("Dockerfile missing pinned dotnet install, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN npm install -g opencode-ai@"+DefaultBuiltInAgentVersion("opencode")) {
+	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
 		t.Fatalf("Dockerfile missing pinned opencode install, got:\n%s", content)
 	}
 }
@@ -488,7 +488,7 @@ func TestScaffold_NodePresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "RUN corepack enable") {
 		t.Fatalf("Dockerfile missing corepack enable, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN npm install -g opencode-ai@"+DefaultBuiltInAgentVersion("opencode")) {
+	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
 		t.Fatalf("Dockerfile missing pinned opencode install, got:\n%s", content)
 	}
 	if strings.Contains(content, "RUN git clone https://github.com/rafaelromao/codeindex /tmp/codeindex && pip3 install -e /tmp/codeindex --break-system-packages") {
@@ -526,7 +526,7 @@ func TestScaffold_GenericPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "FROM debian:bookworm-slim") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode-v2")) {
+	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
 		t.Fatalf("Dockerfile missing pinned opencode install, got:\n%s", content)
 	}
 	if !strings.Contains(content, pinnedMiseInstall) {
@@ -603,7 +603,7 @@ func TestScaffold_RustPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "RUN mise use -g --pin rust@1.95.0") {
 		t.Fatalf("Dockerfile missing pinned rust install, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode-v2")) {
+	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
 		t.Fatalf("Dockerfile missing pinned opencode install, got:\n%s", content)
 	}
 }
@@ -1944,7 +1944,7 @@ func TestScaffold_PythonPresetWritesPinnedDockerfile(t *testing.T) {
 	if strings.Contains(content, "RUN git clone https://github.com/rafaelromao/codeindex /tmp/codeindex && pip3 install -e /tmp/codeindex --break-system-packages") {
 		t.Fatalf("Dockerfile should not install codeindex, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode-v2")) {
+	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
 		t.Fatalf("Dockerfile missing pinned opencode install, got:\n%s", content)
 	}
 	if !strings.Contains(content, pinnedMiseInstall) {
@@ -3154,7 +3154,7 @@ func TestScaffold_JavaPresetWritesPinnedDockerfile(t *testing.T) {
 		"FROM debian:bookworm-slim",
 		"RUN mise use -g --pin java@21.0.2",
 		pinnedMiseInstall,
-		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode-v2"),
+		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Dockerfile missing %q, got:\n%s", want, content)
@@ -3245,7 +3245,7 @@ func TestScaffold_ElixirPresetWritesPinnedDockerfile(t *testing.T) {
 		"RUN mix local.hex --force",
 		"RUN mix local.rebar --force",
 		pinnedMiseInstall,
-		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode-v2"),
+		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Dockerfile missing %q, got:\n%s", want, content)
@@ -3521,7 +3521,7 @@ func TestScaffold_RubyPresetWritesPinnedDockerfile(t *testing.T) {
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@" + wantRubyVersion,
 		"RUN gem install bundler",
 		pinnedMiseInstall,
-		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode-v2"),
+		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Dockerfile missing %q, got:\n%s", want, content)
@@ -3871,35 +3871,22 @@ func TestScaffold_InitMessage_GoPreset_WithPopulatedPin(t *testing.T) {
 }
 
 // TestScaffold_OpencodePinsHostVersionWhenInstalled verifies that
-// sandman init prefers the host-installed opencode version over the
-// catalog head. Stub probeOpencodeVersion to return 1.17.19, run the
-// scaffold, and assert the Dockerfile pins opencode-ai@1.17.19.
+// sandman init prefers the host-installed OpenCode v2 version over the
+// catalog head. Stub probeOpencodeVersion to return 2.4.0, run the
+// scaffold, and assert the Dockerfile pins @opencode/cli@2.4.0.
 func TestScaffold_OpencodePinsHostVersionWhenInstalled(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.25.0\n"), 0644); err != nil {
-		t.Fatalf("write go.mod: %v", err)
-	}
-
-	prev := probeOpencodeVersion
-	probeOpencodeVersion = func() (string, error) { return "1.17.19", nil }
-	defer func() { probeOpencodeVersion = prev }()
-
-	s := &Scaffolder{}
-	err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true})
+	dockerfile, diagnostics, err := scaffoldOpenCode(t, "2.4.0", nil, "opencode")
 	if err != nil {
 		t.Fatalf("scaffold: %v", err)
 	}
-
-	dockerfilePath := filepath.Join(dir, ".sandman", "Dockerfile")
-	data, err := os.ReadFile(dockerfilePath)
-	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
+	if !strings.Contains(dockerfile, "RUN npm install -g @opencode/cli@2.4.0\n") {
+		t.Errorf("expected Dockerfile to pin host-version 2.4.0, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(string(data), "RUN npm install -g opencode-ai@1.17.19") {
-		t.Errorf("expected Dockerfile to pin host-version 1.17.19, got:\n%s", string(data))
+	if strings.Contains(dockerfile, "@opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
+		t.Errorf("Dockerfile must not pin catalog head when host version is present, got:\n%s", dockerfile)
 	}
-	if strings.Contains(string(data), "opencode-ai@1.15.0") {
-		t.Errorf("Dockerfile must not pin catalog head when host version is present, got:\n%s", string(data))
+	if diagnostics != "" {
+		t.Errorf("a v2 host needs no warning, got %q", diagnostics)
 	}
 }
 
@@ -3908,29 +3895,26 @@ func TestScaffold_OpencodePinsHostVersionWhenInstalled(t *testing.T) {
 // empty, sandman init falls back to the catalog head rather than
 // emitting a half-pinned Dockerfile.
 func TestScaffold_OpencodeFallsBackToCatalogWhenProbeFails(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.25.0\n"), 0644); err != nil {
-		t.Fatalf("write go.mod: %v", err)
-	}
-
-	prev := probeOpencodeVersion
-	probeOpencodeVersion = func() (string, error) { return "", fmt.Errorf("opencode not on PATH") }
-	defer func() { probeOpencodeVersion = prev }()
-
-	s := &Scaffolder{}
-	err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true})
-	if err != nil {
-		t.Fatalf("scaffold: %v", err)
-	}
-
-	dockerfilePath := filepath.Join(dir, ".sandman", "Dockerfile")
-	data, err := os.ReadFile(dockerfilePath)
-	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
-	}
-	if !strings.Contains(string(data), "RUN npm install -g opencode-ai@"+DefaultBuiltInAgentVersion("opencode")) {
-		t.Errorf("expected Dockerfile to fall back to catalog head %q when probe fails, got:\n%s",
-			DefaultBuiltInAgentVersion("opencode"), string(data))
+	for name, probe := range map[string]struct {
+		version string
+		err     error
+	}{
+		"probe error":   {err: fmt.Errorf("opencode not on PATH")},
+		"empty version": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dockerfile, diagnostics, err := scaffoldOpenCode(t, probe.version, probe.err, "opencode")
+			if err != nil {
+				t.Fatalf("scaffold: %v", err)
+			}
+			want := "RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode") + "\n"
+			if !strings.Contains(dockerfile, want) {
+				t.Errorf("expected Dockerfile to fall back to catalog head %q when probe fails, got:\n%s", DefaultBuiltInAgentVersion("opencode"), dockerfile)
+			}
+			if diagnostics != "" {
+				t.Errorf("an absent host needs no warning, got %q", diagnostics)
+			}
+		})
 	}
 }
 
@@ -3940,7 +3924,7 @@ func TestScaffold_RejectsUnsupportedOpenCodeBeforeWriting(t *testing.T) {
 	probeOpencodeVersion = func() (string, error) { return "3.0.0", nil }
 	t.Cleanup(func() { probeOpencodeVersion = prev })
 	err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true})
-	if err == nil || !strings.Contains(err.Error(), "OpenCode V1") {
+	if err == nil || !strings.Contains(err.Error(), "OpenCode V2") {
 		t.Fatalf("want supported-generation guidance, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".sandman")); !os.IsNotExist(err) {

@@ -16,9 +16,11 @@ func yamlCommand(command string) string {
 func TestResolveAgentProvider_FormerBuiltInCommandMeansBuiltIn(t *testing.T) {
 	for _, tc := range []struct{ name, entry, preset, former string }{
 		{"opencode by name", "  opencode:\n", "opencode", argumentOpenCodeCommand},
-		{"opencode-v2 by name", "  opencode-v2:\n", "opencode-v2", argumentOpenCodeV2Command},
+		{"retired v1 command by name", "  opencode:\n", "opencode", retiredOpenCodeCommands[0]},
+		{"retired v1 stdin command by name", "  opencode:\n", "opencode", retiredOpenCodeCommands[1]},
+		{"opencode-v2 alias by name", "  opencode-v2:\n", "opencode", argumentOpenCodeCommand},
 		{"claude by name", "  claude:\n", "claude", argumentClaudeCommand},
-		{"aliased preset", "  mine:\n    preset: opencode-v2\n", "opencode-v2", argumentOpenCodeV2Command},
+		{"aliased preset", "  mine:\n    preset: opencode-v2\n", "opencode", argumentOpenCodeCommand},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text := "agents:\n" + tc.entry + yamlCommand(tc.former)
@@ -30,7 +32,7 @@ func TestResolveAgentProvider_FormerBuiltInCommandMeansBuiltIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("load: %v", err)
 			}
-			name := strings.TrimSuffix(strings.TrimSpace(strings.SplitN(tc.entry, "\n", 2)[0]), ":")
+			name := CanonicalAgentName(strings.TrimSuffix(strings.TrimSpace(strings.SplitN(tc.entry, "\n", 2)[0]), ":"))
 
 			agent, err := cfg.ResolveAgentProvider(name)
 

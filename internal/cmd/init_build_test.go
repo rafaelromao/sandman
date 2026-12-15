@@ -32,19 +32,16 @@ func (buildPrompter) Select(string, []string) (string, error) { return "", nil }
 // budget and builds missing variants on demand; those builds must not skip.
 const buildPresetImageSkipRationale = "smoke pre-warm image not available for this (agent, preset) pair; per-test build skipped to stay inside the 10m timeout"
 
-// The release matrix exercises the current OpenCode generation; v1 retains
-// separate compatibility coverage without building its legacy image here.
+// The release matrix builds an image for every built-in agent preset.
 func smokeBuildAgents() []string {
 	var agents []string
 	for agent := range config.BuiltInAgentPresets {
-		if agent != "opencode" {
-			agents = append(agents, agent)
-		}
+		agents = append(agents, agent)
 	}
 	return agents
 }
 
-func TestSmokeBuildAgentsUseOpenCodeV2(t *testing.T) {
+func TestSmokeBuildAgentsCoverEveryBuiltInPreset(t *testing.T) {
 	agents := smokeBuildAgents()
 	seen := map[string]bool{}
 	for _, agent := range agents {
@@ -53,11 +50,11 @@ func TestSmokeBuildAgentsUseOpenCodeV2(t *testing.T) {
 		}
 		seen[agent] = true
 	}
-	if seen["opencode"] || !seen["opencode-v2"] || !seen["claude"] {
-		t.Fatalf("smoke build agents = %v, want v2 and Claude without v1", agents)
+	if !seen["opencode"] || !seen["claude"] || len(seen) != 2 {
+		t.Fatalf("smoke build agents = %v, want OpenCode and Claude", agents)
 	}
 	for agent := range config.BuiltInAgentPresets {
-		if agent != "opencode" && !seen[agent] {
+		if !seen[agent] {
 			t.Errorf("built-in agent %q missing from smoke builds", agent)
 		}
 	}
@@ -333,10 +330,10 @@ func TestSmoke_AllPresetImagesExposeRuntimeTools(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.preset, func(t *testing.T) {
-			tag := smokePrewarmLookup("opencode-v2", tt.preset)
+			tag := smokePrewarmLookup("opencode", tt.preset)
 			if tag == "" {
 				var err error
-				tag, err = prewarmSmokeImage("opencode-v2", tt.preset)
+				tag, err = prewarmSmokeImage("opencode", tt.preset)
 				if err != nil {
 					t.Fatalf("build %s preset image: %v", tt.preset, err)
 				}

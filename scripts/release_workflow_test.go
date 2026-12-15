@@ -444,7 +444,6 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 		"matrix:",
 		"name: Install Podman",
 		"podman machine",
-		"TestOpencodeSubagentPermissionAllowAll",
 	} {
 		if strings.Contains(workflow, forbidden) {
 			t.Errorf("native compatibility workflow must leave exhaustive coverage to Linux and the native boundary to Darwin; found %q", forbidden)
@@ -470,14 +469,12 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	}
 	// The one credential-free fixture uses the real container startup path.
 	// Keep its selection exact; broad smoke/provider E2Es must remain disabled.
-	fakePermissionsStep := `      - name: Fake subagent container permissions
-        env:
-          SANDMAN_E2E_GATES: opencode_subagent
-        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(OpencodeSubagentPermissionAllowAll|PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
+	fakePermissionsStep := `      - name: Container home isolation and build secret
+        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
 
 `
 	if strings.Count(workflow, fakePermissionsStep) != 1 {
-		t.Fatal("regular Linux CI must run exactly the credential-free subagent permission fixture")
+		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation and build secret fixtures")
 	}
 	workflow = strings.Replace(workflow, fakePermissionsStep, "", 1)
 	blindReviewContainerStep := `      - name: Blind-review default container compatibility
@@ -1162,8 +1159,8 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := manifest.Providers["opencode"].CLI
-	if pin != scaffold.DefaultBuiltInAgentVersion("opencode-v2") {
-		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
+	if pin != scaffold.DefaultBuiltInAgentVersion("opencode") {
+		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	}
 	workflow := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
 	if !strings.Contains(workflow, "npm install -g \"@opencode/cli@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||

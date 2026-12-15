@@ -147,9 +147,8 @@ Navigate to a git repository where you want to run AFK agents and run:
 sandman init
 ```
 
-New projects default to the `opencode-v2` agent preset. Use
-`sandman init --agent opencode` for OpenCode v1 or `sandman init --agent claude`
-for Claude Code. Reinitializing a project preserves its existing agent unless
+New projects default to the `opencode` agent preset (OpenCode v2). Use
+`sandman init --agent claude` for Claude Code. Reinitializing a project preserves its existing agent unless
 you explicitly select another with `--agent`.
 
 This scaffolds `.sandman/` with:

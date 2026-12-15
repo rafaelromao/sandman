@@ -27,7 +27,7 @@ func frozenBatch(id, frozenDir string) batchindex.Batch {
 }
 
 func TestPriorAgentSession_ReadsThePreviousBatchsFrozenLocation(t *testing.T) {
-	for _, kind := range []agentSessionKind{claudeSessionKind, opencodeSessionKind, opencodeV2SessionKind} {
+	for _, kind := range []agentSessionKind{claudeSessionKind, opencodeSessionKind} {
 		t.Run(kind.provider, func(t *testing.T) {
 			layout := paths.NewLayout(&config.Config{}, t.TempDir())
 			frozen := layout.BatchDir("frozen-dir")
