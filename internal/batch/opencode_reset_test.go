@@ -18,13 +18,23 @@ import (
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
 
-// openCodeQuotaRecord renders a terminal OpenCode error record carrying the
-// shipped quota phrase, in the v1 (`error.data`) or v2 (`error.response`)
-// shape, with extra fields merged into the record's error.
-func openCodeQuotaRecord(t *testing.T, preset string, timestamp time.Time, message string, extra map[string]any) string {
+// The shapes of the terminal error record OpenCode writes: a provider quota
+// record that carries its message at the top, and an APIError record that
+// nests it under `data`. The merged strategy reads both.
+const (
+	quotaRecordProviderQuota = "provider-quota"
+	quotaRecordAPIError      = "api-error"
+)
+
+var quotaRecordShapes = []string{quotaRecordAPIError, quotaRecordProviderQuota}
+
+// openCodeQuotaRecord renders a terminal OpenCode error record of the given
+// shape carrying the shipped quota phrase, with extra fields merged into the
+// record's error.
+func openCodeQuotaRecord(t *testing.T, shape string, timestamp time.Time, message string, extra map[string]any) string {
 	t.Helper()
 	var inner map[string]any
-	if preset == "opencode-v2" {
+	if shape == quotaRecordProviderQuota {
 		inner = map[string]any{"type": "provider.quota", "message": message, "status": 429}
 	} else {
 		inner = map[string]any{"name": "APIError", "data": map[string]any{"message": message, "statusCode": 429}}
@@ -59,7 +69,7 @@ func openCodeResetAt(t *testing.T, preset string, now time.Time, stream string) 
 	return strategy.UsageLimitResetAt(stdout, stderr, now)
 }
 
-func TestOpenCodeStrategiesExtractATrustedProviderReset(t *testing.T) {
+func TestOpenCodeStrategyExtractsATrustedProviderReset(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
 	eventAt := now.Add(-30 * time.Second)
 	reset := now.Add(2*time.Hour + 15*time.Minute)
@@ -79,7 +89,7 @@ func TestOpenCodeStrategiesExtractATrustedProviderReset(t *testing.T) {
 		{name: "absolute reset ISO-8601", extra: map[string]any{"reset": reset.Format(time.RFC3339)}, want: reset},
 		{name: "absolute reset numeric string", extra: map[string]any{"reset": epoch}, want: reset},
 		{name: "resets_at inside a JSON response body", extra: map[string]any{"response": map[string]any{"body": body(`"resets_at":` + epoch)}}, want: reset},
-		{name: "resets_at inside a v1 responseBody", extra: map[string]any{"data": map[string]any{"message": phrase, "responseBody": body(`"resets_at":` + epoch)}}, want: reset},
+		{name: "resets_at inside a nested responseBody", extra: map[string]any{"data": map[string]any{"message": phrase, "responseBody": body(`"resets_at":` + epoch)}}, want: reset},
 		{name: "relative retry_after_ms from the event timestamp", at: eventAt, extra: map[string]any{"retry_after_ms": (time.Hour).Milliseconds()}, want: eventAt.Add(time.Hour)},
 		{name: "relative retry-after header seconds", at: eventAt, extra: map[string]any{"responseHeaders": map[string]any{"retry-after": "3600"}}, want: eventAt.Add(time.Hour)},
 		{name: "relative retry-after without an event timestamp uses now", extra: map[string]any{"retry-after": 3600}, want: now.Add(time.Hour)},
@@ -105,18 +115,18 @@ func TestOpenCodeStrategiesExtractATrustedProviderReset(t *testing.T) {
 				`{"type":"error","error":{"data":{"message":"Internal server error"}}}` + "\n",
 		},
 	}
-	for _, preset := range []string{"opencode", "opencode-v2"} {
+	for _, shape := range quotaRecordShapes {
 		for _, tt := range tests {
-			t.Run(preset+"/"+tt.name, func(t *testing.T) {
+			t.Run(shape+"/"+tt.name, func(t *testing.T) {
 				message := tt.message
 				if message == "" {
 					message = phrase
 				}
 				stream := tt.stream
 				if stream == "" {
-					stream = openCodeQuotaRecord(t, preset, tt.at, message, tt.extra)
+					stream = openCodeQuotaRecord(t, shape, tt.at, message, tt.extra)
 				}
-				if got := openCodeResetAt(t, preset, now, stream); !got.Equal(tt.want) {
+				if got := openCodeResetAt(t, "opencode", now, stream); !got.Equal(tt.want) {
 					t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
 				}
 			})
@@ -127,12 +137,12 @@ func TestOpenCodeStrategiesExtractATrustedProviderReset(t *testing.T) {
 func TestOpenCodeLaunchReportsTheProviderReset(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
 	reset := now.Add(45 * time.Minute)
-	for _, preset := range []string{"opencode", "opencode-v2"} {
-		t.Run(preset, func(t *testing.T) {
+	for _, shape := range quotaRecordShapes {
+		t.Run(shape, func(t *testing.T) {
 			root := t.TempDir()
-			agent := config.BuiltInAgentPresets[preset].Agent(preset)
+			agent := config.BuiltInAgentPresets["opencode"].Agent("opencode")
 			sb := &opencodeSequenceSandbox{fakeSandbox: fakeSandbox{workDir: filepath.Join(root, "worktree")}, results: []opencodeExecResult{{
-				stdout: openCodeQuotaRecord(t, preset, time.Time{}, "The usage limit has been reached", map[string]any{"resets_at": reset.Unix()}),
+				stdout: openCodeQuotaRecord(t, shape, time.Time{}, "The usage limit has been reached", map[string]any{"resets_at": reset.Unix()}),
 				err:    errors.New("exit status 1"),
 			}}}
 			run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Quota"}, "42-quota", sb, paths.NewLayout(&config.Config{}, root))

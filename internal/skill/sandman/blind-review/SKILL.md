@@ -12,6 +12,9 @@ An empty review command selects this capability; a configured command selects
 ## Preconditions
 
 - The pull request is open and published; required checks are green.
+- GitHub does not report the pull request `BEHIND`, `DIRTY` or `CONFLICTING`.
+  Otherwise load `sandman-back-merge`, push, wait for green checks and review
+  the new head.
 - The caller supplies the repository, pull-request number and current head.
 - The checkout is on the implementation branch, clean and at that exact head.
 - The harness can spawn a fresh subagent without inheriting conversation context.

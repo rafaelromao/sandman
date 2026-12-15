@@ -1,14 +1,13 @@
 # Agent Compatibility
 
-Sandman includes three built-in presets: `opencode` (v1), `opencode-v2`, and `claude`. Claude Code
+Sandman includes two built-in presets: `opencode` (OpenCode v2) and `claude`. Claude Code
 support is available but experimental in v1; OpenCode remains the default.
 
 ## Built-in presets
 
 | Preset | Display Name | Default model | Command Template |
 |--------|-------------|---------------|------------------|
-| `opencode` | OpenCode | `opencode/big-pickle` | `opencode run --format json ...` |
-| `opencode-v2` | OpenCode v2 | `opencode/big-pickle` | `opencode run --format json ... --model provider/model#variant` |
+| `opencode` | OpenCode | `opencode/big-pickle` | `opencode run --format json ... --model provider/model#variant` |
 | `claude` | Claude Code | `sonnet` | `claude -p --output-format stream-json --verbose ...` |
 
 The `opencode` preset uses OpenCode's structured JSON output so Sandman can retain
@@ -60,7 +59,7 @@ defaults.
 
 Each bullet (`-`, `*` or `+`, then a space) is one phrase, matched as a literal,
 case-insensitive substring. One list serves every built-in preset
-(`opencode`, `opencode-v2`, `claude`), but each preset only looks inside its own
+(`opencode`, `claude`), but each preset only looks inside its own
 terminal error: Claude Code's final `result` record with `"is_error":true`, and
 OpenCode's `Error:` line (or the raw `error` record of a custom command). Agent
 text and tool output that quote a phrase never count. List only limits that
@@ -91,13 +90,13 @@ Sandman's public CLI is the same for every built-in agent: use `--variant`.
 Keep the model and variant separate in Sandman commands and configuration:
 
 ```bash
-sandman run --agent opencode-v2 --model provider/model --variant high 42
+sandman run --agent opencode --model provider/model --variant high 42
 sandman run --continue --variant high 42
-sandman review --agent opencode-v2 --model provider/model --variant high
-sandman init --agent opencode-v2 --variant high
+sandman review --agent opencode --model provider/model --variant high
+sandman init --agent opencode --variant high
 ```
 
-Select `opencode`, `opencode-v2`, or `claude` with `--agent` and use the same
+Select `opencode` or `claude` with `--agent` and use the same
 `--variant` option. In configuration, set `variant` for implementation and
 `review_variant` for reviews. A CLI override wins over configuration;
 `--variant ""` disables the configured variant. Continuations use the current
@@ -107,51 +106,73 @@ Only the agent invocation changes:
 
 | Preset | Sandman input | Native agent argument |
 | --- | --- | --- |
-| `opencode` | `--variant high` | `--variant 'high'` |
-| `opencode-v2` | `--variant high` | `--model 'provider/model#high'` |
+| `opencode` | `--variant high` | `--model 'provider/model#high'` |
 | `claude` | `--variant high` | `--effort 'high'` |
 
-When v2 receives a variant without a resolved model, Sandman attaches it to the
-preset's default model (`opencode/big-pickle`). An explicitly configured model
-still takes precedence. With neither model nor variant set, v2 keeps using its
-own CLI default. Custom commands retain their configured invocation.
+When `opencode` receives a variant without a resolved model, Sandman attaches it
+to the preset's default model (`opencode/big-pickle`). An explicitly configured
+model still takes precedence. With neither model nor variant set, OpenCode keeps
+using its own CLI default. Custom commands retain their configured invocation.
 
-## OpenCode generations
+## OpenCode
 
-Choose the generation explicitly:
+The `opencode` preset runs OpenCode v2 (`@opencode/cli@2.x`). It is the only
+OpenCode preset; OpenCode v1 (`opencode-ai`) is no longer supported.
 
 ```bash
-sandman init --agent opencode       # OpenCode v1: opencode-ai@1.x
-sandman init --agent opencode-v2    # OpenCode v2: @opencode/cli@2.x
+sandman init --agent opencode       # OpenCode v2: @opencode/cli@2.x
 ```
 
-Both presets probe `opencode --version` and pin the matching host version.
-If OpenCode is absent, each uses its own bundled fallback. A host of the wrong
-major fails before writing files and suggests the matching preset. Existing
-`opencode` projects continue to use v1; changing the host CLI does not silently
-change their launch protocol. Switch with `sandman init --agent opencode-v2`.
+`init` probes `opencode --version` and pins the matching host version. If
+OpenCode is absent, it uses its bundled fallback pin. A host on an unsupported
+major version fails before writing files with the install command to retry. A
+host still on OpenCode v1 is not an error: `init` scaffolds the v2 pin, warns
+that worktree runs need OpenCode v2 on the host, and continues.
 
-V1 sends `variant` / `review_variant` as `--variant`. V2 combines them with the
-selected model (`--model 'provider/model#variant'`), replacing an existing suffix
-when an explicit variant is configured. With an empty variant, a model's existing
-suffix is preserved. Sandman users keep passing `--variant`; the native
-`#variant` suffix is produced automatically. V2 uses `--auto`
-for unattended permission approval and does not inject v1's `OPENCODE_PERMISSION`
-default; explicit v2 permission denials still apply.
+The `variant` / `review_variant` settings combine with the selected model
+(`--model 'provider/model#variant'`), replacing an existing suffix when an
+explicit variant is configured. With an empty variant, a model's existing suffix
+is preserved. Sandman users keep passing `--variant`; the native `#variant`
+suffix is produced automatically. OpenCode uses `--auto` for unattended
+permission approval; Sandman does not inject an `OPENCODE_PERMISSION` default,
+and explicit permission denials in OpenCode's own configuration still apply.
 
-V2 live-mounts the entire `~/.local/share/opencode` data directory for current
-credentials and sessions. Sandman creates it if missing, so a new database,
-WAL/SHM sidecars and database replacements stay on the host after container cleanup. It does not depend on the legacy
-`auth.json` containing refreshed OAuth tokens. Standard stable-channel paths are
-supported; custom `OPENCODE_DB` and XDG overrides require matching manual mounts.
-V1 and v2 have separate session metadata; each reuses its own session, with one
-`--continue` fallback when an exact session is missing. JSON output, usage-limit
-waiting (with [phrases and reset times](#usage-limit-phrases)) and context
-rollover share the OpenCode parser and detectors.
+OpenCode live-mounts the entire `~/.local/share/opencode` data directory for
+current credentials and sessions. Sandman creates it if missing, so a new
+database, WAL/SHM sidecars and database replacements stay on the host after
+container cleanup. It does not depend on the legacy `auth.json` containing
+refreshed OAuth tokens. Standard stable-channel paths are supported; custom
+`OPENCODE_DB` and XDG overrides require matching manual mounts.
 
-Both npm packages expose the executable `opencode`. Use separate images for v1
-and v2; installing both globally into one image overwrites that executable.
-Either preset can share an image with Claude Code.
+Sandman records the OpenCode session in `session.json` with protocol
+`opencode-session/v2` and provider `opencode`, and reuses it with one
+`--continue` fallback when an exact session is missing. JSON output,
+usage-limit waiting (with [phrases and reset times](#usage-limit-phrases)) and
+context rollover use the OpenCode parser and detectors.
+
+### Migrating from OpenCode v1 and `opencode-v2`
+
+- **`opencode` now means OpenCode v2.** A project that used `opencode` for
+  OpenCode v1 must regenerate its image with `sandman init`; the Dockerfile
+  installs `@opencode/cli@2.x` instead of `opencode-ai`.
+- **A Dockerfile that installs `opencode-ai` is rejected** before any container
+  starts: ``OpenCode v1 is no longer supported; re-run `sandman init` ``,
+  naming the Dockerfile line. The check
+  applies whatever the Dockerfile's `# sandman` metadata says.
+- **`opencode-v2` is deprecated.** `agent`, `review_agent`, an `agents` key (or
+  its `preset`) and a Dockerfile header that name `opencode-v2` load as
+  `opencode` with one deprecation warning. Saving the config (for example
+  `sandman config set`) rewrites the name to `opencode`. A
+  config that declares both `agents.opencode` and `agents.opencode-v2` is
+  refused: merge the two entries by hand.
+- **Existing OpenCode v1 sessions are not resumed.** `session.json` records
+  with protocol `opencode-session/v1` are ignored: `--continue --reuse-session`
+  starts a fresh OpenCode conversation and prints a warning instead of failing.
+  Records written by the former `opencode-v2` preset (provider `opencode-v2`)
+  are read as `opencode`. `events.jsonl` is never rewritten.
+
+An image can share OpenCode with Claude Code; the `opencode` preset and the
+`claude` preset install side by side.
 
 ## OpenCode shell strategy
 
@@ -331,7 +352,7 @@ ignores `--dangerously-skip-permissions` and starts the session in that default
 mode. Sandman does not work around administrator policy; it makes the effect
 visible and lets you choose a permitted mode.
 
-Like the OpenCode preset's `OPENCODE_PERMISSION`, the preset has built-in
+Like the other built-in preset's launch flags, this preset has built-in
 permission handling that you can replace:
 
 - **Built-in** (no `permission_mode`): container runs pass
@@ -524,7 +545,7 @@ the image and keeps its credentials in step with the host, so an OpenCode run of
 a `claude-agent/<model>` model fails every launch with OpenCode's
 ``Install Claude Code and run `claude auth login` first``, even when the host is
 signed in. Sandman therefore refuses a `claude-agent` model on any agent other
-than `claude`: `opencode`, `opencode-v2`, or an agent without a preset, in any
+than `claude`: `opencode`, or an agent without a preset, in any
 sandbox. It checks every pairing before anything runs:
 
 - loading `.sandman/config.yaml`: `model` with `agent`, `review_model` with

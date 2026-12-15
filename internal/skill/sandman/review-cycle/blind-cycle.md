@@ -10,8 +10,9 @@ pull request, never from managed lifecycle files.
    branch as in the parent skill. Confirm the checkout is the published branch.
    Keep it checked out throughout. Preserve the existing Step 2 CI allowance:
    sixty minutes and three fix-and-push attempts for the current head.
-2. Read the live head, required checks and mergeability. Resolve conflicts
-   through `sandman-back-merge`; diagnose and repair failing required checks.
+2. Read the live head, required checks and mergeability. Back-merge through
+   `sandman-back-merge` when the pull request is `BEHIND`, `DIRTY` or
+   `CONFLICTING`; diagnose and repair failing required checks.
    Follow the parent's Step 2 CI loop until checks are green. A new head starts
    a new CI allowance. Record the parent's structured CI or conflict diagnostic
    when autonomous repair cannot proceed.

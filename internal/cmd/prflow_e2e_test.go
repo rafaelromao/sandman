@@ -109,9 +109,6 @@ func runPRFlowProviderCases(t *testing.T, fn func(t *testing.T, tc prFlowProvide
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {
-			// Preserve the provider allowlist and report identity while
-			// selecting the v2 preset for the generated integration image.
-			tc.name = smokeAgentPreset(tc.name)
 			fn(t, tc)
 		})
 	}
@@ -126,14 +123,14 @@ func initPRFlowBuildFixture(t *testing.T, repoDir, agent string) (string, error)
 	if err != nil {
 		return out, err
 	}
-	if agent == "opencode-v2" {
+	if agent == "opencode" {
 		recipe, err := os.ReadFile(filepath.Join(repoDir, ".sandman", "Dockerfile"))
 		if err != nil {
 			t.Fatalf("read PR flow Dockerfile: %v", err)
 		}
-		want := "npm install -g @opencode/cli@" + scaffold.DefaultBuiltInAgentVersion("opencode-v2")
+		want := "npm install -g @opencode/cli@" + scaffold.DefaultBuiltInAgentVersion("opencode")
 		if !strings.Contains(string(recipe), want) || strings.Contains(string(recipe), "npm install -g opencode-ai@") {
-			t.Fatalf("PR flow Dockerfile must install %s, not OpenCode v1", want)
+			t.Fatalf("PR flow Dockerfile must install %s, not the retired opencode-ai package", want)
 		}
 	}
 	return out, nil
@@ -142,8 +139,8 @@ func initPRFlowBuildFixture(t *testing.T, repoDir, agent string) (string, error)
 func TestPRFlow_V2BuildFixtureScaffolds(t *testing.T) {
 	t.Setenv("SANDMAN_TEST_PROVIDERS", "opencode")
 	runPRFlowProviderCases(t, func(t *testing.T, tc prFlowProviderCase) {
-		if tc.name != "opencode-v2" {
-			t.Fatalf("PR flow preset = %q, want opencode-v2", tc.name)
+		if tc.name != "opencode" {
+			t.Fatalf("PR flow preset = %q, want opencode", tc.name)
 		}
 		repoDir := t.TempDir()
 		t.Chdir(repoDir)
@@ -719,9 +716,6 @@ func customizePRFlowAgent(t *testing.T, repoDir string, tc prFlowProviderCase, o
 	switch tc.name {
 	case "opencode":
 		agent.Command = prefix.String() + openCodeRunCommand(tc.model)
-		pinOpenCodeToModel(&agent, tc.model)
-	case "opencode-v2":
-		agent.Command = prefix.String() + openCodeV2RunCommand(tc.model)
 		pinOpenCodeToModel(&agent, tc.model)
 	default:
 		t.Fatalf("unsupported provider %q", tc.name)

@@ -268,7 +268,6 @@ func TestStrategiesWithoutResetSupportUseFallback(t *testing.T) {
 	}{
 		{name: "custom Claude command", strategy: strategyFor("claude", "claude -p {{.PromptFile}}")},
 		{name: "custom OpenCode command", strategy: strategyFor("opencode", "opencode-wrapper {{.PromptFile}}")},
-		{name: "custom OpenCode v2 command", strategy: strategyFor("opencode-v2", "opencode2-wrapper {{.PromptFile}}")},
 		{name: "passthrough", strategy: strategyFor("custom", "custom-agent")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,7 +334,6 @@ func runClaudeLaunch(t *testing.T, configure func(*AgentRun), results ...opencod
 	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Claude"}, "42-claude", sb, paths.NewLayout(&config.Config{}, root))
 	run.preset = agent.Preset
 	run.env = agent.Env
-	run.opencodePermissionMode = agent.OpencodePermissionMode
 	run.runID = "run-1"
 	run.batchID = "batch-1"
 	run.runFolder = filepath.Join(root, "run")

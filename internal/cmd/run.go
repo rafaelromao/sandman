@@ -191,7 +191,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
   sandman run --prompt "Return only OK."
   sandman run --template ./prompt.md`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := deps.ConfigStore.Load()
+			cfg, err := loadConfig(cmd, deps.ConfigStore)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}
@@ -261,6 +261,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				variant = strings.TrimSpace(cfg.Variant)
 			}
 			agentFlag, _ := cmd.Flags().GetString("agent")
+			agentFlag = canonicalAgentFlag(cmd, agentFlag)
 			promptArgsRaw, _ := cmd.Flags().GetStringArray("prompt-arg")
 			promptArgs := make(map[string]string)
 			for _, arg := range promptArgsRaw {

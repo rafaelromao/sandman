@@ -22,8 +22,9 @@ const agentSessionFile = "session.json"
 // a Run's session.json. Each strategy validates only its own kind, so a record
 // written by another agent is never selected for a launch.
 type agentSessionKind struct {
-	protocol string
-	provider string
+	protocol      string
+	provider      string
+	providerAlias string
 }
 
 type agentSessionIdentity struct {
@@ -37,7 +38,7 @@ type agentSessionIdentity struct {
 var errForeignSession = errors.New("session recorded by another agent")
 
 func (k agentSessionKind) validate(id agentSessionIdentity) error {
-	if id.Protocol != k.protocol || id.Provider != k.provider {
+	if id.Protocol != k.protocol || (id.Provider != k.provider && (k.providerAlias == "" || id.Provider != k.providerAlias)) {
 		// Only a well-formed record of another kind is foreign; a damaged
 		// one is invalid.
 		if agentSessionProtocolPattern.MatchString(id.Protocol) && id.Provider != "" {
@@ -69,8 +70,9 @@ func readAgentSession(path string, kind agentSessionKind) (agentSessionIdentity,
 		return agentSessionIdentity{}, err
 	}
 	if err := kind.validate(identity); err != nil {
-		return agentSessionIdentity{}, err
+		return identity, err
 	}
+	identity.Provider = kind.provider
 	return identity, nil
 }
 
@@ -93,7 +95,7 @@ func priorAgentSession(layout paths.Layout, batchID, runID string, kind agentSes
 		return identity, true, nil
 	}
 	if !os.IsNotExist(err) {
-		return agentSessionIdentity{}, false, err
+		return identity, false, err
 	}
 	identity, err = readAgentSession(layout.LegacyRunSessionPath(runID), kind)
 	if err == nil {
@@ -102,7 +104,7 @@ func priorAgentSession(layout paths.Layout, batchID, runID string, kind agentSes
 	if os.IsNotExist(err) {
 		return agentSessionIdentity{}, false, nil
 	}
-	return agentSessionIdentity{}, false, err
+	return identity, false, err
 }
 
 func writeAgentSession(path string, kind agentSessionKind, sessionID string) error {

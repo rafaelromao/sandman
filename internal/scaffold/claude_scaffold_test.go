@@ -53,7 +53,7 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	}
 }
 
-func TestScaffold_ExplicitOpenCodeV1DefaultsAreUnchanged(t *testing.T) {
+func TestScaffold_ExplicitOpenCodeKeepsTheDocumentedDefaults(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}
 	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true}); err != nil {
@@ -70,7 +70,7 @@ func TestScaffold_ExplicitOpenCodeV1DefaultsAreUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(data), "# sandman installed-agents: opencode\n") || !strings.Contains(string(data), "RUN npm install -g opencode-ai@") {
+	if !strings.Contains(string(data), "# sandman installed-agents: opencode\n") || !strings.Contains(string(data), "RUN npm install -g @opencode/cli@") || strings.Contains(string(data), "opencode-ai") {
 		t.Fatalf("opencode Dockerfile changed:\n%s", data)
 	}
 }

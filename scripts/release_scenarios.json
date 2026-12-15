@@ -245,11 +245,6 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestOpencodeSubagentPermissionAllowAll",
-      "tier": "integration"
-    },
-    {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestPortal_E2E_RetriesContract_RetryRunCarriesCountsAndEvents",
       "tier": "integration"
     },
@@ -917,7 +912,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_ElixirPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_ElixirPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -932,7 +927,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_PythonPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_PythonPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -947,7 +942,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_DotnetPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_DotnetPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -962,7 +957,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_GoPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_GoPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -977,7 +972,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_NodePresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_NodePresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -992,7 +987,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_RubyPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_RubyPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -1007,7 +1002,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_JavaPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_JavaPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -1022,7 +1017,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_RustPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_RustPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {
@@ -1037,7 +1032,7 @@
     },
     {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
-      "test": "TestInit_GenericPresetBuildsForEveryBuiltInAgentProvider/opencode-v2",
+      "test": "TestInit_GenericPresetBuildsForEveryBuiltInAgentProvider/opencode",
       "tier": "smoke"
     },
     {

@@ -15,14 +15,12 @@ blind-review/evals/no-isolation/prompt.md
 blind-review/gh_graphql_test.go
 blind-review/github-v1.sh
 blind-review/native_delegation_test.go
-blind-review/opencode-parent-v1.jq
 blind-review/opencode-parent-v2.jq
 blind-review/permission-v1.jq
 blind-review/publication-v1.jq
 blind-review/publish-v1.sh
 blind-review/review-prompt-v1.sh
 blind-review/review-prompt.md
-blind-review/spawn-opencode-v1.sh
 blind-review/spawn-opencode-v2.sh
 blind-review/test_transport.py
 blind-review/transport_test.go

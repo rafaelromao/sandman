@@ -56,11 +56,6 @@ func TestBuiltInAgentPresets_ClaudeRunsUnmodifiedPrintMode(t *testing.T) {
 	if preset.KeychainAuth || len(preset.LiveMounts) != 0 {
 		t.Fatalf("keychain auth/live mounts = %t/%v, want file-based auth and no live mounts", preset.KeychainAuth, preset.LiveMounts)
 	}
-
-	agent := preset.Agent("claude")
-	if agent.OpencodePermissionMode != "" {
-		t.Fatalf("claude agent permission mode = %q, want none", agent.OpencodePermissionMode)
-	}
 }
 
 func TestDefaultModelForAgent(t *testing.T) {

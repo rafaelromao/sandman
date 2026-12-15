@@ -54,7 +54,8 @@ queued → running ⇄ waiting → success / failure / aborted
 | Verified current-head GitHub-hosted runner shortage, no verified replacement and no confirmed code/test failure | Stay **waiting** (`ci-shortage-recovery`): the runtime reruns the attempt's failed jobs with one request, then follows the replacement under its ordinary CI wait; spend no implementor slot or repair allowance |
 | GitHub definitively refuses the runner-shortage rerun (permission or eligibility) | Finish **failure** (`CI_RERUN_REFUSED`) naming the workflow, run, attempt, cause and next action |
 | Runner-shortage recovery reaches its 24-hour bound unresolved | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with the shortage evidence and the last rerun or lookup outcome in `ci_shortage_recovery` |
-| Merge conflict | Resume bounded repair; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Merge conflict, or a current head behind a base that requires up-to-date branches (`BEHIND`) with no running or failing CI, unanswered live review request or retained feedback | Resume bounded repair as `merge-conflict` / `MERGE_CONFLICT`, ahead of any review request, blind round, approved merge work or request expiry (any other relaunch of a `BEHIND` head, including CI repair, retained feedback and request delivery, becomes this repair, with CI repair or feedback as its follow-up; each head gets one back-merge relaunch even when earlier work used up the allowance, and neither diagnosed CI recovery nor runner-shortage recovery reruns it); when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Current head already approved, idle gate (for example `BLOCKED` or `UNKNOWN`) | Resume merge work as `implementor-work-required` / `EXTERNAL_GATE_IDLE`, never `REVIEW_REQUEST_REQUIRED`; exhaustion stays **waiting** |
 | Missing PR, or an undelivered review request when a review command is configured | Perform bounded owned-work remediation (`run.retry` reason `lifecycle-owned-work`), then failure; never invent external waiting |
 | Review request delivered by an attempt that exited non-success | Register it and stay **waiting**; spend no ordinary retry |
 | Informal-feedback relaunch leaves head, request and responses unchanged | Finish **failure** (`REVIEW_FEEDBACK_STALLED`): the evidence names the feedback (source, locator, body) and the stalled resume signature, and the next action is `sandman run --continue`; never relaunch on the same evidence |
@@ -62,7 +63,7 @@ queued → running ⇄ waiting → success / failure / aborted
 | Review-request delivery stalls with a review command configured | Finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming the `implementor-work-required` gate; exhausted delivery (the final ordinary attempt) is already terminal as `REVIEW_REQUEST_REQUIRED` |
 | Informal feedback uses up its per-head relaunch allowance | Finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming the `actionable-feedback` gate with the retained feedback; an unchanged relaunch finishes `REVIEW_FEEDBACK_STALLED` as above; genuine requested changes (formal `CHANGES_REQUESTED`, the review daemon's `changes_requested` verdict or an approval override) left unrepaired finish **failure** |
 | Relaunch allowance exhausted on an expired CI wait (`CI_WAIT_TIMEOUT`) or merge-conflict repair | Stay **waiting** (`RESUME_STALLED`) |
-| Review request expires with no usable response and no active resolver | Finish **failure** (`REVIEW_REQUEST_EXPIRED`) with the retained request identity; do not spend another implementation attempt |
+| Review request expires with no usable response and no active resolver, unless the current head is `BEHIND` and is back-merged first | Finish **failure** (`REVIEW_REQUEST_EXPIRED`) with the retained request identity; do not spend another implementation attempt |
 | Review request expires while current-head CI, its matching active review Run with a live daemon, or a live-daemon quota pause is resolving | Stay **waiting**; accept eligible late current-head approval or actionable feedback before terminal expiry |
 | An earlier binary parked an expired-request hold | Reobserve it; keep waiting only while one of the same resolvers is active, otherwise finish `REVIEW_REQUEST_EXPIRED` |
 | An idle gate after owned work | Stay **waiting** (continuity hold) on an open current-head PR |
@@ -240,7 +241,9 @@ shows a matching nonterminal review Run and the review daemon is live, or the
 daemon is live with a quota pause. It then reobserves the request: current-head
 approval or actionable feedback remains usable if seen before terminalization;
 unknown verdicts and stale-head evidence do not. When no resolver remains and
-there is no usable response, it finishes with `REVIEW_REQUEST_EXPIRED`.
+there is no usable response, it finishes with `REVIEW_REQUEST_EXPIRED`. A current head that is
+`BEHIND` is the exception: it is back-merged first, because the request was for a
+head that has to be replaced.
 
 One continuity decision applies these rules to every lifecycle decision;
 the attempt loop, entry continuation and runtime observation consume its
@@ -290,8 +293,8 @@ ends on its next observation, without a relaunch, because its recorded
 read failure ends the same way once the ledger is readable again. Exhausted
 review-request delivery (the final ordinary owned-work attempt) is already
 terminal as `REVIEW_REQUEST_REQUIRED`. Merge-conflict repair, the expired CI wait
-(`CI_WAIT_TIMEOUT`) and the idle gate without a review command keep their
-waits. Newly actionable merge
+(`CI_WAIT_TIMEOUT`), the idle gate without a review command and the idle gate
+of an already approved head keep their waits. Newly actionable merge
 conflicts must not be hidden behind unchanged failed CI: conflict remediation
 takes priority, allowing integration to produce a new head
 whose checks and review must be revalidated. A continuity hold
@@ -568,7 +571,8 @@ CI that is still resolving. The request also stays waiting while its matching
 review Run is nonterminal and the daemon is live, or while a quota pause is
 active with that daemon. A confirmed request alone is not a resolver beyond its
 deadline. If those guards clear without usable current-head approval or
-actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED`; an eligible
+actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED` (unless the head
+is `BEHIND`, which is back-merged first); an eligible
 late response observed before that terminal decision still resolves the request.
 The runtime therefore observes the retained request once more at the terminal
 decision, so an eligible approval or actionable response that becomes visible

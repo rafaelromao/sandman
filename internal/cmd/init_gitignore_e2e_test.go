@@ -60,10 +60,10 @@ func TestInit_GitignoreAndUntrackRegression(t *testing.T) {
 
 	var out bytes.Buffer
 	cmd := newInitCommandForTest(t)
-	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
+	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	cmd.SetOut(&out)
 	cmd.SetIn(strings.NewReader("y\n"))
-	cmd.SetArgs([]string{"--agent", "opencode-v2", "--build-tools", "generic"})
+	cmd.SetArgs([]string{"--agent", "opencode", "--build-tools", "generic"})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("init command failed: %v\noutput: %s", err, out.String())

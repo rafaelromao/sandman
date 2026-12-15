@@ -22,8 +22,8 @@ func TestStrategyFor_SelectsByPresetAndCommand(t *testing.T) {
 		command string
 		want    agentStrategy
 	}{
-		{name: "built-in opencode", preset: "opencode", command: opencodeCommand, want: opencodeStrategy{builtInCommand: true}},
-		{name: "custom command under opencode", preset: "opencode", command: "opencode run {{.PromptFile}}", want: opencodeStrategy{builtInCommand: false}},
+		{name: "built-in opencode", preset: "opencode", command: opencodeCommand, want: opencodeStrategy{builtInCommand: true, defaultModel: config.DefaultModel}},
+		{name: "custom command under opencode", preset: "opencode", command: "opencode run {{.PromptFile}}", want: opencodeStrategy{builtInCommand: false, defaultModel: config.DefaultModel}},
 		{name: "built-in claude", preset: "claude", command: claudeCommand, want: claudeStrategy{builtInCommand: true, readOnlyModes: []string{"plan"}}},
 		{name: "custom command under claude", preset: "claude", command: "claude -p {{.PromptFile}}", want: claudeStrategy{builtInCommand: false, readOnlyModes: []string{"plan"}}},
 		{name: "opencode template under another preset", preset: "custom", command: opencodeCommand, want: passthroughStrategy{}},
@@ -62,16 +62,10 @@ func TestAgentStrategies_CoverEveryBuiltInPreset(t *testing.T) {
 }
 
 func TestAgentStrategy_Contract(t *testing.T) {
-	permissionEnv := map[string]string{
-		"OPENCODE_PERMISSION": config.OpencodePermissionExternalDirectoryAllow,
-		"KEEP":                "1",
-	}
 	type contract struct {
 		modelFlag             string
 		emptyModelFlag        string
 		variantFlag           string
-		safeEnv               map[string]string
-		dangerousEnv          map[string]string
 		reuseContinue         bool
 		freshContinue         bool
 		parsers               bool
@@ -80,7 +74,6 @@ func TestAgentStrategy_Contract(t *testing.T) {
 		awaitsUsageLimit      bool
 		retriesMissingSession bool
 	}
-	withoutPermission := map[string]string{"KEEP": "1"}
 	tests := []struct {
 		name     string
 		strategy agentStrategy
@@ -90,8 +83,7 @@ func TestAgentStrategy_Contract(t *testing.T) {
 			name:     "opencode built-in",
 			strategy: opencodeStrategy{builtInCommand: true},
 			want: contract{
-				modelFlag: "-m provider/model", variantFlag: "--variant 'high'",
-				safeEnv: withoutPermission, dangerousEnv: permissionEnv,
+				modelFlag: "--model 'provider/model'", variantFlag: "",
 				reuseContinue: true, parsers: true, rolloverDetector: true, usageRule: true,
 				awaitsUsageLimit: true, retriesMissingSession: true,
 			},
@@ -100,7 +92,6 @@ func TestAgentStrategy_Contract(t *testing.T) {
 			name:     "opencode custom command",
 			strategy: opencodeStrategy{builtInCommand: false},
 			want: contract{
-				safeEnv: withoutPermission, dangerousEnv: permissionEnv,
 				rolloverDetector: true, usageRule: true,
 			},
 		},
@@ -109,7 +100,6 @@ func TestAgentStrategy_Contract(t *testing.T) {
 			strategy: claudeStrategy{builtInCommand: true},
 			want: contract{
 				modelFlag: "--model 'provider/model'", variantFlag: "--effort 'high'",
-				safeEnv: permissionEnv, dangerousEnv: permissionEnv,
 				// No recorded session: reuse starts fresh, never --continue.
 				parsers: true, usageRule: true, awaitsUsageLimit: true, retriesMissingSession: true,
 			},
@@ -117,12 +107,12 @@ func TestAgentStrategy_Contract(t *testing.T) {
 		{
 			name:     "claude custom command",
 			strategy: claudeStrategy{builtInCommand: false},
-			want:     contract{safeEnv: permissionEnv, dangerousEnv: permissionEnv, usageRule: true},
+			want:     contract{usageRule: true},
 		},
 		{
 			name:     "passthrough",
 			strategy: passthroughStrategy{},
-			want:     contract{safeEnv: permissionEnv, dangerousEnv: permissionEnv},
+			want:     contract{},
 		},
 	}
 	for _, tt := range tests {
@@ -139,12 +129,6 @@ func TestAgentStrategy_Contract(t *testing.T) {
 			}
 			if got := s.VariantFlag(""); got != "" {
 				t.Errorf("VariantFlag(empty) = %q, want empty", got)
-			}
-			if got := s.LaunchEnv(permissionEnv, "builtin", "agent run"); !reflect.DeepEqual(got, tt.want.safeEnv) {
-				t.Errorf("LaunchEnv(safe) = %v, want %v", got, tt.want.safeEnv)
-			}
-			if got := s.LaunchEnv(permissionEnv, "builtin", "agent run --dangerously-skip-permissions"); !reflect.DeepEqual(got, tt.want.dangerousEnv) {
-				t.Errorf("LaunchEnv(dangerous) = %v, want %v", got, tt.want.dangerousEnv)
 			}
 
 			run := NewAgentRunWithLayout(&github.Issue{Number: 1}, "1-branch", &fakeSandbox{workDir: t.TempDir()}, paths.NewLayout(&config.Config{}, t.TempDir()))

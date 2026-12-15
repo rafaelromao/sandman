@@ -16,7 +16,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
-const claudeAgentRefusal = `model "claude-agent/sonnet" cannot run on agent "opencode-v2"`
+const claudeAgentRefusal = `model "claude-agent/sonnet" cannot run on agent "opencode"`
 
 // launchRecorder stands in for the runnable and sandbox factories, so a
 // launch the check fails to stop runs a fake instead of a real agent, and the
@@ -67,12 +67,12 @@ func TestRunBatch_RefusesClaudeAgentModelOnAnotherAgent(t *testing.T) {
 	dir := testenv.MkdirShort(t, "agent-model-")
 	t.Chdir(dir)
 	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
-	cfg := &config.Config{Agent: "opencode-v2", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}}
+	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	launches := &launchRecorder{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches))
 
-	_, err := o.RunBatch(t.Context(), Request{Issues: []int{42}, Agent: "opencode-v2", Model: "claude-agent/sonnet"})
+	_, err := o.RunBatch(t.Context(), Request{Issues: []int{42}, Agent: "opencode", Model: "claude-agent/sonnet"})
 	if err == nil || !strings.Contains(err.Error(), claudeAgentRefusal) {
 		t.Fatalf("RunBatch error = %v, want it to mention %q", err, claudeAgentRefusal)
 	}
@@ -83,8 +83,8 @@ func TestRunBatch_RefusesClaudeAgentModelOnAnotherAgent(t *testing.T) {
 func TestRunRepair_RefusesClaudeAgentModelOnAnotherAgent(t *testing.T) {
 	dir := testenv.MkdirShort(t, "agent-model-repair-")
 	t.Chdir(dir)
-	cfg := &config.Config{DefaultAgent: "opencode-v2", Sandbox: "podman",
-		AgentProviders: map[string]config.Agent{"opencode-v2": {Preset: "opencode-v2", Model: "claude-agent/sonnet"}}}
+	cfg := &config.Config{DefaultAgent: "opencode", Sandbox: "podman",
+		AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Model: "claude-agent/sonnet"}}}
 	launches := &launchRecorder{}
 	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches))

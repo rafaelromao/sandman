@@ -38,7 +38,7 @@ func hermeticAssetAvailable(string) (bool, error) { return false, errors.New("no
 
 func newInitCommandForTest(t *testing.T) *cobra.Command {
 	t.Helper()
-	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
+	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	return NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
 }
 
@@ -179,26 +179,34 @@ func TestInit_CreatesSandmanFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "opencode-v2" || cfg.DefaultReviewAgent != "opencode-v2" {
-		t.Fatalf("new project agents = %q/%q, want opencode-v2", cfg.DefaultAgent, cfg.DefaultReviewAgent)
+	if cfg.DefaultAgent != "opencode" || cfg.DefaultReviewAgent != "opencode" {
+		t.Fatalf("new project agents = %q/%q, want opencode", cfg.DefaultAgent, cfg.DefaultReviewAgent)
 	}
 }
 
-func TestInit_OpenCodeGenerations(t *testing.T) {
+func TestInit_OpenCodeHostGenerations(t *testing.T) {
+	catalog := scaffold.DefaultBuiltInAgentVersion("opencode")
 	for _, tc := range []struct {
-		version, pkg, preset string
-		supported            bool
+		version     string
+		wantPin     string
+		wantWarning bool
+		supported   bool
 	}{
-		{"1.19.3", "opencode-ai", "opencode", true}, {"2.1.2", "@opencode/cli", "opencode-v2", true},
-		{"0.9.0", "", "opencode", false}, {"3.0.0", "", "opencode-v2", false}, {"2.1.2", "", "opencode", false}, {"1.19.3", "", "opencode-v2", false},
+		{version: "2.1.2", wantPin: "2.1.2", supported: true},
+		{version: "2.9.0", wantPin: "2.9.0", supported: true},
+		{version: "1.19.3", wantPin: catalog, wantWarning: true, supported: true},
+		{version: "0.9.0"},
+		{version: "3.0.0"},
 	} {
-		t.Run(tc.preset+"/"+tc.version, func(t *testing.T) {
+		t.Run(tc.version, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, "opencode v"+tc.version)
 			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+			var stderr bytes.Buffer
 			cmd.SetOut(&bytes.Buffer{})
-			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", tc.preset})
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", "opencode"})
 			err := cmd.Execute()
 			if !tc.supported {
 				if err == nil || !strings.Contains(err.Error(), "retry init") {
@@ -216,8 +224,11 @@ func TestInit_OpenCodeGenerations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(data), "RUN npm install -g "+tc.pkg+"@"+tc.version) {
+			if !strings.Contains(string(data), "RUN npm install -g @opencode/cli@"+tc.wantPin+"\n") || strings.Contains(string(data), "opencode-ai") {
 				t.Fatalf("wrong installer: %s", data)
+			}
+			if got := strings.Contains(stderr.String(), "host OpenCode is v1"); got != tc.wantWarning {
+				t.Fatalf("host v1 warning = %t, want %t; stderr = %q", got, tc.wantWarning, stderr.String())
 			}
 		})
 	}
@@ -1111,7 +1122,7 @@ func TestInit_DefaultAgentFlagSelectsConfigPreset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(dockerfileData), "RUN npm install -g opencode-ai@") {
+	if !strings.Contains(string(dockerfileData), "RUN npm install -g @opencode/cli@") {
 		t.Errorf("Dockerfile missing opencode install, got:\n%s", dockerfileData)
 	}
 }
