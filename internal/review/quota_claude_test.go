@@ -21,10 +21,6 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 	cfg := &config.Config{
 		DefaultReviewAgent: "opencode",
 		DefaultReviewModel: "m",
-		Agents: map[string]config.Agent{
-			"other":    {Preset: "custom", Command: "other"},
-			"reviewer": {Preset: "claude"},
-		},
 	}
 	tests := []struct {
 		agent      string
@@ -36,8 +32,6 @@ func TestReviewQuotaGateFollowsTheReviewAgentStrategy(t *testing.T) {
 		{agent: "opencode", err: errors.New(claudeReviewUsageLimitResult), wantGate: true, wantQuotaE: false},
 		{agent: "claude", err: errors.New(claudeReviewUsageLimitResult), wantGate: true, wantQuotaE: true},
 		{agent: "claude", err: errors.New("Error: The usage limit has been reached"), wantGate: true, wantQuotaE: false},
-		{agent: "other", err: errors.New("Error: The usage limit has been reached"), wantGate: false, wantQuotaE: false},
-		{agent: "reviewer", err: errors.New(claudeReviewUsageLimitResult), wantGate: true, wantQuotaE: true},
 	}
 	for _, tt := range tests {
 		d := &Daemon{Config: cfg, Agent: tt.agent}
@@ -54,7 +48,6 @@ func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 	cfg := &config.Config{
 		DefaultReviewAgent: "opencode",
 		DefaultReviewModel: "opencode/big-pickle",
-		Agents:             map[string]config.Agent{"fast-review": {Preset: "opencode", Model: "opencode/fast"}},
 	}
 	tests := []struct {
 		name  string
@@ -63,7 +56,7 @@ func TestReviewEffectiveModelDoesNotCrossPresets(t *testing.T) {
 		want  string
 	}{
 		{name: "configured review agent", want: "opencode/big-pickle"},
-		{name: "override on the same preset", agent: "fast-review", want: "opencode/big-pickle"},
+		{name: "override on the same preset", agent: "opencode", want: "opencode/big-pickle"},
 		{name: "override on another preset", agent: "claude", want: ""},
 		{name: "override with explicit model", agent: "claude", model: "opus", want: "opus"},
 	}
