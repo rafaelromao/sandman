@@ -906,7 +906,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 	cmd.Flags().String("model", "", "Override agent model for built-in presets")
 	cmd.Flags().String("variant", "", "Override implementation model variant")
 	cmd.Flags().String("run-id", "", "Batch-level identifier for prompt-only runs; must start with a letter and contain only alphanumeric characters, hyphens, and underscores (max 64 chars); cannot be combined with issue selection")
-	cmd.Flags().String("agent", "", "Agent to run: a built-in preset ("+strings.Join(scaffold.KnownAgents, ", ")+") or a custom provider under agents")
+	cmd.Flags().String("agent", "", "Agent to run: a built-in preset ("+strings.Join(scaffold.KnownAgents, ", ")+")")
 	cmd.Flags().String("base-branch", "", "Base branch to fetch from origin before each AgentRun starts")
 	cmd.Flags().StringArray("prompt-arg", nil, "Custom template substitution KEY=VALUE (repeatable)")
 

@@ -62,10 +62,7 @@ func classifiesUsageLimit(t *testing.T, strategy agentStrategy, quota agentquota
 		rendered = out.String()
 	}
 	triggered := parsersReachedUsageLimit(stdout, stderr)
-	for _, rule := range []func(string) bool{strategy.UsageLimitRule(quota), strategy.UsageLimitRecordRule(quota)} {
-		if rule == nil {
-			continue
-		}
+	if rule := strategy.UsageLimitRule(quota); rule != nil {
 		detector := newUsageLimitDetector(rule)
 		_, _ = detector.Write([]byte(rendered))
 		_, _ = detector.Write([]byte(raw))
@@ -83,7 +80,7 @@ func TestEveryShippedQuotaPhraseTriggersEveryBuiltInPreset(t *testing.T) {
 	for _, phrase := range quota.Phrases() {
 		for _, preset := range builtInQuotaPresets {
 			t.Run(preset+"/"+phrase, func(t *testing.T) {
-				strategy := strategyForPreset(preset)
+				strategy := strategyFor(preset)
 				if !strategy.AwaitsUsageLimit() {
 					t.Fatalf("%s does not await usage limits", preset)
 				}
@@ -134,22 +131,10 @@ func TestShippedQuotaPhrasesKeepEachPresetsStructuralGate(t *testing.T) {
 		}
 		for _, preset := range builtInQuotaPresets {
 			for _, echo := range echoes[preset] {
-				if classifiesUsageLimit(t, strategyForPreset(preset), quota, echo+"\n") {
+				if classifiesUsageLimit(t, strategyFor(preset), quota, echo+"\n") {
 					t.Errorf("%s recognised an echo of %q outside its terminal error: %s", preset, phrase, echo)
 				}
 			}
-		}
-	}
-}
-
-func TestCustomCommandsAndPassthroughProvidersDoNotAwaitQuotaPhrases(t *testing.T) {
-	for _, strategy := range []agentStrategy{
-		strategyFor("opencode", "opencode-wrapper {{.PromptFile}}"),
-		strategyFor("claude", "claude -p {{.PromptFile}}"),
-		strategyFor("custom", "custom-agent"),
-	} {
-		if strategy.AwaitsUsageLimit() {
-			t.Errorf("%T with a custom command awaits usage limits", strategy)
 		}
 	}
 }
@@ -160,25 +145,12 @@ func TestAnEditedQuotaVocabularyReplacesTheShippedPhrasesForEveryPreset(t *testi
 		t.Fatal(err)
 	}
 	for _, preset := range builtInQuotaPresets {
-		strategy := strategyForPreset(preset)
+		strategy := strategyFor(preset)
 		if !classifiesUsageLimit(t, strategy, edited, quotaTerminalError(t, preset, "Provider CREDITS exhausted for today")) {
 			t.Errorf("%s ignored a phrase added to the vocabulary", preset)
 		}
 		if classifiesUsageLimit(t, strategy, edited, quotaTerminalError(t, preset, "The usage limit has been reached")) {
 			t.Errorf("%s still recognises a shipped phrase the vocabulary no longer lists", preset)
-		}
-	}
-}
-
-func TestOpenCodeCustomCommandRecordRuleUsesTheVocabulary(t *testing.T) {
-	quota := shippedQuotaVocabulary(t)
-	rule := strategyFor("opencode", "opencode-wrapper {{.PromptFile}}").UsageLimitRecordRule(quota)
-	if rule == nil {
-		t.Fatal("opencode custom command has no record rule")
-	}
-	for _, phrase := range quota.Phrases() {
-		if !rule(strings.TrimSpace(quotaTerminalError(t, "opencode", phrase))) {
-			t.Errorf("opencode record rule missed %q", phrase)
 		}
 	}
 }

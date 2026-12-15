@@ -17,7 +17,6 @@ import (
 func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 	for _, tc := range []struct {
 		name, preset, model, variant, want, forbidden string
-		custom                                        bool
 	}{
 		{name: "opencode", preset: "opencode", model: "provider/model", variant: "high", want: "--model 'provider/model#high'", forbidden: "--variant"},
 		{name: "claude", preset: "claude", model: "sonnet", variant: "high", want: "--model 'sonnet' --effort 'high'", forbidden: "--variant"},
@@ -26,7 +25,6 @@ func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 		{name: "opencode-replace-suffix", preset: "opencode", model: "provider/model#old", variant: "high", want: "--model 'provider/model#high'", forbidden: "#old"},
 		{name: "opencode-retain-suffix", preset: "opencode", model: "provider/model#old", want: "--model 'provider/model#old'", forbidden: "--variant"},
 		{name: "opencode-quote-variant", preset: "opencode", model: "provider/model", variant: "high effort", want: "--model 'provider/model#high effort'", forbidden: "--variant"},
-		{name: "opencode-custom-command", preset: "opencode", variant: "high", custom: true, forbidden: "--model"},
 	} {
 		for _, review := range []bool{false, true} {
 			phase := "run"
@@ -40,9 +38,6 @@ func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 				run.preset, run.model, run.variant, run.review = tc.preset, tc.model, tc.variant, review
 				run.runFolder, run.outputWriter = filepath.Join(root, "run"), &bytes.Buffer{}
 				command := config.BuiltInAgentPresets[tc.preset].Command
-				if tc.custom {
-					command = "custom-agent {{.ModelFlag}} {{.VariantFlag}}"
-				}
 				if result := run.Run(context.Background(), &spyRenderer{}, command, prompt.RenderConfig{TaskPrompt: "task"}); result.Status != "success" {
 					t.Fatalf("run failed: %+v", result)
 				}

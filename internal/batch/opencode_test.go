@@ -245,7 +245,7 @@ func TestOpenCode_DoesNotReuseRetiredV1Identity(t *testing.T) {
 	run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
 	warnings := &bytes.Buffer{}
 	run.sessionWarning = warnings
-	session, useContinue := strategyForPreset("opencode").PrepareLaunch(run)
+	session, useContinue := strategyFor("opencode").PrepareLaunch(run)
 	if session != "" || useContinue {
 		t.Fatalf("OpenCode must start fresh for a retired v1 identity: %q %t", session, useContinue)
 	}
@@ -279,7 +279,7 @@ func TestOpenCode_ResumesBothProviderNames(t *testing.T) {
 			}
 			run := NewAgentRunWithLayout(nil, "", nil, layout)
 			run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
-			session, fallback := strategyForPreset("opencode").PrepareLaunch(run)
+			session, fallback := strategyFor("opencode").PrepareLaunch(run)
 			if session != "ses-existing" || fallback {
 				t.Fatalf("session = %q, fallback = %t; want exact v2 session", session, fallback)
 			}

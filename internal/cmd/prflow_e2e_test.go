@@ -59,7 +59,6 @@ type prFlowProviderCase struct {
 
 type prFlowAgentOptions struct {
 	container bool
-	echo      bool
 }
 
 var prFlowProviderCases = []prFlowProviderCase{
@@ -706,16 +705,13 @@ func customizePRFlowAgent(t *testing.T, repoDir string, tc prFlowProviderCase, o
 		t.Fatalf("resolve %s agent: %v", tc.name, err)
 	}
 	agent.Model = tc.model
-	var prefix strings.Builder
-	if opts.echo {
-		prefix.WriteString(`printf 'containerhostname=%s\ncontainerworkdir=%s\n' "$(hostname)" "$(pwd)" && `)
-	}
 	if opts.container {
-		prefix.WriteString(`PATH=/workspace/.sandman/bin:${PATH} `)
+		putContainerShimsOnPath(t, repoDir)
 	}
 	switch tc.name {
 	case "opencode":
-		agent.Command = prefix.String() + openCodeRunCommand(tc.model)
+		// The built-in command runs; custom commands are no longer
+		// configurable, so the model travels through the model setting.
 		pinOpenCodeToModel(&agent, tc.model)
 	default:
 		t.Fatalf("unsupported provider %q", tc.name)
@@ -1316,7 +1312,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRuns(t *testing.T) {
 		}
 		t.Logf("using provider model: %s", tc.model)
 
-		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true, echo: true})
+		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 		writeParallelPRFlowPrompt(t, repoDir, tc)
 
 		scrubGitHubEnv(t)
@@ -1497,7 +1493,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRunsAutoCapacity(t *testing.T) {
 		}
 		t.Logf("using provider model: %s", tc.model)
 
-		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true, echo: true})
+		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 		writeParallelPRFlowPrompt(t, repoDir, tc)
 
 		scrubGitHubEnv(t)
@@ -1863,7 +1859,7 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 
 func writeParallelPRFlowPrompt(t *testing.T, repoDir string, tc prFlowProviderCase) {
 	t.Helper()
-	customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true, echo: true})
+	customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 }
 
 func writeFakeGHShimParallel(t *testing.T, dir string) {

@@ -85,7 +85,7 @@ func runEffectiveParallelE2E(t *testing.T, issues []int, parallel, capacity, max
 	}
 
 	script := issueAwareAgentCommand(e2eAgentScript())
-	deps := newRunIntegrationDepsWithSandbox(config.Agent{Name: "test-agent", Command: script}, "podman", gh)
+	deps := newRunIntegrationDepsWithSandbox(config.Agent{Preset: "opencode", Command: script}, "podman", gh)
 
 	args := []string{
 		"--sandbox", "podman",

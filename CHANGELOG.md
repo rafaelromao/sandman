@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sandman init` on a host that still has OpenCode v1 scaffolds the OpenCode v2 pin and warns that worktree runs need OpenCode v2 on the host.
   - The OpenCode v1 `OPENCODE_PERMISSION` default and `--variant` launch flag are gone; the variant now rides on the model selector (`--model 'provider/model#variant'`) and OpenCode runs with `--auto`.
   - The repository's `opencode_subagent` E2E scenario and `TestOpencodeSubagentPermissionAllowAll` exercised only the v1 permission protocol and were removed.
+- **Breaking:** Custom agent providers and custom agent commands are removed. Every launch now runs a built-in preset (`opencode` or `claude`) through its agent strategy, so Sandman's model and variant flags, session handling, output parsing and usage-limit handling always apply. See ADR-0070. A config that still uses a removed key fails to load with a config-contract error that names the key and the fix. `review_command` is a separate setting and is unchanged. Migration:
+  - `agents.<name>` for a name other than `opencode`, `claude` (or the deprecated `opencode-v2`): remove the entry. To keep a different model or environment for a built-in agent, tune `agents.opencode` or `agents.claude` instead; the entry accepts only `model`, `env`, `config_dirs`, `config_files`, `keychain_auth` and `permission_mode`.
+  - `agents.<preset>.command`: remove the key. The built-in command always runs, and a former built-in command that you copied into `config.yaml` is no longer special. Replace what a wrapper command did with the tuning fields (`env` for environment variables, `permission_mode` for Claude Code's permission mode) or with the agent's own configuration.
+  - `agents.<preset>.preset` (and `agents.<preset>.name`): remove the key; the `agents` key itself names the preset.
+  - `agent` and `review_agent` that name anything but `opencode` or `claude`: set them to `opencode` or `claude`. `sandman config set agent` and `sandman config set review_agent` refuse other names. An unset `review_model` is now always the review agent preset's default model.
+  - `sandman init` offers to replace a `config.yaml` that fails this check; answer no to keep the file and edit it by hand.
+  - A launch whose agent has no built-in strategy now fails with an operational error instead of running its command unobserved. The review daemon no longer warns about custom commands, and its health-repair prompt no longer mentions `command`.
 
 ### Changed
 

@@ -13,6 +13,11 @@ worktree and Task without silently carrying forward an old conversation.
 
 ## Decision
 
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> Custom agent commands were removed, so every OpenCode launch runs the built-in
+> command and its session handling. Read "custom commands … remain unchanged"
+> below as history.
+
 The built-in OpenCode preset requests structured output and atomically stores the
 first valid session identity in each Run's `session.json`. Runtime-owned
 re-entry after an external wait and in-session lifecycle relaunch select that

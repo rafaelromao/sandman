@@ -55,7 +55,7 @@ func openCodeQuotaRecord(t *testing.T, shape string, timestamp time.Time, messag
 
 func openCodeResetAt(t *testing.T, preset string, now time.Time, stream string) time.Time {
 	t.Helper()
-	strategy := strategyForPreset(preset)
+	strategy := strategyFor(preset)
 	quota := shippedQuotaVocabulary(t)
 	stdout, stderr := strategy.NewOutputParsers(io.Discard, quota)
 	stdout.setDestination(io.Discard)
