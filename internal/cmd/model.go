@@ -13,13 +13,9 @@ import (
 // on a different built-in preset keeps its own configured model, or falls
 // back to its preset's default model. A preset that sets DefaultModelWhenUnset
 // (claude) also uses its default model when nothing is configured at all.
-// Preset-less custom providers never receive a model.
 func resolveModel(model string, cfg *config.Config, agent config.Agent) string {
 	if trimmed := strings.TrimSpace(model); trimmed != "" {
 		return trimmed
-	}
-	if agent.Preset == "" {
-		return ""
 	}
 	if defaultPreset := defaultAgentPreset(cfg); defaultPreset == "" || defaultPreset == agent.Preset {
 		if cfg != nil {
@@ -60,7 +56,7 @@ func validateRunAgentModel(cfg *config.Config, agentName, agentFlag, modelFlag s
 }
 
 // defaultAgentPreset returns the built-in preset of the config default agent,
-// or "" when the default agent is a preset-less custom provider.
+// or "" when the config names no resolvable default agent.
 func defaultAgentPreset(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
