@@ -505,18 +505,51 @@ on Linux in a loopback-only network namespace. Direct runs use `unshare` and
 Only run these explicitly, outside CI, with local credentials and Podman:
 
 ```bash
-bash scripts/local_live_provider.sh opencode
-bash scripts/local_live_provider.sh claude
+make test-local-e2e                              # every local-live scenario, in turn
+make test-local-e2e PROVIDER=opencode-claude-agent  # one scenario
+bash scripts/local_live_provider.sh opencode     # the same, without make
 ```
+
+`make test-local-e2e` delegates to `scripts/local_live_provider.sh`, which runs
+every provider of `scripts/release_scenarios.json` that has a `local_live_model`
+in manifest order, and `PROVIDER=` (`opencode`, `claude` or
+`opencode-claude-agent`) narrows it to one. The script refuses to run when `CI`
+or `GITHUB_ACTIONS` is set (exit 2), checks every CLI the provider `requires`
+against its own pin before the first scenario spends quota, runs the remaining
+scenarios when one fails, and then exits 1 naming the failed providers.
+
+| Provider | Scenario | Needs |
+|----------|----------|-------|
+| `opencode` | `TestPresetMatrixHarness_GenericRunExecutesRealTask` | OpenCode at the pin |
+| `claude` | `TestPresetMatrixHarness_RealClaudeAgentReuseSession` | Claude Code at the pin and Claude authentication |
+| `opencode-claude-agent` | `TestPresetMatrixHarness_RealOpenCodeClaudeAgent` | both CLIs at their pins and Claude authentication |
 
 OpenCode exports credentials from its standard data directory with the pinned
 CLI and imports them into a test-owned HOME, without copying session history.
 The default `opencode/big-pickle` can run without credentials or `auth.json`;
 authenticated model overrides need credentials in the v2 store. Claude uses
 `~/.claude/.credentials.json` or `CLAUDE_CODE_OAUTH_TOKEN`. Live diagnostics
-can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE` or
-`SANDMAN_TEST_MODEL_CLAUDE`. Neither command contributes release evidence.
-Provider selection `all` and full regression do not opt into live traffic.
+can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE`,
+`SANDMAN_TEST_MODEL_CLAUDE` or `SANDMAN_TEST_MODEL_OPENCODE_CLAUDE_AGENT`
+(default `claude-agent/claude-haiku-4-5-20251001`). None of these commands
+contributes release evidence. Provider selection `all` and full regression do
+not opt into live traffic.
+
+The `opencode-claude-agent` scenario initialises a Podman repository with
+`init --agent opencode --install-agents opencode,claude`, asserts both install
+lines and the `installed-agents` header (and no `default-agent` header), runs
+`run --model claude-agent/<haiku>` on the canonical real task, and asserts that
+`session.json` records the `opencode` provider. Export `CLAUDE_CODE_OAUTH_TOKEN`
+(from `claude setup-token`) to also assert that the container received it as a
+bare `--env CLAUDE_CODE_OAUTH_TOKEN` and that its value is in no `podman`
+command line (recorded by a wrapper on `PATH`) and no file under `.sandman/`.
+
+The CI-safe contracts live in `scripts/local_live_provider_test.go`: the make
+target, the CI refusal, the in-turn and `PROVIDER=` selection, the per-CLI pin
+preflight and failure reporting run against fake host tools, and the seam tests
+for the borrowed Claude auth (`TestBuildStartOptions_OpenCodeClaudeAgentModelBorrowsClaudeAuth`
+and its negatives) and the image refusal (`TestRunBatch_RefusesAnOwnedProviderModelWhoseOwnerIsNotInstalled`)
+run in ordinary CI without any live traffic.
 
 ### Blind and delegated review acceptance
 

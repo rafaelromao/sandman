@@ -21,7 +21,7 @@ An external AI coding tool (OpenCode or Claude Code) invoked by Sandman via `os/
 _Avoid_: AI model, LLM, copilot.
 
 **AgentPreset**:
-A built-in command, config source, auth profile, and default model for a known AI coding tool keyed by name (`opencode`, `claude`). `opencode` is OpenCode v2; OpenCode v1 is unsupported, and the deprecated `opencode-v2` name loads as `opencode` with a warning and is rewritten on save (ADR-0070). Declared in `config.BuiltInAgentPresets` and resolved by `config.ResolveAgentProvider`. Presets hold data only; the agent-specific run-loop behaviour for a preset is its AgentStrategy. A preset may reserve model providers that run its own CLI (`ExclusiveModelProviders`: `claude` reserves OpenCode's `claude-agent`), so only agents on that preset may use their models.
+A built-in command, config source, auth profile, and default model for a known AI coding tool keyed by name (`opencode`, `claude`). `opencode` is OpenCode v2; OpenCode v1 is unsupported, and the deprecated `opencode-v2` name loads as `opencode` with a warning and is rewritten on save (ADR-0070). Declared in `config.BuiltInAgentPresets` and resolved by `config.ResolveAgentProvider`. Presets hold data only; the agent-specific run-loop behaviour for a preset is its AgentStrategy. A preset may own model providers that run its own CLI (`OwnedModelProviders`: `claude` owns OpenCode's `claude-agent`); another agent may use their models only when the owner is among the Installed agents, and such a launch borrows the owner's container auth (ADR-0071).
 _Avoid_: Provider template, agent type.
 
 **AgentStrategy**:
@@ -37,7 +37,7 @@ A built-in agent preset (`opencode`, `claude`) together with the tuning the `age
 _Avoid_: Agent type, runner.
 
 **AgentModel**:
-A built-in agent model identifier overridden via `sandman run --model`. Each AgentPreset declares a default model (`opencode/big-pickle`, `sonnet`); the global `model` key applies only to agents that share the default agent's preset. An AgentModel whose provider another preset reserves (a `claude-agent/<model>` on any agent but `claude`) is refused by `config.ValidateAgentModel` wherever an agent and a model are paired: config load, `config set`, and the `run`, `review` and `init` flags.
+A built-in agent model identifier overridden via `sandman run --model`. Each AgentPreset declares a default model (`opencode/big-pickle`, `sonnet`); the global `model` key applies only to agents that share the default agent's preset. An AgentModel whose provider another preset owns (a `claude-agent/<model>` on any agent but `claude`) needs the owner among the Installed agents: `config.ValidateInstalled` refuses it, naming the missing agent and the `sandman init --install-agents` fix, at `run`, `review`, `config set`, `init`, every review daemon batch and the container preflight, in container sandbox modes only.
 _Avoid_: agent model, default model.
 
 **AgentRun**:
@@ -461,6 +461,10 @@ _Avoid_: cancelled, killed, terminated.
 **Issue**:
 A GitHub issue fetched via `gh` CLI. The unit of work delegated to an agent.
 _Avoid_: Ticket, story.
+
+**Installed agents**:
+The built-in agent presets the repository's sandbox image installs, chosen with `sandman init --install-agents` and recorded only in the Dockerfile's `# sandman installed-agents:` header (ADR-0071). Without the flag `init` keeps the header's agents and adds the built-in agent CLIs found on the host `PATH`, the default agent and the review agent; an explicit set must contain `agent` and `review_agent`. Container sandbox modes refuse an agent, or a model whose owner is missing, before any GitHub, worktree or container work; worktree mode and a Dockerfile without Sandman header lines enforce nothing. The `# sandman default-agent:` header is no longer written and is ignored when read.
+_Avoid_: agent image, default agent (that is the `agent` config key).
 
 **Implemented**:
 A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state.
