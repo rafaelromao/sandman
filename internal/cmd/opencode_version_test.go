@@ -34,14 +34,14 @@ func withProbe(t *testing.T, version string, err error) *int {
 }
 
 // withDockerfilePin writes a synthetic .sandman/Dockerfile at dir
-// that pins opencode-ai@version. dir is used as the repoRoot for the
+// that pins @opencode/cli@version. dir is used as the repoRoot for the
 // orchestrator; the file lives at dir/.sandman/Dockerfile.
 func withDockerfilePin(t *testing.T, dir, version string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("mkdir .sandman: %v", err)
 	}
-	content := "# sandman build-tools: go\nFROM debian:bookworm-slim\nRUN npm install -g opencode-ai@" + version + "\n"
+	content := "# sandman build-tools: go\nFROM debian:bookworm-slim\nRUN npm install -g @opencode/cli@" + version + "\n"
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(content), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
@@ -94,15 +94,23 @@ func TestWarnOpencodeVersionMismatch_NeverTouchesStdout(t *testing.T) {
 func TestParseOpencodePinFromDockerfile_ExtractsVersion(t *testing.T) {
 	content := `# sandman build-tools: go
 FROM debian:bookworm-slim
-RUN npm install -g opencode-ai@1.17.19
+RUN npm install -g @opencode/cli@2.1.2
 RUN echo hello
 `
 	version, ok := ParseOpencodePinFromDockerfile(content)
 	if !ok {
-		t.Fatalf("expected to parse opencode-ai pin, got ok=false")
+		t.Fatalf("expected to parse @opencode/cli pin, got ok=false")
 	}
-	if version != "1.17.19" {
-		t.Errorf("expected version %q, got %q", "1.17.19", version)
+	if version != "2.1.2" {
+		t.Errorf("expected version %q, got %q", "2.1.2", version)
+	}
+}
+
+// ADR-0033 compares only the @opencode/cli pin. An image from the retired
+// package has no pin to compare; container preflight rejects it instead.
+func TestParseOpencodePinFromDockerfile_IgnoresTheRetiredPackage(t *testing.T) {
+	if version, ok := ParseOpencodePinFromDockerfile("RUN npm install -g opencode-ai@1.17.19\n"); ok {
+		t.Fatalf("parsed the retired package pin %q", version)
 	}
 }
 
@@ -292,26 +300,22 @@ func TestWarnOpencodeVersionMismatch_UsesCatalogWhenNoDockerfile(t *testing.T) {
 	}
 }
 
-func TestWarnOpencodeVersionMismatch_V2Pin(t *testing.T) {
-	dir := t.TempDir()
-	withDockerfilePin(t, dir, "2.1.2")
-	path := filepath.Join(dir, ".sandman", "Dockerfile")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, bytes.ReplaceAll(data, []byte("opencode-ai"), []byte("@opencode/cli")), 0644); err != nil {
-		t.Fatal(err)
-	}
-	withProbe(t, "2.1.2", nil)
-	cmd, stderr, _ := newWarningTestCmd(t)
-	warnOpencodeVersionMismatch(cmd, "opencode-v2", "docker", dir, defaultCfgSandbox(""))
-	if stderr.Len() != 0 {
-		t.Fatalf("matching v2 image warned: %s", stderr)
-	}
-	withProbe(t, "2.1.3", nil)
-	warnOpencodeVersionMismatch(cmd, "opencode-v2", "docker", dir, defaultCfgSandbox(""))
-	if !strings.Contains(stderr.String(), "sandbox version (2.1.2)") {
-		t.Fatalf("wrong mismatch: %s", stderr)
+func TestWarnOpencodeVersionMismatch_PinnedImage(t *testing.T) {
+	for _, agent := range []string{"opencode", "opencode-v2"} {
+		t.Run(agent, func(t *testing.T) {
+			dir := t.TempDir()
+			withDockerfilePin(t, dir, "2.1.2")
+			withProbe(t, "2.1.2", nil)
+			cmd, stderr, _ := newWarningTestCmd(t)
+			warnOpencodeVersionMismatch(cmd, agent, "docker", dir, defaultCfgSandbox(""))
+			if stderr.Len() != 0 {
+				t.Fatalf("matching image warned: %s", stderr)
+			}
+			withProbe(t, "2.1.3", nil)
+			warnOpencodeVersionMismatch(cmd, agent, "docker", dir, defaultCfgSandbox(""))
+			if !strings.Contains(stderr.String(), "sandbox version (2.1.2)") {
+				t.Fatalf("wrong mismatch: %s", stderr)
+			}
+		})
 	}
 }

@@ -34,7 +34,7 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 		Long:  "Run the review daemon that polls open PRs every 30s for /sandman review comments and launches review agents.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := deps.ConfigStore.Load()
+			cfg, err := loadConfig(cmd, deps.ConfigStore)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}
@@ -46,6 +46,7 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 			mcFlag, _ := cmd.Flags().GetInt("max-containers")
 			mcSet := cmd.Flags().Changed("max-containers")
 			agentFlag, _ := cmd.Flags().GetString("agent")
+			agentFlag = canonicalAgentFlag(cmd, agentFlag)
 			modelFlag, _ := cmd.Flags().GetString("model")
 			variantFlag, _ := cmd.Flags().GetString("variant")
 			variantFlag = strings.TrimSpace(variantFlag)

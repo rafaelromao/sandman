@@ -98,7 +98,7 @@ func TestPresetMatrixHarness_GenericScaffolds(t *testing.T) {
 	}
 	t.Setenv("PATH", hostBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "generic")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "generic")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools generic failed: %v\noutput:\n%s", err, out)
 	}
@@ -173,7 +173,7 @@ func TestPresetMatrixHarness_GoScaffolds(t *testing.T) {
 	t.Chdir(repoDir)
 	initRunIntegrationRepo(t, repoDir)
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "go", "--tool-version", "latest")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "go", "--tool-version", "latest")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools go failed: %v\noutput:\n%s", err, out)
 	}
@@ -235,7 +235,7 @@ func runE2EScaffoldGo(t *testing.T, preset, dockerfileAppend string) (string, st
 	t.Chdir(repoDir)
 	initRunIntegrationRepoWithRemote(t, repoDir)
 
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "latest")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "latest")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -259,7 +259,7 @@ func TestPresetMatrixHarness_NodeScaffolds(t *testing.T) {
 	t.Chdir(repoDir)
 	initRunIntegrationRepo(t, repoDir)
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "node", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "node", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools node --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}
@@ -322,7 +322,7 @@ func runE2EScaffoldNode(t *testing.T, preset, dockerfileAppend string) (string, 
 	repoDir := t.TempDir()
 	t.Chdir(repoDir)
 	initRunIntegrationRepoWithRemote(t, repoDir)
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "lts")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "lts")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -426,21 +426,21 @@ func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir string) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	agent, err := cfg.ResolveAgentProvider("opencode-v2")
+	agent, err := cfg.ResolveAgentProvider("opencode")
 	if err != nil {
 		t.Fatalf("resolve opencode agent: %v", err)
 	}
 	agent.Model = model
-	agent.Command = `PATH=/workspace/.sandman/bin:${PATH} ` + openCodeV2RunCommand(model)
+	agent.Command = `PATH=/workspace/.sandman/bin:${PATH} ` + openCodeRunCommand(model)
 	pinOpenCodeToModel(&agent, model)
 	if cfg.AgentProviders == nil {
 		cfg.AgentProviders = map[string]config.Agent{}
 	}
-	cfg.AgentProviders["opencode-v2"] = agent
+	cfg.AgentProviders["opencode"] = agent
 	if cfg.Agents == nil {
 		cfg.Agents = map[string]config.Agent{}
 	}
-	cfg.Agents["opencode-v2"] = agent
+	cfg.Agents["opencode"] = agent
 	if err := config.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
@@ -663,7 +663,7 @@ func pinPresetMatrixHost(t *testing.T) {
 	if localLiveProvider("opencode") {
 		return
 	}
-	installInitHostVersion(t, "opencode v"+scaffold.DefaultBuiltInAgentVersion("opencode-v2"))
+	installInitHostVersion(t, "opencode v"+scaffold.DefaultBuiltInAgentVersion("opencode"))
 }
 
 func TestPresetMatrixLiveHostKeepsCredentialCLI(t *testing.T) {
@@ -746,7 +746,7 @@ func runE2EScaffold(t *testing.T, preset, toolVersion, dockerfileAppend string) 
 	repoDir := t.TempDir()
 	t.Chdir(repoDir)
 	initRunIntegrationRepoWithRemote(t, repoDir)
-	initArgs := []string{"init", "--agent", "opencode-v2", "--build-tools", preset}
+	initArgs := []string{"init", "--agent", "opencode", "--build-tools", preset}
 	if toolVersion != "" {
 		initArgs = append(initArgs, "--tool-version", toolVersion)
 	}
@@ -850,7 +850,7 @@ func runE2ERun(t *testing.T, binPath, repoDir, preset string) string {
 	}
 	baseline := strings.TrimSpace(string(baselineOut))
 
-	runArgs := []string{"run", "--sandbox", "podman", "--agent", "opencode-v2", "--template", taskTemplate, "1"}
+	runArgs := []string{"run", "--sandbox", "podman", "--agent", "opencode", "--template", taskTemplate, "1"}
 	out, err := runSandmanBinaryWithEnv(t, binPath, repoDir, ghShimDir, runArgs)
 	t.Logf("sandman run returned err=%v\noutput:\n%s", err, out)
 	if err != nil {
@@ -995,7 +995,7 @@ func TestPresetMatrixHarness_DotnetScaffolds(t *testing.T) {
 	t.Chdir(repoDir)
 	initRunIntegrationRepo(t, repoDir)
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "dotnet", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "dotnet", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools dotnet --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}
@@ -1070,7 +1070,7 @@ end
 		t.Fatalf("write mix.exs: %v", err)
 	}
 
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "lts")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "lts")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -1105,7 +1105,7 @@ end
 		t.Fatalf("write mix.exs: %v", err)
 	}
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "elixir", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "elixir", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools elixir --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}
@@ -1176,7 +1176,7 @@ func TestPresetMatrixHarness_RustScaffolds(t *testing.T) {
 		t.Fatalf("write Cargo.toml: %v", err)
 	}
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "rust", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "rust", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools rust --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}
@@ -1242,7 +1242,7 @@ func runE2EScaffoldRust(t *testing.T, preset, dockerfileAppend string) (string, 
 	if err := os.WriteFile(filepath.Join(repoDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0644); err != nil {
 		t.Fatalf("write Cargo.toml: %v", err)
 	}
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "lts")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "lts")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -1270,7 +1270,7 @@ func TestPresetMatrixHarness_JavaScaffolds(t *testing.T) {
 		t.Fatalf("write pom.xml: %v", err)
 	}
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "java", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "java", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools java --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}
@@ -1336,7 +1336,7 @@ func runE2EScaffoldJava(t *testing.T, preset, dockerfileAppend string) (string, 
 	if err := os.WriteFile(filepath.Join(repoDir, "pom.xml"), []byte("<project></project>\n"), 0644); err != nil {
 		t.Fatalf("write pom.xml: %v", err)
 	}
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "lts")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "lts")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -1364,7 +1364,7 @@ func TestPresetMatrixHarness_RubyScaffolds(t *testing.T) {
 
 	os.WriteFile(filepath.Join(repoDir, "Gemfile"), []byte("source 'https://rubygems.org'\ngem 'rails'\n"), 0644)
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "ruby", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "ruby", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools ruby failed: %v\noutput:\n%s", err, out)
 	}
@@ -1430,7 +1430,7 @@ func runE2EScaffoldRuby(t *testing.T, preset, dockerfileAppend string) (string, 
 	if err := os.WriteFile(filepath.Join(repoDir, "Gemfile"), []byte("source 'https://rubygems.org'\ngem 'rails'\n"), 0644); err != nil {
 		t.Fatalf("write Gemfile: %v", err)
 	}
-	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode-v2", "--build-tools", preset, "--tool-version", "lts")
+	runPresetMatrixInit(t, repoDir, "init", "--agent", "opencode", "--build-tools", preset, "--tool-version", "lts")
 	forcePodmanSandbox(t, repoDir)
 	runRootCommand(t, prFlowDepsForPresetMatrix(t, repoDir), "config", "set", "review_command", "/oc review")
 	if dockerfileAppend != "" {
@@ -1455,7 +1455,7 @@ func TestPresetMatrixHarness_PythonScaffolds(t *testing.T) {
 	t.Chdir(repoDir)
 	initRunIntegrationRepo(t, repoDir)
 
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode-v2", "--build-tools", "python", "--tool-version", "lts")
+	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode", "--build-tools", "python", "--tool-version", "lts")
 	if err != nil {
 		t.Fatalf("sandman init --build-tools python --tool-version lts failed: %v\noutput:\n%s", err, out)
 	}

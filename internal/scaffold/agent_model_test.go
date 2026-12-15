@@ -28,24 +28,24 @@ func TestScaffold_RefusesClaudeAgentModelsForAnotherAgentBeforeWriting(t *testin
 	}{
 		{
 			name: "--model",
-			opts: Options{BuildTools: "generic", Agent: "opencode-v2", Model: "claude-agent/sonnet"},
+			opts: Options{BuildTools: "generic", Agent: "opencode", Model: "claude-agent/sonnet"},
 			wants: []string{
-				`--model "claude-agent/sonnet" cannot run on agent "opencode-v2"`,
+				`--model "claude-agent/sonnet" cannot run on agent "opencode"`,
 				`set --agent to claude and --model to "sonnet"`,
 			},
 		},
 		{
 			name: "--review-model",
-			opts: Options{BuildTools: "generic", Agent: "opencode-v2", ReviewModel: "claude-agent/opus"},
+			opts: Options{BuildTools: "generic", Agent: "opencode", ReviewModel: "claude-agent/opus"},
 			wants: []string{
-				`--review-model "claude-agent/opus" cannot run on agent "opencode-v2"`,
+				`--review-model "claude-agent/opus" cannot run on agent "opencode"`,
 				`set --agent to claude and --review-model to "opus"`,
 			},
 		},
 		{
 			name:  "--model without --agent on the agent init picks",
 			opts:  Options{BuildTools: "generic", Model: "claude-agent/sonnet"},
-			wants: []string{`--model "claude-agent/sonnet" cannot run on agent "opencode-v2"`},
+			wants: []string{`--model "claude-agent/sonnet" cannot run on agent "opencode"`},
 		},
 	}
 	for _, tc := range cases {
@@ -61,7 +61,7 @@ func TestScaffold_RefusesClaudeAgentModelsForAnotherAgentBeforeWriting(t *testin
 }
 
 // A preserved agents.<name>.preset override decides the agent's preset: an
-// agent named claude on the opencode-v2 preset is refused a claude-agent model.
+// agent named claude on the opencode preset is refused a claude-agent model.
 func TestScaffold_ReInitHonorsPreservedPresetOverride(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}
@@ -69,7 +69,7 @@ func TestScaffold_ReInitHonorsPreservedPresetOverride(t *testing.T) {
 		t.Fatalf("first scaffold: %v", err)
 	}
 	configPath := filepath.Join(dir, ".sandman", "config.yaml")
-	override := "agent: opencode-v2\nmodel: openai/gpt-6-luna\nagents:\n  claude:\n    preset: opencode-v2\n"
+	override := "agent: opencode\nmodel: openai/gpt-6-luna\nagents:\n  claude:\n    preset: opencode\n"
 	if err := os.WriteFile(configPath, []byte(override), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +111,8 @@ func TestScaffold_ReInitRefusingClaudeAgentModelKeepsTheScaffold(t *testing.T) {
 	}
 	configBefore, dockerfileBefore := read("config.yaml"), read("Dockerfile")
 
-	err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2", Model: "claude-agent/sonnet"}, &fakePrompter{confirm: true})
-	requireRefusal(t, err, `--model "claude-agent/sonnet" cannot run on agent "opencode-v2"`)
+	err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode", Model: "claude-agent/sonnet"}, &fakePrompter{confirm: true})
+	requireRefusal(t, err, `--model "claude-agent/sonnet" cannot run on agent "opencode"`)
 	if read("config.yaml") != configBefore {
 		t.Error("a refused re-init changed config.yaml")
 	}

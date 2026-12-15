@@ -60,8 +60,8 @@ func testCustomReviewCommandUsageLimit(t *testing.T, printRecord string, code in
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(base, "config.yaml")
-	content := "review_agent: opencode-v2\nreview_model: openai/test\nsandbox: worktree\nworktree_dir: " + filepath.Join(t.TempDir(), "worktrees") +
-		"\nagents:\n  opencode-v2:\n    command: >-\n      printf 'x\\n' >> " + launches + "; sh " + agentScript + "\n"
+	content := "review_agent: opencode\nreview_model: openai/test\nsandbox: worktree\nworktree_dir: " + filepath.Join(t.TempDir(), "worktrees") +
+		"\nagents:\n  opencode:\n    command: >-\n      printf 'x\\n' >> " + launches + "; sh " + agentScript + "\n"
 	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

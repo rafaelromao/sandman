@@ -23,7 +23,7 @@ func NewStrandedCmd(deps Dependencies) *cobra.Command {
 than the directory name expects, and print a remediation command for each.
 Non-destructive: never checks out branches or removes worktrees.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := deps.ConfigStore.Load()
+			cfg, err := loadConfig(cmd, deps.ConfigStore)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}

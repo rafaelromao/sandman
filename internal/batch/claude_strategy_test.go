@@ -268,7 +268,6 @@ func TestStrategiesWithoutResetSupportUseFallback(t *testing.T) {
 	}{
 		{name: "custom Claude command", strategy: strategyFor("claude", "claude -p {{.PromptFile}}")},
 		{name: "custom OpenCode command", strategy: strategyFor("opencode", "opencode-wrapper {{.PromptFile}}")},
-		{name: "custom OpenCode v2 command", strategy: strategyFor("opencode-v2", "opencode2-wrapper {{.PromptFile}}")},
 		{name: "passthrough", strategy: strategyFor("custom", "custom-agent")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

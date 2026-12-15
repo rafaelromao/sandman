@@ -36,12 +36,12 @@ func TestDaemon_WarnsAtStartWhenTheReviewAgentRunsACustomCommand(t *testing.T) {
 		lost  []string
 		quiet bool
 	}{
-		{name: "opencode-v2", cfg: reviewerConfig("opencode-v2", config.Agent{Command: "opencode run"}),
+		{name: "opencode", cfg: reviewerConfig("opencode", config.Agent{Command: "opencode run"}),
 			lost: []string{"model or variant flags", "session", "parse its output", "usage limits"}},
 		{name: "aliased claude", cfg: reviewerConfig("reviewer", config.Agent{Preset: "claude", Command: "claude -p"}),
 			lost: []string{"credentials", "permission_mode"}},
-		{name: "built-in", cfg: reviewerConfig("opencode-v2", config.Agent{}), quiet: true},
-		{name: "former built-in", cfg: reviewerConfig("opencode-v2", config.Agent{Command: config.BuiltInAgentPresets["opencode-v2"].FormerCommands[0]}), quiet: true},
+		{name: "built-in", cfg: reviewerConfig("opencode", config.Agent{}), quiet: true},
+		{name: "former built-in", cfg: reviewerConfig("opencode", config.Agent{Command: config.BuiltInAgentPresets["opencode"].FormerCommands[0]}), quiet: true},
 		{name: "provider without a preset", cfg: reviewerConfig("mine", config.Agent{Command: "mine"}), quiet: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
