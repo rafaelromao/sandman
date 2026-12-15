@@ -1,0 +1,137 @@
+package config
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// InstalledAgents is the set of built-in agent presets a container image
+// installs: the `# sandman installed-agents:` header of its Dockerfile.
+//
+// The zero value is unenforced and allows everything. It stands for worktree
+// sandbox mode, where host tools and credentials are the user's responsibility,
+// and for a Dockerfile that carries no Sandman header, which Sandman treats as
+// an opaque custom file.
+type InstalledAgents struct {
+	presets  []string
+	enforced bool
+}
+
+// EnforceInstalledAgents returns the enforced set of the given presets. Names
+// are canonicalized and de-duplicated, keeping the first occurrence's order.
+// An empty list is an enforced empty set that allows no agent.
+func EnforceInstalledAgents(presets []string) InstalledAgents {
+	set := InstalledAgents{enforced: true}
+	for _, preset := range presets {
+		preset = CanonicalAgentName(strings.TrimSpace(preset))
+		if preset != "" && !slices.Contains(set.presets, preset) {
+			set.presets = append(set.presets, preset)
+		}
+	}
+	return set
+}
+
+// Enforced reports whether the set restricts anything.
+func (i InstalledAgents) Enforced() bool { return i.enforced }
+
+// Presets returns the installed presets in header order.
+func (i InstalledAgents) Presets() []string { return slices.Clone(i.presets) }
+
+// Has reports whether preset may be used: always for an unenforced set.
+func (i InstalledAgents) Has(preset string) bool {
+	return !i.enforced || slices.Contains(i.presets, CanonicalAgentName(strings.TrimSpace(preset)))
+}
+
+// ModelProviderOwner returns the built-in preset that owns the provider of
+// model (the part before its first "/"): the preset whose CLI the provider
+// starts, which a model of that provider needs installed.
+func ModelProviderOwner(model string) (string, bool) {
+	provider, _, ok := strings.Cut(strings.TrimSpace(model), "/")
+	if !ok {
+		return "", false
+	}
+	provider = strings.TrimSpace(provider)
+	names := make([]string, 0, len(BuiltInAgentPresets))
+	for name := range BuiltInAgentPresets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if slices.Contains(BuiltInAgentPresets[name].OwnedModelProviders, provider) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// ValidateInstalled refuses an agent, or a model whose provider another preset
+// owns, when the preset it needs is not among the installed agents. An agent
+// may use an owned provider's model only when the owner is installed, because
+// the launch borrows the owner's CLI and credentials. The error names the
+// missing agent and the `sandman init --install-agents` fix. An unenforced set
+// accepts everything. keys name what to change: flags or config keys.
+func ValidateInstalled(keys AgentModelKeys, agentName string, agent Agent, model string, installed InstalledAgents) error {
+	if !installed.Enforced() {
+		return nil
+	}
+	if agent.Preset != "" && !installed.Has(agent.Preset) {
+		label := keys.Agent
+		if label == "" {
+			label = "agent"
+		}
+		return fmt.Errorf("%s %q is not installed in the sandbox image (installed agents: %s); %s",
+			label, agentName, installedList(installed), installHint(installed, agent.Preset))
+	}
+	model = strings.TrimSpace(model)
+	owner, ok := ModelProviderOwner(model)
+	if !ok || owner == agent.Preset || installed.Has(owner) {
+		return nil
+	}
+	label := keys.Model
+	if label == "" {
+		label = "model"
+	}
+	provider, _, _ := strings.Cut(model, "/")
+	return fmt.Errorf("%s %q on agent %q needs the %s agent in the sandbox image: the %s provider runs the %s CLI (installed agents: %s); %s",
+		label, model, agentName, owner, provider, BuiltInAgentPresets[owner].DisplayName, installedList(installed), installHint(installed, owner))
+}
+
+func installedList(installed InstalledAgents) string {
+	if len(installed.presets) == 0 {
+		return "none"
+	}
+	return strings.Join(installed.presets, ", ")
+}
+
+// installHint is the fix for a missing agent: init with the installed agents
+// plus the missing one.
+func installHint(installed InstalledAgents, missing string) string {
+	return fmt.Sprintf("re-run `sandman init --install-agents %s`", strings.Join(append(installed.Presets(), missing), ","))
+}
+
+// ValidateInstalled checks the pairings the config makes against the installed
+// agents: agent with model, and the review agent with review_model.
+func (c *Config) ValidateInstalled(installed InstalledAgents) error {
+	if !installed.Enforced() {
+		return nil
+	}
+	for _, pairing := range []struct {
+		keys         AgentModelKeys
+		agent, model string
+	}{
+		{AgentModelKeys{Agent: "agent", Model: "model"}, c.DefaultAgent, c.DefaultModel},
+		{AgentModelKeys{Agent: "review_agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.DefaultReviewModel},
+	} {
+		name := strings.TrimSpace(pairing.agent)
+		agent, err := c.ResolveAgentProvider(name)
+		if err != nil {
+			agent = Agent{}
+		}
+		if err := ValidateInstalled(pairing.keys, name, agent, pairing.model, installed); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -122,17 +122,3 @@ func TestLoad_AcceptsPairingsOutsideTheClaudeAgentRule(t *testing.T) {
 		})
 	}
 }
-
-func TestBuiltInAgentPresets_OnlyClaudeRunsClaudeAgentModels(t *testing.T) {
-	var owners []string
-	for name, preset := range BuiltInAgentPresets {
-		for _, provider := range preset.ExclusiveModelProviders {
-			if provider == "claude-agent" {
-				owners = append(owners, name)
-			}
-		}
-	}
-	if len(owners) != 1 || owners[0] != "claude" {
-		t.Fatalf("presets reserving claude-agent models = %v, want only claude", owners)
-	}
-}

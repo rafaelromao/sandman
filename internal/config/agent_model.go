@@ -15,7 +15,7 @@ type AgentModelKeys struct {
 }
 
 // ValidateAgentModel refuses model on agent when the model's provider is one
-// that only another built-in preset may run (AgentPreset.ExclusiveModelProviders).
+// that only another built-in preset may run (AgentPreset.OwnedModelProviders).
 // OpenCode v2's claude-agent provider, for one, starts the Claude Code CLI,
 // which only the claude preset installs and keeps signed in.
 func ValidateAgentModel(keys AgentModelKeys, agentName string, agent Agent, model string) error {
@@ -48,7 +48,7 @@ func exclusiveModelProviderOwner(model string) (string, AgentPreset, bool) {
 	sort.Strings(names)
 	for _, name := range names {
 		preset := BuiltInAgentPresets[name]
-		if slices.Contains(preset.ExclusiveModelProviders, provider) {
+		if slices.Contains(preset.OwnedModelProviders, provider) {
 			return name, preset, true
 		}
 	}
