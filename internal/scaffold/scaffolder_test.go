@@ -3416,7 +3416,7 @@ func TestValidateDockerfileMetadata_AllowsGoPreset(t *testing.T) {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
 
-	if err := ValidateDockerfileMetadata(dir, "go", "opencode", []string{"opencode"}); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "go", []string{"opencode"}); err != nil {
 		t.Fatalf("validate metadata: %v", err)
 	}
 }

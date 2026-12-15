@@ -56,7 +56,7 @@ func TestValidateDockerfileMetadata_RejectsAnOpenCodeV1Install(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := writeSandmanDockerfile(t, dockerfile)
 
-			err := ValidateDockerfileMetadata(dir, "generic", "", nil)
+			err := ValidateDockerfileMetadata(dir, "generic", nil)
 
 			if err == nil || !strings.Contains(err.Error(), retiredOpenCodeMessage) {
 				t.Fatalf("error = %v, want %q", err, retiredOpenCodeMessage)
@@ -77,7 +77,7 @@ func TestValidateDockerfileMetadata_AcceptsDockerfilesThatOnlyMentionOpenCodeV1(
 		t.Run(name, func(t *testing.T) {
 			dir := writeSandmanDockerfile(t, dockerfile)
 
-			if err := ValidateDockerfileMetadata(dir, "generic", "", nil); err != nil {
+			if err := ValidateDockerfileMetadata(dir, "generic", nil); err != nil {
 				t.Fatalf("validate: %v", err)
 			}
 		})
@@ -87,12 +87,12 @@ func TestValidateDockerfileMetadata_AcceptsDockerfilesThatOnlyMentionOpenCodeV1(
 func TestValidateDockerfileMetadata_AcceptsTheOpenCodeV2AliasHeaders(t *testing.T) {
 	dir := writeSandmanDockerfile(t, "# sandman build-tools: generic\n# sandman default-agent: opencode-v2\n# sandman installed-agents: opencode-v2\nFROM debian:bookworm-slim\nRUN npm install -g @opencode/cli@2.1.2\n")
 
-	if err := ValidateDockerfileMetadata(dir, "generic", "opencode", []string{"opencode"}); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", []string{"opencode"}); err != nil {
 		t.Fatalf("an image built for the opencode-v2 spelling must pass preflight: %v", err)
 	}
 	meta, found, err := readDockerfileMetadata(filepath.Join(dir, ".sandman", "Dockerfile"))
-	if err != nil || !found || meta.DefaultAgent != "opencode" || !reflect.DeepEqual(meta.InstalledAgents, []string{"opencode"}) {
-		t.Fatalf("metadata = %+v, %t, %v; want the canonical agent names", meta, found, err)
+	if err != nil || !found || !reflect.DeepEqual(meta.InstalledAgents, []string{"opencode"}) {
+		t.Fatalf("metadata = %+v, %t, %v; want the canonical installed agent names", meta, found, err)
 	}
 }
 

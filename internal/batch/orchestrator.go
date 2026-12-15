@@ -2513,12 +2513,7 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		}
 	}
 
-	defaultAgent := strings.TrimSpace(cfg.DefaultAgent)
-	if defaultAgent == "" {
-		defaultAgent = strings.TrimSpace(cfg.Agent)
-	}
-	expectedDefaultAgent, requiredAgents := dockerfileAgentExpectations(defaultAgent, req.Agent, agentCfg)
-	if err := scaffold.ValidateDockerfileMetadata(repoRoot, cfg.BuildTools, expectedDefaultAgent, requiredAgents); err != nil {
+	if err := scaffold.ValidateDockerfileMetadata(repoRoot, cfg.BuildTools, requiredDockerfileAgents(agentCfg)); err != nil {
 		return nil, err
 	}
 
@@ -2705,20 +2700,13 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 	_ = eventLog.Log(event)
 }
 
-// dockerfileAgentExpectations returns what a container run requires of the
-// Dockerfile metadata. The image must install the run agent's preset. The
-// default-agent header is compared with config only when the run uses the
-// config default agent: a run that selects another agent with --agent does not
-// depend on the default agent at all.
-func dockerfileAgentExpectations(defaultAgent, runAgent string, runAgentCfg config.Agent) (string, []string) {
-	var required []string
-	if runAgentCfg.Preset != "" {
-		required = []string{runAgentCfg.Preset}
+// requiredDockerfileAgents returns the agent presets a container run needs the
+// image to install: the preset of the run's agent.
+func requiredDockerfileAgents(runAgentCfg config.Agent) []string {
+	if runAgentCfg.Preset == "" {
+		return nil
 	}
-	if runAgent = strings.TrimSpace(runAgent); runAgent != "" && runAgent != defaultAgent {
-		return "", required
-	}
-	return defaultAgent, required
+	return []string{runAgentCfg.Preset}
 }
 
 // buildStartOptions resolves container start options for agentCfg.

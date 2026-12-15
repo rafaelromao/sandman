@@ -48,7 +48,7 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	if !strings.Contains(summary.String(), "Agent:    @anthropic-ai/claude-code@2.1.283") {
 		t.Errorf("init summary = %q, want the claude package pin", summary.String())
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "claude", []string{"claude"}); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", []string{"claude"}); err != nil {
 		t.Fatalf("scaffolded claude Dockerfile does not validate: %v", err)
 	}
 }
@@ -140,12 +140,12 @@ func TestValidateDockerfileMetadata_RequiresEveryRunAgent(t *testing.T) {
 		{name: "opencode image, claude run", installed: "opencode", required: []string{"opencode", "claude"}, wantErr: `does not include agent "claude"`},
 		{name: "both agents installed, claude run", installed: "opencode, claude", required: []string{"opencode", "claude"}},
 		{name: "both agents installed, opencode run", installed: "claude,opencode", required: []string{"opencode"}},
-		{name: "no requirement falls back to default agent", installed: "opencode", required: nil},
+		{name: "no requirement checks no agent", installed: "", required: nil},
 		{name: "missing header", installed: "", required: []string{"opencode"}, wantErr: `does not include agent "opencode"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateDockerfileMetadata(write(t, tt.installed), "generic", "opencode", tt.required)
+			err := ValidateDockerfileMetadata(write(t, tt.installed), "generic", tt.required)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("validate: %v", err)
@@ -159,7 +159,7 @@ func TestValidateDockerfileMetadata_RequiresEveryRunAgent(t *testing.T) {
 	}
 }
 
-func TestValidateDockerfileMetadata_RunOnAnotherAgentSkipsDefaultAgentHeader(t *testing.T) {
+func TestValidateDockerfileMetadata_IgnoresTheDefaultAgentHeader(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,14 +168,14 @@ func TestValidateDockerfileMetadata_RunOnAnotherAgentSkipsDefaultAgentHeader(t *
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "go", "", []string{"claude"}); err != nil {
-		t.Fatalf("claude run against a claude image with an opencode config default: %v", err)
+	if err := ValidateDockerfileMetadata(dir, "go", []string{"claude"}); err != nil {
+		t.Fatalf("claude run against a claude image: %v", err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "go", "opencode", []string{"opencode"}); err == nil || !strings.Contains(err.Error(), `default-agent "claude" does not match config default agent "opencode"`) {
-		t.Fatalf("default-agent run error = %v, want default-agent drift", err)
-	}
-	if err := ValidateDockerfileMetadata(dir, "go", "", []string{"opencode"}); err == nil || !strings.Contains(err.Error(), `does not include agent "opencode"`) {
+	if err := ValidateDockerfileMetadata(dir, "go", []string{"opencode"}); err == nil || !strings.Contains(err.Error(), `does not include agent "opencode"`) {
 		t.Fatalf("opencode run against a claude-only image error = %v, want installed-agents drift", err)
+	}
+	if err := ValidateDockerfileMetadata(dir, "go", nil); err != nil {
+		t.Fatalf("a stale default-agent header must never fail validation: %v", err)
 	}
 }
 
@@ -215,7 +215,7 @@ func TestScaffold_ReInitWithAgentSwitchesPreservedConfig(t *testing.T) {
 	if !strings.Contains(out.String(), "Updated .sandman/config.yaml: agent=claude, model=sonnet, review_agent=claude, review_model=sonnet") {
 		t.Fatalf("init output = %q, want the config update line", out.String())
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", cfg.DefaultAgent, []string{"claude"}); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", []string{"claude"}); err != nil {
 		t.Fatalf("re-initialised Dockerfile does not match config: %v", err)
 	}
 

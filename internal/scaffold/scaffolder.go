@@ -2921,18 +2921,15 @@ func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVer
 // tool-version and mise-version are intentionally not validated here because
 // runtime config has no canonical pinned value to compare against.
 //
-// expectedDefaultAgent is compared with the default-agent header; an empty
-// value skips that comparison, which callers use for a run whose agent is not
-// the config default agent. requiredAgents names the built-in agent presets
-// the run needs inside the image; the installed-agents header must contain
-// each of them, so a run whose agent is missing from the image fails before
-// any container starts. When requiredAgents is empty and expectedDefaultAgent
-// is a built-in preset, that preset is required.
-func ValidateDockerfileMetadata(repoRoot, expectedBuildTools, expectedDefaultAgent string, requiredAgents []string) error {
+// requiredAgents names the built-in agent presets the run needs inside the
+// image; the installed-agents header, the only record of what the image
+// installs, must contain each of them, so a run whose agent is missing from the
+// image fails before any container starts. A `# sandman default-agent:` header
+// written by an earlier Sandman is ignored.
+func ValidateDockerfileMetadata(repoRoot, expectedBuildTools string, requiredAgents []string) error {
 	if strings.TrimSpace(expectedBuildTools) == "" {
 		expectedBuildTools = defaultBuildToolsPreset
 	}
-	expectedDefaultAgent = config.CanonicalAgentName(strings.TrimSpace(expectedDefaultAgent))
 	layout := paths.NewLayout(&config.Config{}, repoRoot)
 	dockerfilePath := layout.DockerfilePath()
 	if err := rejectRetiredOpenCodeInstall(dockerfilePath); err != nil {
@@ -2947,12 +2944,6 @@ func ValidateDockerfileMetadata(repoRoot, expectedBuildTools, expectedDefaultAge
 	}
 	if meta.BuildToolsPreset != expectedBuildTools {
 		return fmt.Errorf("scaffold metadata drift: Dockerfile build-tools %q does not match expected %q", meta.BuildToolsPreset, expectedBuildTools)
-	}
-	if expectedDefaultAgent != "" && meta.DefaultAgent != expectedDefaultAgent {
-		return fmt.Errorf("scaffold metadata drift: Dockerfile default-agent %q does not match config default agent %q", meta.DefaultAgent, expectedDefaultAgent)
-	}
-	if _, ok := config.BuiltInAgentPresets[expectedDefaultAgent]; ok && len(requiredAgents) == 0 {
-		requiredAgents = []string{expectedDefaultAgent}
 	}
 	for _, agent := range requiredAgents {
 		agent = config.CanonicalAgentName(strings.TrimSpace(agent))
@@ -3047,7 +3038,6 @@ func installsRetiredOpenCode(instruction string) bool {
 
 type dockerfileMetadata struct {
 	BuildToolsPreset string
-	DefaultAgent     string
 	InstalledAgents  []string
 	GoVersion        string
 	NodeVersion      string
@@ -3106,8 +3096,6 @@ func readDockerfileMetadata(path string) (dockerfileMetadata, bool, error) {
 		switch strings.TrimSpace(strings.ToLower(key)) {
 		case "build-tools":
 			meta.BuildToolsPreset = strings.TrimSpace(value)
-		case "default-agent":
-			meta.DefaultAgent = config.CanonicalAgentName(strings.TrimSpace(value))
 		case "installed-agents":
 			parts := strings.Split(strings.TrimSpace(value), ",")
 			meta.InstalledAgents = meta.InstalledAgents[:0]
