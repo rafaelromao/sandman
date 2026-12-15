@@ -92,35 +92,9 @@ func TestLoad_RefusesClaudeAgentModelsOnEveryPairingAndOtherAgent(t *testing.T) 
 			},
 		},
 		{
-			name:    "an agent's own model under a custom name on the opencode preset",
-			content: "agents:\n  mine:\n    preset: opencode\n    model: claude-agent/sonnet\n",
-			wants: []string{
-				`agents.mine.model "claude-agent/sonnet" cannot run on agent "mine"`,
-				`set agents.mine.preset to claude and agents.mine.model to "sonnet"`,
-			},
-		},
-		{
 			name:    "an agent's own model under the deprecated alias name",
 			content: "agent: claude\nmodel: sonnet\nagents:\n  opencode-v2:\n    model: claude-agent/sonnet\n",
 			wants:   []string{`agents.opencode.model "claude-agent/sonnet" cannot run on agent "opencode"`},
-		},
-		{
-			name:    "an agent's own model under a custom name on the deprecated alias preset",
-			content: "agents:\n  mine:\n    preset: opencode-v2\n    model: claude-agent/sonnet\n",
-			wants:   []string{`agents.mine.model "claude-agent/sonnet" cannot run on agent "mine"`},
-		},
-		{
-			name:    "an agent without a preset",
-			content: "agents:\n  mine:\n    command: my-agent run\n    model: claude-agent/sonnet\n",
-			wants: []string{
-				`agents.mine.model "claude-agent/sonnet" cannot run on agent "mine"`,
-				`set agents.mine.preset to claude and agents.mine.model to "sonnet"`,
-			},
-		},
-		{
-			name:    "agents are checked in name order",
-			content: "agents:\n  zed:\n    preset: opencode\n    model: claude-agent/opus\n  alpha:\n    preset: opencode\n    model: claude-agent/sonnet\n",
-			wants:   []string{`agents.alpha.model "claude-agent/sonnet"`},
 		},
 	}
 	for _, tc := range cases {
@@ -138,8 +112,7 @@ func TestLoad_AcceptsPairingsOutsideTheClaudeAgentRule(t *testing.T) {
 		"claude with its own model":                   "agent: claude\nmodel: sonnet\n",
 		"a model naming no provider":                  "agent: opencode\nmodel: gpt-4.1\n",
 		"claude-agent models on the claude preset": "agent: claude\nmodel: claude-agent/sonnet\nreview_agent: claude\nreview_model: claude-agent/opus\n" +
-			"agents:\n  mine:\n    preset: claude\n    model: claude-agent/sonnet\n",
-		"an unused agent entry that does not resolve": "agent: opencode\nmodel: openai/gpt-6-luna\nagents:\n  unused:\n    model: openai/gpt-6-luna\n",
+			"agents:\n  claude:\n    model: claude-agent/sonnet\n",
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {

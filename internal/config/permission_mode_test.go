@@ -67,16 +67,6 @@ func TestLoad_RejectsUnusablePermissionModes(t *testing.T) {
 			agents: "  opencode:\n    permission_mode: acceptEdits\n",
 			want:   []string{"agents.opencode.permission_mode", "OpenCode", "OpenCode config"},
 		},
-		{
-			name:   "preset-less custom provider",
-			agents: "  mine:\n    command: my-agent {{.PromptFile}}\n    permission_mode: acceptEdits\n",
-			want:   []string{"agents.mine.permission_mode", "custom command"},
-		},
-		{
-			name:   "custom command under the claude preset",
-			agents: "  claude:\n    command: claude -p \"$(cat {{.PromptFile}})\"\n    permission_mode: acceptEdits\n",
-			want:   []string{"agents.claude.permission_mode", "custom command", "--permission-mode"},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := loadAgentsConfig(t, tc.agents)

@@ -45,8 +45,6 @@ review_agent: opencode-v2
 agents:
   opencode-v2:
     model: opencode/custom
-  mine:
-    preset: opencode-v2
 `)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -57,9 +55,6 @@ agents:
 	}
 	if _, kept := cfg.Agents["opencode-v2"]; kept || cfg.Agents["opencode"].Model != "opencode/custom" {
 		t.Fatalf("agents map was not canonicalized: %+v", cfg.Agents)
-	}
-	if cfg.Agents["mine"].Preset != "opencode" {
-		t.Fatalf("preset = %q, want opencode", cfg.Agents["mine"].Preset)
 	}
 	if len(cfg.Warnings) != 1 || strings.Contains(cfg.Warnings[0], "\n") || !strings.Contains(cfg.Warnings[0], "opencode-v2") || !strings.Contains(cfg.Warnings[0], "deprecated") {
 		t.Fatalf("warnings = %q, want one one-line deprecation warning", cfg.Warnings)

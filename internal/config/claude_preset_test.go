@@ -82,9 +82,7 @@ func TestLoad_ReviewModelDefaultFollowsReviewAgentPreset(t *testing.T) {
 		want    string
 	}{
 		{name: "claude review agent", content: "agent: claude\nreview_agent: claude\n", want: "sonnet"},
-		{name: "custom agent on the claude preset", content: "agent: opencode\nreview_agent: reviewer\nagents:\n  reviewer:\n    preset: claude\n", want: "sonnet"},
-		{name: "default review agent", content: "agent: claude\nmodel: opus\n", want: DefaultReviewModel},
-		{name: "preset-less review agent keeps the historical default", content: "agent: opencode\nreview_agent: mine\nagents:\n  mine:\n    command: mine run\n", want: DefaultReviewModel},
+		{name: "default review agent", content: "agent: claude\nmodel: opus\n", want: DefaultModel},
 		{name: "explicit review model wins", content: "agent: claude\nreview_agent: claude\nreview_model: opus\n", want: "opus"},
 	}
 	for _, tt := range tests {

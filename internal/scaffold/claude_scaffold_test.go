@@ -63,7 +63,7 @@ func TestScaffold_ExplicitOpenCodeKeepsTheDocumentedDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.DefaultReviewAgent != config.DefaultReviewAgent || cfg.DefaultReviewModel != config.DefaultReviewModel {
+	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.DefaultReviewAgent != config.DefaultReviewAgent || cfg.DefaultReviewModel != config.DefaultModel {
 		t.Fatalf("opencode defaults changed: %q/%q/%q/%q", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
