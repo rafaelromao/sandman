@@ -3094,7 +3094,8 @@ func ValidateDockerfileMetadata(repoRoot, expectedBuildTools string, requiredAge
 		if agent == "" || slices.Contains(meta.InstalledAgents, agent) {
 			continue
 		}
-		return fmt.Errorf("scaffold metadata drift: Dockerfile installed-agents %v does not include agent %q; install it in .sandman/Dockerfile and add it to the \"# sandman installed-agents:\" header", meta.InstalledAgents, agent)
+		return fmt.Errorf("scaffold metadata drift: Dockerfile installed-agents %v does not include agent %q; re-run `sandman init --install-agents %s`",
+			meta.InstalledAgents, agent, strings.Join(append(slices.Clone(meta.InstalledAgents), agent), ","))
 	}
 	return validateCACertMetadata(layout.SandmanDir, meta.CACerts)
 }
@@ -3285,4 +3286,30 @@ func readDockerfileMetadata(path string) (dockerfileMetadata, bool, error) {
 		return dockerfileMetadata{}, false, fmt.Errorf("scan Dockerfile metadata: %w", err)
 	}
 	return meta, found, nil
+}
+
+// InstalledAgentsFor returns the agents the repository's sandbox image
+// installs, read from the `# sandman installed-agents:` header of
+// .sandman/Dockerfile. See InstalledAgentsAt.
+func InstalledAgentsFor(repoRoot, sandboxMode string) config.InstalledAgents {
+	if strings.TrimSpace(repoRoot) == "" {
+		return config.InstalledAgents{}
+	}
+	return InstalledAgentsAt(paths.NewLayout(&config.Config{}, repoRoot).DockerfilePath(), sandboxMode)
+}
+
+// InstalledAgentsAt returns the agents the Dockerfile at dockerfilePath
+// installs. The result is unenforced, so nothing is refused, in worktree
+// sandbox mode (host tools and credentials are the user's responsibility),
+// for a missing or unreadable Dockerfile, and for a Dockerfile without Sandman
+// header lines, which is an opaque custom file.
+func InstalledAgentsAt(dockerfilePath, sandboxMode string) config.InstalledAgents {
+	if strings.TrimSpace(sandboxMode) == "worktree" {
+		return config.InstalledAgents{}
+	}
+	meta, found, err := readDockerfileMetadata(dockerfilePath)
+	if err != nil || !found {
+		return config.InstalledAgents{}
+	}
+	return config.EnforceInstalledAgents(meta.InstalledAgents)
 }

@@ -109,6 +109,10 @@ type Agent struct {
 	// preset's built-in permission handling; set, it is the custom mode every
 	// launch renders.
 	PermissionMode string `yaml:"permission_mode,omitempty"`
+	// Borrows are the agents whose container auth this launch borrows: the
+	// owners of the model's provider (see WithBorrowedAuth). It is resolved per
+	// launch in container modes and is never configuration.
+	Borrows []Agent `yaml:"-"`
 }
 
 // AgentPreset defines the built-in defaults for a provider preset.
@@ -544,9 +548,6 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	if err := validatePermissionModes(cfg.Agents); err != nil {
-		return nil, fmt.Errorf("validate config: %w", err)
-	}
-	if err := cfg.ValidateAgentModels(); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	return &cfg, nil

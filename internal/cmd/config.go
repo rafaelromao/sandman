@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
@@ -81,10 +84,14 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 			if err := cfg.SetValue(args[0], args[1]); err != nil {
 				return err
 			}
-			// The change is checked whole, as Load checks the file, so a
-			// refused pairing is never saved.
-			if err := cfg.ValidateAgentModels(); err != nil {
-				return err
+			// An agent or model the image does not support is refused before
+			// anything is saved, so the fix is never blocked by the setting it
+			// repairs: only the four keys that choose an agent or a model are
+			// checked, and worktree mode skips the check.
+			if choosesAgentOrModel(args[0]) {
+				if err := cfg.ValidateInstalled(installedAgentsOfStore(store, cfg)); err != nil {
+					return err
+				}
 			}
 
 			// The shared skill tree is repository-independent: skills read
@@ -97,4 +104,26 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// choosesAgentOrModel reports whether a config key selects an agent or a model,
+// which the image must support in container sandbox modes.
+func choosesAgentOrModel(key string) bool {
+	switch strings.TrimSpace(key) {
+	case "agent", "review_agent", "model", "review_model":
+		return true
+	}
+	return false
+}
+
+// installedAgentsOfStore reads the agents the sandbox image installs from the
+// Dockerfile next to the config file, as the scaffold lays them out in
+// .sandman/. A store that is not a file has no image to check against.
+func installedAgentsOfStore(store config.Store, cfg *config.Config) config.InstalledAgents {
+	fileStore, ok := store.(*config.FileStore)
+	if !ok {
+		return config.InstalledAgents{}
+	}
+	dockerfile := filepath.Join(filepath.Dir(fileStore.Path), "Dockerfile")
+	return scaffold.InstalledAgentsAt(dockerfile, effectiveSandboxMode("", cfg))
 }

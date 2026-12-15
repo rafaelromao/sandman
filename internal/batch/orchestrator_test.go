@@ -7804,7 +7804,7 @@ func TestOrchestrator_ReviewAgentMissingFromImageFailsBeforeBuild(t *testing.T) 
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("create .sandman: %v", err)
 	}
-	dockerfile := "# sandman build-tools: generic\n# sandman default-agent: opencode\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"
+	dockerfile := "# sandman build-tools: generic\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(dockerfile), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
@@ -7828,7 +7828,7 @@ func TestOrchestrator_ReviewAgentMissingFromImageFailsBeforeBuild(t *testing.T) 
 	)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Agent: cfg.EffectiveReviewAgent(), Review: true, Sandbox: "podman"})
-	if err == nil || !strings.Contains(err.Error(), `does not include agent "claude"`) {
+	if err == nil || !strings.Contains(err.Error(), `agent "claude" is not installed in the sandbox image`) {
 		t.Fatalf("expected missing review-agent preset error, got: %v", err)
 	}
 	if starter.buildImageCount != 0 || starter.startCalled {

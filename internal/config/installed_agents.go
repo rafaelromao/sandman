@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+// AgentModelKeys name the config keys or command-line flags an agent and its
+// model come from, so a refused pairing names what to change.
+type AgentModelKeys struct {
+	Agent string
+	Model string
+}
+
 // InstalledAgents is the set of built-in agent presets a container image
 // installs: the `# sandman installed-agents:` header of its Dockerfile.
 //
@@ -134,4 +141,32 @@ func (c *Config) ValidateInstalled(installed InstalledAgents) error {
 		}
 	}
 	return nil
+}
+
+// WithBorrowedAuth returns agent extended with the container auth of the
+// preset that owns its model's provider, for a container launch. The launch
+// stays the agent's own: only the owner's resolved agent is attached (as
+// Borrows, so the start options can mount its config, live mounts and
+// credentials) and its env is merged in, the agent's own values winning.
+// A launch whose model has no other owner borrows nothing. The input is never
+// mutated, because resolved agents share state with the configuration.
+func (c *Config) WithBorrowedAuth(agent Agent) (Agent, error) {
+	owner, ok := ModelProviderOwner(agent.Model)
+	if !ok || owner == CanonicalAgentName(agent.Preset) {
+		return agent, nil
+	}
+	ownerAgent, err := c.ResolveAgentProvider(owner)
+	if err != nil {
+		return agent, err
+	}
+	borrowed := agent
+	borrowed.Borrows = append(slices.Clone(agent.Borrows), ownerAgent)
+	if len(ownerAgent.Env) > 0 {
+		env := copyStringMap(ownerAgent.Env)
+		for k, v := range agent.Env {
+			env[k] = v
+		}
+		borrowed.Env = env
+	}
+	return borrowed, nil
 }
