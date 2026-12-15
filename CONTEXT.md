@@ -33,7 +33,7 @@ The repository's user-editable `.sandman/agent-quota.md`: one shared list of lit
 _Avoid_: hardcoded quota literals, per-agent phrase lists.
 
 **Agent Provider**:
-A built-in agent preset (`opencode`, `claude`) together with the tuning fields the `agents` config map applies to it: `model`, `env`, `config_dirs`, `config_files`, `keychain_auth` and `permission_mode`. Custom agent providers and custom commands are not supported: a config that names another agent, or sets `command` or `preset`, fails to load with the config-contract error (ADR-0070). `agent` and `review_agent` must name a built-in preset.
+A built-in agent preset (`opencode`, `claude`) together with the tuning the `agents` config map applies to it. Custom agent providers and custom commands are not supported (ADR-0070); `agent` and `review_agent` must name a built-in preset.
 _Avoid_: Agent type, runner.
 
 **AgentModel**:

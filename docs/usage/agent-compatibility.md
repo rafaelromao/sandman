@@ -305,9 +305,9 @@ container mode for every preset.
 Inside Claude Code, a cloud provider configuration wins over
 `ANTHROPIC_AUTH_TOKEN`, which wins over `ANTHROPIC_API_KEY`, then `apiKeyHelper`,
 then `CLAUDE_CODE_OAUTH_TOKEN`, then the `/login` credentials. An exported
-`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login. Do
-expect `--bare` on Sandman's command: bare mode ignores the subscription login
-and `CLAUDE_CODE_OAUTH_TOKEN`, so the preset never uses it.
+`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login.
+Sandman's command never uses `--bare`: bare mode ignores the subscription login
+and `CLAUDE_CODE_OAUTH_TOKEN`, so the preset does not pass it.
 
 ### Subscription use
 
@@ -389,9 +389,11 @@ Podman runs the agent as root inside the container, and Claude Code refuses
 `--dangerously-skip-permissions` as root outside a recognized sandbox. The preset
 exports `IS_SANDBOX=1` for that check, which Claude Code 2.1.283 honours: the
 session starts in `bypassPermissions` mode. If a later version refuses again,
-set `permission_mode` (for example `dontAsk`) to pre-approve tools without
-skipping permission checks: a configured mode replaces
-`--dangerously-skip-permissions` on the command line.
+set `permission_mode` (for example `dontAsk`) to run without skipping
+permission checks: a configured mode replaces `--dangerously-skip-permissions`
+on the command line. `dontAsk` denies every tool the user's Claude Code
+permission settings (`permissions.allow`) have not pre-approved, so allow the
+tools a run needs there.
 
 Bypass mode does not disable every check. Claude Code still denies some compound
 shell commands (`Permission denied: Bash` followed by `This Bash command
