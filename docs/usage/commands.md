@@ -101,7 +101,7 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 | `--prompt-arg` | — | Custom template substitution (`KEY=VALUE`, repeatable) |
 | `--model` | `model` from config | Override the model passed to the agent for built-in presets |
 | `--variant` | `variant` from config | Override the implementation model variant using the same flag for every built-in agent; Sandman translates it to the native syntax ([mapping](agent-compatibility.md#model-variants)); `--variant ""` disables the configured variant |
-| `--agent` | `agent` from config (`opencode`) | Agent preset for this run (built-in `opencode` or `claude`, or a custom provider under `agents` in config); on `--continue` uses the current CLI/config value, not the prior run's stored agent |
+| `--agent` | `agent` from config (`opencode`) | Agent preset for this run (built-in `opencode` or `claude`); on `--continue` uses the current CLI/config value, not the prior run's stored agent |
 | `--run-id` | — | Batch-level identifier for prompt-only runs; must start with a letter and contain only alphanumeric characters, hyphens, and underscores; cannot be combined with issue selection |
 | `--run-idle-timeout` | config `run_idle_timeout` (`3600`) | Treat an AgentRun as stuck if it produces no output for N seconds; explicit `0` disables the timeout |
 | `--review-timeout` | config `review_timeout` (`1800`) | Override the per-confirmed-request delegated review budget in seconds; minimum `240`. Blind review has no timeout |
@@ -122,8 +122,8 @@ Positional arguments (numbers and ranges) can be combined with `--label` and `--
 - `--container-capacity` accepts `0` as unlimited mode (no per-container cap)
 - `--max-containers` caps the number of `ContainerSandbox` instances; `0` means no cap (unbounded pool growth)
 - `--model` only applies to built-in presets; if omitted, Sandman uses `model` from config when the agent shares the default `agent`'s preset, then the agent provider's configured model, then the preset's default model (`opencode/big-pickle`, `sonnet`)
-- `--variant` is trimmed and treated as opaque provider-specific text; when omitted, Sandman uses `variant` from config. On `--continue`, current CLI/config values replace the prior event value. Non-empty values are safely passed as one argument to the built-in command (`#variant` on the model for OpenCode, `--effort` for Claude Code); custom commands are unchanged.
-- `--agent` selects the agent preset for this run (built-in `opencode` or `claude`, or a custom provider under `agents` in config); if omitted, Sandman uses `agent` from config. In container mode the Dockerfile's `installed-agents` header must list the agent's preset
+- `--variant` is trimmed and treated as opaque provider-specific text; when omitted, Sandman uses `variant` from config. On `--continue`, current CLI/config values replace the prior event value. Non-empty values are safely passed as one argument to the built-in command (`#variant` on the model for OpenCode, `--effort` for Claude Code).
+- `--agent` selects the agent preset for this run (built-in `opencode` or `claude`); if omitted, Sandman uses `agent` from config. In container mode the Dockerfile's `installed-agents` header must list the agent's preset
 - `--continue` cannot be combined with `--override`
 - `--reuse-session` requires `--continue`; it applies independently to each continued row and never to promoted or fresh rows
 - `--compact` requires `--continue` and is refused with `--run-id`. It applies only to continued issues you selected (by number, label, query or picker), never promoted, fresh, dependency-added or automatically resumed rows, and prints one line per selected row. The row's first launch compacts the Task after the batch has admitted it and records the result in the run log; a start refused earlier changes no Task, and retries and later re-entries follow `task_compact_bytes`
@@ -166,7 +166,7 @@ Reuses the prior run's worktree identity: the existing branch, the stored base b
 |------|---------|-------------|
 | `--model` | `model` from config | Override the model for the continued run |
 | `--variant` | `variant` from config | Override the implementation model variant for the continued run; current CLI/config values take precedence over the prior run |
-| `--agent` | `agent` from config (`opencode`) | Override the agent preset for the continued run; current CLI/config value wins over the prior run's stored agent (supports built-in and custom `agents` providers) |
+| `--agent` | `agent` from config (`opencode`) | Override the agent preset for the continued run; current CLI/config value wins over the prior run's stored agent (built-in `opencode` or `claude`) |
 | `--run-id` | — | Continue the most recent prompt-only run by its batch-level identifier; must start with a letter and contain only alphanumeric characters, hyphens, and underscores; cannot be combined with issue numbers. Reads the prior task file from the existing worktree and reuses the same branch for the continued run. When the most recent Issue-0 event is a review run (not a prompt-only run), `sandman run --continue` skips it and selects the prior prompt-only run instead — or errors if none exists. |
 | `--dangerously-skip-permissions` | `true` for container runs, `false` for worktree runs | Skip permission checks for the continued run |
 | `--run-idle-timeout` | config `run_idle_timeout` (`3600`) | Treat an AgentRun as stuck if it produces no output for N seconds; explicit `0` disables the timeout |

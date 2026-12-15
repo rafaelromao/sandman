@@ -135,28 +135,35 @@ For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `cla
 
 Both built-in presets also see `~/.agents`, which is where Sandman installs the shared skill folder.
 
-`sandman run --agent` selects the agent preset per invocation (built-in `opencode` or `claude`, or a custom provider under `agents`). `sandman config set agent` changes the project default. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts; a run on an agent other than the default does not depend on the default agent's metadata.
+`sandman run --agent` selects the agent preset per invocation (built-in `opencode` or `claude`). `agent` and `review_agent` must name a built-in preset. `sandman config set agent` changes the project default. A container run whose agent is not listed in the Dockerfile's `# sandman installed-agents:` header fails before any container starts; a run on an agent other than the default does not depend on the default agent's metadata.
 
-Custom providers are defined under the top-level `agents` map in `.sandman/config.yaml`:
+The top-level `agents` map tunes the built-in agents. Its keys are the built-in preset names, `opencode` and `claude` (the deprecated `opencode-v2` still loads as `opencode`), and every launch runs the preset's own command:
 
 ```yaml
 agents:
-  my-agent:
-    command: my-agent --prompt {{.PromptFile}}
-    model: my-agent/model-name
+  opencode:
+    model: opencode/big-pickle
     env:
-      MY_AGENT_API_KEY: xxx
-    config_dirs: ["~/.config/my-agent"]
-    config_files: ["~/.my-agent/config.json"]
+      OPENCODE_DISABLE_AUTOUPDATE: "true"
+    config_dirs: ["~/.config/opencode"]
+    config_files: ["~/.opencode/config.json"]
+  claude:
+    permission_mode: acceptEdits
 ```
 
-A command receives the prompt's path as `{{.PromptFile}}`. To hand an agent the
-prompt text, redirect it on stdin (`my-agent < "{{.PromptFile}}"`): Linux limits
-one argument to 128 KiB. Setting `command` for a built-in preset replaces what
-Sandman does around the launch; see
-[Agent Compatibility](agent-compatibility.md).
+Each entry may set `model`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). The tuning fields are applied on top of the preset's defaults: `model` and `permission_mode` replace the default, `env` is merged over the preset's variables, and `config_dirs` and `config_files` replace the preset's lists when set.
 
-Each entry may set `command`, `model`, `preset`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). When `preset` is set, the custom entry inherits the built-in preset's defaults before applying overrides. See `internal/config/config.go:Agents` and `ResolveAgentProvider`.
+Custom agent providers and custom agent commands are not supported ([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)). A config that still uses a removed key fails to load with a config-contract error that names the key and the fix:
+
+| Removed | Fix |
+| --- | --- |
+| `agents.<name>` for a name other than `opencode` or `claude` | Remove the entry, or tune `agents.opencode` or `agents.claude` instead |
+| `agents.<preset>.command` | Remove the key; the built-in command runs |
+| `agents.<preset>.preset` | Remove the key; the `agents` key itself names the preset |
+| `agents.<preset>.name` | Remove the key |
+| `agent` or `review_agent` that is not `opencode` or `claude` | Set it to `opencode` or `claude` |
+
+`sandman init` offers to replace a `config.yaml` that fails this check. `review_command` is a separate setting and is unchanged.
 
 Session reuse is a run-time choice rather than a configuration
 default. `sandman run --continue` starts a fresh agent conversation;

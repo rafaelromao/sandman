@@ -22,6 +22,14 @@ one pull request:
 
 ## Decision
 
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> Custom agent commands were removed. A configured `command` now fails config
+> load with the config-contract error, so the former-command pinning
+> (`FormerCommands`), the custom OpenCode raw-record rule and the health-repair
+> instruction not to change a built-in preset's `command` no longer exist. Read
+> those bullets as history; built-in commands reading the prompt on stdin and
+> the review relaunch bounds stand.
+
 - Every built-in command reads the prompt on stdin. No built-in command passes
   prompt content as an argument.
 - A configured command equal to a preset's former built-in command still means

@@ -22,7 +22,6 @@ const (
 	DefaultAgent            = "opencode"
 	DefaultModel            = "opencode/big-pickle"
 	DefaultReviewAgent      = "opencode"
-	DefaultReviewModel      = "opencode/big-pickle"
 	DefaultBuildToolsPreset = "generic"
 	DefaultReviewCommand    = ""
 	DefaultParallel         = 1
@@ -93,9 +92,11 @@ type GitConfig struct {
 
 // Agent holds a configured agent provider or a custom override.
 type Agent struct {
-	Name          string            `yaml:"name,omitempty"`
-	Preset        string            `yaml:"preset,omitempty"`
-	Command       string            `yaml:"command,omitempty"`
+	// Name, Preset and Command are resolved at runtime from the built-in
+	// preset. They are not configuration: no config file key sets them.
+	Name          string            `yaml:"-"`
+	Preset        string            `yaml:"-"`
+	Command       string            `yaml:"-"`
 	Model         string            `yaml:"model,omitempty"`
 	ModelProvider string            `yaml:"-"`
 	ModelName     string            `yaml:"-"`
@@ -126,15 +127,11 @@ type AgentPreset struct {
 	// flag and the agent CLI's own default applies.
 	DefaultModelWhenUnset bool
 	Command               string
-	// FormerCommands are the command templates this preset ran before. A
-	// config that spells one out still means the built-in command; see
-	// replacesCommand.
-	FormerCommands   []string
-	Env              map[string]string
-	ConfigDirs       []string
-	ConfigFiles      []string
-	SnapshotExcludes []string
-	LiveMounts       []string
+	Env                   map[string]string
+	ConfigDirs            []string
+	ConfigFiles           []string
+	SnapshotExcludes      []string
+	LiveMounts            []string
 	// LiveMountDirs are host directories that are live-mounted like
 	// LiveMounts and created on the host first when missing, so the agent
 	// never falls back to writing them into the throwaway snapshot.
@@ -169,23 +166,6 @@ type AgentPreset struct {
 	ExclusiveModelProviders []string
 }
 
-// The built-in commands while they passed the prompt as one argument, which
-// Linux limits to 128 KiB. They are pinned as written: operators copied them
-// into config.yaml, and changing a preset's command must not turn such a copy
-// into a custom command.
-const (
-	argumentOpenCodeCommand = `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} "$(cat {{.PromptFile}})"`
-	argumentClaudeCommand   = `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`
-)
-
-// retiredOpenCodeCommands are the commands of the removed OpenCode v1 preset,
-// as operators copied them into config.yaml. A config that spells one out
-// still means the built-in command, which now runs OpenCode v2.
-var retiredOpenCodeCommands = []string{
-	`opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} "$(cat {{.PromptFile}})"`,
-	`opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
-}
-
 // BuiltInAgentPresets lists the provider presets Sandman knows about without repo-specific config.
 var BuiltInAgentPresets = map[string]AgentPreset{
 	// The opencode preset runs OpenCode v2 (@opencode/cli). Selecting the preset
@@ -195,7 +175,6 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 		DisplayName:    "OpenCode",
 		DefaultModel:   DefaultModel,
 		Command:        `opencode run --format json{{if .ContinueFlag}} --continue{{end}}{{if .SessionFlag}} --session {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --auto{{end}}{{if .SessionName}} --title '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}} < "{{.PromptFile}}"`,
-		FormerCommands: append([]string{argumentOpenCodeCommand}, retiredOpenCodeCommands...),
 		PermissionHint: "configure permissions in OpenCode config instead",
 		ConfigDirs:     []string{"~/.config/opencode", "~/.claude", "~/.agents"},
 		// Credentials and sessions live in SQLite. Mount the entire data
@@ -218,7 +197,6 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 		// quota, so a minimal config still runs on the preset default.
 		DefaultModelWhenUnset: true,
 		Command:               `claude -p --output-format stream-json --verbose{{if .SessionFlag}} --resume {{.SessionFlag}}{{end}}{{if .DangerouslySkipPermissions}} --dangerously-skip-permissions{{end}}{{if .PermissionFlag}} {{.PermissionFlag}}{{end}}{{if .SessionName}} --name '{{.SessionName}}'{{end}}{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}} < "{{.PromptFile}}"`,
-		FormerCommands:        []string{argumentClaudeCommand},
 		Env: map[string]string{
 			"DISABLE_AUTOUPDATER":                      "1",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -322,12 +300,6 @@ func (c *Config) canonicalizeAgentNames() error {
 		c.Agents[OpenCodeAgent] = entry
 		deprecated = true
 	}
-	for name, entry := range c.Agents {
-		if preset := canonical(entry.Preset); preset != entry.Preset {
-			entry.Preset = preset
-			c.Agents[name] = entry
-		}
-	}
 	if deprecated {
 		c.Warnings = append(c.Warnings, fmt.Sprintf("agent %q is deprecated and loaded as %q; saving the config rewrites it", DeprecatedOpenCodeV2Agent, OpenCodeAgent))
 	}
@@ -383,30 +355,30 @@ func Load(path string) (*Config, error) {
 	}
 
 	type rawConfig struct {
-		DefaultAgent          string           `yaml:"agent"`
-		DefaultModel          string           `yaml:"model"`
-		Variant               string           `yaml:"variant"`
-		DefaultReviewAgent    string           `yaml:"review_agent"`
-		DefaultReviewModel    string           `yaml:"review_model"`
-		ReviewVariant         string           `yaml:"review_variant"`
-		BuildTools            string           `yaml:"build_tools"`
-		ReviewCommand         yaml.Node        `yaml:"review_command"`
-		DefaultParallel       int              `yaml:"parallel"`
-		DefaultReviewParallel int              `yaml:"parallel_reviews"`
-		StartDelay            int              `yaml:"start_delay"`
-		RunIdleTimeout        *int             `yaml:"run_idle_timeout"`
-		ReviewTimeout         yaml.Node        `yaml:"review_timeout"`
-		ContextErrorPhrases   []string         `yaml:"context_error_phrases"`
-		Retries               *int             `yaml:"retries"`
-		ContainerCapacity     *int             `yaml:"container_capacity"`
-		MaxContainers         *int             `yaml:"max_containers"`
-		WorktreeDir           string           `yaml:"worktree_dir"`
-		Sandbox               string           `yaml:"sandbox"`
-		SandboxHostPorts      yaml.Node        `yaml:"sandbox_host_ports"`
-		CleanupWorktrees      *bool            `yaml:"cleanup_worktrees"`
-		StatusLabels          yaml.Node        `yaml:"status_labels"`
-		TaskCompactBytes      yaml.Node        `yaml:"task_compact_bytes"`
-		Agents                map[string]Agent `yaml:"agents"`
+		DefaultAgent          string               `yaml:"agent"`
+		DefaultModel          string               `yaml:"model"`
+		Variant               string               `yaml:"variant"`
+		DefaultReviewAgent    string               `yaml:"review_agent"`
+		DefaultReviewModel    string               `yaml:"review_model"`
+		ReviewVariant         string               `yaml:"review_variant"`
+		BuildTools            string               `yaml:"build_tools"`
+		ReviewCommand         yaml.Node            `yaml:"review_command"`
+		DefaultParallel       int                  `yaml:"parallel"`
+		DefaultReviewParallel int                  `yaml:"parallel_reviews"`
+		StartDelay            int                  `yaml:"start_delay"`
+		RunIdleTimeout        *int                 `yaml:"run_idle_timeout"`
+		ReviewTimeout         yaml.Node            `yaml:"review_timeout"`
+		ContextErrorPhrases   []string             `yaml:"context_error_phrases"`
+		Retries               *int                 `yaml:"retries"`
+		ContainerCapacity     *int                 `yaml:"container_capacity"`
+		MaxContainers         *int                 `yaml:"max_containers"`
+		WorktreeDir           string               `yaml:"worktree_dir"`
+		Sandbox               string               `yaml:"sandbox"`
+		SandboxHostPorts      yaml.Node            `yaml:"sandbox_host_ports"`
+		CleanupWorktrees      *bool                `yaml:"cleanup_worktrees"`
+		StatusLabels          yaml.Node            `yaml:"status_labels"`
+		TaskCompactBytes      yaml.Node            `yaml:"task_compact_bytes"`
+		Agents                map[string]yaml.Node `yaml:"agents"`
 		Git                   struct {
 			BaseBranch   string  `yaml:"base_branch"`
 			LegacyBranch *string `yaml:"default_branch"`
@@ -416,6 +388,11 @@ func Load(path string) (*Config, error) {
 	var raw rawConfig
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+
+	agents, err := parseAgents(raw.Agents)
+	if err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
 
 	cfg := Config{
@@ -433,7 +410,7 @@ func Load(path string) (*Config, error) {
 		WorktreeDir:           raw.WorktreeDir,
 		Sandbox:               raw.Sandbox,
 		CleanupWorktrees:      raw.CleanupWorktrees,
-		Agents:                raw.Agents,
+		Agents:                agents,
 		Git:                   GitConfig{BaseBranch: raw.Git.BaseBranch},
 	}
 
@@ -543,8 +520,14 @@ func Load(path string) (*Config, error) {
 	if strings.TrimSpace(cfg.DefaultReviewAgent) == "" {
 		cfg.DefaultReviewAgent = DefaultReviewAgent
 	}
+	if err := requireBuiltInAgent("agent", cfg.DefaultAgent); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
+	if err := requireBuiltInAgent("review_agent", cfg.DefaultReviewAgent); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
 	if strings.TrimSpace(cfg.DefaultReviewModel) == "" {
-		cfg.DefaultReviewModel = cfg.defaultReviewModelFor(cfg.DefaultReviewAgent)
+		cfg.DefaultReviewModel = DefaultModelForAgent(cfg.DefaultReviewAgent)
 	}
 	cfg.Agent = cfg.DefaultAgent
 	cfg.AgentProviders = make(map[string]Agent, len(BuiltInAgentPresets))
@@ -567,9 +550,92 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// parseAgents decodes the agents map. It accepts only built-in preset names
+// (or the deprecated alias) and the tuning fields of Agent. A removed key is a
+// config-contract error naming the key as written and the fix, because
+// non-strict YAML would otherwise ignore it silently and run the built-in
+// command instead of the operator's.
+func parseAgents(nodes map[string]yaml.Node) (map[string]Agent, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(nodes))
+	for name := range nodes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	agents := make(map[string]Agent, len(nodes))
+	for _, name := range names {
+		if _, ok := BuiltInAgentPresets[CanonicalAgentName(name)]; !ok {
+			return nil, fmt.Errorf("%w: agents.%s is not a built-in agent: custom agent providers were removed; remove agents.%s, or tune %s instead",
+				ErrBreakingContract, name, name, builtInAgentList())
+		}
+		node := nodes[name]
+		var agent Agent
+		if node.Kind != 0 && node.Tag != "!!null" {
+			var keys map[string]yaml.Node
+			if err := node.Decode(&keys); err != nil {
+				return nil, fmt.Errorf("parse config: agents.%s: %w", name, err)
+			}
+			if err := rejectRemovedAgentKeys(name, keys); err != nil {
+				return nil, err
+			}
+			if err := node.Decode(&agent); err != nil {
+				return nil, fmt.Errorf("parse config: agents.%s: %w", name, err)
+			}
+		}
+		agents[name] = agent
+	}
+	return agents, nil
+}
+
+// removedAgentKeys are the agents.<name> keys of the custom agent provider
+// and custom command contract, with why each is gone.
+var removedAgentKeys = map[string]string{
+	"command": "custom agent commands were removed and the built-in command always runs",
+	"preset":  "the agents key itself names the built-in preset",
+	"name":    "agents entries no longer carry a display name",
+}
+
+func rejectRemovedAgentKeys(agent string, keys map[string]yaml.Node) error {
+	names := make([]string, 0, len(keys))
+	for key := range keys {
+		names = append(names, key)
+	}
+	sort.Strings(names)
+	for _, key := range names {
+		if why, removed := removedAgentKeys[key]; removed {
+			return fmt.Errorf("%w: agents.%s.%s was removed: %s; remove agents.%s.%s",
+				ErrBreakingContract, agent, key, why, agent, key)
+		}
+	}
+	return nil
+}
+
+// requireBuiltInAgent refuses an agent or review_agent value that is not a
+// built-in preset.
+func requireBuiltInAgent(key, name string) error {
+	if _, ok := BuiltInAgentPresets[name]; ok {
+		return nil
+	}
+	return fmt.Errorf("%w: %s %q is not a built-in agent: custom agent providers were removed; set %s to %s",
+		ErrBreakingContract, key, name, key, builtInAgentList())
+}
+
+// builtInAgentList names the built-in presets for an error message.
+func builtInAgentList() string {
+	names := make([]string, 0, len(BuiltInAgentPresets))
+	for name := range BuiltInAgentPresets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, " or ")
+}
+
 // validatePermissionModes rejects a permission_mode that no launch of its
-// agent would render: an agent whose command line takes no permission mode, a
-// custom command, an unknown mode, or a read-only one.
+// agent would render: an agent whose command line takes no permission mode, an
+// unknown mode, or a read-only one. Load has already restricted the agents map
+// to built-in presets.
 func validatePermissionModes(agents map[string]Agent) error {
 	names := make([]string, 0, len(agents))
 	for name := range agents {
@@ -577,29 +643,18 @@ func validatePermissionModes(agents map[string]Agent) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		agent := agents[name]
-		mode := agent.PermissionMode
+		mode := agents[name].PermissionMode
 		if mode == "" {
 			continue
 		}
 		key := "agents." + name + ".permission_mode"
-		presetName := agent.Preset
-		if presetName == "" {
-			presetName = name
-		}
-		preset, ok := BuiltInAgentPresets[presetName]
-		if !ok {
-			return fmt.Errorf("%s: a custom command takes no permission mode from Sandman; put the agent's permission option in the command", key)
-		}
+		preset := BuiltInAgentPresets[name]
 		if len(preset.PermissionModes) == 0 {
 			msg := fmt.Sprintf("%s: %s takes no permission mode on its command line", key, preset.DisplayName)
 			if preset.PermissionHint != "" {
 				msg += "; " + preset.PermissionHint
 			}
 			return errors.New(msg)
-		}
-		if preset.replacesCommand(agent.Command) {
-			return fmt.Errorf("%s: a custom command receives no permission mode from Sandman; add --permission-mode to the command instead", key)
 		}
 		if slices.Contains(preset.ReadOnlyPermissionModes, mode) {
 			return fmt.Errorf("%s: %q keeps %s read-only, so an unattended run cannot make changes; choose one of %s", key, mode, preset.DisplayName, strings.Join(preset.PermissionModes, ", "))
@@ -672,42 +727,51 @@ func Save(path string, cfg *Config) error {
 	return atomicfs.WriteAtomic(path, data, 0600)
 }
 
-// ResolveAgentProvider returns the configured agent provider, applying preset defaults when needed.
+// ResolveAgentProvider returns the built-in agent of the given name with the
+// agents.<name> tuning fields applied.
+//
+// AgentProviders is the already-resolved runtime cache that Load fills with the
+// built-in presets only; an entry in it is returned as resolved, so a caller
+// that assembles a Config in memory chooses the agent it launches. Nothing
+// read from a config file can reach it with anything but a built-in command.
 func (c *Config) ResolveAgentProvider(name string) (Agent, error) {
 	name = CanonicalAgentName(name)
 	if c != nil && c.AgentProviders != nil {
 		if agent, ok := c.AgentProviders[name]; ok {
-			return resolveAgentOverride(name, agent)
-		}
-	}
-
-	if c != nil && c.Agents != nil {
-		if agent, ok := c.Agents[name]; ok {
-			return resolveAgentOverride(name, agent)
+			return resolveCachedAgent(name, agent), nil
 		}
 	}
 
 	if preset, ok := BuiltInAgentPresets[name]; ok {
+		if c != nil {
+			if tuning, ok := c.Agents[name]; ok {
+				return preset.AgentWithOverrides(name, tuning), nil
+			}
+		}
 		return preset.Agent(name), nil
 	}
 
-	return Agent{}, fmt.Errorf("agent %q not found in config", name)
+	return Agent{}, fmt.Errorf("agent %q is not a built-in agent: choose %s", name, builtInAgentList())
 }
 
-func resolveAgentOverride(name string, agent Agent) (Agent, error) {
-	if preset := CanonicalAgentName(agent.Preset); preset != "" {
-		if builtin, ok := BuiltInAgentPresets[preset]; ok {
-			agent.Preset = preset
-			return builtin.AgentWithOverrides(preset, agent), nil
-		}
+// resolveCachedAgent completes an AgentProviders entry with the defaults of
+// its built-in preset while keeping the command, name and preset it resolved
+// to. An entry of no built-in preset is returned as it is.
+func resolveCachedAgent(name string, agent Agent) Agent {
+	preset := CanonicalAgentName(agent.Preset)
+	if preset == "" {
+		preset = name
 	}
-	if builtin, ok := BuiltInAgentPresets[name]; ok {
-		return builtin.AgentWithOverrides(name, agent), nil
+	builtin, ok := BuiltInAgentPresets[preset]
+	if !ok {
+		return agent
 	}
+	resolved := builtin.AgentWithOverrides(preset, agent)
+	resolved.Name = agent.Name
 	if agent.Command != "" {
-		return agent, nil
+		resolved.Command = agent.Command
 	}
-	return Agent{}, fmt.Errorf("agent %q not found in config", name)
+	return resolved
 }
 
 func (p AgentPreset) Agent(preset string) Agent {
@@ -722,25 +786,11 @@ func (p AgentPreset) Agent(preset string) Agent {
 	return agent
 }
 
-// replacesCommand reports whether a configured command is a custom command.
-// An unset command, the preset's built-in command and a former built-in
-// command all keep the built-in one.
-func (p AgentPreset) replacesCommand(command string) bool {
-	configured := strings.TrimSpace(command)
-	return configured != "" && configured != p.Command && !slices.Contains(p.FormerCommands, configured)
-}
-
+// AgentWithOverrides returns the preset's agent with the tuning fields of
+// override applied: model, env, config_dirs, config_files, keychain_auth and
+// permission_mode. The command always stays the preset's built-in command.
 func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	agent := p.Agent(preset)
-	if override.Name != "" {
-		agent.Name = override.Name
-	}
-	if override.Preset != "" {
-		agent.Preset = override.Preset
-	}
-	if p.replacesCommand(override.Command) {
-		agent.Command = override.Command
-	}
 	if override.Model != "" {
 		agent.Model = override.Model
 	}
@@ -1053,19 +1103,6 @@ func (c *Config) EffectiveReviewModel() string {
 		return model
 	}
 	return strings.TrimSpace(c.DefaultModel)
-}
-
-// defaultReviewModelFor returns the review model used when review_model is
-// unset: the default model of the review agent's built-in preset. Agents
-// without a preset default keep the historical DefaultReviewModel.
-func (c *Config) defaultReviewModelFor(reviewAgent string) string {
-	agent, err := c.ResolveAgentProvider(strings.TrimSpace(reviewAgent))
-	if err == nil {
-		if model := DefaultModelForAgent(agent.Preset); model != "" {
-			return model
-		}
-	}
-	return DefaultReviewModel
 }
 
 // EffectiveReviewVariant returns the configured review model variant, or an

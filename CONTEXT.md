@@ -25,7 +25,7 @@ A built-in command, config source, auth profile, and default model for a known A
 _Avoid_: Provider template, agent type.
 
 **AgentStrategy**:
-The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset, command)` in `internal/batch/agent_strategy.go`: command flags (model, variant), session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. The strategy owns the structural gate of the usage-limit response; the phrases come from the launch's Agent quota phrases. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset (Claude and OpenCode) schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide quota recovery, scheduled at the review agent's trusted reset or ten-minute probes. Implementations are OpenCode, Claude, and passthrough (custom commands and preset-less providers). Built-in commands read the prompt on stdin. A custom command under a built-in preset keeps that preset's failure classification and environment rules but receives no injected flags, session selection, or parsing; a former built-in command is not custom. Launches of a custom OpenCode command that serve no work item (reviews, the quota probe, other prompt-only runs) also classify the raw usage-limit record, whatever their exit status. No agent-name comparison may appear outside the selector and the preset and installer registries.
+The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset)` in `internal/batch/agent_strategy.go`: command flags (model, variant), session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. The strategy owns the structural gate of the usage-limit response; the phrases come from the launch's Agent quota phrases. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset (Claude and OpenCode) schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide quota recovery, scheduled at the review agent's trusted reset or ten-minute probes. Implementations are OpenCode and Claude; there is no passthrough, so a preset without a registered strategy fails its launch and every launch runs the preset's own built-in command, which reads the prompt on stdin (ADR-0070). No agent-name comparison may appear outside the selector and the preset and installer registries.
 _Avoid_: agent type switch, preset check.
 
 **Agent quota phrases**:
@@ -33,7 +33,7 @@ The repository's user-editable `.sandman/agent-quota.md`: one shared list of lit
 _Avoid_: hardcoded quota literals, per-agent phrase lists.
 
 **Agent Provider**:
-A configured agent preset or custom provider definition. Sandman supports the built-in presets (`opencode`, `claude`) and optional repo-local custom providers via the `agents` config map.
+A built-in agent preset (`opencode`, `claude`) together with the tuning the `agents` config map applies to it. Custom agent providers and custom commands are not supported (ADR-0070); `agent` and `review_agent` must name a built-in preset.
 _Avoid_: Agent type, runner.
 
 **AgentModel**:

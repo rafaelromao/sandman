@@ -18,9 +18,9 @@ import (
 // a method here, so adding or removing an agent touches a registry entry and
 // one strategy type instead of the run loop.
 //
-// strategyFor is the only place in this package that inspects a preset name
-// or compares a command to a preset template; a source-scanning test enforces
-// that no agent-name comparison appears anywhere else.
+// strategyFor is the only place in this package that inspects a preset name; a
+// source-scanning test enforces that no agent-name comparison appears
+// anywhere else.
 type agentStrategy interface {
 	// ModelFlag renders the model selector passed to the command template as
 	// {{.ModelFlag}}, or "" when the model is empty or not wired for the launch.
@@ -65,11 +65,6 @@ type agentStrategy interface {
 	// has none. The strategy owns the structural gate (which record or line
 	// may carry the response); quota supplies the phrases.
 	UsageLimitRule(quota agentquota.Vocabulary) func(line string) bool
-	// UsageLimitRecordRule returns the per-line rule that recognises the
-	// agent's structured usage-limit record when the launch's output is not
-	// parsed, or nil when the output is parsed or the agent prints no such
-	// record. The record holds whatever status the launch exits with.
-	UsageLimitRecordRule(quota agentquota.Vocabulary) func(line string) bool
 	// AwaitsUsageLimit reports whether a recognised usage limit enters
 	// run.await with usage-limit polling instead of the ordinary retry path.
 	AwaitsUsageLimit() bool
@@ -114,43 +109,28 @@ type usageLimitObserver interface {
 }
 
 // agentStrategies maps each built-in agent preset to its strategy
-// constructor. The constructor receives the preset's data and learns whether
-// the launch runs the preset's own command template: a custom command under a
-// built-in preset keeps the preset's failure classification and environment
-// rules, but receives no agent flags, session selection, output parsing, or
-// usage-limit awaiting.
-var agentStrategies = map[string]func(preset config.AgentPreset, builtInCommand bool) agentStrategy{
-	"opencode": func(preset config.AgentPreset, builtInCommand bool) agentStrategy {
-		return opencodeStrategy{builtInCommand: builtInCommand, defaultModel: preset.DefaultModel}
+// constructor, which receives the preset's data. Every launch runs through
+// the strategy of its preset's own built-in command; there is no strategy for
+// a custom command.
+var agentStrategies = map[string]func(preset config.AgentPreset) agentStrategy{
+	"opencode": func(preset config.AgentPreset) agentStrategy {
+		return opencodeStrategy{defaultModel: preset.DefaultModel}
 	},
-	"claude": func(preset config.AgentPreset, builtInCommand bool) agentStrategy {
-		return claudeStrategy{builtInCommand: builtInCommand, readOnlyModes: preset.ReadOnlyPermissionModes}
+	"claude": func(preset config.AgentPreset) agentStrategy {
+		return claudeStrategy{readOnlyModes: preset.ReadOnlyPermissionModes}
 	},
 }
 
-// strategyFor returns the behaviour bundle for a launch of command under
-// preset. Presets without a registered strategy, including preset-less custom
-// providers, get the passthrough strategy.
-func strategyFor(preset, command string) agentStrategy {
+// strategyFor returns the behaviour bundle of a built-in preset's launches, or
+// nil when no strategy is registered for the name. Config loading only admits
+// built-in presets, so nil means a caller assembled an agent that no config
+// could produce; the run loop fails such a launch instead of guessing.
+func strategyFor(preset string) agentStrategy {
 	newStrategy, ok := agentStrategies[preset]
 	if !ok {
-		return passthroughStrategy{}
+		return nil
 	}
-	builtIn, ok := config.BuiltInAgentPresets[preset]
-	if !ok {
-		return passthroughStrategy{}
-	}
-	return newStrategy(builtIn, command == builtIn.Command)
-}
-
-// strategyForPreset returns the strategy of a preset running its own built-in
-// command. Callers that know only an agent name use it.
-func strategyForPreset(preset string) agentStrategy {
-	builtIn, ok := config.BuiltInAgentPresets[preset]
-	if !ok {
-		return passthroughStrategy{}
-	}
-	return strategyFor(preset, builtIn.Command)
+	return newStrategy(config.BuiltInAgentPresets[preset])
 }
 
 // AwaitsUsageLimit reports whether a run of the named built-in agent preset
@@ -158,7 +138,8 @@ func strategyForPreset(preset string) agentStrategy {
 // daemon, which knows only the review agent's name, uses it to gate its
 // daemon-wide quota pause with the same rule as the run loop.
 func AwaitsUsageLimit(agentName string) bool {
-	return strategyForPreset(strings.TrimSpace(agentName)).AwaitsUsageLimit()
+	strategy := strategyFor(strings.TrimSpace(agentName))
+	return strategy != nil && strategy.AwaitsUsageLimit()
 }
 
 // IsUsageLimitOutput reports whether the text of an error contains the named
@@ -166,7 +147,11 @@ func AwaitsUsageLimit(agentName string) bool {
 // instead of an AgentRunResult. Structured records are classified on a
 // launch's output, not here.
 func IsUsageLimitOutput(agentName, output string, quota agentquota.Vocabulary) bool {
-	rule := strategyForPreset(strings.TrimSpace(agentName)).UsageLimitRule(quota)
+	strategy := strategyFor(strings.TrimSpace(agentName))
+	if strategy == nil {
+		return false
+	}
+	rule := strategy.UsageLimitRule(quota)
 	if rule == nil {
 		return false
 	}
@@ -176,42 +161,6 @@ func IsUsageLimitOutput(agentName, output string, quota agentquota.Vocabulary) b
 	return detector.Triggered()
 }
 
-// passthroughStrategy runs custom commands and preset-less providers exactly
-// as configured: no injected flags, no session handling, no parsing, and no
-// agent-specific failure classification.
-type passthroughStrategy struct{}
-
-func (passthroughStrategy) ModelFlag(string, string) string      { return "" }
-func (passthroughStrategy) VariantFlag(string) string            { return "" }
-func (passthroughStrategy) PermissionFlag(string, string) string { return "" }
-
-func (passthroughStrategy) PrepareLaunch(*AgentRun) (string, bool) { return "", false }
-
-func (passthroughStrategy) RetryAfterMissingSession(*AgentRun, string, error, outputParser, outputParser) bool {
-	return false
-}
-
-func (passthroughStrategy) PersistSession(*AgentRun, outputParser, outputParser) {}
-
-func (passthroughStrategy) NewOutputParsers(io.Writer, agentquota.Vocabulary) (outputParser, outputParser) {
-	return nil, nil
-}
-
-func (passthroughStrategy) CIRerunAction(outputParser, outputParser) *ciRerunActionEvidence {
-	return nil
-}
-
-func (passthroughStrategy) ContextRolloverDetector([]string, func()) *contextRolloverDetector {
-	return nil
-}
-
-func (passthroughStrategy) UsageLimitRule(agentquota.Vocabulary) func(string) bool       { return nil }
-func (passthroughStrategy) UsageLimitRecordRule(agentquota.Vocabulary) func(string) bool { return nil }
-func (passthroughStrategy) AwaitsUsageLimit() bool                                       { return false }
-func (passthroughStrategy) UsageLimitResetAt(outputParser, outputParser, time.Time) time.Time {
-	return time.Time{}
-}
-
 // opencodeStrategy runs the OpenCode CLI (`opencode run --format json`). It
 // owns the model selector, exact session reuse through session.json with one
 // narrow --continue fallback, the JSON event parser, context-rollover
@@ -219,14 +168,10 @@ func (passthroughStrategy) UsageLimitResetAt(outputParser, outputParser, time.Ti
 // determines the protocol; launch rendering never guesses from the host
 // version.
 type opencodeStrategy struct {
-	builtInCommand bool
-	defaultModel   string
+	defaultModel string
 }
 
 func (s opencodeStrategy) ModelFlag(model, variant string) string {
-	if !s.builtInCommand {
-		return ""
-	}
 	// OpenCode encodes variants inside the model selector. A variant-only
 	// Sandman request needs a model to attach it to; use the preset default
 	// without changing launches that leave both choices to the agent CLI.
@@ -259,7 +204,7 @@ func (opencodeStrategy) PermissionFlag(string, string) string { return "" }
 // Any other lookup failure cannot prove the session missing, so it starts a
 // fresh session instead.
 func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
-	if !s.builtInCommand || !run.reuseSession {
+	if !run.reuseSession {
 		return "", false
 	}
 	identity, found, err := priorAgentSession(run.layout, run.previousBatchID, run.previousRunID, opencodeSessionKind)
@@ -276,8 +221,8 @@ func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
 	return "", true
 }
 
-func (s opencodeStrategy) RetryAfterMissingSession(run *AgentRun, priorSession string, execErr error, stdout, stderr outputParser) bool {
-	return execErr != nil && s.builtInCommand && run.reuseSession && priorSession != "" && sessionNotFound(stdout, stderr)
+func (opencodeStrategy) RetryAfterMissingSession(run *AgentRun, priorSession string, execErr error, stdout, stderr outputParser) bool {
+	return execErr != nil && run.reuseSession && priorSession != "" && sessionNotFound(stdout, stderr)
 }
 
 func (opencodeStrategy) PersistSession(run *AgentRun, stdout, stderr outputParser) {
@@ -288,10 +233,7 @@ func (opencodeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActio
 	return ciRerunActionFromParsers(stdout, stderr)
 }
 
-func (s opencodeStrategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
-	if !s.builtInCommand {
-		return nil, nil
-	}
+func (opencodeStrategy) NewOutputParsers(warnings io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
 	capture := &opencodeSessionCapture{quota: quota}
 	return newSharedOpenCodeOutput(nil, warnings, false, capture), newSharedOpenCodeOutput(nil, warnings, true, capture)
 }
@@ -304,23 +246,11 @@ func (opencodeStrategy) UsageLimitRule(quota agentquota.Vocabulary) func(string)
 	return func(line string) bool { return opencodeUsageLimitLine(quota, line) }
 }
 
-// UsageLimitRecordRule covers a custom command, which has no parser to render
-// OpenCode's error record as an `Error:` line.
-func (s opencodeStrategy) UsageLimitRecordRule(quota agentquota.Vocabulary) func(string) bool {
-	if s.builtInCommand {
-		return nil
-	}
-	return func(line string) bool { return opencodeUsageLimitRecord(quota, line) }
-}
+func (opencodeStrategy) AwaitsUsageLimit() bool { return true }
 
-func (s opencodeStrategy) AwaitsUsageLimit() bool { return s.builtInCommand }
-
-// UsageLimitResetAt reads the reset from the built-in command's parsers,
-// which share the launch's terminal error record.
-func (s opencodeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time) time.Time {
-	if !s.builtInCommand {
-		return time.Time{}
-	}
+// UsageLimitResetAt reads the reset from the command's parsers, which share
+// the launch's terminal error record.
+func (opencodeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time) time.Time {
 	parser, ok := stdout.(interface{ UsageLimitResetAt(time.Time) time.Time })
 	if !ok {
 		return time.Time{}

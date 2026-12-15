@@ -126,7 +126,7 @@ func feedCompletedHelperInvocation(t *testing.T, claudeStream bool, parser outpu
 
 func capturedCIRerunEvidence(t *testing.T, preset string, claudeStream bool, command, output string) *ciRerunActionEvidence {
 	t.Helper()
-	strategy := strategyForPreset(preset)
+	strategy := strategyFor(preset)
 	stdout, stderr := strategy.NewOutputParsers(io.Discard, agentquota.Default())
 	if stdout == nil {
 		t.Fatalf("%s strategy has no structured output parser", preset)

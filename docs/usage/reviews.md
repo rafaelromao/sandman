@@ -192,12 +192,6 @@ classification; see [Usage-limit phrases](agent-compatibility.md#usage-limit-phr
 If that file is invalid, the failed review is retried as an ordinary launch
 failure and the daemon logs the file's error.
 
-At start the daemon warns when the review agent runs a custom `command` under a
-built-in preset, because Sandman then adds no model flags and does not parse the
-output. With a custom OpenCode command the daemon still pauses on a usage limit
-the command prints as OpenCode's raw error record; see
-[Agent Compatibility](agent-compatibility.md).
-
 ### Architectural review and escalation
 
 The reviewer reads the current diff in its review worktree. The daemon supplies
@@ -321,10 +315,6 @@ The repair agent differs from the reviewer:
     - The repair scope replaces a configured `permission_mode`, including a
       read-only mode such as `plan`: the repair always launches with
       `dontAsk` and the `.sandman/` edit rule.
-    - A custom `command` is launched as written: Sandman adds no edit scope,
-      permission mode, or bypass. Any permission flags the command carries
-      itself, a bypass included, apply to repairs unchanged, so a custom
-      command must carry its own permission rules.
   - OpenCode: the repair follows your own OpenCode permission configuration. It
     is not narrowed to `.sandman/`, and Sandman cannot detect refused actions.
 
@@ -342,10 +332,6 @@ not on the daemon's `PATH` or it is not authenticated there, is recorded as
 `.sandman/batches/<repair-run-id>/runs/<repair-run-id>/` (the daemon log names
 the repair Run ID), not in the daemon log itself. It counts toward the three
 repairs of the episode.
-
-The repair agent is also told not to add or change the `command` of an agent on
-a built-in preset: that would silently remove model flags, session selection,
-output parsing and usage-limit handling. It reports the change for you instead.
 
 Whatever the repair did, the daemon retries the original operation through its
 normal path. If review launches fail with `mise: not found`, see

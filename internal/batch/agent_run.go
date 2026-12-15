@@ -279,7 +279,15 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 
 	// The strategy is the only source of agent-specific behaviour for the
 	// launch; see agentStrategy.
-	strategy := strategyFor(r.preset, command)
+	strategy := strategyFor(r.preset)
+	if strategy == nil {
+		// Config loading admits only built-in presets, so an agent without a
+		// strategy was assembled by a caller; there is no passthrough to run
+		// its command with.
+		r.status = "failure"
+		r.operationalError = fmt.Errorf("agent preset %q has no launch strategy", r.preset)
+		return r.Result()
+	}
 	quota, err := r.loadQuotaVocabulary()
 	if err != nil {
 		// A phrase file that does not load would misclassify the launch's
@@ -390,25 +398,15 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		}
 	})
 	usageLines := newUsageLimitStreams(strategy.UsageLimitRule(quota), r.usageLimit)
-	// Unparsed records are classified only for a launch that serves no work
-	// item (a review, the quota probe or another prompt-only run): a
-	// recognised limit would change an implementation Run's admission and
-	// lifecycle selection.
-	var usageRecords usageLimitStreams
-	if r.issue == nil {
-		usageRecords = newUsageLimitStreams(strategy.UsageLimitRecordRule(quota), r.usageLimit)
-	}
 	stdout := io.Writer(os.Stdout)
 	stderr := io.Writer(os.Stderr)
 	if detector != nil {
 		stdout = io.MultiWriter(stdout, detector)
 		stderr = io.MultiWriter(stderr, detector)
 	}
-	for _, streams := range []usageLimitStreams{usageLines, usageRecords} {
-		if streams.stdout != nil {
-			stdout = io.MultiWriter(stdout, streams.stdout)
-			stderr = io.MultiWriter(stderr, streams.stderr)
-		}
+	if usageLines.stdout != nil {
+		stdout = io.MultiWriter(stdout, usageLines.stdout)
+		stderr = io.MultiWriter(stderr, usageLines.stderr)
 	}
 	parsedStdout, parsedStderr := strategy.NewOutputParsers(r.warningWriter(), quota)
 	persistSessionsAsObserved(strategy, r, parsedStdout, parsedStderr)
@@ -480,7 +478,6 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		detector.Flush()
 	}
 	usageLines.Flush()
-	usageRecords.Flush()
 	if detector != nil && detector.Triggered() {
 		r.contextExhausted = true
 		r.status = "failure"
@@ -540,13 +537,6 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 			}
 			return r.Result()
 		}
-	}
-	if usageRecords.Triggered() && ctx.Err() == nil {
-		// A wrapper around the agent can exit zero after the provider
-		// refused the launch, so the record counts whatever the status.
-		r.usageLimitReached = true
-		r.status = "failure"
-		return r.Result()
 	}
 	if execErr != nil {
 		r.usageLimitReached = ctx.Err() == nil &&

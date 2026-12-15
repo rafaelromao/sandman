@@ -63,7 +63,7 @@ func TestScaffold_ExplicitOpenCodeKeepsTheDocumentedDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.DefaultReviewAgent != config.DefaultReviewAgent || cfg.DefaultReviewModel != config.DefaultReviewModel {
+	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.DefaultReviewAgent != config.DefaultReviewAgent || cfg.DefaultReviewModel != config.DefaultModel {
 		t.Fatalf("opencode defaults changed: %q/%q/%q/%q", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
@@ -243,21 +243,23 @@ func TestScaffold_ReInitKeepsSeparatelyChosenReviewAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Agents = map[string]config.Agent{"reviewer": {Preset: "opencode", Model: "opencode/fast"}}
-	if err := cfg.SetValue("review_agent", "reviewer"); err != nil {
+	if err := cfg.SetValue("review_agent", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetValue("review_model", "sonnet"); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.Save(configPath, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "claude", Model: "opus"}, &fakePrompter{confirm: true}); err != nil {
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode", Model: "opencode/fast"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err = config.Load(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "opus" || cfg.DefaultReviewAgent != "reviewer" {
-		t.Fatalf("agent/model/review_agent = %q/%q/%q, want claude/opus/reviewer", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent)
+	if cfg.DefaultAgent != "opencode" || cfg.DefaultModel != "opencode/fast" || cfg.DefaultReviewAgent != "claude" || cfg.DefaultReviewModel != "sonnet" {
+		t.Fatalf("agent/model/review_agent/review_model = %q/%q/%q/%q, want opencode/opencode/fast/claude/sonnet", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 }

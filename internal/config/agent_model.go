@@ -71,11 +71,9 @@ func (c *Config) ValidateAgentModels() error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		keys := AgentModelKeys{Agent: "agents." + name + ".preset", Model: "agents." + name + ".model"}
-		if _, builtIn := BuiltInAgentPresets[name]; builtIn {
-			// Changing a built-in agent's preset would make it another agent.
-			keys.Agent = ""
-		}
+		// An agents entry is the built-in agent of its name, so a refusal can
+		// only be fixed by changing the model.
+		keys := AgentModelKeys{Model: "agents." + name + ".model"}
 		if err := c.validateAgentModel(keys, name, c.Agents[name].Model); err != nil {
 			return err
 		}

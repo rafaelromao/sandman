@@ -6,6 +6,9 @@
 > rules. The authoritative replacement is
 > [the run-state-machine contract](../architecture/run-state-machine.md).
 
+Custom agent commands were later removed ([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)), so the custom-command
+rows below (D3, P11) are historical.
+
 Compatibility note: current initial-admission events carry
 `initial_admission: true`. Untagged queued events in historical append-only logs
 retain terminal placeholder meaning; they are not migrated into active runs.

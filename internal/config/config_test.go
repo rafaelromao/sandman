@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -297,8 +298,8 @@ git:
 	if err == nil {
 		t.Fatal("expected validation error")
 	}
-	if !strings.Contains(err.Error(), "agent \"nonexistent\" not found") {
-		t.Fatalf("expected unknown agent error, got %v", err)
+	if !errors.Is(err, ErrBreakingContract) || !strings.Contains(err.Error(), "agent \"nonexistent\" is not a built-in agent") {
+		t.Fatalf("expected a contract error naming the unknown agent, got %v", err)
 	}
 }
 
@@ -854,17 +855,13 @@ func TestBuiltInPresets_AreOnlySupportedAgents(t *testing.T) {
 	}
 }
 
-func TestLoad_AgentsMapDoesNotPopulateAgentProviders(t *testing.T) {
+func TestLoad_AgentsMapOnlyTunesTheBuiltInProviders(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	content := `agent: opencode
 agents:
-  custom-agent:
-    name: custom-agent
-    command: custom-command
-  another-custom:
-    name: another-custom
-    preset: opencode
+  opencode:
+    model: provider/model
 `
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -875,34 +872,31 @@ agents:
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if _, ok := cfg.AgentProviders["opencode"]; !ok {
-		t.Fatal("expected opencode built-in in AgentProviders")
+	if len(cfg.AgentProviders) != len(BuiltInAgentPresets) {
+		t.Fatalf("AgentProviders = %v, want exactly the built-in presets", cfg.AgentProviders)
 	}
-	if _, ok := cfg.AgentProviders["custom-agent"]; ok {
-		t.Error("custom-agent should not be in AgentProviders")
-	}
-	if _, ok := cfg.AgentProviders["another-custom"]; ok {
-		t.Error("another-custom should not be in AgentProviders")
+	if got := cfg.AgentProviders["opencode"].Model; got != "provider/model" {
+		t.Errorf("opencode model = %q, want the tuned model", got)
 	}
 }
 
-func TestConfig_ResolveAgentProvider_NonBuiltIn_ReturnsNotFound(t *testing.T) {
+func TestConfig_ResolveAgentProvider_NonBuiltIn_IsRefused(t *testing.T) {
 	cfg := &Config{}
 
 	_, err := cfg.ResolveAgentProvider("custom-agent")
 	if err == nil {
 		t.Fatal("expected error for unknown agent")
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected 'not found' error, got: %v", err)
+	if !strings.Contains(err.Error(), "is not a built-in agent") || !strings.Contains(err.Error(), "claude or opencode") {
+		t.Fatalf("expected a not-a-built-in-agent error naming the presets, got: %v", err)
 	}
 
 	_, err = cfg.ResolveAgentProvider("another-custom")
 	if err == nil {
 		t.Fatal("expected error for unknown agent")
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected 'not found' error, got: %v", err)
+	if !strings.Contains(err.Error(), "is not a built-in agent") || !strings.Contains(err.Error(), "claude or opencode") {
+		t.Fatalf("expected a not-a-built-in-agent error naming the presets, got: %v", err)
 	}
 }
 
@@ -1249,7 +1243,7 @@ func TestLoad_ReviewAgentDefaultsToDefaultReviewAgent(t *testing.T) {
 	}
 }
 
-func TestLoad_ReviewModelDefaultsToDefaultReviewModel(t *testing.T) {
+func TestLoad_ReviewModelDefaultsToTheReviewAgentPresetModel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	content := `agent: opencode
@@ -1264,8 +1258,8 @@ model: openai/gpt-4.1
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if cfg.DefaultReviewModel != DefaultReviewModel {
-		t.Errorf("review_model fallback: got %q, want %q", cfg.DefaultReviewModel, DefaultReviewModel)
+	if cfg.DefaultReviewModel != DefaultModel {
+		t.Errorf("review_model fallback: got %q, want %q", cfg.DefaultReviewModel, DefaultModel)
 	}
 }
 
@@ -1678,4 +1672,19 @@ func TestConfig_StatusLabelsIsOptInAndValidated(t *testing.T) {
 			t.Fatal("nil config reported status_labels on")
 		}
 	})
+}
+
+func TestSetValue_AgentKeysRefuseNonBuiltInAgents(t *testing.T) {
+	for _, key := range []string{"agent", "review_agent"} {
+		t.Run(key, func(t *testing.T) {
+			cfg := &Config{DefaultAgent: "opencode", DefaultReviewAgent: "opencode"}
+			err := cfg.SetValue(key, "fake")
+			if err == nil || !strings.Contains(err.Error(), "claude or opencode") {
+				t.Fatalf("SetValue(%s, fake) = %v, want an error naming claude or opencode", key, err)
+			}
+			if cfg.DefaultAgent != "opencode" || cfg.DefaultReviewAgent != "opencode" {
+				t.Fatalf("agents changed to %q/%q after a refused set", cfg.DefaultAgent, cfg.DefaultReviewAgent)
+			}
+		})
+	}
 }

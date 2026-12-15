@@ -32,10 +32,10 @@ func TestLocations_ProductionMultiIssueFlow(t *testing.T) {
 	marker := env.markerPath
 	agent := fmt.Sprintf("sh -c 'case \"$PWD\" in */42-*) echo terminal-log; exit 1;; *) echo live-log; touch %q; while :; do sleep 1; done;; esac'", marker)
 	store := &fakeStore{config: &config.Config{
-		DefaultAgent: "custom", Agent: "custom", ReviewCommand: "/sandman review",
+		DefaultAgent: "opencode", Agent: "opencode", ReviewCommand: "/sandman review",
 		WorktreeDir: ".sandman/worktrees", Sandbox: "worktree",
 		Git:            config.GitConfig{BaseBranch: "main"},
-		AgentProviders: map[string]config.Agent{"custom": {Command: agent}},
+		AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Command: agent}},
 	}}
 	log := &events.JSONLLogger{Path: env.eventsPath}
 	runner := batch.NewOrchestrator(gh, &prompt.Engine{}, store, log)
