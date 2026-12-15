@@ -51,9 +51,10 @@ func (c *cliPrompter) Select(msg string, options []string) (string, error) {
 type InitOption func(*initConfig)
 
 type initConfig struct {
-	hostVersion    func(tool string) (string, error)
-	assetAvailable func(url string) (bool, error)
-	labelEnsurer   labelEnsurer
+	hostVersion     func(tool string) (string, error)
+	assetAvailable  func(url string) (bool, error)
+	hostAgentOnPath func(binary string) bool
+	labelEnsurer    labelEnsurer
 }
 
 // labelEnsurer is the only GitHub capability init needs: creating a missing
@@ -81,6 +82,13 @@ func WithAssetAvailable(probe func(url string) (bool, error)) InitOption {
 	return func(c *initConfig) { c.assetAvailable = probe }
 }
 
+// WithHostAgentOnPath replaces how init looks for built-in agent CLIs on the
+// host PATH (see Dependencies.HostAgentOnPath). A nil probe keeps the real
+// PATH lookup.
+func WithHostAgentOnPath(probe func(binary string) bool) InitOption {
+	return func(c *initConfig) { c.hostAgentOnPath = probe }
+}
+
 // NewInitCmd creates the init command.
 func NewInitCmd(opts ...InitOption) *cobra.Command {
 	var cfg initConfig
@@ -105,6 +113,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 			reviewCommand, _ := cmd.Flags().GetString("review-command")
 			baseBranch, _ := cmd.Flags().GetString("base-branch")
 			caCerts, _ := cmd.Flags().GetStringArray("ca-cert")
+			installAgents, _ := cmd.Flags().GetStringSlice("install-agents")
 
 			retriesOverride, err := resolveInitInt(cmd, "retries")
 			if err != nil {
@@ -119,7 +128,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 				return err
 			}
 
-			s := &scaffold.Scaffolder{HostVersion: cfg.hostVersion, AssetAvailable: cfg.assetAvailable}
+			s := &scaffold.Scaffolder{HostVersion: cfg.hostVersion, AssetAvailable: cfg.assetAvailable, HostAgentOnPath: cfg.hostAgentOnPath}
 			prompter := &cliPrompter{
 				in:  bufio.NewReader(cmd.InOrStdin()),
 				out: cmd.OutOrStdout(),
@@ -150,6 +159,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 				BuildTools:        buildTools,
 				ToolVersion:       toolVersion,
 				Agent:             agent,
+				InstallAgents:     installAgents,
 				Model:             model,
 				Variant:           variant,
 				ReviewModel:       reviewModel,
@@ -188,6 +198,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 	cmd.Flags().BoolP("verbose", "v", false, "Print diagnostic output")
 	cmd.Flags().String("tool-version", "", "Logical version selector (repo, latest, lts, or semver shorthand)")
 	cmd.Flags().String("agent", "", "Default built-in agent preset ("+strings.Join(scaffold.KnownAgents, ", ")+")")
+	cmd.Flags().StringSlice("install-agents", nil, "Agents to install in the sandbox image, repeatable or comma-separated ("+strings.Join(scaffold.KnownAgents, ", ")+"); must include the agent and the review agent (default: the Dockerfile's current agents, the agent CLIs found on this host's PATH, and the configured agents)")
 	cmd.Flags().String("model", "", "Default model for the agent")
 	cmd.Flags().String("variant", "", "Default implementation model variant")
 	cmd.Flags().String("review-model", "", "Default model for the review agent")

@@ -37,6 +37,21 @@ var sharedVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var defaultHostVersionProbe = probeSharedToolVersion
 
+// defaultHostAgentOnPath is the production PATH lookup behind
+// Scaffolder.HostAgentOnPath. Tests replace it so ordinary runs never depend
+// on the CLIs installed on the machine.
+var defaultHostAgentOnPath = func(binary string) bool {
+	_, err := exec.LookPath(binary)
+	return err == nil
+}
+
+func (s *Scaffolder) hostAgentOnPath(binary string) bool {
+	if s.HostAgentOnPath != nil {
+		return s.HostAgentOnPath(binary)
+	}
+	return defaultHostAgentOnPath(binary)
+}
+
 func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	probe := s.HostVersion
 	if probe == nil {
@@ -156,9 +171,14 @@ func DefaultNodeLTSVersion() string {
 
 // Options configures the scaffolding behavior.
 type Options struct {
-	BuildTools      string // --build-tools override
-	ToolVersion     string // --tool-version override
-	Agent           string // --agent override
+	BuildTools  string // --build-tools override
+	ToolVersion string // --tool-version override
+	Agent       string // --agent override
+	// InstallAgents is the --install-agents set: the built-in agents the image
+	// installs. Empty derives the set from the existing Dockerfile header, the
+	// host PATH and the configured agents. An explicit set must contain the
+	// agent and the review agent.
+	InstallAgents   []string
 	Model           string // --model override
 	Variant         string // --variant override
 	ReviewModel     string // --review-model override
@@ -331,6 +351,9 @@ var builtInAgentVersionCatalog = map[string][]string{
 // cannot depend on the run loop, so per-agent data lives in this registry
 // instead of behind the batch package's agent strategy seam.
 type agentInstaller struct {
+	// binary is the executable the agent installs, which `init` looks for on
+	// the host PATH to decide which agents the image installs.
+	binary string
 	// packageName is the npm package that provides the agent CLI.
 	packageName string
 	// probeHostVersion returns the agent version installed on the host, or
@@ -373,6 +396,7 @@ func (i agentInstaller) ProbeHostVersion() (string, bool) {
 // agentInstallers maps each built-in agent preset to its installer.
 var agentInstallers = map[string]agentInstaller{
 	"opencode": {
+		binary:      "opencode",
 		packageName: "@opencode/cli",
 		// Late-bound so tests can replace probeOpencodeVersion.
 		probeHostVersion: func() (string, error) { return probeOpencodeVersion() },
@@ -391,6 +415,7 @@ var agentInstallers = map[string]agentInstaller{
 	},
 
 	"claude": {
+		binary:         "claude",
 		packageName:    "@anthropic-ai/claude-code",
 		hostTool:       "claude",
 		minHostVersion: "2.1.277",
@@ -610,6 +635,10 @@ type Scaffolder struct {
 	TLSTrust TLSTrust
 	// HostVersion returns a validated host tool version. Nil uses host probes.
 	HostVersion func(tool string) (string, error)
+	// HostAgentOnPath reports whether a built-in agent's CLI is on the host
+	// PATH, which `init` without --install-agents installs into the image.
+	// Nil looks the binary up on the real PATH.
+	HostAgentOnPath func(binary string) bool
 	// AssetAvailable reports whether a release asset exists at a URL. A host
 	// tool version is used only when the asset the Dockerfile would download
 	// for it is confirmed; an error or false keeps the bundled pin. Nil asks
@@ -693,28 +722,21 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if err != nil {
 		return err
 	}
-	if err := validateInitAgentModels(defaultAgent, opts, preserved); err != nil {
+	reviewAgent := resolveReviewAgent(defaultAgent, preserved)
+	installedAgents, err := s.resolveInstalledAgents(opts, defaultAgent, reviewAgent, layout.DockerfilePath())
+	if err != nil {
 		return err
 	}
-	agentVersion := resolveAgentVersion(defaultAgent)
-	if warn := agentInstallers[defaultAgent].retiredHostWarning; warn != nil {
-		if warning := warn(agentVersion); warning != "" {
-			if opts.WarningWriter != nil {
-				fmt.Fprintln(opts.WarningWriter, warning)
-			}
-			agentVersion = DefaultBuiltInAgentVersion(defaultAgent)
-		}
+	if err := validateInitAgentModels(defaultAgent, reviewAgent, opts, preserved, installedAgents); err != nil {
+		return err
 	}
-	if installer := agentInstallers[defaultAgent]; installer.hostTool != "" {
-		hostVersion := strings.TrimPrefix(s.hostSharedVersion(installer.hostTool, "v"+agentVersion), "v")
-		if strings.HasPrefix(hostVersion, installer.hostMajor) && versionAtLeast(hostVersion, installer.minHostVersion) {
-			agentVersion = hostVersion
-		}
-	}
-	if validate := agentInstallers[defaultAgent].validateVersion; validate != nil {
-		if err := validate(agentVersion); err != nil {
+	installs := make([]agentInstall, 0, len(installedAgents))
+	for _, agent := range installedAgents {
+		install, err := s.resolveAgentInstall(agent, opts.WarningWriter)
+		if err != nil {
 			return err
 		}
+		installs = append(installs, install)
 	}
 
 	if err := os.MkdirAll(sandmanDir, 0755); err != nil {
@@ -832,7 +854,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		}
 	}
 
-	dockerfile := s.renderBuildToolsDockerfile(preset, defaultAgent, agentVersion, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion, caCertFingerprints(caCerts.certs))
+	dockerfile := s.renderBuildToolsDockerfile(preset, installs, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion, caCertFingerprints(caCerts.certs))
 	dockerfilePath := layout.DockerfilePath()
 	if err := atomicfs.WriteAtomic(dockerfilePath, []byte(dockerfile), 0644); err != nil {
 		return fmt.Errorf("write Dockerfile: %w", err)
@@ -878,8 +900,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	}
 	summary := s.formatInitSummary(
 		preset.Name,
-		defaultAgent,
-		agentVersion,
+		installs,
 		goVersion,
 		dotnetVersion,
 		nodeVersion,
@@ -1004,20 +1025,134 @@ func (s *Scaffolder) resolveDefaultAgent(opts Options, preserved *config.Config)
 	return opts.Agent, nil
 }
 
-// validateInitAgentModels refuses a --model or --review-model the agent init
-// resolves may not run (config.ValidateAgentModel), before init writes
-// anything. Init records that agent for reviews too. On a re-init the agent
-// resolves through the preserved config, so an agents.<name>.preset override
-// decides its preset.
-func validateInitAgentModels(agent string, opts Options, preserved *config.Config) error {
-	resolved := config.BuiltInAgentPresets[agent].Agent(agent)
-	if preserved != nil {
-		if fromConfig, err := preserved.ResolveAgentProvider(agent); err == nil {
-			resolved = fromConfig
+// resolveReviewAgent returns the agent init configures for reviews: the
+// preserved config's review agent when it differs from the default agent,
+// otherwise the default agent, which review runs follow.
+func resolveReviewAgent(defaultAgent string, preserved *config.Config) string {
+	if preserved == nil {
+		return defaultAgent
+	}
+	review := config.CanonicalAgentName(strings.TrimSpace(preserved.DefaultReviewAgent))
+	if _, ok := config.BuiltInAgentPresets[review]; !ok || review == config.CanonicalAgentName(strings.TrimSpace(preserved.DefaultAgent)) {
+		return defaultAgent
+	}
+	return review
+}
+
+// resolveInstalledAgents returns the agents the image installs, in Dockerfile
+// order. An explicit --install-agents set is used as given and must contain the
+// agent and the review agent. Without it the set is the existing Dockerfile's
+// installed-agents header, then the agent and the review agent, then the
+// built-in agent CLIs found on the host PATH, so re-running init never drops an
+// installed agent.
+func (s *Scaffolder) resolveInstalledAgents(opts Options, agent, reviewAgent, dockerfilePath string) ([]string, error) {
+	var set []string
+	add := func(name string) {
+		name = config.CanonicalAgentName(strings.TrimSpace(name))
+		if _, ok := config.BuiltInAgentPresets[name]; ok && !slices.Contains(set, name) {
+			set = append(set, name)
 		}
 	}
-	for _, flag := range []struct{ name, model string }{{"--model", opts.Model}, {"--review-model", opts.ReviewModel}} {
-		if err := config.ValidateAgentModel(config.AgentModelKeys{Agent: "--agent", Model: flag.name}, agent, resolved, flag.model); err != nil {
+	if len(opts.InstallAgents) > 0 {
+		for _, name := range opts.InstallAgents {
+			name = config.CanonicalAgentName(strings.TrimSpace(name))
+			if name == "" {
+				continue
+			}
+			if _, ok := config.BuiltInAgentPresets[name]; !ok {
+				return nil, fmt.Errorf("unknown agent %q in --install-agents (supported: %s)", name, strings.Join(KnownAgents, ", "))
+			}
+			add(name)
+		}
+		for _, need := range []struct{ key, name string }{{"agent", agent}, {"review_agent", reviewAgent}} {
+			if !slices.Contains(set, need.name) {
+				return nil, fmt.Errorf("--install-agents %s does not include %s %q; add it, for example --install-agents %s",
+					strings.Join(set, ","), need.key, need.name, strings.Join(append(slices.Clone(set), need.name), ","))
+			}
+		}
+		return set, nil
+	}
+	if meta, found, err := readDockerfileMetadata(dockerfilePath); err == nil && found {
+		for _, name := range meta.InstalledAgents {
+			add(name)
+		}
+	}
+	add(agent)
+	add(reviewAgent)
+	for _, name := range KnownAgents {
+		if installer := agentInstallers[name]; installer.binary != "" && s.hostAgentOnPath(installer.binary) {
+			add(name)
+		}
+	}
+	return set, nil
+}
+
+// agentInstall is one agent the image installs and the version it pins.
+type agentInstall struct {
+	name    string
+	version string
+}
+
+func installNames(installs []agentInstall) []string {
+	names := make([]string, 0, len(installs))
+	for _, install := range installs {
+		names = append(names, install.name)
+	}
+	return names
+}
+
+// resolveAgentInstall chooses the version an installed agent pins: the host's
+// when its installer follows host versions, else the catalog head, and
+// validates it. A retired host generation warns and pins the catalog version.
+func (s *Scaffolder) resolveAgentInstall(agent string, warnings io.Writer) (agentInstall, error) {
+	version := resolveAgentVersion(agent)
+	installer := agentInstallers[agent]
+	if warn := installer.retiredHostWarning; warn != nil {
+		if warning := warn(version); warning != "" {
+			if warnings != nil {
+				fmt.Fprintln(warnings, warning)
+			}
+			version = DefaultBuiltInAgentVersion(agent)
+		}
+	}
+	if installer.hostTool != "" {
+		hostVersion := strings.TrimPrefix(s.hostSharedVersion(installer.hostTool, "v"+version), "v")
+		if strings.HasPrefix(hostVersion, installer.hostMajor) && versionAtLeast(hostVersion, installer.minHostVersion) {
+			version = hostVersion
+		}
+	}
+	if validate := installer.validateVersion; validate != nil {
+		if err := validate(version); err != nil {
+			return agentInstall{}, err
+		}
+	}
+	return agentInstall{name: agent, version: version}, nil
+}
+
+// validateInitAgentModels refuses a --model or --review-model its agent may not
+// run, before init writes anything: an owned-provider model needs its owner
+// among the installed agents (config.ValidateInstalled). On a re-init the
+// agent resolves through the preserved config, so its tuning applies.
+func validateInitAgentModels(agent, reviewAgent string, opts Options, preserved *config.Config, installed []string) error {
+	set := config.EnforceInstalledAgents(installed)
+	resolve := func(name string) config.Agent {
+		resolved := config.BuiltInAgentPresets[name].Agent(name)
+		if preserved != nil {
+			if fromConfig, err := preserved.ResolveAgentProvider(name); err == nil {
+				resolved = fromConfig
+			}
+		}
+		return resolved
+	}
+	for _, check := range []struct {
+		keys  config.AgentModelKeys
+		agent string
+		model string
+	}{
+		{config.AgentModelKeys{Agent: "--agent", Model: "--model"}, agent, opts.Model},
+		{config.AgentModelKeys{Agent: "review_agent", Model: "--review-model"}, reviewAgent, opts.ReviewModel},
+	} {
+		if err := config.ValidateInstalled(check.keys, check.agent, resolve(check.agent), check.model, set); err != nil {
 			return err
 		}
 	}
@@ -2317,11 +2452,10 @@ func resolveAgentVersion(agent string) string {
 	return DefaultBuiltInAgentVersion(agent)
 }
 
-func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, defaultAgent, agentVersion, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, caFingerprints []string) string {
+func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, installs []agentInstall, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, caFingerprints []string) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# sandman build-tools: %s\n", preset.Name)
-	fmt.Fprintf(&out, "# sandman default-agent: %s\n", defaultAgent)
-	fmt.Fprintf(&out, "# sandman installed-agents: %s\n", defaultAgent)
+	fmt.Fprintf(&out, "# sandman installed-agents: %s\n", strings.Join(installNames(installs), ", "))
 	if preset.Name == goBuildToolsPreset {
 		fmt.Fprintf(&out, "# sandman go-version: %s\n", goVersion)
 	}
@@ -2410,7 +2544,9 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, default
 		out.WriteString(renderJavaInstallCommand(javaVersion))
 	}
 	out.WriteString(install)
-	out.WriteString(renderAgentInstallCommand(defaultAgent, agentVersion))
+	for _, install := range installs {
+		out.WriteString(renderAgentInstallCommand(install.name, install.version))
+	}
 	out.WriteString(renderRTKInstallCommand(rtkVersion))
 	return out.String()
 }
@@ -2874,7 +3010,7 @@ func renderRTKInstallCommand(version string) string {
 	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
 }
 
-func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVersion string, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {
+func (s *Scaffolder) formatInitSummary(presetName string, installs []agentInstall, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {
 	var b strings.Builder
 	b.WriteString("Scaffold complete.\n\n")
 	b.WriteString(fmt.Sprintf("  Preset:   %s\n", presetName))
@@ -2906,7 +3042,15 @@ func (s *Scaffolder) formatInitSummary(presetName, defaultAgent, defaultAgentVer
 	if javaVersion != "" {
 		b.WriteString(fmt.Sprintf("    java:    %s\n", javaVersion))
 	}
-	b.WriteString(fmt.Sprintf("  Agent:    %s@%s\n", agentInstallName(defaultAgent), defaultAgentVersion))
+	packages := make([]string, 0, len(installs))
+	for _, install := range installs {
+		packages = append(packages, fmt.Sprintf("%s@%s", agentInstallName(install.name), install.version))
+	}
+	label := "Agent:   "
+	if len(installs) > 1 {
+		label = "Agents:  "
+	}
+	b.WriteString(fmt.Sprintf("  %s %s\n", label, strings.Join(packages, ", ")))
 	b.WriteString(fmt.Sprintf("  Files:    %s\n", strings.Join(scaffoldedFiles, ", ")))
 	b.WriteString(fmt.Sprintf("  Skills:   %s\n", skillFolderPath))
 	b.WriteString("\n")

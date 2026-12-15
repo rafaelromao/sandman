@@ -136,7 +136,7 @@ func TestScaffold_DeprecatedAgentFlagScaffoldsOpenCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scaffold: %v", err)
 	}
-	for _, want := range []string{"# sandman default-agent: opencode\n", "# sandman installed-agents: opencode\n"} {
+	for _, want := range []string{"# sandman installed-agents: opencode\n"} {
 		if !strings.Contains(dockerfile, want) {
 			t.Fatalf("Dockerfile lacks canonical header %q:\n%s", want, dockerfile)
 		}

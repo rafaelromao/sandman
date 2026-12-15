@@ -34,7 +34,6 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	}
 	dockerfile := string(data)
 	for _, want := range []string{
-		"# sandman default-agent: claude\n",
 		"# sandman installed-agents: claude\n",
 		"RUN npm install -g @anthropic-ai/claude-code@2.1.283\n",
 	} {
@@ -227,7 +226,7 @@ func TestScaffold_ReInitWithAgentSwitchesPreservedConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "# sandman default-agent: claude\n") || !strings.Contains(string(data), "@anthropic-ai/claude-code@") {
+	if strings.Contains(string(data), "default-agent") || !strings.Contains(string(data), "# sandman installed-agents: opencode, claude\n") || !strings.Contains(string(data), "@anthropic-ai/claude-code@") {
 		t.Fatalf("plain re-init Dockerfile lost the claude default:\n%s", data)
 	}
 }

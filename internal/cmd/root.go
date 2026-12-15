@@ -51,6 +51,11 @@ type Dependencies struct {
 	// its Dockerfile downloads is confirmed. Nil asks the real servers; tests
 	// inject a deterministic one so nothing reaches the network.
 	AssetAvailable func(url string) (bool, error)
+	// HostAgentOnPath reports whether a built-in agent's CLI is on this
+	// machine's PATH, so `sandman init` without --install-agents installs it
+	// in the image. Nil looks on the real PATH; tests inject a deterministic
+	// one so the scaffold never depends on what the machine has installed.
+	HostAgentOnPath func(binary string) bool
 	// RepoRoot is the repository root the CLI commands operate on. When
 	// empty, commands fall back to the current working directory, matching
 	// the pre-Layout behaviour for callers that have not migrated.
@@ -76,7 +81,7 @@ execution, and event logging for automated coding workflows.`,
 		return MarkUsage(err)
 	})
 
-	initOpts := []InitOption{WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable)}
+	initOpts := []InitOption{WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable), WithHostAgentOnPath(deps.HostAgentOnPath)}
 	if ensurer, ok := deps.GitHubClient.(labelEnsurer); ok {
 		initOpts = append(initOpts, WithLabelEnsurer(ensurer))
 	}

@@ -132,12 +132,12 @@ func TestScaffold_NoCACertsKeepsDockerfileUnchangedForEveryPreset(t *testing.T) 
 		t.Run(preset, func(t *testing.T) {
 			s := &Scaffolder{}
 			p := BuildToolsPreset{Name: preset, BaseImage: "debian:bookworm-slim", SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
-			without := s.renderBuildToolsDockerfile(p, "opencode", "1.0.0", "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", nil)
+			without := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: "1.0.0"}}, "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", nil)
 			if strings.Contains(without, "sandman ca-certs") || strings.Contains(without, "update-ca-certificates") {
 				t.Fatalf("no-cert Dockerfile mentions CA certificates:\n%s", without)
 			}
 			ca := newTestCA(t, "Corp Root")
-			with := s.renderBuildToolsDockerfile(p, "opencode", "1.0.0", "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", []string{caCertFingerprint(ca.cert)})
+			with := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: "1.0.0"}}, "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", []string{caCertFingerprint(ca.cert)})
 			assertTrustBeforeHTTPS(t, with)
 			stripped := strings.Replace(with, renderCACertMetadataLine([]string{caCertFingerprint(ca.cert)}), "", 1)
 			stripped = strings.Replace(stripped, renderCACertInstall([]string{caCertFingerprint(ca.cert)}), "", 1)

@@ -517,8 +517,8 @@ func TestScaffold_GenericPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman build-tools: generic") {
 		t.Fatalf("Dockerfile missing build-tools metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "# sandman default-agent: opencode") {
-		t.Fatalf("Dockerfile missing default-agent metadata, got:\n%s", content)
+	if strings.Contains(content, "default-agent") {
+		t.Fatalf("Dockerfile must not carry a default-agent header, got:\n%s", content)
 	}
 	if !strings.Contains(content, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
@@ -1823,8 +1823,8 @@ func TestScaffold_AllAgentPresets_GenerateUsableFiles(t *testing.T) {
 			if !strings.Contains(content, "# sandman build-tools: generic") {
 				t.Fatalf("Dockerfile missing build-tools metadata, got:\n%s", content)
 			}
-			if !strings.Contains(content, "# sandman default-agent: "+agent) {
-				t.Fatalf("Dockerfile missing default-agent metadata, got:\n%s", content)
+			if strings.Contains(content, "default-agent") {
+				t.Fatalf("Dockerfile must not carry a default-agent header, got:\n%s", content)
 			}
 			if !strings.Contains(content, "# sandman installed-agents: "+agent+"\n") {
 				t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
@@ -1920,8 +1920,8 @@ func TestScaffold_PythonPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman build-tools: python") {
 		t.Fatalf("Dockerfile missing build-tools metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "# sandman default-agent: opencode") {
-		t.Fatalf("Dockerfile missing default-agent metadata, got:\n%s", content)
+	if strings.Contains(content, "default-agent") {
+		t.Fatalf("Dockerfile must not carry a default-agent header, got:\n%s", content)
 	}
 	if !strings.Contains(content, "# sandman python-version:") {
 		t.Fatalf("Dockerfile missing python-version metadata, got:\n%s", content)
@@ -3148,7 +3148,6 @@ func TestScaffold_JavaPresetWritesPinnedDockerfile(t *testing.T) {
 	content := string(data)
 	for _, want := range []string{
 		"# sandman build-tools: java",
-		"# sandman default-agent: opencode",
 		"# sandman java-version: 21.0.2",
 		"# sandman installed-agents: opencode",
 		"FROM debian:bookworm-slim",
@@ -3232,7 +3231,6 @@ func TestScaffold_ElixirPresetWritesPinnedDockerfile(t *testing.T) {
 	content := string(data)
 	for _, want := range []string{
 		"# sandman build-tools: elixir",
-		"# sandman default-agent: opencode",
 		"# sandman elixir-version: " + wantElixirVersion,
 		"# sandman erlang-version: " + wantOTP,
 		"# sandman installed-agents: opencode",
@@ -3514,7 +3512,6 @@ func TestScaffold_RubyPresetWritesPinnedDockerfile(t *testing.T) {
 	content := string(data)
 	for _, want := range []string{
 		"# sandman build-tools: ruby",
-		"# sandman default-agent: opencode",
 		"# sandman ruby-version: " + wantRubyVersion,
 		"# sandman installed-agents: opencode",
 		"FROM debian:bookworm-slim",
@@ -3952,6 +3949,10 @@ func TestMain(m *testing.M) {
 	productionHostProbe := defaultHostVersionProbe
 	defaultHostVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
 	defer func() { defaultHostVersionProbe = productionHostProbe }()
+	// No test depends on the agent CLIs installed on the machine running it.
+	productionAgentProbe := defaultHostAgentOnPath
+	defaultHostAgentOnPath = func(string) bool { return false }
+	defer func() { defaultHostAgentOnPath = productionAgentProbe }()
 	productionLanguageProbe := defaultHostLanguageVersionProbe
 	defaultHostLanguageVersionProbe = func(string) (string, error) { return "", os.ErrNotExist }
 	defer func() { defaultHostLanguageVersionProbe = productionLanguageProbe }()
