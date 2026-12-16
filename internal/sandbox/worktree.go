@@ -587,7 +587,9 @@ func fastForwardUnheldBaseBranch(repoPath, sourceBranch, remoteRef string) error
 }
 
 func worktreePathsForBranch(repoPath, branchRef string) ([]string, error) {
-	out, err := readWorktreeGit(repoPath, missingWorktreeLock, "worktree", "list", "--porcelain")
+	out, err := withWorktreeRegistryLock(repoPath, syscall.LOCK_SH, func() ([]byte, error) {
+		return readWorktreeGit(repoPath, missingWorktreeRegistryFile, "worktree", "list", "--porcelain")
+	})
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list --porcelain: %w\n%s", err, out)
 	}
@@ -660,29 +662,34 @@ func RemoveGitWorktree(repoPath, path string) ([]byte, error) {
 }
 
 func runWorktreeMutation(repoPath, operation string, args ...string) ([]byte, error) {
-	// Git can remove the empty worktrees directory between add's creation of
-	// that directory and registration of the new worktree. Lock in the stable
-	// common directory, not inside worktrees, and leave the lock file in place
-	// so all processes use the same inode, even across linked checkouts.
+	return withWorktreeRegistryLock(repoPath, syscall.LOCK_EX, func() ([]byte, error) {
+		return runGitCommand(repoPath, append([]string{"worktree", operation}, args...)...)
+	})
+}
+
+func withWorktreeRegistryLock(repoPath string, mode int, run func() ([]byte, error)) ([]byte, error) {
+	// Adding or removing a linked worktree can expose a partial registry to
+	// other Sandman processes. Use the same stable lock inode for all linked
+	// checkouts, even when Git removes the empty worktrees directory.
 	commonDir, err := runGitCommand(repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return commonDir, fmt.Errorf("resolve Git common directory: %w", err)
 	}
 	lock, err := os.OpenFile(filepath.Join(strings.TrimRight(string(commonDir), "\r\n"), "sandman-worktree.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return nil, fmt.Errorf("open worktree mutation lock: %w", err)
+		return nil, fmt.Errorf("open worktree registry lock: %w", err)
 	}
 	defer lock.Close()
 	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		err = syscall.Flock(int(lock.Fd()), mode)
 		if err != syscall.EINTR {
 			break
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("acquire worktree mutation lock: %w", err)
+		return nil, fmt.Errorf("acquire worktree registry lock: %w", err)
 	}
-	return runGitCommand(repoPath, append([]string{"worktree", operation}, args...)...)
+	return run()
 }
 
 // Git can lose its view of the worktree registry when a sibling cleans up
@@ -711,14 +718,24 @@ func checkedOutWorktreeStatus(dir string) ([]byte, error) {
 	}, "status", "--porcelain", "--untracked-files=normal")
 }
 
-// A list can print partial porcelain output before it reads a sibling's
-// disappearing lock file. The caller only parses the successful attempt.
-func missingWorktreeLock(line string) bool {
-	path, ok := strings.CutPrefix(line, "fatal: failed to read '")
+// A Git process outside Sandman's lock can still change the registry. A
+// failed list may have printed partial porcelain, so retry the complete read
+// once and only parse a successful result.
+func missingWorktreeRegistryFile(line string) bool {
+	path, ok := strings.CutPrefix(line, "fatal: failed to read ")
 	if !ok {
 		return false
 	}
-	path, ok = strings.CutSuffix(path, "/locked': No such file or directory")
+	if unlocked, found := strings.CutSuffix(path, "/locked': No such file or directory"); found {
+		path, ok = strings.CutPrefix(unlocked, "'")
+	} else {
+		// Git can emit "Success" after checking a registration that vanished
+		// between directory enumeration and reading commondir.
+		path, ok = strings.CutSuffix(path, "/commondir: Success")
+		if !ok {
+			path, ok = strings.CutSuffix(path, "/commondir: No such file or directory")
+		}
+	}
 	if !ok {
 		return false
 	}
