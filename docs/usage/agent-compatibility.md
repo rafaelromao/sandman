@@ -520,24 +520,45 @@ Claude Code accepts model aliases (`sonnet`, `opus`, `haiku`, `fable`, `opusplan
 ### Claude models through OpenCode
 
 OpenCode v2's `claude-agent` provider does not call a model API: it starts the
-Claude Code CLI as a subprocess. Only the `claude` preset installs Claude Code in
-the image and keeps its credentials in step with the host, so an OpenCode run of
-a `claude-agent/<model>` model fails every launch with OpenCode's
-``Install Claude Code and run `claude auth login` first``, even when the host is
-signed in. Sandman therefore refuses a `claude-agent` model on any agent other
-than `claude`: `opencode`, or an agent without a preset, in any
-sandbox. It checks every pairing before anything runs:
+Claude Code CLI as a subprocess. A `claude-agent/<model>` model therefore runs
+on the `opencode` agent, and on its strategy, when the sandbox image installs
+the `claude` agent too:
 
-- loading `.sandman/config.yaml`: `model` with `agent`, `review_model` with
-  `review_agent`, and each `agents.<name>.model` with its agent;
-- `sandman config set`, which leaves the file unchanged;
-- `sandman run --agent` / `--model`, before any GitHub lookup or worktree work;
-- `sandman review --agent` / `--model`, at startup;
+```bash
+sandman init --agent opencode --install-agents opencode,claude
+sandman run --model claude-agent/claude-haiku-4-5-20251001 1
+```
+
+The `claude` preset owns the `claude-agent` provider, so such a launch borrows
+Claude's container auth: `CLAUDE_CODE_OAUTH_TOKEN` is passed to the container by
+name only (when it is exported on the host), the rotating credential files stay
+reconciled with the host, and Claude's config files, live-mounted transcripts
+and env reach the container. The sign-in check is the one Claude's own launch
+has: a Claude agent that uses `keychain_auth` is rejected in container mode. An
+OpenCode launch with any other model gets none of this.
+
+A usage limit of the Claude account is recognised through the shared
+[Agent quota phrases](#usage-limit-phrases) on OpenCode's `Error:` line and the
+run waits like any recognised limit. Sandman does not yet read the reset
+instant from such a limit, so recovery polls every ten minutes.
+
+In a container sandbox mode, Sandman checks the Dockerfile's installed agents
+before anything runs, so an image without `claude` fails fast and names the fix
+(``re-run `sandman init --install-agents opencode,claude` ``):
+
+- `sandman config set agent|review_agent|model|review_model`, which leaves the
+  file unchanged;
+- `sandman run --agent` / `--model` (also with `--continue`), before any GitHub
+  lookup or worktree work;
+- `sandman review --agent` / `--model`, at startup, and every batch of a running
+  review daemon;
+- the container preflight, before any image build or container start;
 - `sandman init --agent` / `--model` / `--review-model`, before writing any file.
 
-The error names the keys or flags to change. To run Claude through Sandman, use
-the `claude` agent with the model's alias, for example `agent: claude` and
-`model: sonnet`, or keep the OpenCode agent with a model of another provider.
+Worktree sandbox mode runs the host's own OpenCode, Claude Code and credentials,
+so it accepts the pairing without any of these checks. The scenario that runs a
+real Claude model through OpenCode in Podman is local-only; see
+[Testing](../development/testing.md#local-live-provider-diagnostics).
 
 ## Compatibility matrix
 
@@ -579,4 +600,4 @@ Agents should work within the current directory and use standard git operations 
 - Config directories and files with `~` are expanded to the user's home directory on the host before being resolved into a temporary copy for the container
 - Missing config directories and files are silently skipped (no error if an optional config path does not exist)
 - Container images are built from `.sandman/Dockerfile` at project initialization
-- A container run requires the Dockerfile's `# sandman installed-agents:` header to list the run agent's preset; add a second agent to the image and the header together (for example `# sandman installed-agents: opencode, claude`). The `# sandman default-agent:` header is checked against config only for runs of the default agent
+- A container run requires the Dockerfile's `# sandman installed-agents:` header to list the run agent's preset, and the owner of a `claude-agent` model's provider; choose the installed agents with `sandman init --install-agents opencode,claude` (the `# sandman default-agent:` header is no longer written or read)

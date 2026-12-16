@@ -30,22 +30,22 @@ func TestScaffold_RefusesClaudeAgentModelsForAnotherAgentBeforeWriting(t *testin
 			name: "--model",
 			opts: Options{BuildTools: "generic", Agent: "opencode", Model: "claude-agent/sonnet"},
 			wants: []string{
-				`--model "claude-agent/sonnet" cannot run on agent "opencode"`,
-				`set --agent to claude and --model to "sonnet"`,
+				`--model "claude-agent/sonnet" on agent "opencode" needs the claude agent`,
+				"re-run `sandman init --install-agents opencode,claude`",
 			},
 		},
 		{
 			name: "--review-model",
 			opts: Options{BuildTools: "generic", Agent: "opencode", ReviewModel: "claude-agent/opus"},
 			wants: []string{
-				`--review-model "claude-agent/opus" cannot run on agent "opencode"`,
-				`set --agent to claude and --review-model to "opus"`,
+				`--review-model "claude-agent/opus" on agent "opencode" needs the claude agent`,
+				"re-run `sandman init --install-agents opencode,claude`",
 			},
 		},
 		{
 			name:  "--model without --agent on the agent init picks",
 			opts:  Options{BuildTools: "generic", Model: "claude-agent/sonnet"},
-			wants: []string{`--model "claude-agent/sonnet" cannot run on agent "opencode"`},
+			wants: []string{`--model "claude-agent/sonnet" on agent "opencode" needs the claude agent`},
 		},
 	}
 	for _, tc := range cases {
@@ -84,7 +84,7 @@ func TestScaffold_ReInitRefusingClaudeAgentModelKeepsTheScaffold(t *testing.T) {
 	configBefore, dockerfileBefore := read("config.yaml"), read("Dockerfile")
 
 	err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode", Model: "claude-agent/sonnet"}, &fakePrompter{confirm: true})
-	requireRefusal(t, err, `--model "claude-agent/sonnet" cannot run on agent "opencode"`)
+	requireRefusal(t, err, `--model "claude-agent/sonnet" on agent "opencode" needs the claude agent`)
 	if read("config.yaml") != configBefore {
 		t.Error("a refused re-init changed config.yaml")
 	}

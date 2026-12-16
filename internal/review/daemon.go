@@ -27,6 +27,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/reviewquota"
 	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
@@ -1322,6 +1323,56 @@ func (d *Daemon) repoRoot() string {
 	return ""
 }
 
+// installedAgents returns the agents the sandbox image installs for the
+// daemon's sandbox mode. It is unenforced in worktree mode and when the image
+// is unknown, so nothing is refused there.
+func (d *Daemon) installedAgents() config.InstalledAgents {
+	mode := strings.TrimSpace(d.Sandbox)
+	if mode == "" && d.Config != nil {
+		mode = strings.TrimSpace(d.Config.Sandbox)
+	}
+	if mode == "" {
+		mode = config.DefaultSandbox
+	}
+	return scaffold.InstalledAgentsFor(d.repoRoot(), mode)
+}
+
+// validateInstalledAgents refuses the review agent, or a review model whose
+// provider another agent owns, when the image does not install what it needs.
+// The error names the missing agent and the `sandman init --install-agents`
+// fix, and the flags when --agent or --model chose the pairing.
+func (d *Daemon) validateInstalledAgents() error {
+	if d.Config == nil {
+		return nil
+	}
+	installed := d.installedAgents()
+	if !installed.Enforced() {
+		return nil
+	}
+	agentName := d.effectiveAgent()
+	agentCfg, err := d.Config.ResolveAgentProvider(agentName)
+	if err != nil {
+		return err
+	}
+	keys := config.AgentModelKeys{Agent: "review_agent", Model: "review_model"}
+	if strings.TrimSpace(d.Agent) != "" {
+		keys.Agent = "--agent"
+	}
+	if strings.TrimSpace(d.Model) != "" {
+		keys.Model = "--model"
+	}
+	return config.ValidateInstalled(keys, agentName, agentCfg, d.effectiveModel(), installed)
+}
+
+// ValidateInstalledAgents is the review daemon's installed-agents check for
+// `sandman review --agent/--model`, run at startup before the daemon touches
+// GitHub: the review agent, or the review model's owner, must be installed in
+// the image unless the sandbox mode is worktree (see Daemon.Sandbox).
+func ValidateInstalledAgents(cfg *config.Config, repoRoot, sandboxMode, agentFlag, modelFlag string) error {
+	d := &Daemon{Config: cfg, Agent: agentFlag, Model: modelFlag, Sandbox: sandboxMode, Layout: paths.NewLayout(cfg, repoRoot)}
+	return d.validateInstalledAgents()
+}
+
 // SocketAddr returns the address the daemon is listening on. The
 // daemon's address always lives on the filesystem (the resolver maps
 // overlong paths to a short /tmp path), so SocketAddr is the same as
@@ -1567,8 +1618,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	if d.Config != nil {
 		effectiveAgent := d.effectiveAgent()
-		agentCfg, err := d.Config.ResolveAgentProvider(effectiveAgent)
-		if err != nil {
+		if _, err := d.Config.ResolveAgentProvider(effectiveAgent); err != nil {
 			d.logf("review agent validation failed: %v", err)
 			return err
 		}
@@ -1578,11 +1628,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 			return fmt.Errorf("review model is not set; configure review_model or model in sandman config")
 		}
-		keys := config.AgentModelKeys{Agent: "review_agent", Model: "review_model"}
-		if strings.TrimSpace(d.Agent) != "" || strings.TrimSpace(d.Model) != "" {
-			keys = config.AgentModelKeys{Agent: "--agent", Model: "--model"}
-		}
-		if err := config.ValidateAgentModel(keys, effectiveAgent, agentCfg, d.effectiveModel()); err != nil {
+		if err := d.validateInstalledAgents(); err != nil {
 			d.logf("review agent validation failed: %v", err)
 			return err
 		}
@@ -2321,6 +2367,13 @@ func (d *Daemon) launchReviewRevision(ctx context.Context, prNumber int, focus, 
 			ClearReviewArtifacts(reviewBranch, d.Config.WorktreeDir, logWriterFor(d))
 		}
 	}()
+
+	// Every batch checks the image first: it may have been re-initialized
+	// since the daemon started, and a batch for an agent the image does not
+	// install fails before any claim, GitHub lookup, worktree or container.
+	if err := d.validateInstalledAgents(); err != nil {
+		return d.recordLaunchFailure(ctx, triggerKey, state, err)
+	}
 
 	// The request identity is known before a PR head can be observed. Keep
 	// this head-independent claim through publication and cleanup: branches,
