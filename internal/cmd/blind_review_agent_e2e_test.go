@@ -97,7 +97,7 @@ func runBlindReviewManagedScenario(t *testing.T, home, reviewCommand string) {
 			{"tool", blindReviewFixtureCriteria, scriptedOpenCodeBash("printf '## Decision\\nAPPROVED\\n' >" + shellQuote(decisionPath+".tmp") +
 				" && mv " + shellQuote(decisionPath+".tmp") + " " + shellQuote(decisionPath) + " && printf 'DECISION_WRITTEN\\n'")},
 			{"tool", "DECISION_WRITTEN", "Child completed review."},
-			{"tool", "Child completed review.", scriptedOpenCodeBash("sh " + shellQuote(filepath.Join(skillRoot, "blind-review", "publish-v1.sh")) +
+			{"subagent-result", "Child completed review.", scriptedOpenCodeBash("sh " + shellQuote(filepath.Join(skillRoot, "blind-review", "publish-v1.sh")) +
 				args + " --head-sha" + headArg + " --decision-file " + shellQuote(decisionPath))},
 			{"tool", `"verdict":"approved"`, "Publication confirmed."},
 		}
@@ -207,7 +207,7 @@ Retain the round's prompt and report files for the caller's test verification.
 	cmd.SetErr(&output)
 	cmd.SetArgs([]string{"--sandbox", "worktree", "--agent", "opencode", "--prompt", task, "42"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		t.Fatalf("real managed review: %v\n%s", err, output.String())
+		t.Fatalf("real managed review: %v\nmodel fixture: %v\n%s", err, verifyModel(), output.String())
 	}
 	if err := verifyModel(); err != nil {
 		t.Fatal(err)

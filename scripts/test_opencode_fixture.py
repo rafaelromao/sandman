@@ -9,10 +9,57 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from opencode_fixture import MODEL_REF, Tool, Turn, cli_version_matches, serve
+from opencode_fixture import MODEL_REF, Script, Tool, Turn, cli_version_matches, serve
 
 
 class FixtureTest(unittest.TestCase):
+    def test_subagent_completion_is_bound_to_the_launch_not_the_ack_order(self):
+        parent = [{"role": "user", "content": "Delegate review"}]
+        tools = [{"function": {"name": name}} for name in ("subagent", "read")]
+        child = [{"role": "user", "content": "Review the fixture"}]
+        child_read = [*child, {"role": "assistant", "tool_calls": [
+            {"id": "call_2", "function": {"name": "read"}}]},
+            {"role": "tool", "tool_call_id": "call_2", "content": "Review criteria"}]
+        launched = [*parent, {"role": "assistant", "tool_calls": [
+            {"id": "call_1", "function": {"name": "subagent"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content":
+             "The subagent is working in the background (sessionID: child-session)."}]
+
+        def exchange(script, messages):
+            return script.exchange({"model": "scripted", "stream": True,
+                                    "messages": messages, "tools": tools})[1]
+
+        def completion(session):
+            return [*launched, {"role": "user", "content":
+                f'<background-result kind="subagent" sessionID="{session}" state="completed">'
+                '\nChild complete\n</background-result>'}]
+
+        turns = [Turn("user", "Delegate review", Tool("subagent", {})),
+                 Turn("user", "Review the fixture", Tool("read", {})),
+                 Turn("tool", "Review criteria", "Child complete"),
+                 Turn("subagent-result", "Child complete", "Parent complete")]
+        for ack_timing in ("before child", "after child", "history only"):
+            with self.subTest(ack_timing=ack_timing):
+                script = Script(turns)
+                exchange(script, parent)
+                if ack_timing == "before child":
+                    exchange(script, launched)
+                exchange(script, child)
+                if ack_timing == "after child":
+                    exchange(script, launched)
+                exchange(script, child_read)
+                self.assertEqual(exchange(script, completion("child-session")), "Parent complete")
+                script.verify()
+
+        script = Script(turns)
+        exchange(script, parent)
+        exchange(script, child)
+        exchange(script, child_read)
+        with self.assertRaisesRegex(ValueError, "expected completion from the launched subagent session"):
+            exchange(script, completion("another-session"))
+        with self.assertRaisesRegex(AssertionError, "subagent completion outstanding"):
+            script.verify()
+
     def test_version_requires_the_v2_cli_version(self):
         self.assertTrue(cli_version_matches("opencode v2.1.2\n", "2.1.2"))
         self.assertFalse(cli_version_matches("2.1.2", "2.1.2"))
@@ -146,7 +193,7 @@ class FixtureTest(unittest.TestCase):
                     "description": "Review fixture", "prompt": prompt, "agent": "general",
                 })),
                 Turn("user", prompt, "Child reviewed the fixture"),
-                Turn("tool", "Child reviewed the fixture", "Parent complete"),
+                Turn("subagent-result", "Child reviewed the fixture", "Parent complete"),
             ]) as fixture:
                 self.run_cli(root, workspace, fixture, "Delegate the tracer review", "Parent complete")
             db = Path(root, "data", "opencode", "opencode.db")
