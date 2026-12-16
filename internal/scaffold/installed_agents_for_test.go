@@ -17,6 +17,17 @@ func TestInstalledAgentsFor_ReadsTheHeaderInContainerModes(t *testing.T) {
 	}
 }
 
+// A scaffold from before the installed-agents header carried only
+// `default-agent`. That header is ignored, so the image records no agent at all
+// and every agent is refused with the re-init advice, not silently accepted.
+func TestInstalledAgentsFor_AScaffoldWithoutTheInstalledAgentsHeaderInstallsNothing(t *testing.T) {
+	dir := writeSandmanDockerfile(t, "# sandman build-tools: generic\n# sandman default-agent: opencode\nFROM debian:bookworm-slim\n")
+	installed := InstalledAgentsFor(dir, "podman")
+	if !installed.Enforced() || installed.Has("opencode") || len(installed.Presets()) != 0 {
+		t.Fatalf("installed = enforced %t %v, want an enforced empty set", installed.Enforced(), installed.Presets())
+	}
+}
+
 func TestInstalledAgentsFor_ImposesNothingWhereTheImageIsNotInPlay(t *testing.T) {
 	scaffolded := "# sandman build-tools: generic\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"
 	opaque := "FROM debian:bookworm-slim\nRUN echo custom\n"

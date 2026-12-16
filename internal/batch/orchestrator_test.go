@@ -7757,16 +7757,14 @@ func (f *fakeContainerRuntimeFactory) New(binary string) sandbox.ContainerStarte
 }
 
 func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
-	if _, err := sandbox.ResolveRuntime("podman"); err != nil {
-		t.Skip("container runtime unavailable")
-	}
+	fakeRuntimePath(t, "podman")
 	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("create .sandman: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: generic\n# sandman default-agent: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: go\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
 
