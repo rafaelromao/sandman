@@ -96,8 +96,6 @@ var smokeProviderCases = []smokeProviderCase{
 			Body:   "Reply with exactly SMOKE_OK.",
 		},
 		wantBranch: "421-smoke-opencode",
-		// Retained for the legacy authentication snapshot compatibility test.
-		authPaths: []string{"~/.local/share/opencode/auth.json"},
 	},
 	{
 		name:       "claude",
@@ -607,16 +605,31 @@ func TestOpenCodeV2CredentialTransferIsolated(t *testing.T) {
 			t.Setenv("TEST_SOURCE_HOME", source)
 			t.Setenv("TEST_DEST_HOME", dest)
 			t.Setenv("OPENCODE_DB", "/operator/session.db")
-			if err := os.WriteFile(filepath.Join(source, "session-history"), []byte("private"), 0600); err != nil {
-				t.Fatal(err)
+			hostState := []string{
+				".local/share/opencode/opencode.db",
+				".local/share/opencode/opencode.db-shm",
+				".local/share/opencode/opencode.db-wal",
+				".local/share/opencode/snapshot/repository/objects/pack/large.pack",
+				".config/opencode/node_modules/example/index.js",
+			}
+			for _, rel := range hostState {
+				path := filepath.Join(source, rel)
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("operator state"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			copyOpenCodeV2Credentials(t, source, dest)
 			got, err := os.ReadFile(filepath.Join(dest, "imported-credentials.json"))
 			if err != nil || string(got) != exported {
 				t.Fatalf("credential transfer = %q, %v", got, err)
 			}
-			if _, err := os.Stat(filepath.Join(dest, "session-history")); !os.IsNotExist(err) {
-				t.Fatalf("operator session history copied: %v", err)
+			for _, rel := range hostState {
+				if _, err := os.Stat(filepath.Join(dest, rel)); !os.IsNotExist(err) {
+					t.Errorf("operator state %s should not be copied: %v", rel, err)
+				}
 			}
 			if _, err := os.Stat(homePath(source, "~/.local/share/opencode/auth.json")); !os.IsNotExist(err) {
 				t.Fatalf("test requires no legacy auth.json: %v", err)
@@ -782,8 +795,7 @@ func addSmokeDockerDeps(repoDir, provider, buildTools string) error {
 		return err
 	}
 	if _, ok := config.BuiltInAgentPresets[provider]; ok {
-		// Resolve the executable from the preset command: OpenCode v2, for
-		// example, is a distinct protocol preset but still installs `opencode`.
+		// Check the executable the preset invokes, not the preset name.
 		command := strings.Fields(config.BuiltInAgentPresets[provider].Command)
 		if len(command) == 0 {
 			return fmt.Errorf("built-in agent %q has an empty command", provider)
@@ -813,8 +825,9 @@ func TestAddSmokeDockerDepsUsesPresetCommandExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(got), "RUN command -v opencode >/dev/null\n") || strings.Contains(string(got), "RUN command -v opencode >/dev/null\n") {
-		t.Fatalf("OpenCode v2 smoke executable assertion = %q, want the preset command executable opencode", got)
+	const want = "FROM debian:stable-slim\nRUN command -v opencode >/dev/null\n"
+	if string(got) != want {
+		t.Fatalf("OpenCode smoke Dockerfile = %q; want %q", got, want)
 	}
 }
 
@@ -1123,79 +1136,6 @@ func TestSmoke_ContainerBuildFailure(t *testing.T) {
 		t.Errorf("stale containers detected: before=%q after=%q",
 			strings.TrimSpace(string(containersBefore)),
 			strings.TrimSpace(string(containersAfter)))
-	}
-}
-
-func TestCopySmokeAuthLayout_SkipsOpencodeDB(t *testing.T) {
-	realHome := t.TempDir()
-	tempHome := t.TempDir()
-
-	opencodeDir := filepath.Join(realHome, ".local", "share", "opencode")
-	if err := os.MkdirAll(opencodeDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(opencodeDir, "auth.json"), []byte(`{"token":"test"}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	dbPath := filepath.Join(opencodeDir, "opencode.db")
-	if err := os.WriteFile(dbPath, make([]byte, 1024*100), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dbPath+"-shm", make([]byte, 1024*10), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dbPath+"-wal", make([]byte, 1024*10), 0644); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := filepath.Join(opencodeDir, "snapshot", "repository", "objects", "pack")
-	if err := os.MkdirAll(snapshot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(snapshot, "large.pack"), []byte("unrelated repository history"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	copySmokeAuthLayout(t, realHome, tempHome, []string{"~/.local/share/opencode"})
-
-	for _, name := range []string{"opencode.db", "opencode.db-shm", "opencode.db-wal", "snapshot"} {
-		path := filepath.Join(tempHome, ".local", "share", "opencode", name)
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("expected %s to be absent from copied auth layout, found it at %s", name, path)
-		}
-	}
-	authPath := filepath.Join(tempHome, ".local", "share", "opencode", "auth.json")
-	if _, err := os.Stat(authPath); err != nil {
-		t.Errorf("expected auth.json to be copied, got error: %v", err)
-	}
-}
-
-func TestCopySmokeAuthLayout_OpenCodeCopiesOnlyAuthentication(t *testing.T) {
-	realHome, tempHome := t.TempDir(), t.TempDir()
-	authPath := homePath(realHome, "~/.local/share/opencode/auth.json")
-	if err := os.MkdirAll(filepath.Dir(authPath), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(authPath, []byte(`{"test-provider":{"type":"api","key":"test"}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	modules := homePath(realHome, "~/.config/opencode/node_modules")
-	if err := os.MkdirAll(modules, 0755); err != nil {
-		t.Fatal(err)
-	}
-	// A live dependency installation can delete an entry between enumeration
-	// and copying. Authenticated tests must not depend on that mutable tree.
-	if err := os.Symlink("disappeared-plugin.js", filepath.Join(modules, "plugin.js")); err != nil {
-		t.Fatal(err)
-	}
-	tc := smokeProviderCases[0]
-	if !copySmokeAuthLayout(t, realHome, tempHome, tc.authPaths) {
-		t.Fatal("authentication snapshot was not copied")
-	}
-	if _, err := os.Stat(homePath(tempHome, "~/.local/share/opencode/auth.json")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(homePath(tempHome, "~/.config/opencode/node_modules")); !os.IsNotExist(err) {
-		t.Fatal("smoke fixture copied the host's mutable plugin dependencies")
 	}
 }
 
