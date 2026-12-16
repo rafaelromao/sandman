@@ -3222,7 +3222,8 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 		return fmt.Errorf("create run folder: %w", err)
 	}
 	dst := filepath.Join(runFolder, "task.md")
-	if err := os.WriteFile(dst, content, 0o644); err != nil {
+	// Historical Tasks may contain private prompt text.
+	if err := atomicfs.WriteAtomic(dst, content, 0o600); err != nil {
 		return fmt.Errorf("write snapshot task.md: %w", err)
 	}
 	return nil
