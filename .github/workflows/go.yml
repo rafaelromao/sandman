@@ -254,6 +254,16 @@ jobs:
           [engine]
           runtime = "runc"
           EOF
+          # Use Google's public cache for official images when Docker Hub
+          # rejects anonymous pulls from hosted runners. Podman falls back
+          # to the original registry on a cache miss.
+          sudo mkdir -p /etc/containers/registries.conf.d
+          sudo tee /etc/containers/registries.conf.d/90-library-mirror.conf >/dev/null <<'EOF'
+          [[registry]]
+          location = "docker.io/library"
+          [[registry.mirror]]
+          location = "mirror.gcr.io/library"
+          EOF
 
       - name: Validate Podman
         if: runner.os == 'Linux'
