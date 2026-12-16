@@ -348,6 +348,9 @@ func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
 		{"list cleanup race", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': No such file or directory", false, 2, false},
 		{"list persistent error", "list", "fatal: failed to read '/example/.git/worktrees/7-independent/locked': No such file or directory", true, 2, true},
 		{"list unrelated path", "list", "fatal: failed to read '.git/modules/7-independent/locked': No such file or directory", false, 1, true},
+		{"list commondir registration race", "list", "fatal: failed to read .git/worktrees/7-independent/commondir: Success", false, 2, false},
+		{"list persistent commondir error", "list", "fatal: failed to read /example/.git/worktrees/7-independent/commondir: No such file or directory", true, 2, true},
+		{"list unrelated commondir path", "list", "fatal: failed to read .git/modules/7-independent/commondir: Success", false, 1, true},
 		{"list permission error", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': Permission denied", false, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
