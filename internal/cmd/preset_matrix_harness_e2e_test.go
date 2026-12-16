@@ -434,6 +434,9 @@ func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir, modelOverride str
 		t.Fatalf("resolve opencode agent: %v", err)
 	}
 	agent.Model = model
+	// The scaffold sets a global default, which otherwise overrides the agent
+	// model when sandman run launches the default preset.
+	cfg.DefaultModel = model
 	putContainerShimsOnPath(t, repoDir)
 	pinOpenCodeToModel(&agent, model)
 	if cfg.AgentProviders == nil {
@@ -446,6 +449,33 @@ func customizePresetMatrixOpencodeAgent(t *testing.T, repoDir, modelOverride str
 	cfg.Agents["opencode"] = agent
 	if err := config.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("save config: %v", err)
+	}
+}
+
+// This contract uses the same saved config and model resolution as runE2ERun,
+// without needing a container or a live provider.
+func TestPresetMatrixHarness_ScriptedModelSurvivesScaffoldDefaults(t *testing.T) {
+	t.Setenv("SANDMAN_LOCAL_LIVE_PROVIDER", "")
+	t.Setenv("SANDMAN_TEST_MODEL_OPENCODE", config.DefaultModel)
+	repoDir := t.TempDir()
+	t.Chdir(repoDir)
+	if out, err := initPRFlowBuildFixture(t, repoDir, "opencode"); err != nil {
+		t.Fatalf("scaffold fixture: %v\n%s", err, out)
+	}
+	customizePresetMatrixOpencodeAgent(t, repoDir)
+	cfg, err := config.Load(filepath.Join(repoDir, ".sandman", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := cfg.ResolveAgentProvider("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveModel("", cfg, agent); got != scriptedOpenCodeModel {
+		t.Fatalf("effective model = %q, want %q", got, scriptedOpenCodeModel)
+	}
+	if got := agent.Env[testenv.OpenCodeConfigEnv]; got != testenv.OpenCodeSingleModelConfig(scriptedOpenCodeModel) {
+		t.Fatalf("secondary model config = %q, want fixture-only model", got)
 	}
 }
 

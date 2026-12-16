@@ -156,8 +156,9 @@ func TestPRFlow_V2BuildFixtureScaffolds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolve v2 PR flow agent: %v", err)
 		}
-		if !strings.Contains(agent.Command, "opencode run --standalone --auto") {
-			t.Fatalf("PR flow agent command is not v2: %q", agent.Command)
+		if agent.Preset != "opencode" || !strings.HasPrefix(agent.Command, "opencode run --format json") ||
+			!strings.Contains(agent.Command, "{{.ModelFlag}}") {
+			t.Fatalf("PR flow did not resolve the built-in OpenCode command with model support: preset=%q command=%q", agent.Preset, agent.Command)
 		}
 	})
 }
