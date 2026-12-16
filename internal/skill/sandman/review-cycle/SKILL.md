@@ -42,7 +42,7 @@ For example, `/sandman review` explicitly selects the review daemon.
 8. **`CHANGES_REQUESTED` is implementor work.** Repair every actionable blocker, including repeated findings and feedback on pass ten (Step 7). For a genuine scope dispute, quote the work item's acceptance criteria in the guarded clarification and ask the reviewer to clarify the scope. Narrow scope only with explicit reviewer agreement. If the reviewer reaffirms the requirement, implement it immediately. Agreement on scope alone is not approval.
 
 9. **Any PR comment intended to be read by the reviewer MUST start with the review command.** A comment that does not begin with the review command is treated as boilerplate by the daemon and ignored — it does not reach the reviewer and does not advance the loop. Concretely:
-    - When posting the trigger comment (Step 4), the body must be exactly the review command on its own (e.g. via the platform's "post change-request comment" CLI, passing the change-request identifier and the review-command body).
+    - Use the review command alone in Step 4 unless a scope question remains after a repair. Start the cycle with `clarification` empty.
     - For a clarification, the body must begin with the review command followed by the question (e.g. `— please clarify which file you mean`).
     - When posting the bot's own review-body, do NOT prefix it with the review command. The review-body is the substance the reviewer writes back to you — prefixing it would cause the daemon to mis-classify the body as a duplicate trigger on the next tick and drop the actual review content.
 
@@ -363,7 +363,8 @@ Re-read the PR comments and capture the exact server
 : "${review_command:?resolve the review context first}" "${skill_root:?resolve the review context first}"
 request_result=$(sh "$skill_root/review-request/review-request-v1.sh" \
   --repository "$repo" --pull-request "$pr_number" --head-sha "$head_sha" \
-  --trigger-prefix "$review_command" --request-file "$request_file") || {
+  --trigger-prefix "$review_command" --request-file "$request_file" \
+  --context "${clarification:-}") || {
   [ "$(printf '%s' "$request_result" | jq -r '.reason? // ""')" != "back-merge-required" ] ||
     record REVIEW_BACK_MERGE_REQUIRED
   record REVIEW_TIMEOUT_STATE_ERROR
@@ -629,6 +630,11 @@ that leaves no feedback to address:
 
 #### Step 6: Read and classify feedback
 
+Before applying Case A or C, check any scope question carried in this request.
+Clear `clarification` only when answered. Treat a reaffirmed requirement as
+blocking and an unanswered scope question as ambiguity, even if the reply
+includes approval language.
+
 **A. Formal approval detected?**
 - `classification.request_state == "active"`, AND
 - `classification.formal.decision == "approved"`, with a non-empty
@@ -717,11 +723,14 @@ verified changes. Record addressed inline IDs and continue to Step 8.
 
 #### Step 8: Repeat
 
-Only Case A or C approval for the latest confirmed request on the current head
+Resolve outstanding scope questions before accepting approval. Only Case A or C
+approval for the latest confirmed request on the current head
 completes PR-Review. A clarification supersedes earlier approval even on the
 same head. For every other response, handle the feedback first, then:
 
-1. **Head changed:** restart at Step 1. Require green CI before a fresh guarded
+1. **Head changed:** Carry unresolved scope questions across the push in
+   `clarification`, including on pass ten. Restart at Step 1 and include the
+   question in the new head's single review request. Require green CI before a fresh guarded
    request (Steps 2–4), then observe that request in Step 5. The new head gets
    ten passes. Never poll the old request for approval of the repair.
 2. **Same head:** count each answered request once, including clarifications.

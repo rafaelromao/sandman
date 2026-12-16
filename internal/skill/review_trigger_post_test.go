@@ -20,6 +20,15 @@ const (
 )
 
 func TestSyncReviewPost_PersistsConfirmedPrimaryTrigger(t *testing.T) {
+	checkPrimaryTrigger(t, "")
+}
+
+func TestSyncReviewPost_CarriesScopeQuestionAfterRepair(t *testing.T) {
+	checkPrimaryTrigger(t, `Does "retain filters" include the user's date range?`)
+}
+
+func checkPrimaryTrigger(t *testing.T, question string) {
+	t.Helper()
 	root, skillText := installRenderedPRReviewSkill(t)
 	workDir := t.TempDir()
 	stateDir := filepath.Join(workDir, "cycle-state")
@@ -35,9 +44,16 @@ func TestSyncReviewPost_PersistsConfirmedPrimaryTrigger(t *testing.T) {
 	script := reviewHarnessScript(
 		root,
 		reviewGuardBlock(t, skillText, requestFile, headFile),
-		reviewPrimaryPostBlock(t, skillText, requestFile, headFile),
+		"clarification="+shellQuote(question)+"\n"+reviewPrimaryPostBlock(t, skillText, requestFile, headFile),
 	)
 	runReviewHarness(t, script, workDir, bin, root, postMarker)
+	context, err := os.ReadFile(postMarker + ".context")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.TrimSuffix(string(context), "\n") != question {
+		t.Errorf("new head request context = %q, want %q", context, question)
+	}
 
 	var request map[string]any
 	readJSONFile(t, requestFile, &request)

@@ -57,6 +57,8 @@ func TestReviewCycleChecksProgressBeforePassExhaustion(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"green CI before a fresh guarded request",
+		"Carry unresolved scope questions across the push",
+		"Resolve outstanding scope questions before accepting approval",
 		"latest confirmed request on the current head",
 		"no actionable repair remains",
 		"REVIEW_PASSES_EXHAUSTED",
