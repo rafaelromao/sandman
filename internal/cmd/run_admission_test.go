@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -565,5 +566,36 @@ func TestRunAdmission_TheRequestBaseWaitsForTheSelection(t *testing.T) {
 
 	if _, err := admission.requestBase(context.Background()); err == nil {
 		t.Fatal("requestBase() before pin succeeded, want an error")
+	}
+}
+
+// Review finding: rows that all execute on Bases of their own need no request
+// Base, so disagreeing saved Bases do not make the command read the default
+// branch, which could fail a plain resume.
+func TestRun_ContinueRowsOnTheirOwnDifferingBasesNeedNoDefaultBranch(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	worktreeBase := filepath.Dir(filepath.Dir(filepath.Dir(f.taskPath)))
+	other := addRegisteredContinuationWorktree(t, f.deps.RepoRoot, worktreeBase, "43-other")
+	if err := os.MkdirAll(filepath.Join(other, ".sandman"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".sandman", "task.md"), []byte(f.task), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := f.deps.EventLog.(*fakeEventLog)
+	log.events = append(log.events, events.Event{Type: "run.started", RunID: "260101000000-abcd-43", Issue: 43, Payload: map[string]any{"branch": "43-other", "base_branch": "release", "agent": "opencode"}})
+	gh := &implementedPlanningGitHub{specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+		42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+	})}
+	gh.defaultBranchErr = errors.New("the default branch must not be read")
+	f.deps.GitHubClient = gh
+
+	out, err := f.run(t, "--continue", "42", "43")
+
+	if err != nil || !f.spy.called || gh.defaultBranchCalls != 0 {
+		t.Fatalf("err=%v called=%v default reads=%d output=%s", err, f.spy.called, gh.defaultBranchCalls, out)
+	}
+	if f.spy.req.BaseBranches[42] != "main" || f.spy.req.BaseBranches[43] != "release" || f.spy.req.Mode[42] != batch.ModeContinue || f.spy.req.Mode[43] != batch.ModeContinue {
+		t.Fatalf("bases=%v modes=%v, want each row continued on its own Base", f.spy.req.BaseBranches, f.spy.req.Mode)
 	}
 }

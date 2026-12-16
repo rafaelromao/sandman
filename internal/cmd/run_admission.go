@@ -236,8 +236,10 @@ func (a *runAdmission) pin(candidates []int) {
 
 // decideRequestBase is the request Base: --base-branch; else, for fresh
 // work, git.base_branch; else the one Base every selected row already carries
-// from its earlier Run; else git.base_branch; else the repository default.
-// Rows that Batch preparation adds later execute on it too.
+// from its earlier Run; else git.base_branch; else, when every selected row
+// executes on a Base of its own, the first one's, which needs no repository
+// metadata; else the repository default. Rows that Batch preparation adds
+// later execute on it too.
 func (a *runAdmission) decideRequestBase(ctx context.Context) (string, error) {
 	if !a.pinned {
 		return "", errors.New("request Base decided before selection settled its candidates")
@@ -254,7 +256,28 @@ func (a *runAdmission) decideRequestBase(ctx context.Context) (string, error) {
 	if a.configBase != "" {
 		return a.configBase, nil
 	}
+	if first := a.ownBaseOfEveryCandidate(); first != "" {
+		return first, nil
+	}
 	return a.repositoryDefault(ctx)
+}
+
+// ownBaseOfEveryCandidate returns the Base of the first candidate when every
+// candidate, ready continuations last, executes on a Base of its own, and ""
+// otherwise. Such a selection only resumes earlier Runs, so the default branch
+// would serve none of its rows.
+func (a *runAdmission) ownBaseOfEveryCandidate() string {
+	first := ""
+	for _, number := range append(append([]int(nil), a.candidates...), a.readyOrder...) {
+		base := a.ownBase(number)
+		if base == "" {
+			return ""
+		}
+		if first == "" {
+			first = base
+		}
+	}
+	return first
 }
 
 // savedBaseOfEveryCandidate returns the Base every candidate, ready
