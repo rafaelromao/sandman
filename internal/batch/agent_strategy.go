@@ -1,8 +1,10 @@
 package batch
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -196,6 +198,41 @@ func (opencodeStrategy) VariantFlag(string) string { return "" }
 // launches.
 func (opencodeStrategy) PermissionFlag(string, string) string { return "" }
 
+// A fresh standalone server can resolve the selector before Claude Code
+// finishes discovery. Declare only the requested model, without its variant.
+func declareClaudeModel(run *AgentRun) {
+	model, ok := strings.CutPrefix(strings.TrimSpace(run.model), "claude-agent/")
+	model, _, _ = strings.Cut(model, "#")
+	if !ok || model == "" {
+		return
+	}
+	const key = "OPENCODE_CONFIG_CONTENT"
+	cfg := map[string]any{}
+	if raw := run.env[key]; raw != "" {
+		if json.Unmarshal([]byte(raw), &cfg) != nil || cfg == nil {
+			return // Leave unsupported configuration to OpenCode.
+		}
+	}
+	node := cfg
+	for _, name := range []string{"providers", "claude-agent", "models", model} {
+		if _, exists := node[name]; !exists {
+			node[name] = map[string]any{}
+		}
+		node, ok = node[name].(map[string]any)
+		if !ok {
+			return
+		}
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return
+	}
+	env := make(map[string]string, len(run.env)+1)
+	maps.Copy(env, run.env)
+	env[key] = string(data)
+	run.env = env
+}
+
 // PrepareLaunch selects the exact prior session recorded in session.json.
 // When reuse is requested but the previous Run recorded no identity, the
 // launch falls back to OpenCode's own --continue; so does a record written by
@@ -204,6 +241,7 @@ func (opencodeStrategy) PermissionFlag(string, string) string { return "" }
 // Any other lookup failure cannot prove the session missing, so it starts a
 // fresh session instead.
 func (s opencodeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
+	declareClaudeModel(run)
 	if !run.reuseSession {
 		return "", false
 	}

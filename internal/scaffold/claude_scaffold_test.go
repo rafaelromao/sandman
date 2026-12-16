@@ -35,7 +35,7 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	dockerfile := string(data)
 	for _, want := range []string{
 		"# sandman installed-agents: claude\n",
-		"RUN npm install -g @anthropic-ai/claude-code@2.1.283\n",
+		"RUN npm install -g @anthropic-ai/claude-code@2.1.348\n",
 	} {
 		if !strings.Contains(dockerfile, want) {
 			t.Errorf("Dockerfile missing %q, got:\n%s", want, dockerfile)
@@ -44,7 +44,7 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	if strings.Contains(dockerfile, "opencode") {
 		t.Errorf("claude Dockerfile installs or names opencode:\n%s", dockerfile)
 	}
-	if !strings.Contains(summary.String(), "Agent:    @anthropic-ai/claude-code@2.1.283") {
+	if !strings.Contains(summary.String(), "Agent:    @anthropic-ai/claude-code@2.1.348") {
 		t.Errorf("init summary = %q, want the claude package pin", summary.String())
 	}
 	if err := ValidateDockerfileMetadata(dir, "generic", []string{"claude"}); err != nil {
@@ -79,7 +79,7 @@ func TestResolveAgentVersion_ClaudePinsCatalogHeadWithoutHostProbe(t *testing.T)
 		return func() { probeOpencodeVersion = prev }
 	}(probeOpencodeVersion))
 	probeOpencodeVersion = func() (string, error) { return "9.9.9", nil }
-	if got := resolveAgentVersion("claude"); got != "2.1.283" {
+	if got := resolveAgentVersion("claude"); got != "2.1.348" {
 		t.Fatalf("claude version = %q, want the catalog head", got)
 	}
 	if got := resolveAgentVersion("opencode"); got != "9.9.9" {

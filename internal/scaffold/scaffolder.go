@@ -340,10 +340,10 @@ var KnownBuildToolsPresets = func() []string {
 }()
 
 var builtInAgentVersionCatalog = map[string][]string{
-	"opencode": {"2.1.2"},
+	"opencode": {"2.5.1"},
 	// 2.1.277 is the floor: the first Claude Code release that reads
 	// AGENTS.md natively.
-	"claude": {"2.1.283"},
+	"claude": {"2.1.348"},
 }
 
 // agentInstaller holds the per-agent facts the scaffold needs to install a

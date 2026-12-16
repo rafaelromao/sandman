@@ -1169,6 +1169,22 @@ func TestAgentRun_Run_ExportsSortedQuotedVariables(t *testing.T) {
 	}
 }
 
+func TestAgentRun_OpenCodeColdClaudeModel(t *testing.T) {
+	sb := &fakeSandbox{workDir: t.TempDir()}
+	run := NewAgentRun(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb)
+	run.preset = "opencode"
+	run.model = "claude-agent/claude-haiku-4-5-20251001#high"
+	shared := map[string]string{"OPENCODE_CONFIG_CONTENT": `{"small_model":"claude-agent/haiku"}`}
+	run.env = shared
+	run.Run(context.Background(), &spyRenderer{result: "prompt"}, `opencode run {{.ModelFlag}}`, prompt.RenderConfig{})
+	if !strings.Contains(sb.execCommand, `OPENCODE_CONFIG_CONTENT='{"providers":{"claude-agent":{"models":{"claude-haiku-4-5-20251001":{}}}},"small_model":"claude-agent/haiku"}'`) {
+		t.Fatalf("cold OpenCode launch lacks the requested model: %s", sb.execCommand)
+	}
+	if strings.Contains(shared["OPENCODE_CONFIG_CONTENT"], "providers") {
+		t.Fatal("model declaration leaked into shared agent environment")
+	}
+}
+
 func TestAgentRun_Run_OpenCodeExportsConfiguredEnvironmentUnfiltered(t *testing.T) {
 	dir := t.TempDir()
 	issue := &github.Issue{Number: 42, Title: "Fix bug"}

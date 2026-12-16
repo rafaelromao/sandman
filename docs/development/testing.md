@@ -279,7 +279,7 @@ tier runs remediation and managed review using real OpenCode in a loopback-only
 network namespace. The provider fixture must see every expected exchange; it
 never executes tools or creates the artifacts asserted by tests. Ordinary PR
 CI's OpenCode canary uses the same local scripted endpoint. These runs select
-the `opencode` AgentPreset and `@opencode/cli@2.1.2`; the manifest uses the
+the `opencode` AgentPreset and `@opencode/cli@2.5.1`; the manifest uses the
 same provider key. The fixture supplies v2 provider and permission
 configuration and verifies the real CLI's tool calls and results.
 
@@ -495,7 +495,7 @@ SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
   go test -tags e2e -timeout 90m ./...
 ```
 
-Install `@opencode/cli@2.1.2` (the pin in `scripts/release_scenarios.json`) and
+Install `@opencode/cli@2.5.1` (the pin in `scripts/release_scenarios.json`) and
 use rootless Podman for the matrix. The host-agent scenarios verify the CLI version and run
 on Linux in a loopback-only network namespace. Direct runs use `unshare` and
 `ip` to isolate these tests when they are not already running on loopback only.
