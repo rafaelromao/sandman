@@ -80,7 +80,7 @@ func TestReviewCycleAsksForBackMergeWhenDeliveryNeedsIt(t *testing.T) {
 		setup  string
 	}{
 		{"first request", "request_result=$(sh \"$skill_root/review-request/review-request-v1.sh\"", ""},
-		{"clarification", "[ -f \"$request_file\" ] || record", "require_review_trigger_delivery() { guard_reason=ok; }\n: > \"$CYCLE_REQUEST_FILE\"\n"},
+		{"clarification", "[ -f \"$request_file\" ] || record", "clarification='Which criterion applies?'\nrequire_review_trigger_delivery() { guard_reason=ok; }\n: > \"$CYCLE_REQUEST_FILE\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, skillText := installRenderedPRReviewSkill(t)

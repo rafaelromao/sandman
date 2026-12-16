@@ -27,11 +27,11 @@ For example, `/sandman review` explicitly selects the review daemon.
 1. **You must NOT review the PR yourself in this session.**
    Your only job is to delegate through `sandman-review-request`, then wait for the review agent's feedback and act on it. Under no circumstances should you read the diff and provide your own review comments.
 
-2. **You must NOT finish on ambiguous feedback.** If the reviewer's intent cannot be reduced to a concrete, actionable code change, do not guess, do not change code, and do not stop the loop. Post a new PR comment that begins with `$review_command` plus a freeform request asking the reviewer to clarify the intended actionable change, then continue polling. The loop only ends on approval (formal case A or informal case C), an explicit skill-defined irrecoverable stop condition, or max passes reached — never on ambiguity.
+2. **Resolve ambiguity with the reviewer.** Act on clear findings first. For unclear intent, use Step 5's guarded reviewer-directed clarification within the Step 8 pass limit. Never guess or ask the caller.
 
-3. **You must NOT finish before the review timeout or max attempts when no feedback has been provided.** If `reviewDecision` is still `REVIEW_REQUIRED` (or absent), no reviews exist yet, no inline file comments exist, and only boilerplate setup comments are present, keep polling. Do not declare done or stop the loop. The only acceptable reasons to exit early are: approval (formal case A or informal case C), an explicit skill-defined irrecoverable stop condition, or 10 passes reached.
+3. **Poll an unanswered request through its deadline.** Polls and retries of the same request do not consume review passes.
 
-4. **You must NOT exit the polling loop on a `0/0` count of (formal reviews, inline comments) when the top-level PR conversation has a new non-trigger comment.** A reviewer who only posts a top-level PR conversation comment (no formal review event, no inline file comments) is still a real reviewer response. Re-classify the state, run the self-check (Step 4), and continue polling — do not give up.
+4. **A top-level response counts even with zero formal reviews and inline comments.** Classify it in Step 6.
 
 5. **You must NOT request another review while a previous review request is still waiting for a response AND the PR head SHA has not changed.** Only post `$review_command` again after either: (a) the reviewer has responded to the previous request, OR (b) a new commit has landed on the PR branch (head SHA changed), and the read-only trigger guard permits delivery. If the SHA changed and a trusted prior request proves which trigger is stale, re-request regardless of feedback state. If SHA is unchanged but a response arrived, act on it before re-requesting.
 
@@ -39,15 +39,11 @@ For example, `/sandman review` explicitly selects the review daemon.
 
 7. **You must NOT request review until CI is green.** If CI is still pending, keep polling within the standalone budget. If CI is failing, keep working through Step 2's bounded remediation loop. Do not post `$review_command` yet.
 
-8. **You must NOT give up on a `CHANGES_REQUESTED` review when the reviewer's request maps to the open work item's acceptance criteria.** When the reviewer flags a requirement that comes from the work-item context or its acceptance criteria (the same criteria the implementor agent was asked to satisfy), you have exactly two acceptable paths:
-   - **Implement the requested change.** Read the work-item context and its acceptance criteria, confirm the reviewer's interpretation is consistent with them, then make the change, commit, push, and re-request review.
-   - **Convince the reviewer the requirement is out of scope.** Post a PR comment that quotes the work item's acceptance criteria verbatim, explains why the requested change falls outside the stated scope, and asks the reviewer to either accept the narrowed scope or correct the implementor's interpretation. Then **wait for the reviewer's explicit agreement** before considering the `CHANGES_REQUESTED` resolved. If the reviewer reaffirms the change is required, you must implement it on the next pass — you cannot keep asserting your own interpretation against theirs.
-
-   It is NEVER acceptable to assert "this is out of scope" unilaterally and exit the loop with a `CHANGES_REQUESTED` still pending. If max passes are reached with the deadlock unresolved, exit the loop with a clearly-documented `CHANGES_REQUESTED_UNRESOLVED` reason in `.sandman/task.md` and the run log so the failure and next executable action are durable — do not silently terminate as if the work were complete.
+8. **`CHANGES_REQUESTED` is implementor work.** Repair every actionable blocker, including repeated findings and feedback on pass ten (Step 7). For a genuine scope dispute, quote the work item's acceptance criteria in the guarded clarification and ask the reviewer to clarify the scope. Narrow scope only with explicit reviewer agreement. If the reviewer reaffirms the requirement, implement it immediately. Agreement on scope alone is not approval.
 
 9. **Any PR comment intended to be read by the reviewer MUST start with the review command.** A comment that does not begin with the review command is treated as boilerplate by the daemon and ignored — it does not reach the reviewer and does not advance the loop. Concretely:
     - When posting the trigger comment (Step 4), the body must be exactly the review command on its own (e.g. via the platform's "post change-request comment" CLI, passing the change-request identifier and the review-command body).
-    - When posting a clarification request, a follow-up after a stalled poll, or any other reviewer-facing message, the body must begin with the review command and may include additional freeform text afterwards (e.g. the review command followed by `— please clarify which file you mean`). The leading review-command substring is what the daemon's trigger filter matches on; the trailing freeform text is read by the reviewer but ignored by the trigger filter.
+    - For a clarification, the body must begin with the review command followed by the question (e.g. `— please clarify which file you mean`).
     - When posting the bot's own review-body, do NOT prefix it with the review command. The review-body is the substance the reviewer writes back to you — prefixing it would cause the daemon to mis-classify the body as a duplicate trigger on the next tick and drop the actual review content.
 
 10. **You must NOT dismiss a review-shaped response based on who posted it, and you must NOT investigate how the reviewer is hosted.** Any comment that arrives after your review request and contains review content — a summary, findings, an approval, change requests, or substantive feedback on the diff — is a valid reviewer response. Accept it, classify it per Step 6, and act on it. Do not filter it out because the author shares your GitHub login, because `viewerDidAuthor` is true, or because you cannot identify a separate reviewer account. Do not inspect `.github/workflows/`, branch protection rules, collaborator lists, or any repository configuration to determine who will respond to the review request — the reviewer may be a local process, a CI action, a bot, a separate user, or the same operator under the same credentials. The skill does not assume any of these, and neither should you.
@@ -533,15 +529,14 @@ Such responses are kept for inspection but never authorize a decision.
 The cycle preserves formal requested-changes precedence, current-head matching,
 pending-trigger protection, approval recency, and the minimum poll window.
 
-Before Step 6, retain the existing self-check: when `top > 0`, `reviews == 0`,
-and `inline == 0`, and no previous `$review_command` request is already
-pending, run the same delivery check again immediately before you
-post a follow-up beginning with `$review_command` asking the reviewer to clarify.
-This is a reviewer-directed follow-up; the guard still runs before posting. Do
-not post when the newest trigger is unanswered or its ordering cannot be
-established. If a request is already pending, do not pile on another trigger.
-This is reviewer communication, not a new response classification. The guarded
-post does not create a second request lifecycle authority.
+### Guarded clarification (only when directed by Step 8)
+
+Classify top-level-only responses in Step 6 before any follow-up. A reviewer
+may approve or request changes entirely in a conversation comment. Counts alone
+never justify replacing the request. For genuine ambiguity, run the guard
+immediately before asking the reviewer to clarify. Never post over a pending
+request or uncertain trigger ordering. Set `clarification` to the specific
+question and supporting context, quoted as a single shell argument.
 
 When the follow-up is allowed and posted, confirm its returned comment URL,
 current head, configured prefix, and exact server creation timestamp with the same
@@ -563,7 +558,7 @@ clarification_result=$(sh "$skill_root/review-request/review-request-v1.sh" \
   --repository "$repo" --pull-request "$pr_number" --head-sha "$head_sha" \
   --trigger-prefix "$review_command" \
   --request-file "$request_file" \
-  --context "please clarify which finding is actionable") || {
+  --context "${clarification:?provide the specific reviewer question}") || {
   [ "$(printf '%s' "$clarification_result" | jq -r '.reason? // ""')" != "back-merge-required" ] ||
     record REVIEW_BACK_MERGE_REQUIRED
   record REVIEW_TRIGGER_GUARD_UNCERTAIN
@@ -652,11 +647,12 @@ approval, especially when an approval has a stale or unknown commit identity.
   `CHANGES_REQUESTED` record in the active request window. This includes a
   record whose explicit commit is stale, preserving requested-changes
   precedence over unrelated approval evidence.
-→ **Blockers** — must fix before continuing. Apply Hard Rule 7 (work-item acceptance criteria): if the reviewer's request maps to a requirement from the open work item or its acceptance criteria, you must either implement the change or get the reviewer's explicit agreement that the scope is narrower. Posting a "this is out of scope" comment and exiting the loop is NOT an acceptable resolution — it leaves the `CHANGES_REQUESTED` pending and the PR unmerged.
+→ **Blockers** — apply Hard Rule 8 and proceed to Step 7. A scope dispute stays blocking.
 
 **C. Informal approval (implicit approval without formal review)?**
 - `classification.request_state == "active"`, AND
 - No pending `classification.formal.requested_changes`, AND
+- No blocking findings or `changes_requested` verdict in the active response, AND
 - `classification.formal.decision == "none"` and
   `classification.formal.ambiguous_approval_evidence` is empty, AND
 - A request-scoped `COMMENTED` review OR top-level comment with approval keywords, AND
@@ -694,69 +690,55 @@ responses in the interval after its own trigger.
 → **Still waiting** — continue polling
 
 **E. Real feedback detected?**
+Treat a `changes_requested` verdict as blocking even in a top-level comment.
+Use Hard Rule 8 for its findings or Step 8 for an unclear request.
+
 An entry in `classification.sources.inline_comments`,
 `classification.sources.top_level`, or `classification.sources.formal_reviews`
 contains concrete code feedback (specific file paths, function names, variable
 names, line numbers):
-→ **Has blockers or suggestions** — apply fixes, commit, push. Only re-request after fix+push if previous `$review_command` already received a response. If no response yet, keep polling.
+→ **Has blockers or suggestions** — handle concrete requests in Step 7. For optional suggestions only, use Case G.
 
 **F. Ambiguous feedback with unclear actionable intent only?**
 - Request-scoped comments exist but none specify a concrete code change
-→ **Clarification** — post a reviewer-directed clarification with `$review_command` if no request is pending; otherwise keep polling.
+→ **Clarification** — take the specific question to Step 8.
 
 **G. Only nits or suggestions?**
 - Request-scoped comments are nits or optional improvements, with no
   `CHANGES_REQUESTED`
-→ **Suggestions** — fix if straightforward; skip if redesign required. Only re-request after fix+push if previous request received a response.
+→ **Suggestions** — fix if straightforward; skip if redesign required. Continue to Step 7 for fixes or Step 8 otherwise.
 
 #### Step 7: Apply fixes
 
-**Hard rule — never exit after pushing a fix.** After `git push` in Step 7, the agent MUST continue to Step 5 to poll for the reviewer's next response.
-
-**Hard rule — never exit with `CHANGES_REQUESTED` unresolved.** If a `CHANGES_REQUESTED` review exists after applying fixes, do not declare the run done. Re-request review (Step 4) and continue the loop. Only approval (formal case A or informal case C), an explicit skill-defined irrecoverable stop condition, or max passes reached may end the loop. Applying a fix that you believe addresses the reviewer's concern does NOT close the loop — the reviewer must explicitly approve.
-
-- Read `$cycle_addressed_file` — skip any inline comment IDs already present.
-- Read relevant source files, make minimal changes.
-- Run project tests and formatting (e.g., `go test ./...`, `gofmt -w .`).
-- Commit: `git add -A && git commit -m "refactor: address review feedback on #$pr_number"`
-- Push: `git push`
-- Append acted-on inline comment IDs to `$cycle_addressed_file`.
-- **After pushing, loop back to Step 2 to wait for the new CI run triggered by the push.** Do not proceed to Step 8 until CI reaches a terminal state.
+Check findings against the live diff. Use `$cycle_addressed_file` to avoid
+duplicating a completed fix, never to dismiss a remaining blocker. Make the
+minimal repairs, run project tests and formatting, then commit and push the
+verified changes. Record addressed inline IDs and continue to Step 8.
 
 #### Step 8: Repeat
 
-Go to Step 1 for the next pass. Before re-requesting in Step 4: if head SHA changed → always allow re-request; if SHA unchanged and previous request received no response → keep polling.
+Only Case A or C approval for the latest confirmed request on the current head
+completes PR-Review. A clarification supersedes earlier approval even on the
+same head. For every other response, handle the feedback first, then:
+
+1. **Head changed:** restart at Step 1. Require green CI before a fresh guarded
+   request (Steps 2–4), then observe that request in Step 5. The new head gets
+   ten passes. Never poll the old request for approval of the repair.
+2. **Same head:** count each answered request once, including clarifications.
+   If a request is pending, observe it through Step 5 instead of posting again.
+   When ten requests have been answered and no actionable repair remains,
+   stop further requests with `REVIEW_PASSES_EXHAUSTED`. Record the head,
+   request identity, outstanding questions and next executable action in
+   `.sandman/task.md` and the run log. Leave PR-Review unchecked and the PR
+   open. `REVIEW_TIMEOUT` is reserved for Step 5's response deadline.
+3. **Passes remain:** use Step 5's guarded clarification for unresolved
+   ambiguity or restart at Step 1 for another guarded review. Observe the
+   newly confirmed request, not the response that prompted it.
 
 ### State files
 
 - `$cycle_head_file` — rewritten on every new review request post. SHA change = all prior review state stale, fresh request always permitted.
 - `$cycle_addressed_file` — cleared when head SHA changes (new commit invalidates old inline comment IDs). One inline comment ID per line.
-
-### Same comment ID 3+ passes without resolution
-
-If an inline comment ID appears in 3+ consecutive passes without resolution, treat it as unresolvable without a larger redesign:
-- Do not keep looping on the same comment ID
-- Re-request review instead, noting the comment ID
-
-## Never give up conditions
-
-Stop only when:
-- Formal approval (A or C) — the **only** condition that completes the PR-Review phase. "Exhausted after 10 passes" or any other non-approval signal is **never** a reason to mark PR-Review complete; only Approval is.
-- An explicit skill-defined irrecoverable condition prevents further autonomous progress
-- Max 10 passes reached with unresolved blockers AND no new commit has landed on the PR branch since the last `$review_command` post (i.e., the prior exhausted budget is still on the latest SHA). This ends the loop with a `REVIEW_TIMEOUT` documented in `.sandman/task.md` and the run log, not a completion — the run-level checklist item stays unchecked until Approval is observed.
-- **`REVIEW_CONFLICT_UNRESOLVED` — back-merge failed to resolve a DIRTY PR; not a `REVIEW_TIMEOUT`, never silent**
-
-Continue polling when:
-- Review pending / no reviews yet
-- Only boilerplate comments exist
-- Only nits/suggestions remain
-- CI is still running
-- **The PR is DIRTY mid-poll — Step 5a triggers `sandman-back-merge`, then restarts polling from Step 1 after a successful push. Keep going while back-merge is making progress; exit with `REVIEW_CONFLICT_UNRESOLVED` only when back-merge itself fails.**
-- Any `CHANGES_REQUESTED` review exists but is addressable
-- Only already-addressed inline comment IDs remain
-- Top-level PR conversation has a new non-trigger comment
-- **A new commit has landed (head SHA changed) — re-request always permitted regardless of prior response state, and the 10-pass counter resets to 0 for the new SHA (intra- or inter-session)**
-- **A `CHANGES_REQUESTED` review references the open work item's acceptance criteria and you have not yet implemented the change OR obtained the reviewer's explicit agreement on the narrowed scope (Hard Rule 7)**
 
 ## Tips
 
@@ -764,7 +746,6 @@ Continue polling when:
 - Always include `top=<count> reviews=<count> inline=<count>` in the final report.
 - Never force-push or amend commits.
 - Keep commits focused: one commit per review round.
-- When feedback is ambiguous, post a reviewer-directed clarification with `$review_command` in the same comment.
 - Review agents may post feedback as: top-level comments, inline diff comments, or formal `COMMENT` reviews. Always check all three sources.
 - When CI is broken and the failure may be base-branch drift, load `sandman-back-merge` first so any fix that landed on the base branch can be merged before retrying.
 - When CI is failing, fix it first — CI must be green before any review feedback can be meaningfully addressed.
