@@ -116,6 +116,19 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > **Later change (annotated 2026-12-13, #2983):** Selection and Specification
 > expansion now use the satisfied predicate for fresh work.
 
+> **Later change (annotated 2026-12-16, #2983):** Every candidate, whether
+> selected, discovered as a Specification child or added by
+> `--include-dependencies`, is judged against the Base branch its Run would
+> execute on, and one request Base serves every row without a Base of its own.
+> Selection settles that request Base before it judges or expands anything,
+> and launch uses it unchanged. Whether a candidate needs a Run of its own is
+> decided on its own Base; whether it releases a dependent is decided on the
+> dependent's Base, so `--include-dependencies` leaves out a blocker that is
+> Implemented where it would run but not where its dependent runs, and the
+> dependent stays blocked. A closure confirmed during the command satisfies a
+> work item on every Base, even where an older issue snapshot still reads it
+> as open; the pre-launch recheck still reads GitHub again.
+
 ## Consequences
 
 ### Positive

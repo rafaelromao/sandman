@@ -12,6 +12,14 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
+// rowBases classifies each listed row as fresh work executing on the given
+// Base; an unlisted row executes on the request Base.
+type rowBases map[int]string
+
+func (b rowBases) ClassifyCandidate(_ context.Context, number int) (Candidate, error) {
+	return Candidate{Base: b[number]}, nil
+}
+
 // preparedSpecification prepares Specification #10 with open children #11 and
 // #12. The metadata snapshot answers the is:open search; the live client answers
 // the Implemented lookup, as in the command where the snapshot is a cache.
@@ -183,7 +191,7 @@ func TestPreparer_UsesEachRowsSavedBaseForExternalBlockers(t *testing.T) {
 		merged:           map[string]map[int]int{"main": {50: 70}},
 	}
 	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
-		Issues: []int{10, 20}, BaseBranch: "develop", BaseBranches: map[int]string{10: "main"},
+		Issues: []int{10, 20}, BaseBranch: "develop", Candidates: rowBases{10: "main"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +207,7 @@ func TestPreparer_UsesEachRowsSavedBaseForExternalBlockers(t *testing.T) {
 func TestPreparer_UsesSavedBaseForDiscoveredContinuedChild(t *testing.T) {
 	live := &implementedLookupClient{merged: map[string]map[int]int{"develop": {11: 70}}, defaultBranch: "main"}
 	resolved, err := preparedSpecification(t, live, &bytes.Buffer{}, Preparation{
-		BaseBranch: "develop", BaseBranches: map[int]string{11: "main"},
+		BaseBranch: "develop", Candidates: rowBases{11: "main"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +233,7 @@ func TestPreparer_ParentGatesUseEachParentsBase(t *testing.T) {
 		merged: map[string]map[int]int{"develop": {50: 70}},
 	}
 	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
-		Issues: []int{10, 20}, BaseBranch: "develop", BaseBranches: map[int]string{10: "main"},
+		Issues: []int{10, 20}, BaseBranch: "develop", Candidates: rowBases{10: "main"},
 		IncludeDependencies: true,
 	})
 	if err != nil {
@@ -250,15 +258,15 @@ func TestPreparer_ImplicitDefaultSharesSelectionEvidenceWithSavedBase(t *testing
 		}},
 		merged: map[string]map[int]int{"main": {50: 70}}, defaultBranch: "main",
 	}
-	filter := NewImplementedFilter(live, "main", &bytes.Buffer{})
-	if _, _, err := filter.Skip(context.Background(), []int{50}); err != nil {
+	evidence := NewSatisfactionEvidence(live, nil)
+	if _, _, err := evidence.SkipImplemented(context.Background(), "main", []int{50}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	live.merged = nil // A second lookup would lose the selection's evidence.
 	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
-		Issues: []int{10}, BaseBranches: map[int]string{50: "main"},
-		ExcludedIssues:     map[int]struct{}{50: {}},
-		ImplementedFilters: map[string]*ImplementedFilter{"main": filter},
+		Issues: []int{10}, Candidates: rowBases{50: "main"},
+		ExcludedIssues: map[int]struct{}{50: {}},
+		Evidence:       evidence,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +303,7 @@ func TestPreparer_ParentGateHandlesClosedAndImplementedChildren(t *testing.T) {
 				merged:           tc.merged,
 			}
 			resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
-				Issues: []int{10}, BaseBranch: "develop", BaseBranches: map[int]string{10: tc.parentBase},
+				Issues: []int{10}, BaseBranch: "develop", Candidates: rowBases{10: tc.parentBase},
 			})
 			if err != nil {
 				t.Fatal(err)

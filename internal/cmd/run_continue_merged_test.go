@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -307,23 +308,68 @@ func TestRun_ContinueInvalidSelectionDoesNotRewriteUnrelatedWorktree(t *testing.
 	}
 }
 
-func TestRun_ContinuePromotedRowUsesBatchBaseForSelection(t *testing.T) {
-	f := newCompactFixture(t, nil)
-	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
-	worktree := filepath.Dir(filepath.Dir(f.taskPath))
-	if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
-		t.Fatalf("detach fixture worktree: %v: %s", err, out)
-	}
-	gh := &implementedPlanningGitHub{
-		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
-			42: {Number: 42, State: "open"},
-		}),
-		merged: map[string]map[int]int{"develop": {42: 70}},
-	}
-	f.deps.GitHubClient = gh
-	out, err := f.run(t, "--continue", "42")
-	if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called || !strings.Contains(out, "merged into develop") {
-		t.Fatalf("err=%v called=%v output=%s", err, f.spy.called, out)
+// A row --continue promotes to --override executes on the request Base, and is
+// judged Implemented against that same Base. The request Base keeps main's
+// precedence (#3068): with no --base-branch, a selection whose every row
+// carries a saved Base from its earlier Run stays on that Base without reading
+// the default branch; a selection with a fresh row uses git.base_branch. These
+// cases replace two earlier tests of this pull request that judged a single
+// promoted row on git.base_branch while launch executed it on its saved Base.
+func TestRun_ContinuePromotedRowIsJudgedOnTheBaseItExecutesOn(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		withFresh   bool
+		mergedInto  string
+		wantBase    string
+		wantSkipped bool
+	}{
+		{name: "alone, Implemented into another Base", mergedInto: "develop", wantBase: "main"},
+		{name: "alone, Implemented into its saved Base", mergedInto: "main", wantBase: "main", wantSkipped: true},
+		{name: "beside a fresh row, Implemented into another Base", withFresh: true, mergedInto: "main", wantBase: "develop"},
+		{name: "beside a fresh row, Implemented into the request Base", withFresh: true, mergedInto: "develop", wantBase: "develop", wantSkipped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			worktree := filepath.Dir(filepath.Dir(f.taskPath))
+			if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
+				t.Fatalf("detach fixture worktree: %v: %s", err, out)
+			}
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+					42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+				}),
+				merged: map[string]map[int]int{tc.mergedInto: {42: 70}},
+			}
+			gh.defaultBranchErr = errors.New("the default branch must not be read")
+			f.deps.GitHubClient = gh
+			args := []string{"--continue", "42"}
+			if tc.withFresh {
+				args = append(args, "43")
+			}
+
+			out, err := f.run(t, args...)
+
+			skipMessage := "Issue #42 is implemented (PR #70 merged into " + tc.mergedInto + "), skipping"
+			if got := gh.lookupBases(); !slices.Equal(got, []string{tc.wantBase}) {
+				t.Fatalf("lookup bases = %v, want one lookup on %q; output=%s", got, tc.wantBase, out)
+			}
+			if tc.wantSkipped && !tc.withFresh {
+				if !errors.Is(err, batch.ErrAllExplicitClosed) || f.spy.called || !strings.Contains(out, skipMessage) {
+					t.Fatalf("err=%v called=%v output=%s, want #42 skipped and the all-satisfied refusal", err, f.spy.called, out)
+				}
+				return
+			}
+			if err != nil || !f.spy.called || f.spy.req.BaseBranch != tc.wantBase {
+				t.Fatalf("err=%v called=%v base=%q output=%s, want a launch on %q", err, f.spy.called, f.spy.req.BaseBranch, out, tc.wantBase)
+			}
+			if got := slices.Contains(f.spy.req.Issues, 42); got == tc.wantSkipped || strings.Contains(out, skipMessage) != tc.wantSkipped {
+				t.Fatalf("issues=%v output=%s, want #42 skipped = %v", f.spy.req.Issues, out, tc.wantSkipped)
+			}
+			if !tc.wantSkipped && (f.spy.req.Mode[42] != batch.ModeOverride || f.spy.req.BaseBranches[42] != tc.wantBase) {
+				t.Fatalf("mode=%v row base=%q, want #42 promoted on %q, the Base it was judged on", f.spy.req.Mode[42], f.spy.req.BaseBranches[42], tc.wantBase)
+			}
+		})
 	}
 }
 
@@ -345,35 +391,6 @@ func TestRun_ContinuePromotedRowBesideFreshUsesSameBaseForSelectionAndLaunch(t *
 	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{43}) ||
 		!strings.Contains(out, "Issue #42 is implemented (PR #71 merged into develop), skipping") {
 		t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
-	}
-}
-
-func TestRun_ContinuePromotedRowIsNotSkippedForAnotherBase(t *testing.T) {
-	for _, withFresh := range []bool{false, true} {
-		t.Run(fmt.Sprint("fresh=", withFresh), func(t *testing.T) {
-			f := newCompactFixture(t, nil)
-			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
-			worktree := filepath.Dir(filepath.Dir(f.taskPath))
-			if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
-				t.Fatalf("detach fixture worktree: %v: %s", err, out)
-			}
-			gh := &implementedPlanningGitHub{
-				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
-					42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
-				}),
-				merged: map[string]map[int]int{"main": {42: 70}},
-			}
-			f.deps.GitHubClient = gh
-			args := []string{"--continue", "42"}
-			if withFresh {
-				args = append(args, "43")
-			}
-			out, err := f.run(t, args...)
-			if err != nil || !f.spy.called || !slices.Contains(f.spy.req.Issues, 42) ||
-				f.spy.req.Mode[42] != batch.ModeOverride || f.spy.req.BaseBranch != "develop" {
-				t.Fatalf("err=%v called=%v issues=%v base=%q output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.BaseBranch, out)
-			}
-		})
 	}
 }
 
@@ -414,19 +431,51 @@ func TestRun_ContinueDiscoversMergedContinuation(t *testing.T) {
 	}
 }
 
+// A child Implemented only into another Base never releases a Specification
+// continued on main. Where the child goes depends on how it would run:
+//
+//   - without an earlier Run it executes on the request Base, which the
+//     selection (#42, saved on main) pins to main before discovery, so it joins
+//     the batch and gates its Parent there. Earlier, this pull request judged it
+//     on git.base_branch, which launch did not use for it;
+//   - continued on develop, where it is Implemented, it needs no Run, and the
+//     Parent stays blocked on main.
 func TestRun_ContinueSpecificationDoesNotReleaseChildMergedIntoAnotherBase(t *testing.T) {
-	f := newCompactFixture(t, nil)
-	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
-	gh := &implementedPlanningGitHub{
-		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
-			42: {Number: 42, State: "open", Title: "Specification", Body: "## Children\n\n- #50\n"},
-			50: {Number: 50, State: "open", Title: "Child"},
-		}),
-		merged: map[string]map[int]int{"develop": {50: 70}},
-	}
-	f.deps.GitHubClient = gh
-	out, err := f.run(t, "--continue", "42")
-	if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || !slices.Equal(f.spy.req.Blocked[42], []int{50}) || f.spy.req.BaseBranches[42] != "main" {
-		t.Fatalf("err=%v called=%v issues=%v blocked=%v bases=%v output=%s", err, f.spy.called, f.spy.req.Issues, f.spy.req.Blocked, f.spy.req.BaseBranches, out)
+	for _, childContinued := range []bool{false, true} {
+		t.Run(fmt.Sprint("child continued=", childContinued), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			if childContinued {
+				worktreeBase := filepath.Dir(filepath.Dir(filepath.Dir(f.taskPath)))
+				addRegisteredContinuationWorktree(t, f.deps.RepoRoot, worktreeBase, "50-child")
+				log := f.deps.EventLog.(*fakeEventLog)
+				log.events = append(log.events, events.Event{Type: "run.started", RunID: "260101000000-abcd-50", Issue: 50, Payload: map[string]any{"branch": "50-child", "base_branch": "develop", "agent": "opencode"}})
+			}
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+					42: {Number: 42, State: "open", Title: "Specification", Body: "## Children\n\n- #50\n"},
+					50: {Number: 50, State: "open", Title: "Child"},
+				}),
+				merged: map[string]map[int]int{"develop": {50: 70}},
+			}
+			gh.defaultBranchErr = errors.New("the default branch must not be read")
+			f.deps.GitHubClient = gh
+
+			out, err := f.run(t, "--continue", "42")
+
+			if err != nil || !f.spy.called || f.spy.req.BaseBranch != "main" || f.spy.req.BaseBranches[42] != "main" {
+				t.Fatalf("err=%v called=%v base=%q bases=%v output=%s", err, f.spy.called, f.spy.req.BaseBranch, f.spy.req.BaseBranches, out)
+			}
+			if !childContinued {
+				if !slices.Equal(f.spy.req.Issues, []int{50, 42}) || !slices.Equal(f.spy.req.Dependencies[42], []int{50}) || len(f.spy.req.Blocked[42]) != 0 || f.spy.req.Mode[50] != batch.ModeOverride {
+					t.Fatalf("issues=%v deps=%v blocked=%v modes=%v output=%s, want #50 run on main before its Parent", f.spy.req.Issues, f.spy.req.Dependencies, f.spy.req.Blocked, f.spy.req.Mode, out)
+				}
+				return
+			}
+			if !slices.Equal(f.spy.req.Issues, []int{42}) || !slices.Equal(f.spy.req.Blocked[42], []int{50}) ||
+				!strings.Contains(out, "Issue #50 is implemented (PR #70 merged into develop), skipping") {
+				t.Fatalf("issues=%v blocked=%v output=%s, want #50 skipped on develop and #42 blocked on main", f.spy.req.Issues, f.spy.req.Blocked, out)
+			}
+		})
 	}
 }

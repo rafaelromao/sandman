@@ -11,34 +11,62 @@ import (
 )
 
 // Preparation selects the inputs to one validated graph. ReadyIssues are
-// runtime-owned continuations: they join after discovery and closed filtering,
-// but still participate in dependency validation.
+// runtime-owned continuations: they join after discovery and satisfied-item
+// filtering, but still participate in dependency validation.
 type Preparation struct {
 	Issues              []int
 	ReadyIssues         []int
 	IncludeDependencies bool
-	// BaseBranch is the Base branch open external blockers must be Implemented
-	// into to release their dependents. Empty means the repository's default
-	// branch, read from the live client only when a blocker needs it.
+	// BaseBranch is the request Base branch: the Base of every row that has
+	// none of its own. Empty means the repository's default branch, read from
+	// the live client only when a lookup needs it. It is used only when
+	// Evidence is nil; otherwise Evidence already knows the request Base.
 	BaseBranch string
-	// ResolveBase shares a lazy default-branch resolution with selection and launch.
-	ResolveBase func(context.Context) (string, error)
-	// BaseBranches overrides BaseBranch for preserved continuation rows.
-	BaseBranches map[int]string
-	// MergedContinuations identifies discovered rows that must reach lifecycle
-	// verification even if their own pull request is already merged.
-	MergedContinuations func(context.Context, []int) ([]int, error)
-	// ExcludedIssues are candidates already rejected at selection; never
-	// re-admit them if discovery finds them again.
+	// Evidence is the satisfaction evidence selection gathered. Preparation
+	// adds to it and never judges a work item from an older snapshot than the
+	// one selection confirmed. Nil starts an empty one.
+	Evidence *SatisfactionEvidence
+	// Candidates says how each work item discovery or dependency expansion
+	// introduces would run; nil makes every row fresh on the request Base.
+	Candidates CandidateClassifier
+	// ExcludedIssues are candidates selection already rejected as satisfied;
+	// discovery never re-admits them and dependency expansion never re-adds
+	// them.
 	ExcludedIssues map[int]struct{}
-	// ImplementedFilters preserve base-scoped answers across selection,
-	// expansion and gate evaluation.
-	ImplementedFilters map[string]*ImplementedFilter
 }
 
-// Preparer owns Specification discovery, closed-child filtering, and declared
-// and parent completion gates. Its metadata snapshot is confined to Prepare;
-// the live client is used for fresh filtering fallback, never that snapshot.
+// Candidate is how a work item would run if it were admitted to the batch,
+// decided read-only before any Base-dependent admission.
+type Candidate struct {
+	// Continuation marks a row the Run lifecycle must see whatever its
+	// satisfied state: a ready continuation, or a preserved continuation whose
+	// own pull request already merged. Satisfied-item filtering never drops
+	// one.
+	Continuation bool
+	// Base is the Base branch the row executes on. Empty means the request
+	// Base branch.
+	Base string
+}
+
+// CandidateClassifier is the seam through which Batch preparation learns how
+// a work item it discovers would run. The command owns the answer, because
+// only the command knows the earlier Runs, their worktrees and the request
+// Base; preparation must agree with launch.
+type CandidateClassifier interface {
+	ClassifyCandidate(ctx context.Context, number int) (Candidate, error)
+}
+
+// requestBaseCandidates makes every row a fresh row on the request Base.
+type requestBaseCandidates struct{}
+
+func (requestBaseCandidates) ClassifyCandidate(context.Context, int) (Candidate, error) {
+	return Candidate{}, nil
+}
+
+// Preparer owns Specification discovery, satisfied-child filtering, and
+// declared and parent completion gates. Its metadata snapshot is confined to
+// Prepare; the live client is used for fresh filtering fallback and the
+// Implemented lookup, never that snapshot.
 type Preparer struct {
 	metadata github.Client
 	live     github.Client
@@ -62,94 +90,88 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	if (len(input.Issues) > 0 || len(input.ReadyIssues) > 0) && (p.metadata == nil || p.live == nil) {
 		return nil, fmt.Errorf("github client is required")
 	}
-	if input.ImplementedFilters == nil {
-		input.ImplementedFilters = make(map[string]*ImplementedFilter)
+	evidence := input.Evidence
+	if evidence == nil {
+		evidence = NewSatisfactionEvidence(p.live, repositoryBaseBranch(input.BaseBranch, p.live))
 	}
-	if input.ResolveBase == nil {
-		input.ResolveBase = repositoryBaseBranch(input.BaseBranch, p.live)
-	}
-	resolveBase := input.ResolveBase
-	var resolvedBase string
-	input.ResolveBase = func(ctx context.Context) (string, error) {
-		if resolvedBase != "" {
-			return resolvedBase, nil
-		}
-		base, err := resolveBase(ctx)
-		if err == nil {
-			resolvedBase = base
-		}
-		return base, err
+	candidates := input.Candidates
+	if candidates == nil {
+		candidates = requestBaseCandidates{}
 	}
 	fetches := newIssueFetchGroup()
 	specs := NewSpecificationResolver(p.metadata, p.warnings)
-	issues, parents, err := specs.resolve(ctx, input.Issues, fetches)
+	expanded, parents, err := specs.resolve(ctx, input.Issues, fetches)
 	if err != nil {
 		return nil, fmt.Errorf("resolve specifications: %w", err)
 	}
-	if input.MergedContinuations != nil {
-		existing := make(map[int]struct{}, len(input.Issues)+len(input.ReadyIssues))
-		for _, n := range append(append([]int(nil), input.Issues...), input.ReadyIssues...) {
-			existing[n] = struct{}{}
-		}
-		var introduced []int
-		for _, n := range issues {
-			_, excluded := input.ExcludedIssues[n]
-			if _, ok := existing[n]; !ok && !excluded {
-				introduced = append(introduced, n)
-			}
-		}
-		merged, classifyErr := input.MergedContinuations(ctx, introduced)
-		if classifyErr != nil {
-			return nil, classifyErr
-		}
-		input.ReadyIssues = append(input.ReadyIssues, merged...)
+
+	// Selection already placed the typed numbers and the ready rows. What
+	// discovery introduces is classified the way selection classified its own
+	// candidates: a continuation joins the ready rows unfiltered, anything else
+	// is fresh work judged below. A candidate selection rejected never returns.
+	ready := append([]int(nil), input.ReadyIssues...)
+	readySet := make(map[int]struct{}, len(ready))
+	placed := make(map[int]struct{}, len(input.Issues)+len(ready))
+	for _, n := range ready {
+		readySet[n] = struct{}{}
+		placed[n] = struct{}{}
 	}
-	// A ready continuation can also be discovered as a child. Remove it from
-	// both closure and Implemented filtering before joining it back below.
-	ready := make(map[int]struct{}, len(input.ReadyIssues))
-	for _, n := range input.ReadyIssues {
-		ready[n] = struct{}{}
+	for _, n := range input.Issues {
+		placed[n] = struct{}{}
 	}
-	expanded := issues
-	fresh := make([]int, 0, len(issues))
-	for _, n := range issues {
+	introduced := map[int]Candidate{}
+	for _, n := range expanded {
 		_, excluded := input.ExcludedIssues[n]
-		if _, ok := ready[n]; !ok && !excluded {
+		if _, ok := placed[n]; ok || excluded {
+			continue
+		}
+		candidate, err := candidates.ClassifyCandidate(ctx, n)
+		if err != nil {
+			return nil, fmt.Errorf("classify issue #%d: %w", n, err)
+		}
+		if candidate.Continuation {
+			ready = append(ready, n)
+			readySet[n] = struct{}{}
+			continue
+		}
+		introduced[n] = candidate
+	}
+	var fresh []int
+	for _, n := range expanded {
+		_, excluded := input.ExcludedIssues[n]
+		if _, ok := readySet[n]; !ok && !excluded {
 			fresh = append(fresh, n)
 		}
 	}
-	issues = fresh
-	if len(issues) > 0 {
-		// Implemented state is read live for the same reason as below, and one
-		// filter serves every stage so a work item is looked up at most once.
-		issues, err = p.filterExpansionByBase(ctx, issues, input)
+	if len(fresh) > 0 {
+		fresh, err = p.filterExpansion(ctx, fresh, input.Issues, introduced, evidence)
 		if err != nil {
 			return nil, err
 		}
 	}
-	admitted := make(map[int]struct{}, len(issues)+len(ready))
-	for _, n := range issues {
+	admitted := make(map[int]struct{}, len(fresh)+len(ready))
+	for _, n := range fresh {
 		admitted[n] = struct{}{}
 	}
-	for n := range ready {
+	for _, n := range ready {
 		admitted[n] = struct{}{}
 	}
-	issues = make([]int, 0, len(expanded)+len(input.ReadyIssues))
+	issues := make([]int, 0, len(expanded)+len(ready))
 	for _, n := range expanded {
 		if _, ok := admitted[n]; ok {
 			issues = append(issues, n)
 		}
 	}
-	issues = uniqueIssues(append(issues, input.ReadyIssues...))
+	issues = uniqueIssues(append(issues, ready...))
+
 	dependencies := NewDependencyResolver(p.metadata)
 	dependencies.warningWriter = p.warnings
 	// Implemented state is read live: the metadata snapshot only ever holds
 	// what the command read earlier, and the default branch is not part of it.
 	dependencies.lookupClient = p.live
-	dependencies.resolveBase = input.ResolveBase
-	dependencies.defaultBase = input.BaseBranch
-	dependencies.baseBranches = input.BaseBranches
-	dependencies.implementedFilters = input.ImplementedFilters
+	dependencies.evidence = evidence
+	dependencies.candidates = candidates
+	dependencies.excluded = input.ExcludedIssues
 	dependencies.resolveFilteredChildren = true
 	resolved, err := dependencies.resolve(ctx, issues, input.IncludeDependencies, parents, fetches)
 	if err != nil {
@@ -163,57 +185,43 @@ func (p *Preparer) Prepare(ctx context.Context, input Preparation) (*ResolvedBat
 	return resolved, nil
 }
 
-func (p *Preparer) filterExpansionByBase(ctx context.Context, expanded []int, input Preparation) ([]int, error) {
-	open, err := FilterClosedIssuesAfterExpansion(ctx, expanded, input.Issues, p.metadata.SearchIssues, p.live.FetchIssue, p.warnings)
+// filterExpansion drops satisfied work items from a Specification expansion.
+// The closed filter keeps its whole-list behaviour and records what it
+// confirms; the Implemented lookup then judges only the work items discovery
+// introduced, each against the Base it would execute on, because the numbers
+// the user typed were judged at selection. Answers selection already holds are
+// reused.
+func (p *Preparer) filterExpansion(ctx context.Context, expanded, selected []int, introduced map[int]Candidate, evidence *SatisfactionEvidence) ([]int, error) {
+	open, err := filterClosedIssuesAfterExpansion(ctx, expanded, selected, p.metadata.SearchIssues, p.live.FetchIssue, p.warnings, evidence.RecordState)
 	if err != nil {
 		return nil, err
 	}
-	selected := make(map[int]struct{}, len(input.Issues))
-	for _, n := range input.Issues {
-		selected[n] = struct{}{}
-	}
 	groups := make(map[string][]int)
 	var bases []string
+	keep := make(map[int]struct{}, len(open))
 	for _, n := range open {
-		if _, ok := selected[n]; ok {
+		candidate, ok := introduced[n]
+		if !ok {
+			keep[n] = struct{}{}
 			continue
 		}
-		base := input.BaseBranches[n]
-		if base == "" {
-			base = input.BaseBranch
-			if base == "" {
-				if _, ok := p.live.(github.ImplementedPRFinder); ok {
-					base, err = input.ResolveBase(ctx)
-					if err != nil {
-						return nil, err
-					}
-				}
-			}
+		if _, seen := groups[candidate.Base]; !seen {
+			bases = append(bases, candidate.Base)
 		}
-		if _, ok := groups[base]; !ok {
-			bases = append(bases, base)
-		}
-		groups[base] = append(groups[base], n)
+		groups[candidate.Base] = append(groups[candidate.Base], n)
 	}
 	for _, base := range bases {
-		filter := input.ImplementedFilters[base]
-		if filter == nil {
-			filter = NewImplementedFilter(p.live, base, p.warnings)
-			if input.ImplementedFilters != nil {
-				input.ImplementedFilters[base] = filter
-			}
-		}
-		kept, _, err := filter.Skip(ctx, groups[base])
+		kept, _, err := evidence.SkipImplemented(ctx, base, groups[base], p.warnings)
 		if err != nil {
 			return nil, err
 		}
 		for _, n := range kept {
-			selected[n] = struct{}{}
+			keep[n] = struct{}{}
 		}
 	}
 	var result []int
 	for _, n := range open {
-		if _, ok := selected[n]; ok {
+		if _, ok := keep[n]; ok {
 			result = append(result, n)
 		}
 	}
@@ -228,6 +236,17 @@ var ErrAllExplicitClosed = errors.New("all explicit issues are closed or impleme
 // FilterClosedIssues prefers one open-issue search. A failed or truncated
 // search falls back to the caller's live fetch, with per-issue warnings.
 func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer) ([]int, error) {
+	return filterClosedIssues(ctx, numbers, search, fetch, warnings, nil)
+}
+
+// filterClosedIssues is FilterClosedIssues reporting every state it confirms
+// to record: closed when the work item is missing from the open search or a
+// live read says so, open otherwise. A work item it could not read is not
+// recorded.
+func filterClosedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer, record func(int, string)) ([]int, error) {
+	if record == nil {
+		record = func(int, string) {}
+	}
 	results, searchErr := search(ctx, "is:open")
 	filtered := make([]int, 0, len(numbers))
 	closedCount := 0
@@ -238,10 +257,12 @@ func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.
 		}
 		for _, n := range numbers {
 			if _, ok := open[n]; !ok {
+				record(n, "closed")
 				fmt.Fprintf(warnings, "Issue #%d is closed, skipping\n", n)
 				closedCount++
 				continue
 			}
+			record(n, "open")
 			filtered = append(filtered, n)
 		}
 	} else {
@@ -252,10 +273,12 @@ func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.
 				continue
 			}
 			if github.IsIssueClosed(issue) {
+				record(n, "closed")
 				fmt.Fprintf(warnings, "Issue #%d is closed, skipping\n", n)
 				closedCount++
 				continue
 			}
+			record(n, "open")
 			filtered = append(filtered, n)
 		}
 	}
@@ -265,69 +288,13 @@ func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.
 	return filtered, nil
 }
 
-// FilterSatisfiedIssues drops every work item that no longer needs a Run: first
-// the closed ones, with their own message and without ever looking them up,
-// then the open ones that are already Implemented into the Base branch.
-func FilterSatisfiedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), implemented *ImplementedFilter, warnings io.Writer) ([]int, error) {
-	open, err := FilterClosedIssues(ctx, numbers, search, fetch, warnings)
-	if err != nil {
-		return nil, err
-	}
-	kept, skipped, err := implemented.Skip(ctx, open)
-	if err != nil {
-		return nil, err
-	}
-	if len(kept) == 0 && skipped > 0 {
-		return nil, ErrAllExplicitClosed
-	}
-	return kept, nil
-}
-
-// FilterSatisfiedIssuesAfterExpansion drops, from a Specification expansion,
-// every work item that no longer needs a Run. The closed filter keeps its
-// whole-list behaviour; the Implemented lookup then judges only the work items
-// discovery introduced, because a number the user typed was already judged when
-// it was selected. A Specification left with no runnable children is a no-op
-// rather than a selection error.
-func FilterSatisfiedIssuesAfterExpansion(ctx context.Context, expanded, selected []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), implemented *ImplementedFilter, warnings io.Writer) ([]int, error) {
-	open, err := FilterClosedIssuesAfterExpansion(ctx, expanded, selected, search, fetch, warnings)
-	if err != nil {
-		return nil, err
-	}
-	selectedSet := make(map[int]struct{}, len(selected))
-	for _, n := range selected {
-		selectedSet[n] = struct{}{}
-	}
-	var introduced []int
-	for _, n := range open {
-		if _, ok := selectedSet[n]; !ok {
-			introduced = append(introduced, n)
-		}
-	}
-	kept, skipped, err := implemented.Skip(ctx, introduced)
-	if err != nil {
-		return nil, err
-	}
-	if skipped == 0 {
-		return open, nil
-	}
-	keptSet := make(map[int]struct{}, len(kept))
-	for _, n := range kept {
-		keptSet[n] = struct{}{}
-	}
-	filtered := make([]int, 0, len(open)-skipped)
-	for _, n := range open {
-		_, typed := selectedSet[n]
-		if _, ok := keptSet[n]; typed || ok {
-			filtered = append(filtered, n)
-		}
-	}
-	return filtered, nil
-}
-
 // FilterClosedIssuesAfterExpansion filters only when discovery introduced new
 // numbers. An entirely closed expansion is a no-op rather than a selection error.
 func FilterClosedIssuesAfterExpansion(ctx context.Context, expanded, selected []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer) ([]int, error) {
+	return filterClosedIssuesAfterExpansion(ctx, expanded, selected, search, fetch, warnings, nil)
+}
+
+func filterClosedIssuesAfterExpansion(ctx context.Context, expanded, selected []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer, record func(int, string)) ([]int, error) {
 	selectedSet := make(map[int]struct{}, len(selected))
 	for _, n := range selected {
 		selectedSet[n] = struct{}{}
@@ -336,7 +303,7 @@ func FilterClosedIssuesAfterExpansion(ctx context.Context, expanded, selected []
 		if _, ok := selectedSet[n]; ok {
 			continue
 		}
-		filtered, err := FilterClosedIssues(ctx, expanded, search, fetch, warnings)
+		filtered, err := filterClosedIssues(ctx, expanded, search, fetch, warnings, record)
 		if errors.Is(err, ErrAllExplicitClosed) {
 			return nil, nil
 		}

@@ -328,23 +328,11 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			}
 
 			baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
-			baseBranch := strings.TrimSpace(baseBranchFlag)
-			if baseBranch == "" && !continueFlag {
-				baseBranch = strings.TrimSpace(cfg.Git.BaseBranch)
-			}
-			selectionBase := baseBranch
-			if selectionBase == "" {
-				selectionBase = strings.TrimSpace(cfg.Git.BaseBranch)
-			}
-			// Selection drops work items already Implemented into the Base branch,
-			// so the Base branch is settled first. One filter serves every stage of
-			// selection and remembers what it learned, so a work item is looked up
-			// at most once. The lookup goes to the live client: the cached one wraps
-			// it without exposing the lookup.
-			implemented := newSelectionFilter(liveGitHubClient, cmd.ErrOrStderr(), selectionBase, eventLogSnapshot, continueFlag, repoRoot, cfg.WorktreeDir)
-			for _, continuation := range readyContinuations {
-				implemented.bases[continuation.IssueNumber] = continuation.BaseBranch
-			}
+			// One admission answers, for selection, Batch preparation and launch
+			// alike, how each candidate would run, which Base it executes on, and
+			// whether it is already satisfied there. The Implemented lookup goes to
+			// the live client: the cached one wraps it without exposing the lookup.
+			admission := newRunAdmission(liveGitHubClient, cmd.ErrOrStderr(), baseBranchFlag, cfg.Git.BaseBranch, continueFlag, eventLogSnapshot, readyContinuations, repoRoot, cfg.WorktreeDir)
 
 			var issues []int
 			resultStates := make(map[int]string)
@@ -375,27 +363,21 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						}
 						numbersForFilter = withoutReadyIssues(numbersForFilter, readySet)
 						if continueFlag {
-							mergedContinuations, numbersForFilter, err = splitMergedContinuations(cmd.Context(), githubClient, deps.EventLog, repoRoot, cfg.WorktreeDir, numbersForFilter)
+							mergedContinuations, numbersForFilter, err = admission.splitMerged(cmd.Context(), numbersForFilter)
 							if err != nil {
 								return err
 							}
 						}
-						issues, err = filterSelectionSatisfied(cmd.Context(), numbersForFilter, githubClient, liveGitHubClient, implemented, cmd.ErrOrStderr())
-						if err != nil {
-							// A fully closed remainder is not an error while an unbounded
-							// range or a merged continuation still carries the selection.
-							if (hasUnboundedEnd || len(mergedContinuations) > 0 || len(selectedReady) > 0) && errors.Is(err, errAllExplicitClosed) {
-								issues = nil
-							} else {
-								return err
-							}
+						// A fully satisfied remainder is not an error while an unbounded
+						// range, a merged continuation or a selected ready continuation
+						// still carries the selection.
+						carried := hasUnboundedEnd || len(mergedContinuations) > 0 || len(selectedReady) > 0
+						open, err := admission.filterClosed(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue)
+						if err != nil && !(carried && errors.Is(err, errAllExplicitClosed)) {
+							return err
 						}
-						issues = append(issues, selectedReady...)
+						var extension []int
 						if hasUnboundedEnd {
-							seen := make(map[int]struct{}, len(issues))
-							for _, number := range issues {
-								seen[number] = struct{}{}
-							}
 							searchResults, err := searchIssues(cmd.Context(), githubClient, "is:open")
 							if err != nil {
 								return err
@@ -404,12 +386,11 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 								return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 							}
 							// The explicit numbers were judged above, and the merged
-							// continuations are ready ones: neither is judged again.
-							judged := make(map[int]struct{}, len(numbersForFilter)+len(mergedContinuations))
-							for _, number := range slices.Concat(numbersForFilter, mergedContinuations) {
-								judged[number] = struct{}{}
+							// continuations are ready ones: neither joins twice.
+							seen := make(map[int]struct{}, len(numbersForFilter)+len(mergedContinuations)+len(selectedReady))
+							for _, number := range slices.Concat(numbersForFilter, mergedContinuations, selectedReady) {
+								seen[number] = struct{}{}
 							}
-							var extension []int
 							for _, issue := range searchResults {
 								if !selection.matches(issue.Number) {
 									continue
@@ -418,17 +399,33 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 									continue
 								}
 								seen[issue.Number] = struct{}{}
-								if _, ok := judged[issue.Number]; ok {
-									continue
-								}
 								extension = append(extension, issue.Number)
 							}
-							extension, err = skipImplementedExceptReady(cmd.Context(), implemented, extension, readySet)
-							if err != nil {
-								return err
-							}
-							issues = append(issues, extension...)
 						}
+						// The request Base is decided from the candidates closure left,
+						// before any is judged against it.
+						admission.pin(slices.Concat(open, mergedContinuations, selectedReady, extension))
+						kept, skipped, err := admission.admit(cmd.Context(), slices.Concat(open, extension))
+						if err != nil {
+							return err
+						}
+						if len(kept) == 0 && skipped > 0 && !carried {
+							return errAllExplicitClosed
+						}
+						explicit := make(map[int]struct{}, len(open))
+						for _, number := range open {
+							explicit[number] = struct{}{}
+						}
+						var keptExtension []int
+						for _, number := range kept {
+							if _, ok := explicit[number]; ok {
+								issues = append(issues, number)
+							} else {
+								keptExtension = append(keptExtension, number)
+							}
+						}
+						issues = append(issues, selectedReady...)
+						issues = append(issues, keptExtension...)
 					} else if querySupportsLocalFiltering(query) {
 						resolved, err := resolveIssuesLocally(cmd.Context(), githubClient, orderedIssues, label, query)
 						if err != nil {
@@ -482,7 +479,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 							return MarkUsage(fmt.Errorf("--run-id requires --prompt or --template for prompt-only mode"))
 						}
 						if deps.IsTTY != nil && deps.IsTTY() {
-							issues, err = pickIssues(cmd.Context(), githubClient, implemented, deps.IssuePicker, readySet)
+							issues, err = pickIssues(cmd.Context(), githubClient, admission, deps.IssuePicker)
 							if err != nil {
 								return err
 							}
@@ -493,25 +490,25 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				}
 			}
 
+			// A continued row whose own pull request already merged goes to the
+			// Run lifecycle as a ready row, whichever selection reached it.
+			if continueFlag {
+				var merged []int
+				merged, issues, err = admission.splitMerged(cmd.Context(), issues)
+				if err != nil {
+					return err
+				}
+				for _, n := range merged {
+					if !containsIssue(mergedContinuations, n) {
+						mergedContinuations = append(mergedContinuations, n)
+					}
+				}
+			}
+
 			// Closed results of an explicit state query remain selectable, but
 			// quoted query text can contain a misleading is:closed token.
 			if label != "" || query != "" {
-				if continueFlag {
-					var merged []int
-					merged, _, err = splitMergedContinuations(cmd.Context(), githubClient, deps.EventLog, repoRoot, cfg.WorktreeDir, withoutReadyIssues(issues, readySet))
-					if err != nil {
-						return err
-					}
-					mergedContinuations = append(mergedContinuations, merged...)
-				}
-				exempt := make(map[int]struct{}, len(readySet))
-				for n := range readySet {
-					exempt[n] = struct{}{}
-				}
-				for _, n := range mergedContinuations {
-					exempt[n] = struct{}{}
-				}
-				var eligible []int
+				var eligible, judged []int
 				for _, n := range issues {
 					if _, ready := readySet[n]; ready {
 						eligible = append(eligible, n)
@@ -529,24 +526,35 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 						state = issue.State
 					}
 					if strings.EqualFold(strings.TrimSpace(state), "closed") {
-						if !queryAsksForClosed(query) {
-							continue
+						if queryAsksForClosed(query) {
+							eligible = append(eligible, n)
 						}
-						exempt[n] = struct{}{}
+						continue
 					}
 					eligible = append(eligible, n)
+					judged = append(judged, n)
 				}
-				issues, err = skipImplementedExceptReady(cmd.Context(), implemented, eligible, exempt)
+				admission.pin(slices.Concat(eligible, mergedContinuations))
+				kept, _, err := admission.admit(cmd.Context(), judged)
 				if err != nil {
 					return err
 				}
-			}
-
-			for _, n := range issues {
-				if _, ok := implemented.merged[n]; ok && !containsIssue(mergedContinuations, n) {
-					mergedContinuations = append(mergedContinuations, n)
+				admitted := make(map[int]struct{}, len(kept))
+				for _, n := range kept {
+					admitted[n] = struct{}{}
+				}
+				issues = issues[:0]
+				for _, n := range eligible {
+					_, ok := admitted[n]
+					if ok || !containsIssue(judged, n) {
+						issues = append(issues, n)
+					}
 				}
 			}
+			// Selection without its own candidates (prompt-only, --run-id) still
+			// settles the request Base before preparation reads it.
+			admission.pin(slices.Concat(issues, mergedContinuations))
+
 			// A selection that found nothing still resumes ready continuations;
 			// the final batch is checked once it is resolved.
 			if compactFlag && overridePrompt && len(issues) == 0 && !(runID == "" && issueSelectionProvided && len(readyContinuations) > 0) {
@@ -565,16 +573,13 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			readyIssues = append(readyIssues, mergedContinuations...)
 			selectedBeforeReady := slices.Clone(issues)
 
-			selectionBase = implemented.base
 			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
 				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
-				BaseBranch: selectionBase, BaseBranches: implemented.bases, MergedContinuations: implemented.Merged,
-				ExcludedIssues: implemented.excluded, ImplementedFilters: implemented.filters, ResolveBase: implemented.defaultBase,
+				Evidence: admission.evidence, Candidates: admission, ExcludedIssues: admission.excluded,
 			})
 			if err != nil {
 				return err
 			}
-			selectionBase = implemented.base
 			if issueSelectionProvided && len(resolvedBatch.Issues) == 0 {
 				return MarkUsage(fmt.Errorf("no issues selected"))
 			}
@@ -677,65 +682,35 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			composeContinuation := func(content string) string {
 				return prompt.ContinuationTaskPromptWithReviewSettings(content, reviewCommand, true, continuationTimeout)
 			}
+			// Rows --continue promotes to --override with an earlier Run: they
+			// execute on the request Base, like every row without a Base of its own.
+			var promotedWithRun []int
 			if continueFlag {
-				modeEvents := []events.Event{}
-				if deps.EventLog != nil {
-					modeEvents, err = deps.EventLog.Read()
-					if err != nil {
-						return fmt.Errorf("read event log: %w", err)
-					}
-				}
-				lastRuns := lastRunPerIssue(modeEvents, resolvedBatch.Issues)
-				worktreeBase := cfg.WorktreeDir
-				if strings.TrimSpace(worktreeBase) == "" {
-					worktreeBase = ".sandman/worktrees"
-				}
 				for _, num := range resolvedBatch.Issues {
-					lastRun := lastRuns[num]
-					if lastRun.RunID == "" {
+					route, err := admission.routeContinuation(num)
+					if err != nil {
+						return err
+					}
+					if !route.continued {
 						modes[num] = batch.ModeOverride
-						fmt.Fprintf(cmd.ErrOrStderr(), "[--continue] promoting #%d to --override (no prior started/continued run)\n", num)
-						continue
-					}
-					branch, ok := payloadString(lastRun.Payload, "branch")
-					if !ok || strings.TrimSpace(branch) == "" {
-						return fmt.Errorf("missing branch in previous run for issue #%d", num)
-					}
-					baseBranchValue, ok := payloadString(lastRun.Payload, "base_branch")
-					if !ok || strings.TrimSpace(baseBranchValue) == "" {
-						return fmt.Errorf("missing base branch in previous run for issue #%d", num)
-					}
-					branch = strings.TrimSpace(branch)
-					baseBranchValue = strings.TrimSpace(baseBranchValue)
-					branches[num] = branch
-					baseBranches[num] = baseBranchValue
-					worktreePath := filepath.Join(worktreeBase, branch)
-					if info, err := os.Stat(worktreePath); err != nil {
-						if os.IsNotExist(err) {
-							return fmt.Errorf("worktree %q is missing; use \"sandman run\" instead", worktreePath)
+						fmt.Fprintf(cmd.ErrOrStderr(), "[--continue] promoting #%d to --override (%s)\n", num, route.promotion)
+						if route.priorRun {
+							branches[num] = route.branch
+							promotedWithRun = append(promotedWithRun, num)
 						}
-						return fmt.Errorf("check worktree %q: %w", worktreePath, err)
-					} else if !info.IsDir() {
-						return fmt.Errorf("worktree %q is missing; use \"sandman run\" instead", worktreePath)
-					}
-					if err := sandbox.RestoreWorktreeGitPaths(repoRoot, worktreePath); err != nil {
-						return fmt.Errorf("normalize preserved worktree git paths for issue #%d: %w", num, err)
-					}
-					state, actualRef := sandbox.ContinuationWorktreeStatus(repoRoot, worktreeBase, branch)
-					if reason := continuationPromotionReason(state, actualRef, branch); reason != "" {
-						modes[num] = batch.ModeOverride
-						fmt.Fprintf(cmd.ErrOrStderr(), "[--continue] promoting #%d to --override (%s; override will reconcile it)\n", num, reason)
 						continue
 					}
+					branches[num] = route.branch
+					baseBranches[num] = route.savedBase
 					continueIssues = append(continueIssues, num)
-					taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+					taskPath := filepath.Join(route.worktreePath, ".sandman", "task.md")
 					content, err := readTaskPrompt(cmd, taskPath)
 					if err != nil {
 						return fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)
 					}
 					modes[num] = batch.ModeContinue
-					previousRunIDs[num] = lastRun.RunID
-					previousRunBatchIDs[num] = previousRunBatchID(lastRun)
+					previousRunIDs[num] = route.lastRun.RunID
+					previousRunBatchIDs[num] = previousRunBatchID(route.lastRun)
 					reuseSessions[num] = reuseSessionFlag
 					taskPrompts[num] = composeContinuation(content)
 				}
@@ -765,7 +740,6 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				Model:                      resolveModel(modelFlag, cfg, agentCfg),
 				Variant:                    variant,
 				VariantSet:                 variantSet,
-				BaseBranch:                 selectionBase,
 				Mode:                       modes,
 				PreviousRunIDs:             previousRunIDs,
 				PreviousRunBatchIDs:        previousRunBatchIDs,
@@ -800,14 +774,11 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				},
 			}
 			if hasContinuationReq {
+				// A prompt-only continuation keeps the Base its Run was cut
+				// from. Continued rows keep theirs through BaseBranches; the
+				// request Base serves the other rows.
 				if runID != "" && len(resolvedBatch.Issues) == 0 {
 					req = continuationReq
-				} else if len(continueIssues) == len(resolvedBatch.Issues) {
-					// baseBranch stays pinned to the prior run's stored
-					// value — the worktree was cut from it. Other tunables
-					// come from current flags/config on both sides, so
-					// they don't need a merge here.
-					req.BaseBranch = continuationReq.BaseBranch
 				}
 				for k, v := range continuationReq.PreviousRunIDs {
 					req.PreviousRunIDs[k] = v
@@ -843,8 +814,15 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 					return err
 				}
 			}
-			if err := resolveRequestBase(cmd.Context(), &req, cfg.Git.BaseBranch, liveGitHubClient); err != nil {
-				return err
+			// The request Base selection pinned is the one every row without a
+			// Base of its own was admitted for, so execution uses it unchanged.
+			if strings.TrimSpace(req.BaseBranch) == "" {
+				if req.BaseBranch, err = admission.requestBase(cmd.Context()); err != nil {
+					return err
+				}
+			}
+			for _, num := range promotedWithRun {
+				req.BaseBranches[num] = req.BaseBranch
 			}
 			// Specification expansion and closed-issue filtering can leave no
 			// issue, which the batch runner would launch as prompt-only.
@@ -1313,10 +1291,10 @@ func explicitIssueNumbers(selection issueSelection) []int {
 	return numbers
 }
 
-// errAllExplicitClosed is returned by batch.FilterSatisfiedIssues when every
-// input issue is closed or Implemented. The name predates both the
-// range-vs-explicit parity fix in #923 and the Implemented filter, and is
-// preserved for callers that match on it via errors.Is. Callers propagate it
+// errAllExplicitClosed reports a selection whose every candidate is closed or
+// Implemented. The name predates both the range-vs-explicit parity fix in #923
+// and Implemented filtering, and is preserved for callers that match on it via
+// errors.Is. Callers propagate it
 // as a plain runtime error so the usage banner is suppressed in executeRoot.
 var errAllExplicitClosed = batch.ErrAllExplicitClosed
 
@@ -1345,14 +1323,15 @@ func resolveIssues(ctx context.Context, client github.Client, query string) ([]i
 }
 
 // pickIssues offers the open issues that still need a Run: the ones already
-// Implemented into the Base branch are left out of the list, not picked and
-// dropped afterwards.
-func pickIssues(ctx context.Context, client github.Client, implemented *selectionFilter, picker IssuePicker, ready map[int]struct{}) ([]int, error) {
+// Implemented into the Base branch each would execute on are left out of the
+// list, not picked and dropped afterwards. The request Base depends on what
+// the operator picks, so the picked rows are judged again once it is pinned.
+func pickIssues(ctx context.Context, client github.Client, admission *runAdmission, picker IssuePicker) ([]int, error) {
 	ghIssues, err := client.SearchIssues(ctx, "is:open")
 	if err != nil {
 		return nil, fmt.Errorf("list open issues: %w", err)
 	}
-	kept, err := skipImplementedExceptReady(ctx, implemented, extractIssueNumbers(ghIssues), ready)
+	kept, err := admission.prefilter(ctx, extractIssueNumbers(ghIssues))
 	if err != nil {
 		return nil, err
 	}
@@ -1366,7 +1345,13 @@ func pickIssues(ctx context.Context, client github.Client, implemented *selectio
 			offered = append(offered, issue)
 		}
 	}
-	return picker.Select(offered)
+	picked, err := picker.Select(offered)
+	if err != nil {
+		return nil, err
+	}
+	admission.pin(picked)
+	picked, _, err = admission.admit(ctx, picked)
+	return picked, err
 }
 
 func recordIssueStates(states map[int]string, issues []github.Issue) {
@@ -1383,30 +1368,6 @@ func withoutReadyIssues(numbers []int, ready map[int]struct{}) []int {
 		}
 	}
 	return result
-}
-
-// skipImplementedExceptReady preserves input order while keeping continuations
-// (and explicitly selected closed results) out of the Implemented lookup.
-func skipImplementedExceptReady(ctx context.Context, filter *selectionFilter, numbers []int, exempt map[int]struct{}) ([]int, error) {
-	candidates := withoutReadyIssues(numbers, exempt)
-	kept, _, err := filter.Skip(ctx, candidates)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[int]struct{}, len(kept)+len(exempt))
-	for _, n := range kept {
-		allowed[n] = struct{}{}
-	}
-	for n := range exempt {
-		allowed[n] = struct{}{}
-	}
-	result := make([]int, 0, len(numbers))
-	for _, n := range numbers {
-		if _, ok := allowed[n]; ok {
-			result = append(result, n)
-		}
-	}
-	return result, nil
 }
 
 func printSummary(cmd *cobra.Command, result *batch.Result) {
