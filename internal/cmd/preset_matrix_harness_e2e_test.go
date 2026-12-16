@@ -462,7 +462,7 @@ func TestPresetMatrixHarness_ScriptedModelSurvivesScaffoldDefaults(t *testing.T)
 	if out, err := initPRFlowBuildFixture(t, repoDir, "opencode"); err != nil {
 		t.Fatalf("scaffold fixture: %v\n%s", err, out)
 	}
-	customizePresetMatrixOpencodeAgent(t, repoDir)
+	customizePresetMatrixOpencodeAgent(t, repoDir, "")
 	cfg, err := config.Load(filepath.Join(repoDir, ".sandman", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
