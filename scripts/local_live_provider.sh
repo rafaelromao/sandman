@@ -81,10 +81,18 @@ model_variable() {
 if [[ $# == 1 ]]; then
   providers=("$1")
 else
-  mapfile -t providers < <(live_providers)
+  # macOS ships Bash 3.2, which has no mapfile.
+  provider_list=$(live_providers)
+  providers=()
+  while IFS= read -r provider; do
+    if [[ -n $provider ]]; then
+      providers+=("$provider")
+    fi
+  done <<< "$provider_list"
 fi
 
-for provider in "${providers[@]}"; do
+# Bash 3.2 with nounset needs an explicit fallback for an empty array.
+for provider in ${providers[@]+"${providers[@]}"}; do
   if ! scenario_for "$provider" >/dev/null || [[ -z $(manifest_get "$provider" local_live_model 2>/dev/null) ]]; then
     echo "Unknown live provider: $provider" >&2
     exit 2
@@ -93,7 +101,7 @@ done
 
 # Preflight every selected provider before the first one spends quota.
 command -v podman >/dev/null || { echo "Missing podman on PATH." >&2; exit 2; }
-for provider in "${providers[@]}"; do
+for provider in ${providers[@]+"${providers[@]}"}; do
   while read -r cli; do
     require_cli "$cli"
   done < <(manifest_get "$provider" requires)
@@ -127,12 +135,12 @@ if not passed:
 }
 
 failed=()
-for provider in "${providers[@]}"; do
+for provider in ${providers[@]+"${providers[@]}"}; do
   if ! (run_scenario "$provider"); then
     failed+=("$provider")
   fi
 done
-if [[ ${#failed[@]} -gt 0 ]]; then
+if [[ -n ${failed[0]:-} ]]; then
   echo "Local live-provider scenarios failed: ${failed[*]}" >&2
   exit 1
 fi
