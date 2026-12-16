@@ -557,7 +557,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 
 			// A selection that found nothing still resumes ready continuations;
 			// the final batch is checked once it is resolved.
-			if compactFlag && overridePrompt && len(issues) == 0 && !(runID == "" && issueSelectionProvided && len(readyContinuations) > 0) {
+			if compactFlag && overridePrompt && len(issues) == 0 && len(mergedContinuations) == 0 && !(runID == "" && issueSelectionProvided && len(readyContinuations) > 0) {
 				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations"))
 			}
 			if len(issues) == 0 && (issueSelectionProvided || !overridePrompt || promptNeedsIssueSelection) && !(continueFlag && runID != "") && len(readyContinuations) == 0 && len(mergedContinuations) == 0 {

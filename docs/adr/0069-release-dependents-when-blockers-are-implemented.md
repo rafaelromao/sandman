@@ -125,9 +125,10 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > decided on its own Base; whether it releases a dependent is decided on the
 > dependent's Base, so `--include-dependencies` leaves out a blocker that is
 > Implemented where it would run but not where its dependent runs, and the
-> dependent stays blocked. A closure confirmed during the command satisfies a
-> work item on every Base, even where an older issue snapshot still reads it
-> as open; the pre-launch recheck still reads GitHub again.
+> dependent stays blocked. A closure a live read confirms during the command
+> satisfies a work item on every Base, even where an older issue snapshot
+> still reads it as open; absence from an open-issue search is not such a
+> confirmation. The pre-launch recheck still reads GitHub again.
 
 ## Consequences
 

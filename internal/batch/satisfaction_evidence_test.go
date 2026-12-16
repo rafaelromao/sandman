@@ -146,6 +146,31 @@ func TestSatisfactionEvidence_ClosureFilterRecordsWhatItConfirms(t *testing.T) {
 	}
 }
 
+// Missing from the open search is enough to skip a work item, but not to
+// confirm its closure: a stale index must not release a dependent that the
+// launch would otherwise recheck.
+func TestSatisfactionEvidence_SearchAbsenceIsNotAConfirmedClosure(t *testing.T) {
+	evidence := NewSatisfactionEvidence(newImplementedLookupClient(nil), nil)
+	search := func(context.Context, string) ([]github.Issue, error) {
+		return []github.Issue{{Number: 6, State: "open"}}, nil
+	}
+
+	open, err := evidence.FilterClosedIssues(context.Background(), []int{5, 6}, search, nil, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(open, []int{6}) {
+		t.Fatalf("open = %v, want #5 skipped", open)
+	}
+	if _, known := evidence.closed[5]; known {
+		t.Fatal("#5 was recorded from its absence in the search")
+	}
+	if closed, known := evidence.closed[6]; !known || closed {
+		t.Fatalf("#6 evidence = %v (known %v), want confirmed open", closed, known)
+	}
+}
+
 func TestSatisfactionEvidence_SameBaseResolvesTheRequestBaseOnlyWhenNeeded(t *testing.T) {
 	client := newImplementedLookupClient(nil)
 	client.defaultBranch = "main"

@@ -235,7 +235,7 @@ func (a *runAdmission) pin(candidates []int) {
 }
 
 // decideRequestBase is the request Base: --base-branch; else, for fresh
-// work, git.base_branch; else the Base every selected row already carries
+// work, git.base_branch; else the one Base every selected row already carries
 // from its earlier Run; else git.base_branch; else the repository default.
 // Rows that Batch preparation adds later execute on it too.
 func (a *runAdmission) decideRequestBase(ctx context.Context) (string, error) {
@@ -257,26 +257,29 @@ func (a *runAdmission) decideRequestBase(ctx context.Context) (string, error) {
 	return a.repositoryDefault(ctx)
 }
 
-// savedBaseOfEveryCandidate returns the saved Base of the first candidate
-// when every candidate, ready continuations last, carries one from its
-// earlier Run, and "" otherwise.
+// savedBaseOfEveryCandidate returns the Base every candidate, ready
+// continuations included, saved from its earlier Run, and "" when one of them
+// has none or two of them disagree: rows without a Base of their own cannot
+// follow two Bases, and picking one would depend on the order of the
+// arguments.
 func (a *runAdmission) savedBaseOfEveryCandidate() string {
-	numbers := append(append([]int(nil), a.candidates...), a.readyOrder...)
-	first := ""
-	for _, number := range numbers {
+	shared := ""
+	for _, number := range append(append([]int(nil), a.candidates...), a.readyOrder...) {
 		r := a.row(number)
 		base := r.savedBase
 		if r.disposition == rowPromoted && !r.priorRun {
 			base = ""
 		}
-		if base == "" {
+		switch {
+		case base == "":
+			return ""
+		case shared == "":
+			shared = base
+		case base != shared:
 			return ""
 		}
-		if first == "" {
-			first = base
-		}
 	}
-	return first
+	return shared
 }
 
 func (a *runAdmission) repositoryDefault(ctx context.Context) (string, error) {
@@ -357,8 +360,11 @@ func (a *runAdmission) admit(ctx context.Context, numbers []int) ([]int, int, er
 
 // prefilter is admit for the picker, which judges rows without a Base of
 // their own against the fresh Base: the request Base is decided from what the
-// operator picks, so it does not exist yet. The answer is advisory; admit
-// judges the picked rows again once the request Base is pinned.
+// operator picks, so it does not exist yet. A fresh row picked forces that
+// Base, so its answer is exact. A promoted row with an earlier Run may instead
+// run on its saved Base, so it is offered unjudged rather than hidden. The
+// answer is advisory; admit judges the picked rows again once the request
+// Base is pinned.
 func (a *runAdmission) prefilter(ctx context.Context, numbers []int) ([]int, error) {
 	kept, _, err := a.admitAgainst(ctx, numbers, a.freshBase, false)
 	return kept, err
@@ -373,7 +379,7 @@ func (a *runAdmission) admitAgainst(ctx context.Context, numbers []int, unnamed 
 		if err != nil {
 			return nil, 0, err
 		}
-		if exempt {
+		if exempt || (!authoritative && a.row(number).disposition == rowPromoted && a.row(number).priorRun) {
 			keep[number] = struct{}{}
 			continue
 		}

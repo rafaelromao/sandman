@@ -240,9 +240,11 @@ func FilterClosedIssues(ctx context.Context, numbers []int, search func(context.
 }
 
 // filterClosedIssues is FilterClosedIssues reporting every state it confirms
-// to record: closed when the work item is missing from the open search or a
-// live read says so, open otherwise. A work item it could not read is not
-// recorded.
+// to record: open when the open search lists the work item, and whatever a
+// live read says. Missing from the search is enough to skip a work item, but
+// not to confirm its closure: a stale search index would otherwise release
+// its dependents without the recheck an open blocker gets. A work item it
+// could not read is not recorded.
 func filterClosedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer, record func(int, string)) ([]int, error) {
 	if record == nil {
 		record = func(int, string) {}
@@ -257,7 +259,6 @@ func filterClosedIssues(ctx context.Context, numbers []int, search func(context.
 		}
 		for _, n := range numbers {
 			if _, ok := open[n]; !ok {
-				record(n, "closed")
 				fmt.Fprintf(warnings, "Issue #%d is closed, skipping\n", n)
 				closedCount++
 				continue

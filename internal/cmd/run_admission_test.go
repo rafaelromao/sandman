@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -328,32 +329,124 @@ func TestRunAdmission_LaunchFailsWhenAContinuedWorktreeChangedAfterSelection(t *
 
 // The picker offers rows judged against the Base a fresh request would use,
 // but the request Base follows what is picked: a lone promoted row keeps its
-// saved Base. The picked row is judged again there before it is admitted.
-func TestRun_ContinuePickerJudgesPickedRowsAgainOnThePinnedBase(t *testing.T) {
-	f := newCompactFixture(t, nil)
-	f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
-	worktree := filepath.Dir(filepath.Dir(f.taskPath))
-	if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
-		t.Fatalf("detach fixture worktree: %v: %s", err, out)
+// saved Base. Such a row is offered unjudged and judged once it is picked, on
+// the Base it will execute on.
+func TestRun_ContinuePickerJudgesAPromotedRowOnlyOnThePinnedBase(t *testing.T) {
+	for _, tc := range []struct {
+		mergedInto string
+		wantRun    bool
+	}{
+		{mergedInto: "main", wantRun: false},
+		{mergedInto: "develop", wantRun: true},
+	} {
+		t.Run("Implemented into "+tc.mergedInto, func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			worktree := filepath.Dir(filepath.Dir(f.taskPath))
+			if out, err := exec.Command("git", "-C", worktree, "switch", "--detach").CombinedOutput(); err != nil {
+				t.Fatalf("detach fixture worktree: %v: %s", err, out)
+			}
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{42: {Number: 42, State: "open"}}),
+				merged:                    map[string]map[int]int{tc.mergedInto: {42: 70}},
+			}
+			gh.defaultBranchErr = errors.New("the default branch must not be read")
+			f.deps.GitHubClient = gh
+			picker := &recordingIssuePicker{}
+			f.deps.IsTTY = func() bool { return true }
+			f.deps.IssuePicker = picker
+
+			out, err := f.run(t, "--continue")
+
+			if !slices.Equal(picker.offered, []int{42}) || !slices.Equal(gh.lookupBases(), []string{"main"}) {
+				t.Fatalf("offered %v after lookups on %v, want #42 offered and judged once, on main", picker.offered, gh.lookupBases())
+			}
+			if !tc.wantRun {
+				if err == nil || !strings.Contains(err.Error(), "no issues selected") || f.spy.called ||
+					!strings.Contains(out, "Issue #42 is implemented (PR #70 merged into main), skipping") {
+					t.Fatalf("err=%v called=%v output=%s, want #42 skipped on main", err, f.spy.called, out)
+				}
+				return
+			}
+			if err != nil || !f.spy.called || f.spy.req.Mode[42] != batch.ModeOverride || f.spy.req.BaseBranch != "main" {
+				t.Fatalf("err=%v called=%v mode=%v base=%q output=%s, want #42 promoted on main", err, f.spy.called, f.spy.req.Mode[42], f.spy.req.BaseBranch, out)
+			}
+		})
 	}
+}
+
+// Review finding: a blocker the stale open search leaves out is skipped, but
+// its closure is not confirmed, so its dependent keeps it as an external
+// blocker that the launch rechecks, as before Implemented filtering.
+func TestRun_AnOpenBlockerMissingFromTheSearchStaysRechecked(t *testing.T) {
 	gh := &implementedPlanningGitHub{
-		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{42: {Number: 42, State: "open"}}),
-		merged:                    map[string]map[int]int{"main": {42: 70}},
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			5: {Number: 5, State: "open", Title: "Blocker"},
+			6: {Number: 6, State: "open", Title: "Dependent", BlockedBy: []int{5}},
+		}),
 	}
-	gh.defaultBranchErr = errors.New("the default branch must not be read")
-	f.deps.GitHubClient = gh
-	picker := &recordingIssuePicker{}
-	f.deps.IsTTY = func() bool { return true }
-	f.deps.IssuePicker = picker
+	gh.searchIssuesResult = []github.Issue{{Number: 6, State: "open"}}
 
-	out, err := f.run(t, "--continue")
+	spy, stderr, err := runSelection(t, gh, nil, "5", "6")
 
-	if !slices.Equal(picker.offered, []int{42}) || !slices.Equal(gh.lookupBases(), []string{"develop", "main"}) {
-		t.Fatalf("offered %v after lookups on %v, want #42 offered on develop and judged again on main", picker.offered, gh.lookupBases())
+	requireSelected(t, spy, stderr, err, 6)
+	if !slices.Equal(spy.req.Blocked[6], []int{5}) {
+		t.Fatalf("external blockers = %v, want #6 to recheck #5 at launch", spy.req.Blocked)
 	}
-	if err == nil || !strings.Contains(err.Error(), "no issues selected") || f.spy.called ||
-		!strings.Contains(out, "Issue #42 is implemented (PR #70 merged into main), skipping") {
-		t.Fatalf("err=%v called=%v output=%s, want #42 skipped on main", err, f.spy.called, out)
+}
+
+// Review finding: rows without a Base of their own cannot follow two saved
+// Bases, so disagreeing saved Bases fall back to git.base_branch whatever the
+// argument order, instead of taking the first row's.
+func TestRun_ContinueDisagreeingSavedBasesFallBackToTheConfiguredBase(t *testing.T) {
+	for _, args := range [][]string{{"42", "43"}, {"43", "42"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			f.deps.ConfigStore.(*fakeStore).config.Git.BaseBranch = "develop"
+			worktreeBase := filepath.Dir(filepath.Dir(filepath.Dir(f.taskPath)))
+			promoted := addRegisteredContinuationWorktree(t, f.deps.RepoRoot, worktreeBase, "43-other")
+			if out, err := exec.Command("git", "-C", promoted, "switch", "--detach").CombinedOutput(); err != nil {
+				t.Fatalf("detach worktree: %v: %s", err, out)
+			}
+			log := f.deps.EventLog.(*fakeEventLog)
+			log.events = append(log.events, events.Event{Type: "run.started", RunID: "260101000000-abcd-43", Issue: 43, Payload: map[string]any{"branch": "43-other", "base_branch": "release", "agent": "opencode"}})
+			gh := &implementedPlanningGitHub{specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+				42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"},
+			})}
+			gh.defaultBranchErr = errors.New("the default branch must not be read")
+			f.deps.GitHubClient = gh
+
+			out, err := f.run(t, append([]string{"--continue"}, args...)...)
+
+			if err != nil || !f.spy.called || f.spy.req.BaseBranch != "develop" || f.spy.req.BaseBranches[43] != "develop" || f.spy.req.Mode[43] != batch.ModeOverride {
+				t.Fatalf("err=%v base=%q bases=%v modes=%v output=%s, want promoted #43 on develop", err, f.spy.req.BaseBranch, f.spy.req.BaseBranches, f.spy.req.Mode, out)
+			}
+			if f.spy.req.BaseBranches[42] != "main" || f.spy.req.Mode[42] != batch.ModeContinue {
+				t.Fatalf("bases=%v modes=%v, want #42 continued on main", f.spy.req.BaseBranches, f.spy.req.Mode)
+			}
+		})
+	}
+}
+
+// Review finding: a merged continuation is an issue Run, so --compact with a
+// prompt does not mistake a selection made only of them for prompt-only work.
+func TestRun_ContinueCompactAcceptsASelectionOfMergedContinuations(t *testing.T) {
+	for _, args := range [][]string{{"42"}, {"--label", "bug"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := newCompactFixture(t, nil)
+			gh := &implementedPlanningGitHub{
+				specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{42: {Number: 42, State: "closed", Labels: []string{"bug"}}}),
+			}
+			gh.prs = map[string]*github.PR{"42-fix-bug": {Number: 9, State: "MERGED", Merged: true, Body: "Closes #42", HeadRefName: "42-fix-bug", BaseRefName: "main"}}
+			gh.searchIssuesResult = []github.Issue{{Number: 42, State: "open", Labels: []string{"bug"}}}
+			f.deps.GitHubClient = gh
+
+			out, err := f.run(t, append([]string{"--continue", "--compact", "--prompt", "Return only OK."}, args...)...)
+
+			if err != nil || !f.spy.called || !slices.Equal(f.spy.req.Issues, []int{42}) || f.spy.req.Mode[42] != batch.ModeContinue {
+				t.Fatalf("err=%v called=%v issues=%v output=%s", err, f.spy.called, f.spy.req.Issues, out)
+			}
+		})
 	}
 }
 

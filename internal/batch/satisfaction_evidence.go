@@ -196,8 +196,9 @@ func (e *SatisfactionEvidence) SkipImplemented(ctx context.Context, base string,
 }
 
 // FilterClosedIssues is the closure filter of selection and expansion. It
-// records every state it confirms, so a later stage that reads a stale
-// snapshot still sees the closure that dropped a work item.
+// records every state a live read confirms, so a later stage that reads a
+// stale snapshot still sees the closure that dropped a work item. A work item
+// skipped only because the open search did not list it stays unknown.
 func (e *SatisfactionEvidence) FilterClosedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer) ([]int, error) {
 	return filterClosedIssues(ctx, numbers, search, fetch, warnings, e.RecordState)
 }
