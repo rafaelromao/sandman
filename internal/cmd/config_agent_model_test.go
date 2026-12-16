@@ -152,3 +152,56 @@ func TestConfigSet_InstalledAgentsAreAcceptedAndOtherKeysAreNeverBlocked(t *test
 		t.Fatalf("an unrelated key must not be checked against the image: %v", err)
 	}
 }
+
+// locatedStore is a store that is not a FileStore but tells where its config
+// lives, as the capability the check reads the image through.
+type locatedStore struct {
+	*config.FileStore
+}
+
+func (s locatedStore) ConfigPath() string { return s.Path }
+
+func TestConfigSet_ChecksTheImageOfAnyStoreThatSaysWhereItsConfigLives(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: opencode\nmodel: openai/gpt-6\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDockerfileWithAgents(t, filepath.Dir(path), "opencode")
+	cmd := NewConfigSetCmd(locatedStore{&config.FileStore{Path: path}})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"model", "claude-agent/sonnet"})
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "needs the claude agent") {
+		t.Fatalf("config set error = %v, want the missing-owner refusal", err)
+	}
+}
+
+// A pairing the operator is not changing never blocks the fix of the one they
+// are: with both agents missing from the image, setting either is judged alone.
+func TestConfigSet_JudgesOnlyThePairingTheKeyChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("agent: claude\nreview_agent: claude\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDockerfileWithAgents(t, filepath.Dir(path), "opencode")
+	run := func(args ...string) error {
+		cmd := NewConfigSetCmd(&config.FileStore{Path: path})
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+
+	if err := run("agent", "opencode"); err != nil {
+		t.Fatalf("config set agent opencode was blocked by the review pairing: %v", err)
+	}
+	err := run("review_model", "opencode/big-pickle")
+	if err == nil || !strings.Contains(err.Error(), `review_agent "claude" is not installed`) {
+		t.Fatalf("config set review_model error = %v, want the still-missing review agent named", err)
+	}
+	if err := run("review_agent", "opencode"); err != nil {
+		t.Fatalf("config set review_agent opencode: %v", err)
+	}
+}

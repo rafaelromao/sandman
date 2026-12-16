@@ -118,3 +118,48 @@ func TestConfigValidateInstalled_ChecksTheDefaultAndReviewPairings(t *testing.T)
 		t.Fatalf("error = %v, want the review agent refused", err)
 	}
 }
+
+func TestValidateInstalledKey_ChecksOnlyThePairingTheKeyChanges(t *testing.T) {
+	// Both pairings name an agent the image lacks, so a whole-config check
+	// would block the fix of either one.
+	cfg := &Config{DefaultAgent: "claude", DefaultReviewAgent: "claude"}
+	installed := EnforceInstalledAgents([]string{"opencode"})
+	for _, tt := range []struct {
+		key     string
+		wantErr string
+	}{
+		{"agent", `agent "claude" is not installed`},
+		{"model", `agent "claude" is not installed`},
+		{"review_agent", `review_agent "claude" is not installed`},
+		{"review_model", `review_agent "claude" is not installed`},
+		{"sandbox", ""},
+		{"retries", ""},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			err := cfg.ValidateInstalledKey(tt.key, installed)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("key %q must not be checked, got %v", tt.key, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+	if err := cfg.ValidateInstalledKey("agent", InstalledAgents{}); err != nil {
+		t.Fatalf("an unenforced set must accept everything, got %v", err)
+	}
+}
+
+func TestValidateInstalledKey_TheFixOfOnePairingIsNeverBlockedByTheOther(t *testing.T) {
+	cfg := &Config{DefaultAgent: "opencode", DefaultReviewAgent: "claude"}
+	installed := EnforceInstalledAgents([]string{"opencode"})
+	if err := cfg.ValidateInstalledKey("agent", installed); err != nil {
+		t.Fatalf("setting agent must not be blocked by the review pairing: %v", err)
+	}
+	if err := cfg.ValidateInstalledKey("review_agent", installed); err == nil {
+		t.Fatal("the review pairing still names a missing agent and must be refused")
+	}
+}

@@ -97,10 +97,8 @@ func TestValidateInstalledAgents_ChecksTheReviewAgentAgainstTheImage(t *testing.
 	if err == nil || !strings.Contains(err.Error(), `--model "claude-agent/opus" on agent "opencode" needs the claude agent`) {
 		t.Fatalf("error = %v, want the missing owner named", err)
 	}
-	for _, mode := range []string{"worktree"} {
-		if err := ValidateInstalledAgents(cfg, root, mode, "claude", "claude-agent/opus"); err != nil {
-			t.Fatalf("%s mode skips the check: %v", mode, err)
-		}
+	if err := ValidateInstalledAgents(cfg, root, "worktree", "claude", "claude-agent/opus"); err != nil {
+		t.Fatalf("worktree mode skips the check: %v", err)
 	}
 	if err := ValidateInstalledAgents(cfg, writeReviewImage(t, "opencode, claude"), "podman", "", "claude-agent/opus"); err != nil {
 		t.Fatalf("claude is installed: %v", err)

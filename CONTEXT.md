@@ -40,6 +40,10 @@ _Avoid_: Agent type, runner.
 A built-in agent model identifier overridden via `sandman run --model`. Each AgentPreset declares a default model (`opencode/big-pickle`, `sonnet`); the global `model` key applies only to agents that share the default agent's preset. An AgentModel whose provider another preset owns (a `claude-agent/<model>` on any agent but `claude`) needs the owner among the Installed agents: `config.ValidateInstalled` refuses it, naming the missing agent and the `sandman init --install-agents` fix, at `run`, `review`, `config set`, `init`, every review daemon batch and the container preflight, in container sandbox modes only.
 _Avoid_: agent model, default model.
 
+**Installed agents**:
+The built-in agent presets the repository's sandbox image installs, chosen with `sandman init --install-agents` and recorded only in the Dockerfile's `# sandman installed-agents:` header (ADR-0071). Container sandbox modes refuse an agent, or a model whose provider owner is missing, before any GitHub, worktree or container work; worktree mode and a Dockerfile without Sandman header lines enforce nothing.
+_Avoid_: agent image, default agent (that is the `agent` config key).
+
 **AgentRun**:
 One logical execution against one work item, identified by RunID. Its lifecycle and terminality come exclusively from append-only events. Initial queued admission is unfinished; started work never returns to queued. A continuation preserves the same AgentRun identity and accumulated active duration while its execution mode, session-reuse choice, and prior-run reference advance. A new RunID starts fresh. Artifact availability and ownership cannot revise outcomes. See `docs/architecture/run-state-machine.md` for the full transition contract.
 _Avoid_: Run, job, task.
@@ -461,10 +465,6 @@ _Avoid_: cancelled, killed, terminated.
 **Issue**:
 A GitHub issue fetched via `gh` CLI. The unit of work delegated to an agent.
 _Avoid_: Ticket, story.
-
-**Installed agents**:
-The built-in agent presets the repository's sandbox image installs, chosen with `sandman init --install-agents` and recorded only in the Dockerfile's `# sandman installed-agents:` header (ADR-0071). Without the flag `init` keeps the header's agents and adds the built-in agent CLIs found on the host `PATH`, the default agent and the review agent; an explicit set must contain `agent` and `review_agent`. Container sandbox modes refuse an agent, or a model whose owner is missing, before any GitHub, worktree or container work; worktree mode and a Dockerfile without Sandman header lines enforce nothing. The `# sandman default-agent:` header is no longer written and is ignored when read.
-_Avoid_: agent image, default agent (that is the `agent` config key).
 
 **Implemented**:
 A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state.

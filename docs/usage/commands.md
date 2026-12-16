@@ -24,6 +24,7 @@ sandman init [flags]
 | `--build-tools` | `""` | Build tools preset (`generic`, `dotnet`, `go`, `node`, `python`, `rust`, `elixir`, `ruby`, `java`) |
 | `--tool-version` | `""` | Version selector (`latest`, `lts`, `repo`, or semver shorthand) |
 | `--agent` | `""` | Default built-in agent preset for `init` (`opencode` or `claude`); new projects default to `opencode`, existing selections are preserved; also becomes `review_agent`, and the preset's default model becomes `model` and `review_model` |
+| `--install-agents` | `""` | Agents the sandbox image installs, repeatable or comma-separated (for example `--install-agents opencode,claude`); must contain `agent` and `review_agent`, or `init` fails before writing any file. Omitted, `init` keeps the agents already in the Dockerfile header and adds the built-in agent CLIs found on the host `PATH`. See [Scaffolding > Agents in the image](scaffolding.md#agents-in-the-image) |
 | `--model` | `""` | Default model for the agent |
 | `--variant` | `""` | Default provider-specific implementation model variant |
 | `--parallel` | `-1` | Default parallel container count (`-1` = use config default 1) |
@@ -269,8 +270,8 @@ The daemon's review path is **daemon-as-poster**: the reviewer agent writes its 
 | `--parallel` | `0` | Override parallel_reviews for this run; `0` uses the configured value |
 | `--container-capacity` | `0` | Maximum concurrent agent runs per container; `0` means unlimited |
 | `--max-containers` | `0` | Maximum number of containers to run at once; `0` means no cap (unbounded pool) |
-| `--agent` | `""` | Override `review_agent` for this run; selecting a different preset requires `--model` |
-| `--model` | `""` | Override `review_model` for this run |
+| `--agent` | `""` | Override `review_agent` for this run; selecting a different preset requires `--model`. In container mode the agent must be installed in the image, or the daemon refuses to start and names `sandman init --install-agents` |
+| `--model` | `""` | Override `review_model` for this run; a `claude-agent/<model>` needs the `claude` agent installed in the image (container mode) |
 | `--variant` | `""` | Override `review_variant` for this run; trimmed and forwarded as one argument only when non-empty |
 | `--sandbox` | `""` (config default: `podman`) | Sandbox mode for the review run |
 
@@ -313,6 +314,8 @@ sandman config set <key> <value>
 `review_command` may be an empty string. An absent, empty, or whitespace-only
 value selects blind review; a non-empty value selects delegated review. Setting
 it explicitly to `""` is a real selection, not a request to restore the default.
+
+`sandman config set agent|review_agent|model|review_model` refuses, in container sandbox mode, an agent that the Dockerfile's `installed-agents` header does not list and a `claude-agent/<model>` whose owner (`claude`) is not listed, leaving the file unchanged and naming `sandman init --install-agents`; other keys, such as `sandbox`, are never blocked by it.
 
 `sandman config set` only updates the project configuration. The shared `sandman` skill tree under `~/.agents/skills/sandman/` is the same for every repository and is not re-synced when `review_command`, `review_timeout`, or `git.base_branch` changes.
 

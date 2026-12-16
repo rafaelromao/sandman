@@ -5,6 +5,10 @@ type FileStore struct {
 	Path string
 }
 
+// ConfigPath is where the config file lives; the repository's .sandman/
+// directory, and the sandbox image next to it, are found from there.
+func (s *FileStore) ConfigPath() string { return s.Path }
+
 // Load reads and parses the config file.
 func (s *FileStore) Load() (*Config, error) {
 	return Load(s.Path)

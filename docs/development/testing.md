@@ -544,12 +544,14 @@ lines and the `installed-agents` header (and no `default-agent` header), runs
 bare `--env CLAUDE_CODE_OAUTH_TOKEN` and that its value is in no `podman`
 command line (recorded by a wrapper on `PATH`) and no file under `.sandman/`.
 
-The CI-safe contracts live in `scripts/local_live_provider_test.go`: the make
-target, the CI refusal, the in-turn and `PROVIDER=` selection, the per-CLI pin
-preflight and failure reporting run against fake host tools, and the seam tests
-for the borrowed Claude auth (`TestBuildStartOptions_OpenCodeClaudeAgentModelBorrowsClaudeAuth`
-and its negatives) and the image refusal (`TestRunBatch_RefusesAnOwnedProviderModelWhoseOwnerIsNotInstalled`)
-run in ordinary CI without any live traffic.
+The CI-safe contracts run in ordinary CI without any live traffic.
+`scripts/local_live_provider_test.go` covers the make target, the CI refusal,
+the in-turn and `PROVIDER=` selection, the per-CLI pin preflight and failure
+reporting against fake host tools. In `internal/batch`, the seam tests for the
+borrowed Claude auth (`TestBuildStartOptions_OpenCodeClaudeAgentModelBorrowsClaudeAuth`
+and its negatives) and the image refusals
+(`TestRunBatch_RefusesAnOwnedProviderModelWhoseOwnerIsNotInstalled` and the
+preflight test) use fakes.
 
 ### Blind and delegated review acceptance
 

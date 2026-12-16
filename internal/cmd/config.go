@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/scaffold"
@@ -85,13 +84,11 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 				return err
 			}
 			// An agent or model the image does not support is refused before
-			// anything is saved, so the fix is never blocked by the setting it
-			// repairs: only the four keys that choose an agent or a model are
-			// checked, and worktree mode skips the check.
-			if choosesAgentOrModel(args[0]) {
-				if err := cfg.ValidateInstalled(installedAgentsOfStore(store, cfg)); err != nil {
-					return err
-				}
+			// anything is saved. Only the pairing the key changes is checked,
+			// so the fix is never blocked by a setting it does not touch, and
+			// worktree mode skips the check.
+			if err := cfg.ValidateInstalledKey(args[0], installedAgentsOfStore(store, cfg)); err != nil {
+				return err
 			}
 
 			// The shared skill tree is repository-independent: skills read
@@ -106,24 +103,22 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 	}
 }
 
-// choosesAgentOrModel reports whether a config key selects an agent or a model,
-// which the image must support in container sandbox modes.
-func choosesAgentOrModel(key string) bool {
-	switch strings.TrimSpace(key) {
-	case "agent", "review_agent", "model", "review_model":
-		return true
-	}
-	return false
+// configLocator is implemented by a store whose configuration lives in a file,
+// so the image that sits beside it in .sandman/ can be found without knowing
+// the concrete store.
+type configLocator interface {
+	ConfigPath() string
 }
 
 // installedAgentsOfStore reads the agents the sandbox image installs from the
 // Dockerfile next to the config file, as the scaffold lays them out in
-// .sandman/. A store that is not a file has no image to check against.
+// .sandman/. A store that does not live in a file has no image to check
+// against.
 func installedAgentsOfStore(store config.Store, cfg *config.Config) config.InstalledAgents {
-	fileStore, ok := store.(*config.FileStore)
+	locator, ok := store.(configLocator)
 	if !ok {
 		return config.InstalledAgents{}
 	}
-	dockerfile := filepath.Join(filepath.Dir(fileStore.Path), "Dockerfile")
+	dockerfile := filepath.Join(filepath.Dir(locator.ConfigPath()), "Dockerfile")
 	return scaffold.InstalledAgentsAt(dockerfile, effectiveSandboxMode("", cfg))
 }

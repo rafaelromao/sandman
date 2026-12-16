@@ -118,27 +118,53 @@ func installHint(installed InstalledAgents, missing string) string {
 	return fmt.Sprintf("re-run `sandman init --install-agents %s`", strings.Join(append(installed.Presets(), missing), ","))
 }
 
+// installedPairing is one agent and model pairing the config makes.
+type installedPairing struct {
+	keys         AgentModelKeys
+	agent, model string
+}
+
+func (c *Config) installedPairings() (defaults, review installedPairing) {
+	return installedPairing{AgentModelKeys{Agent: "agent", Model: "model"}, c.DefaultAgent, c.DefaultModel},
+		installedPairing{AgentModelKeys{Agent: "review_agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.DefaultReviewModel}
+}
+
+func (c *Config) validateInstalledPairing(pairing installedPairing, installed InstalledAgents) error {
+	name := strings.TrimSpace(pairing.agent)
+	agent, err := c.ResolveAgentProvider(name)
+	if err != nil {
+		agent = Agent{}
+	}
+	return ValidateInstalled(pairing.keys, name, agent, pairing.model, installed)
+}
+
 // ValidateInstalled checks the pairings the config makes against the installed
 // agents: agent with model, and the review agent with review_model.
 func (c *Config) ValidateInstalled(installed InstalledAgents) error {
 	if !installed.Enforced() {
 		return nil
 	}
-	for _, pairing := range []struct {
-		keys         AgentModelKeys
-		agent, model string
-	}{
-		{AgentModelKeys{Agent: "agent", Model: "model"}, c.DefaultAgent, c.DefaultModel},
-		{AgentModelKeys{Agent: "review_agent", Model: "review_model"}, c.EffectiveReviewAgent(), c.DefaultReviewModel},
-	} {
-		name := strings.TrimSpace(pairing.agent)
-		agent, err := c.ResolveAgentProvider(name)
-		if err != nil {
-			agent = Agent{}
-		}
-		if err := ValidateInstalled(pairing.keys, name, agent, pairing.model, installed); err != nil {
-			return err
-		}
+	defaults, review := c.installedPairings()
+	if err := c.validateInstalledPairing(defaults, installed); err != nil {
+		return err
+	}
+	return c.validateInstalledPairing(review, installed)
+}
+
+// ValidateInstalledKey checks only the pairing that setting key changes, so a
+// refusal never blames a key the operator is not touching and the fix for one
+// pairing is never blocked by the other. Keys that choose neither an agent nor
+// a model check nothing.
+func (c *Config) ValidateInstalledKey(key string, installed InstalledAgents) error {
+	if !installed.Enforced() {
+		return nil
+	}
+	defaults, review := c.installedPairings()
+	switch strings.TrimSpace(key) {
+	case "agent", "model":
+		return c.validateInstalledPairing(defaults, installed)
+	case "review_agent", "review_model":
+		return c.validateInstalledPairing(review, installed)
 	}
 	return nil
 }

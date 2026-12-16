@@ -173,6 +173,7 @@ func newBorrowedLaunchHarness(t *testing.T, model string) *borrowedLaunchHarness
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
+	// Unlike fakeRuntimePath, keep the HOME that claudeCredentialHome set up.
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("write docker: %v", err)
 	}
@@ -199,12 +200,14 @@ func newBorrowedLaunchHarness(t *testing.T, model string) *borrowedLaunchHarness
 // The credential reaches the container by name only: its value appears in no
 // start option, rendered command or .sandman file.
 func TestRunBatch_OpenCodeClaudeAgentModelPassesTheTokenByNameOnly(t *testing.T) {
-	home := claudeCredentialHome(t)
-	_ = home
+	claudeCredentialHome(t)
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", borrowedSentinel)
 	h := newBorrowedLaunchHarness(t, "claude-agent/claude-haiku-4-5-20251001")
 
-	_ = h.run()
+	// The fake agent run fails the batch; what matters is what the launch got.
+	if err := h.run(); err != nil && strings.Contains(err.Error(), "needs the claude agent") {
+		t.Fatalf("the launch was refused by the image check: %v", err)
+	}
 
 	if !h.starter.startCalled {
 		t.Fatal("expected the container to start")

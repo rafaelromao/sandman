@@ -145,9 +145,6 @@ func TestRunBatch_RefusesAnAgentMissingFromTheImage(t *testing.T) {
 	requireOnlyTheDockerfileInSandman(t, dir)
 }
 
-// An image without the owner is also refused by the container preflight, which
-// is the net under callers that reach the preflight without the entry-point
-// check (continuations and the Portal).
 func TestRunBatch_AcceptsAnOwnedProviderModelWhenTheOwnerIsInstalled(t *testing.T) {
 	fakeRuntimePath(t, "podman")
 	dir := testenv.MkdirShort(t, "agent-model-")
@@ -183,6 +180,28 @@ func TestRunBatch_WorktreeModeAcceptsAnOwnedProviderModel(t *testing.T) {
 	if err != nil && strings.Contains(err.Error(), "needs the claude agent") {
 		t.Fatalf("worktree mode refused an owned-provider model: %v", err)
 	}
+	launches.mu.Lock()
+	defer launches.mu.Unlock()
+	if launches.runnables == 0 {
+		t.Fatalf("the worktree launch never reached the agent (err = %v)", err)
+	}
+}
+
+func TestRunBatch_WorktreeModeAcceptsAnAgentMissingFromTheImage(t *testing.T) {
+	dir := testenv.MkdirShort(t, "agent-model-")
+	t.Chdir(dir)
+	writeImageDockerfile(t, dir, "opencode")
+	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
+		AgentProviders: map[string]config.Agent{"claude": {Preset: "claude", Command: "true"}}}
+	launches := &launchRecorder{}
+	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches))
+
+	_, err := o.RunBatch(t.Context(), Request{Issues: []int{42}, Agent: "claude"})
+	if err != nil && strings.Contains(err.Error(), "not installed in the sandbox image") {
+		t.Fatalf("worktree mode refused an agent the image lacks: %v", err)
+	}
 }
 
 // Repair runs on the host repository like worktree mode, so the installed
@@ -200,5 +219,45 @@ func TestRunRepair_RunsOnTheHostWithoutAnInstalledAgentsCheck(t *testing.T) {
 		PromptConfig: prompt.RenderConfig{TaskPrompt: "diagnose and repair"}}, cfg)
 	if err != nil && strings.Contains(err.Error(), "needs the claude agent") {
 		t.Fatalf("repair refused an owned-provider model on the host: %v", err)
+	}
+}
+
+// The container preflight is the net under callers that reach it without the
+// entry-point check (continuations, the Portal): an image that lacks the
+// agent, or the owner of the model's provider, fails before any image build or
+// container start, and names the init fix.
+func TestResolveSandboxExecutionPolicy_RefusesAnImageWithoutTheAgentOrTheOwnerOfItsModel(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		preset    string
+		model     string
+		wantAgent string
+	}{
+		{"owner of the model provider", "opencode", "claude-agent/claude-haiku-4-5-20251001", "claude"},
+		{"the run agent itself", "claude", "", "claude"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := testenv.MkdirShort(t, "agent-preflight-")
+			t.Chdir(dir)
+			writeImageDockerfile(t, dir, "opencode")
+			starter := &fakeContainerStarter{}
+			o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
+				WithErrorLog(io.Discard), WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}))
+			cfg := containerBatchConfig()
+			agent, err := cfg.ResolveAgentProvider(tt.preset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent.Model = tt.model
+
+			_, err = o.resolveSandboxExecutionPolicy(t.Context(), cfg, agent, Request{Issues: []int{42}, Sandbox: "podman"}, "podman")
+			want := `does not include agent "` + tt.wantAgent + `"`
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "sandman init --install-agents") {
+				t.Fatalf("preflight error = %v, want %q and the --install-agents fix", err, want)
+			}
+			if starter.buildImageCount != 0 || starter.startCalled {
+				t.Fatalf("refused preflight built %d images and started=%v; want neither", starter.buildImageCount, starter.startCalled)
+			}
+		})
 	}
 }
