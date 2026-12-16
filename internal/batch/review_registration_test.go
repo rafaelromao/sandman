@@ -29,12 +29,16 @@ type registrationGateSnapshotClient struct {
 	fakeGitHubClient
 	comments  []github.PRComment
 	responses []*github.PR
+	failAt    int
 	calls     int
 }
 
 func (c *registrationGateSnapshotClient) FindPRByBranch(context.Context, string) (*github.PR, error) {
 	index := c.calls
 	c.calls++
+	if c.calls == c.failAt {
+		return nil, errors.New("refresh unavailable")
+	}
 	if index >= len(c.responses) {
 		index = len(c.responses) - 1
 	}
@@ -2160,9 +2164,19 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 }
 
 func TestReviewRegistration_GateUsesLiveSnapshotAfterSuccessfulRegistration(t *testing.T) {
+	for _, failAt := range []int{0, 3} {
+		t.Run(fmt.Sprintf("failure_at_%d", failAt), func(t *testing.T) {
+			checkRegistrationRefresh(t, failAt)
+		})
+	}
+}
+
+func checkRegistrationRefresh(t *testing.T, failAt int) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Now().UTC().Truncate(time.Second)
+	health := &fakeGitHubStatus{}
 	client := &registrationGateSnapshotClient{
+		failAt: failAt,
 		comments: []github.PRComment{{
 			ID:        "trigger-live-snapshot",
 			Body:      "/sandman review",
@@ -2189,7 +2203,7 @@ func TestReviewRegistration_GateUsesLiveSnapshotAfterSuccessfulRegistration(t *t
 		},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{githubClient: client, githubStatus: health, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -2206,8 +2220,12 @@ func TestReviewRegistration_GateUsesLiveSnapshotAfterSuccessfulRegistration(t *t
 	if !handled || status != "await" || extras["gate"] != "pending" {
 		t.Fatalf("live gate after registration = (%q, %#v, %t), want await/pending", status, extras, handled)
 	}
-	if client.calls < 3 {
-		t.Fatalf("PR lookups = %d, want initial, registration validation, and refreshed snapshots", client.calls)
+	retries := 0
+	if failAt != 0 {
+		retries = 1
+	}
+	if client.calls != 3+retries || health.calls != retries {
+		t.Fatalf("PR lookups = %d, health checks = %d; want only failed refresh retried", client.calls, health.calls)
 	}
 }
 

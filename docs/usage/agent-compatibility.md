@@ -1,14 +1,13 @@
 # Agent Compatibility
 
-Sandman includes three built-in presets: `opencode` (v1), `opencode-v2`, and `claude`. Claude Code
+Sandman includes two built-in presets: `opencode` (OpenCode v2) and `claude`. Claude Code
 support is available but experimental in v1; OpenCode remains the default.
 
 ## Built-in presets
 
 | Preset | Display Name | Default model | Command Template |
 |--------|-------------|---------------|------------------|
-| `opencode` | OpenCode | `opencode/big-pickle` | `opencode run --format json ...` |
-| `opencode-v2` | OpenCode v2 | `opencode/big-pickle` | `opencode run --format json ... --model provider/model#variant` |
+| `opencode` | OpenCode | `opencode/big-pickle` | `opencode run --format json ... --model provider/model#variant` |
 | `claude` | Claude Code | `sonnet` | `claude -p --output-format stream-json --verbose ...` |
 
 The `opencode` preset uses OpenCode's structured JSON output so Sandman can retain
@@ -16,7 +15,7 @@ the first session identity in each Run's `session.json` while rendering text,
 tool, and error events into the normal readable output. A runtime-owned re-entry
 uses that exact session. An operator must pass `--continue --reuse-session` to
 request the same behavior for an ordinary continuation; plain `--continue` is
-fresh. Custom agent commands are not rewritten or placed on this state path.
+fresh.
 
 The `claude` preset runs the unmodified Claude Code CLI in print mode. It is the
 way to use a Claude Pro, Max, Team, or Enterprise subscription with Sandman; see
@@ -24,24 +23,17 @@ way to use a Claude Pro, Max, Team, or Enterprise subscription with Sandman; see
 
 Each preset's agent-specific behaviour (command flags, session reuse, output
 handling, and failure classification) is selected once per launch from the
-preset. A custom `command` under a built-in preset keeps that preset's failure
-classification and environment rules, but Sandman injects no model, variant, or
-session flags into it and does not parse its output.
+preset, and every launch runs the preset's own built-in command. Custom agent
+providers and custom `command` values are not supported
+([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)):
+a config that still sets `command` or `preset` under `agents`, or names an agent
+other than `opencode` or `claude`, fails to load and names the key to remove.
+Tune a built-in agent with `model`, `env`, `config_dirs`, `config_files`,
+`keychain_auth` and `permission_mode` instead; see
+[Configuration](configuration.md#built-in-presets).
 
 Every built-in command reads the Task on stdin (`< ".sandman/task.md"`), so a
-long prompt is not limited by Linux's 128 KiB maximum for one argument. A custom
-command should do the same with `< "{{.PromptFile}}"`. A `command` that spells
-out a preset's earlier built-in command, which passed the prompt as
-`"$(cat {{.PromptFile}})"`, still means the built-in command.
-
-A custom command under an OpenCode preset has no parser. For launches that serve
-no work item (reviews, the review quota probe and other prompt-only runs),
-Sandman also matches OpenCode's raw `type: "error"` usage-limit record, whatever
-status the command exits with, so the review daemon pauses even when a wrapper
-exits zero. Implementation runs do not wait for usage limits on a custom
-command. The record must start its own line: in a container, whose terminal
-merges stdout and stderr, a custom command should end its own messages with a
-newline.
+long prompt is not limited by Linux's 128 KiB maximum for one argument.
 
 ## Usage-limit phrases
 
@@ -60,9 +52,9 @@ defaults.
 
 Each bullet (`-`, `*` or `+`, then a space) is one phrase, matched as a literal,
 case-insensitive substring. One list serves every built-in preset
-(`opencode`, `opencode-v2`, `claude`), but each preset only looks inside its own
+(`opencode`, `claude`), but each preset only looks inside its own
 terminal error: Claude Code's final `result` record with `"is_error":true`, and
-OpenCode's `Error:` line (or the raw `error` record of a custom command). Agent
+OpenCode's `Error:` line. Agent
 text and tool output that quote a phrase never count. List only limits that
 reset on their own; spend and budget limits are deliberately absent.
 
@@ -91,16 +83,15 @@ Sandman's public CLI is the same for every built-in agent: use `--variant`.
 Keep the model and variant separate in Sandman commands and configuration:
 
 ```bash
-sandman init --agent opencode-v2
-sandman run --model provider/model --variant high 42
+sandman run --agent opencode --model provider/model --variant high 42
 sandman run --continue --variant high 42
-sandman review --model provider/model --variant high
+sandman review --agent opencode --model provider/model --variant high
+sandman init --agent opencode --variant high
 ```
 
-Select `opencode`, `opencode-v2`, or `claude` with `sandman init --agent`;
-`run` and `review` always use that configured agent. Their model and variant
-overrides remain independent. In configuration, set `variant` for
-implementation and `review_variant` for reviews. A CLI override wins over configuration;
+Select `opencode` or `claude` with `--agent` and use the same
+`--variant` option. In configuration, set `variant` for implementation and
+`review_variant` for reviews. A CLI override wins over configuration;
 `--variant ""` disables the configured variant. Continuations use the current
 CLI/config value rather than restoring a prior run's variant.
 
@@ -108,51 +99,73 @@ Only the agent invocation changes:
 
 | Preset | Sandman input | Native agent argument |
 | --- | --- | --- |
-| `opencode` | `--variant high` | `--variant 'high'` |
-| `opencode-v2` | `--variant high` | `--model 'provider/model#high'` |
+| `opencode` | `--variant high` | `--model 'provider/model#high'` |
 | `claude` | `--variant high` | `--effort 'high'` |
 
-When v2 receives a variant without a resolved model, Sandman attaches it to the
-preset's default model (`opencode/big-pickle`). An explicitly configured model
-still takes precedence. With neither model nor variant set, v2 keeps using its
-own CLI default. Custom commands retain their configured invocation.
+When `opencode` receives a variant without a resolved model, Sandman attaches it
+to the preset's default model (`opencode/big-pickle`). An explicitly configured
+model still takes precedence. With neither model nor variant set, OpenCode keeps
+using its own CLI default.
 
-## OpenCode generations
+## OpenCode
 
-Choose the generation explicitly:
+The `opencode` preset runs OpenCode v2 (`@opencode/cli@2.x`). It is the only
+OpenCode preset; OpenCode v1 (`opencode-ai`) is no longer supported.
 
 ```bash
-sandman init --agent opencode       # OpenCode v1: opencode-ai@1.x
-sandman init --agent opencode-v2    # OpenCode v2: @opencode/cli@2.x
+sandman init --agent opencode       # OpenCode v2: @opencode/cli@2.x
 ```
 
-Both presets probe `opencode --version` and pin the matching host version.
-If OpenCode is absent, each uses its own bundled fallback. A host of the wrong
-major fails before writing files and suggests the matching preset. Existing
-`opencode` projects continue to use v1; changing the host CLI does not silently
-change their launch protocol. Switch with `sandman init --agent opencode-v2`.
+`init` probes `opencode --version` and pins the matching host version. If
+OpenCode is absent, it uses its bundled fallback pin. A host on an unsupported
+major version fails before writing files with the install command to retry. A
+host still on OpenCode v1 is not an error: `init` scaffolds the v2 pin, warns
+that worktree runs need OpenCode v2 on the host, and continues.
 
-V1 sends `variant` / `review_variant` as `--variant`. V2 combines them with the
-selected model (`--model 'provider/model#variant'`), replacing an existing suffix
-when an explicit variant is configured. With an empty variant, a model's existing
-suffix is preserved. Sandman users keep passing `--variant`; the native
-`#variant` suffix is produced automatically. V2 uses `--auto`
-for unattended permission approval and does not inject v1's `OPENCODE_PERMISSION`
-default; explicit v2 permission denials still apply.
+The `variant` / `review_variant` settings combine with the selected model
+(`--model 'provider/model#variant'`), replacing an existing suffix when an
+explicit variant is configured. With an empty variant, a model's existing suffix
+is preserved. Sandman users keep passing `--variant`; the native `#variant`
+suffix is produced automatically. OpenCode uses `--auto` for unattended
+permission approval; Sandman does not inject an `OPENCODE_PERMISSION` default,
+and explicit permission denials in OpenCode's own configuration still apply.
 
-V2 live-mounts the entire `~/.local/share/opencode` data directory for current
-credentials and sessions. Sandman creates it if missing, so a new database,
-WAL/SHM sidecars and database replacements stay on the host after container cleanup. It does not depend on the legacy
-`auth.json` containing refreshed OAuth tokens. Standard stable-channel paths are
-supported; custom `OPENCODE_DB` and XDG overrides require matching manual mounts.
-V1 and v2 have separate session metadata; each reuses its own session, with one
-`--continue` fallback when an exact session is missing. JSON output, usage-limit
-waiting (with [phrases and reset times](#usage-limit-phrases)) and context
-rollover share the OpenCode parser and detectors.
+OpenCode live-mounts the entire `~/.local/share/opencode` data directory for
+current credentials and sessions. Sandman creates it if missing, so a new
+database, WAL/SHM sidecars and database replacements stay on the host after
+container cleanup. It does not depend on the legacy `auth.json` containing
+refreshed OAuth tokens. Standard stable-channel paths are supported; custom
+`OPENCODE_DB` and XDG overrides require matching manual mounts.
 
-Both npm packages expose the executable `opencode`. Use separate images for v1
-and v2; installing both globally into one image overwrites that executable.
-Either preset can share an image with Claude Code.
+Sandman records the OpenCode session in `session.json` with protocol
+`opencode-session/v2` and provider `opencode`, and reuses it with one
+`--continue` fallback when an exact session is missing. JSON output,
+usage-limit waiting (with [phrases and reset times](#usage-limit-phrases)) and
+context rollover use the OpenCode parser and detectors.
+
+### Migrating from OpenCode v1 and `opencode-v2`
+
+- **`opencode` now means OpenCode v2.** A project that used `opencode` for
+  OpenCode v1 must regenerate its image with `sandman init`; the Dockerfile
+  installs `@opencode/cli@2.x` instead of `opencode-ai`.
+- **A Dockerfile that installs `opencode-ai` is rejected** before any container
+  starts: ``OpenCode v1 is no longer supported; re-run `sandman init` ``,
+  naming the Dockerfile line. The check
+  applies whatever the Dockerfile's `# sandman` metadata says.
+- **`opencode-v2` is deprecated.** `agent`, `review_agent`, an `agents` key (or
+  its `preset`) and a Dockerfile header that name `opencode-v2` load as
+  `opencode` with one deprecation warning. Saving the config (for example
+  `sandman config set`) rewrites the name to `opencode`. A
+  config that declares both `agents.opencode` and `agents.opencode-v2` is
+  refused: merge the two entries by hand.
+- **Existing OpenCode v1 sessions are not resumed.** `session.json` records
+  with protocol `opencode-session/v1` are ignored: `--continue --reuse-session`
+  starts a fresh OpenCode conversation and prints a warning instead of failing.
+  Records written by the former `opencode-v2` preset (provider `opencode-v2`)
+  are read as `opencode`. `events.jsonl` is never rewritten.
+
+An image can share OpenCode with Claude Code; the `opencode` preset and the
+`claude` preset install side by side.
 
 ## OpenCode shell strategy
 
@@ -292,9 +305,9 @@ container mode for every preset.
 Inside Claude Code, a cloud provider configuration wins over
 `ANTHROPIC_AUTH_TOKEN`, which wins over `ANTHROPIC_API_KEY`, then `apiKeyHelper`,
 then `CLAUDE_CODE_OAUTH_TOKEN`, then the `/login` credentials. An exported
-`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login. Do
-not add `--bare` to a custom command: bare mode ignores the subscription login
-and `CLAUDE_CODE_OAUTH_TOKEN`.
+`ANTHROPIC_API_KEY` therefore takes precedence over your subscription login.
+Sandman's command never uses `--bare`: bare mode ignores the subscription login
+and `CLAUDE_CODE_OAUTH_TOKEN`, so the preset does not pass it.
 
 ### Subscription use
 
@@ -332,7 +345,7 @@ ignores `--dangerously-skip-permissions` and starts the session in that default
 mode. Sandman does not work around administrator policy; it makes the effect
 visible and lets you choose a permitted mode.
 
-Like the OpenCode preset's `OPENCODE_PERMISSION`, the preset has built-in
+Like the other built-in preset's launch flags, this preset has built-in
 permission handling that you can replace:
 
 - **Built-in** (no `permission_mode`): container runs pass
@@ -351,9 +364,8 @@ agents:
 
 Sandman accepts Claude Code's modes `acceptEdits`, `auto`, `bypassPermissions`,
 `dontAsk`, and `manual`. It rejects `plan`, which cannot make changes, and it
-rejects `permission_mode` on agents whose command line takes no mode (OpenCode,
-custom providers) and on a custom `command` (put `--permission-mode` in the
-command instead). Pick a mode your administrator allows: Claude Code refuses a
+rejects `permission_mode` on agents whose command line takes no mode (OpenCode).
+Pick a mode your administrator allows: Claude Code refuses a
 disabled mode such as `bypassPermissions` under `disableBypassPermissionsMode`.
 In print mode, prompts that a mode does not pre-approve are denied, so
 `acceptEdits` allows edits but denies shell commands that are not allowed by
@@ -377,21 +389,11 @@ Podman runs the agent as root inside the container, and Claude Code refuses
 `--dangerously-skip-permissions` as root outside a recognized sandbox. The preset
 exports `IS_SANDBOX=1` for that check, which Claude Code 2.1.283 honours: the
 session starts in `bypassPermissions` mode. If a later version refuses again,
-use a custom command that pre-approves tools instead of skipping permission
-checks:
-
-```yaml
-agents:
-  claude:
-    preset: claude
-    command: >-
-      claude -p --output-format stream-json --verbose
-      --allowedTools "Bash" "Edit" "Write" "Read" "Glob" "Grep"
-      --permission-mode dontAsk < "{{.PromptFile}}"
-```
-
-A custom command receives no `--model`, `--effort`, or `--continue` from Sandman;
-add `--model <alias>` to it directly.
+set `permission_mode` (for example `dontAsk`) to run without skipping
+permission checks: a configured mode replaces `--dangerously-skip-permissions`
+on the command line. `dontAsk` denies every tool the user's Claude Code
+permission settings (`permissions.allow`) have not pre-approved, so allow the
+tools a run needs there.
 
 Bypass mode does not disable every check. Claude Code still denies some compound
 shell commands (`Permission denied: Bash` followed by `This Bash command
@@ -445,8 +447,7 @@ timestamp is diagnostic and distinct from the provider reset, not a hard
 deadline. A later `sandman run --continue` probes once at once instead of
 honoring a recorded wait, in case quota was restored. Spend and budget limits
 (`monthly spend limit`, `shared budget`, ...) are not awaited. The review
-daemon applies the same limit classification when the configured `agent` uses
-the `claude` preset and
+daemon applies the same limit classification to `review_agent: claude` and
 keeps its separate daemon-wide quota pause, scheduled at the trusted reset or
 ten minutes.
 
@@ -479,8 +480,6 @@ raw `result` record before it is rendered. Dropped records still refresh
 `run.log`'s modification time, so a long tool call or long thinking keeps
 counting as activity for `run_idle_timeout`.
 
-A custom `command` under the `claude` preset keeps its own output unchanged.
-
 ### Supported and limited capabilities
 
 | Capability | `claude` preset |
@@ -495,7 +494,7 @@ A custom `command` under the `claude` preset keeps its own output unchanged.
 | Exact-ID session identity (`session.json`), shown in Portal Run details | Supported |
 | Session transcripts visible to host Claude Code | Supported: container runs live-mount `~/.claude/projects` (every host transcript is visible inside the container) |
 | Context-limit rollover and the `context-exhausted` retry reason | Limitation by design: Claude Code compacts automatically; a failed compaction takes the ordinary retry path |
-| Readable `run.log` rendering | Supported for the built-in command; custom commands keep raw output |
+| Readable `run.log` rendering | Supported |
 | Host/sandbox version-drift warning | Limitation: OpenCode only; the image pins a version and disables auto-update |
 | macOS Keychain credentials in containers | Limitation for every preset: use `claude setup-token` |
 | `context_error_phrases` | OpenCode only |
@@ -509,9 +508,9 @@ template. `sandman run --model` overrides the configured default.
 The model resolution order is:
 
 1. `--model` flag on `sandman run` or `sandman run --continue`
-2. `model` from `.sandman/config.yaml`, when the configured agent uses the same preset as `agent`
-3. The configured agent provider's model (e.g., from the agent's `model` field)
-4. The configured agent preset's default model (`opencode/big-pickle` or `sonnet`) when no model is set
+2. `model` from `.sandman/config.yaml`, only when the selected agent uses the same preset as the default `agent`
+3. The selected agent provider's configured model (e.g., from the agent's `model` field)
+4. For an agent on a different preset than the default `agent`, that preset's default model (`opencode/big-pickle` or `sonnet`)
 
 If none are set, the `claude` preset still runs on its default model (`sonnet`), because Claude Code would otherwise pick the account's default, often the most expensive model. The `opencode` preset passes no model flag and leaves the choice to OpenCode's own default.
 
@@ -526,19 +525,19 @@ the image and keeps its credentials in step with the host, so an OpenCode run of
 a `claude-agent/<model>` model fails every launch with OpenCode's
 ``Install Claude Code and run `claude auth login` first``, even when the host is
 signed in. Sandman therefore refuses a `claude-agent` model on any agent other
-than `claude`: `opencode`, `opencode-v2`, or an agent without a preset, in any
+than `claude`: `opencode`, or an agent without a preset, in any
 sandbox. It checks every pairing before anything runs:
 
-- loading `.sandman/config.yaml`: `model` and `review_model` with `agent`, and
-  each `agents.<name>.model` with its agent;
+- loading `.sandman/config.yaml`: `model` with `agent`, `review_model` with
+  `review_agent`, and each `agents.<name>.model` with its agent;
 - `sandman config set`, which leaves the file unchanged;
-- `sandman run --model`, before any GitHub lookup or worktree work;
-- `sandman review --model`, at startup;
+- `sandman run --agent` / `--model`, before any GitHub lookup or worktree work;
+- `sandman review --agent` / `--model`, at startup;
 - `sandman init --agent` / `--model` / `--review-model`, before writing any file.
 
 The error names the keys or flags to change. To run Claude through Sandman, use
-`sandman init --agent claude` and set `model: sonnet`, or keep the OpenCode
-agent with a model of another provider.
+the `claude` agent with the model's alias, for example `agent: claude` and
+`model: sonnet`, or keep the OpenCode agent with a model of another provider.
 
 ## Compatibility matrix
 

@@ -417,7 +417,7 @@ func TestRowDriverPastQuotaRecoveryCheckpointProbesImmediately(t *testing.T) {
 	}
 }
 
-// Issue #2938: a GitHub recovery wait sleeps until its next hourly attempt
+// Issue #2938: a GitHub recovery wait sleeps until its next scheduled attempt
 // instead of re-observing every poll interval, and holds no execution slot.
 func TestRowDriverGitHubRecoveryWaitSleepsUntilNextAttempt(t *testing.T) {
 	now := &rowDriverClockFake{now: time.Date(2026, time.October, 30, 3, 0, 0, 0, time.UTC)}
@@ -433,7 +433,7 @@ func TestRowDriverGitHubRecoveryWaitSleepsUntilNextAttempt(t *testing.T) {
 		PollInterval: func(int) time.Duration { return time.Minute },
 	})
 	if got.Result.Status != "failure" || len(waits) != 1 || waits[0] != githubRecoveryInterval {
-		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next hourly attempt", got.Result, waits)
+		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next scheduled attempt", got.Result, waits)
 	}
 	if gates.acquires != 0 || executor.executeCalls != 0 {
 		t.Fatalf("recovery wait admitted execution: acquires=%d executions=%d", gates.acquires, executor.executeCalls)
@@ -454,7 +454,7 @@ func TestRowDriverCIRecoveryWaitSleepsUntilNextAttempt(t *testing.T) {
 		PollInterval: func(int) time.Duration { return time.Minute },
 	})
 	if got.Result.Status != "failure" || len(waits) != 1 || waits[0] != ciRecoveryInterval {
-		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next hourly CI recovery attempt", got.Result, waits)
+		t.Fatalf("Drive = %+v waits = %v, want one sleep until the next CI recovery attempt", got.Result, waits)
 	}
 	if gates.acquires != 0 || executor.executeCalls != 0 {
 		t.Fatalf("CI recovery wait admitted execution: acquires=%d executions=%d", gates.acquires, executor.executeCalls)

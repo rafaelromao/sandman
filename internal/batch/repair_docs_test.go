@@ -10,7 +10,7 @@ import (
 // The unattended repair policy is documented for operators; the documentation
 // must name what the strategy seam actually renders for a repair launch.
 func TestHealthRepairDocsMatchRepairPolicy(t *testing.T) {
-	scope := strategyForPreset("claude").PermissionFlag("", repairEditScope)
+	scope := strategyFor("claude").PermissionFlag("", repairEditScope)
 	if scope == "" {
 		t.Fatal("claude preset renders no repair edit scope")
 	}
@@ -20,9 +20,7 @@ func TestHealthRepairDocsMatchRepairPolicy(t *testing.T) {
 		doc, text, want string
 	}{
 		{"reviews.md#health-repair", reviews, scope},
-		{"reviews.md#health-repair", reviews, "custom `command`"},
 		{"reviews.md#health-repair", reviews, "`permission_mode`, including a read-only mode such as `plan`"},
-		{"reviews.md#health-repair", reviews, "a bypass included"},
 		{"reviews.md#health-repair", reviews, "cannot start"},
 		{"reviews.md#health-repair", reviews, "`unresolved: prompt-only run failed`"},
 		{"reviews.md#health-repair", reviews, "`.sandman/batches/<repair-run-id>/runs/<repair-run-id>/`"},

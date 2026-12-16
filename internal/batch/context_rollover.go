@@ -1,7 +1,6 @@
 package batch
 
 import (
-	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -350,22 +349,6 @@ func (s usageLimitStreams) Flush() {
 
 func (s usageLimitStreams) Triggered() bool {
 	return s.stdout != nil && (s.stdout.Triggered() || s.stderr.Triggered())
-}
-
-// opencodeUsageLimitRecord matches OpenCode's unparsed `--format json` error
-// record carrying a quota phrase. Only the record's own error message counts:
-// tool output and model text that quote it sit inside records of other types.
-// The record is the line's leading JSON value, because a container's terminal
-// can append other output to a line the agent left unterminated.
-func opencodeUsageLimitRecord(quota agentquota.Vocabulary, line string) bool {
-	var record struct {
-		Type  string `json:"type"`
-		Error any    `json:"error"`
-	}
-	if json.NewDecoder(strings.NewReader(normalizeContextRolloverLine(line))).Decode(&record) != nil || record.Type != "error" {
-		return false
-	}
-	return quota.Matches(messageValue(record.Error))
 }
 
 // opencodeUsageLimitLine is the OpenCode usage-limit rule: a quota phrase in

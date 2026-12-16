@@ -106,7 +106,7 @@ go test ./internal/batch -run 'AFKContinuityContract|GitHubRecovery|UsageLimit' 
 
 This covers waiting without spending ordinary retries, merge after recovery,
 bounded retries when recovery resolves nothing (including foreground waits),
-and preserves hourly status gating, the 24-hour recovery window, `--continue`,
+and preserves ten-minute status gating, the 24-hour recovery window, `--continue`,
 abort, retained operation evidence, and quota ownership.
 
 For the AFK continuity outcome table and its per-row behavior contract, run:
@@ -266,8 +266,10 @@ The five independent jobs call `release-regression-tier.yml` and have no
 dependency on each other. The final gate checks each job explicitly, preserving
 sibling failures when only one tier is rerun.
 Unit includes `visual` tests and Node production-module coverage. Smoke builds
-all preset containers and includes a real OpenCode smoke run with a scripted
-loopback model. Integration excludes separately selected scenarios and uses
+the v2 OpenCode and Claude containers for every build-tools preset and includes
+a real OpenCode smoke run with a scripted loopback model. V1 keeps separate
+compatibility coverage without a release smoke image build.
+Integration excludes separately selected scenarios and uses
 fake agents, local Git remotes and real containers.
 The subagent permission fixture isolates HOME/config snapshots from runner state
 while retaining the runner's XDG data directory for Podman's container store.
@@ -276,7 +278,10 @@ using real OpenCode in rootless Podman with `--network none`. The scripted host
 tier runs remediation and managed review using real OpenCode in a loopback-only
 network namespace. The provider fixture must see every expected exchange; it
 never executes tools or creates the artifacts asserted by tests. Ordinary PR
-CI's OpenCode canary uses the same local scripted endpoint.
+CI's OpenCode canary uses the same local scripted endpoint. These runs select
+the `opencode` AgentPreset and `@opencode/cli@2.1.2`; the manifest uses the
+same provider key. The fixture supplies v2 provider and permission
+configuration and verifies the real CLI's tool calls and results.
 
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
 with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
@@ -366,7 +371,7 @@ completed-wait accounting, restart reconstruction, cancellation, cumulative
 RunID duration, exclusive claims, held dependencies, terminal preservation, and
 launch-boundary quota revalidation. Strategy tests cover authoritative reset
 sources, timezone/date interpretation, malformed and conflicting evidence, and
-the seven-day bound, for Claude and OpenCode v1/v2. Every phrase in the shipped
+the seven-day bound, for Claude and OpenCode. Every phrase in the shipped
 `internal/agentquota/default.md` must trigger every built-in preset, loaded from
 that file rather than a second copy, and a source scan keeps quota phrase
 literals out of Go code. Cover probe-first continuation: a new batch probes once
@@ -456,7 +461,6 @@ Expensive scenarios are selected with `SANDMAN_E2E_GATES`. The value can be a si
 |----------|---------|---------------|
 | `batch` | `internal/batch` | `TestRunBatch_EndToEnd` |
 | `continue_multi` | `internal/cmd` | none: no gated test currently references this scenario |
-| `opencode_subagent` | `internal/cmd` | `TestOpencodeSubagentPermissionAllowAll` |
 | `badge` | `internal/cmd` | badge scenario tests |
 | `pathlen` | `internal/cmd` | path-length scenario tests |
 | `batch_id_rules` | `internal/cmd` | `TestBatchIDRules_*` |
@@ -474,7 +478,7 @@ require `go test -tags e2e`.
 SANDMAN_E2E_GATES=batch go test -timeout 30m -run TestRunBatch_EndToEnd ./internal/batch
 
 # Multiple scenarios (tagged tier)
-SANDMAN_E2E_GATES=batch,opencode_subagent,review_wait \
+SANDMAN_E2E_GATES=batch,badge,review_wait \
   go test -tags e2e -timeout 30m ./...
 
 # All scenarios
@@ -491,8 +495,8 @@ SANDMAN_RUN_AGENT_E2E=1 SANDMAN_TEST_PROVIDERS=all SANDMAN_E2E_GATES=all \
   go test -tags e2e -timeout 90m ./...
 ```
 
-Install the OpenCode CLI pin from `scripts/release_scenarios.json` and use rootless
-Podman for the matrix. The host-agent scenarios verify the CLI version and run
+Install `@opencode/cli@2.1.2` (the pin in `scripts/release_scenarios.json`) and
+use rootless Podman for the matrix. The host-agent scenarios verify the CLI version and run
 on Linux in a loopback-only network namespace. Direct runs use `unshare` and
 `ip` to isolate these tests when they are not already running on loopback only.
 
@@ -505,7 +509,10 @@ bash scripts/local_live_provider.sh opencode
 bash scripts/local_live_provider.sh claude
 ```
 
-OpenCode uses `~/.local/share/opencode/auth.json`; Claude uses
+OpenCode exports credentials from its standard data directory with the pinned
+CLI and imports them into a test-owned HOME, without copying session history.
+The default `opencode/big-pickle` can run without credentials or `auth.json`;
+authenticated model overrides need credentials in the v2 store. Claude uses
 `~/.claude/.credentials.json` or `CLAUDE_CODE_OAUTH_TOKEN`. Live diagnostics
 can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE` or
 `SANDMAN_TEST_MODEL_CLAUDE`. Neither command contributes release evidence.
@@ -872,11 +879,10 @@ availability or version acceptance. Diagnose a canary failure as a fixture,
 installation, or CLI compatibility failure; it is not evidence of a hosted
 provider outage.
 
-The regular Linux build also runs the credential-free fake subagent permission
-scenario (`TestOpencodeSubagentPermissionAllowAll`) with Podman. Its minimal image
-installs both shell fakes (`gh` and `opencode`) on the image PATH, so container
-auth setup succeeds before the agent adds the worktree's shim directory. This
-exercises the real container startup and permission forwarding without a provider
+The regular Linux build also runs two credential-free Podman fixtures:
+`TestPermissionFakeAgentHomeIsolatedFromHostState` (the real container startup
+path must not snapshot host agent state) and `TestPythonBuildSecretIsTransient`
+(the build secret never persists in the image). Neither makes a provider
 request. Diagnostics are included as `container-permissions` in the existing
 Linux build reports; the broader provider suites remain release-only.
 

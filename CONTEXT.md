@@ -21,11 +21,11 @@ An external AI coding tool (OpenCode or Claude Code) invoked by Sandman via `os/
 _Avoid_: AI model, LLM, copilot.
 
 **AgentPreset**:
-A built-in command, config source, auth profile, and default model for a known AI coding tool keyed by name (`opencode`, `opencode-v2`, `claude`). Declared in `config.BuiltInAgentPresets` and resolved by `config.ResolveAgentProvider`. Presets hold data only; the agent-specific run-loop behaviour for a preset is its AgentStrategy. A preset may reserve model providers that run its own CLI (`ExclusiveModelProviders`: `claude` reserves OpenCode v2's `claude-agent`), so only agents on that preset may use their models.
+A built-in command, config source, auth profile, and default model for a known AI coding tool keyed by name (`opencode`, `claude`). `opencode` is OpenCode v2; OpenCode v1 is unsupported, and the deprecated `opencode-v2` name loads as `opencode` with a warning and is rewritten on save (ADR-0070). Declared in `config.BuiltInAgentPresets` and resolved by `config.ResolveAgentProvider`. Presets hold data only; the agent-specific run-loop behaviour for a preset is its AgentStrategy. A preset may reserve model providers that run its own CLI (`ExclusiveModelProviders`: `claude` reserves OpenCode's `claude-agent`), so only agents on that preset may use their models.
 _Avoid_: Provider template, agent type.
 
 **AgentStrategy**:
-The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset, command)` in `internal/batch/agent_strategy.go`: command flags (model, variant), the launch environment, session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. The strategy owns the structural gate of the usage-limit response; the phrases come from the launch's Agent quota phrases. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset (Claude and OpenCode v1/v2) schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide quota recovery, scheduled at the review agent's trusted reset or ten-minute probes. Implementations are OpenCode, Claude, and passthrough (custom commands and preset-less providers). Built-in commands read the prompt on stdin. A custom command under a built-in preset keeps that preset's failure classification and environment rules but receives no injected flags, session selection, or parsing; a former built-in command is not custom. Launches of a custom OpenCode command that serve no work item (reviews, the quota probe, other prompt-only runs) also classify the raw usage-limit record, whatever their exit status. No agent-name comparison may appear outside the selector and the preset and installer registries.
+The per-preset behaviour bundle the run loop selects once per launch with `strategyFor(preset)` in `internal/batch/agent_strategy.go`: command flags (model, variant), session selection, output parsing, context-rollover detection, and usage-limit classification/reset evidence. The strategy owns the structural gate of the usage-limit response; the phrases come from the launch's Agent quota phrases. Recognised implementation usage limits enter `run.await`; a trustworthy strategy-owned provider reset (Claude and OpenCode) schedules recovery near that instant, with ten-minute fallback polling and up to five hours of accumulated completed scheduled waits, plus same-session resume. The review daemon keeps its separate provider-wide quota recovery, scheduled at the review agent's trusted reset or ten-minute probes. Implementations are OpenCode and Claude; there is no passthrough, so a preset without a registered strategy fails its launch and every launch runs the preset's own built-in command, which reads the prompt on stdin (ADR-0070). No agent-name comparison may appear outside the selector and the preset and installer registries.
 _Avoid_: agent type switch, preset check.
 
 **Agent quota phrases**:
@@ -33,7 +33,7 @@ The repository's user-editable `.sandman/agent-quota.md`: one shared list of lit
 _Avoid_: hardcoded quota literals, per-agent phrase lists.
 
 **Agent Provider**:
-A configured agent preset or custom provider definition. Sandman supports the built-in presets (`opencode`, `opencode-v2`, `claude`) and optional repo-local custom providers via the `agents` config map.
+A built-in agent preset (`opencode`, `claude`) together with the tuning the `agents` config map applies to it. Custom agent providers and custom commands are not supported (ADR-0070); `agent` and `review_agent` must name a built-in preset.
 _Avoid_: Agent type, runner.
 
 **AgentModel**:
@@ -139,7 +139,7 @@ One folder under `.sandman/batches/<batch-id>/runs/<run-id>/` containing `run.js
 _Avoid_: run folder, run directory.
 
 **Agent session identity**:
-The validated runtime metadata in `<Run>/session.json` that records `{protocol, provider, session_id}`: `opencode-session/v1`/`opencode` for OpenCode v1, `opencode-session/v2`/`opencode-v2` for OpenCode v2, or `claude-session/v1`/`claude` for Claude Code (from its `system/init` record). It is atomically replaced as soon as a supported invocation observes a session, and again after the attempt. Runtime-owned await re-entry and explicit `--continue --reuse-session` may select it, each strategy accepting only its own protocol. Plain `--continue` and retries do not. Missing OpenCode sessions use one OpenCode `--continue` fallback on the selected reuse path. Claude reuse renders `--resume <uuid>`, never Claude Code's working-directory-scoped `--continue`. A missing, invalid, or vanished Claude session starts fresh. The Portal shows either identity as the Run detail `agentSessionId` (ADR-0055, ADR-0057).
+The validated runtime metadata in `<Run>/session.json` that records `{protocol, provider, session_id}`: `opencode-session/v2`/`opencode` for OpenCode, or `claude-session/v1`/`claude` for Claude Code (from its `system/init` record). A record written under the former provider name `opencode-v2` is read as `opencode`; an `opencode-session/v1` record belongs to the unsupported OpenCode v1 and is never resumed (the run starts fresh with a warning). `events.jsonl` is never rewritten for either (ADR-0070). It is atomically replaced as soon as a supported invocation observes a session, and again after the attempt. Runtime-owned await re-entry and explicit `--continue --reuse-session` may select it, each strategy accepting only its own protocol. Plain `--continue` and retries do not. Missing OpenCode sessions use one OpenCode `--continue` fallback on the selected reuse path. Claude reuse renders `--resume <uuid>`, never Claude Code's working-directory-scoped `--continue`. A missing, invalid, or vanished Claude session starts fresh. The Portal shows either identity as the Run detail `agentSessionId` (ADR-0055, ADR-0057).
 _Avoid_: transcript, mutable Run status.
 
 **Run retry**:
@@ -230,8 +230,11 @@ _See_: GitHub recovery window, CI recovery window.
 
 **GitHub recovery window**:
 The bounded wait (`await_reason: github-unavailable`) a Run enters when a
-pull-request lookup or refresh fails, run on the **Recovery window**. Recovery is
-attempted hourly, each attempt skipped while githubstatus.com reports a GitHub
+pull-request lookup or refresh fails and immediate verification cannot recover
+it, or when a managed CI read fails or is inconclusive or a blind-review read
+fails. A failed pull-request read is retried once immediately; every wait then
+attempts recovery every ten minutes on the **Recovery
+window**, skipping attempts while githubstatus.com reports a GitHub
 outage in a pull-request lookup component (API Requests, Git Operations, Pull
 Requests or Actions); an unreachable status page attempts anyway. The window
 starts at its first failure, survives restart in the `run.await` evidence
@@ -248,7 +251,7 @@ _See_: AFK continuity.
 **CI recovery window**:
 A runtime-owned wait (`await_reason: ci-recovery`) for stalled CI repair with a
 confirmed transient rerun receipt matching the current PR head, workflow and
-job. Its hourly attempts skip Actions outages and revalidate the target before
+job. Its ten-minute attempts skip Actions outages and revalidate the target before
 recording intent and requesting a rerun. Restart retains the 24-hour bound and
 next attempt in `ci_recovery`; manual continuation needs matching lineage
 evidence. A green result, new head or different failure returns to ordinary
@@ -260,7 +263,7 @@ A runtime-owned wait (`await_reason: ci-shortage-recovery`) for a verified
 GitHub-hosted runner shortage on the current head, entered without an
 implementor rerun receipt. Within a 24-hour window the runtime sends one
 "rerun failed jobs" request per workflow attempt: immediately at first, then
-hourly, and only for a newer execution. It records the intent first and never
+at least ten minutes apart, and only for a newer execution. It records the intent first and never
 replays a possibly committed request. A verified replacement is followed under
 its ordinary CI wait. A definitive refusal finishes `CI_RERUN_REFUSED`;
 unresolved expiry finishes `CI_RECOVERY_EXHAUSTED`.

@@ -1854,34 +1854,6 @@ func TestRun_ExplicitEmptyVariantSuppressesConfiguredVariant(t *testing.T) {
 	}
 }
 
-func TestRun_DoesNotUseDefaultModelForCustomAgent(t *testing.T) {
-	spy := &spyBatchRunner{result: &batch.Result{}}
-	deps := newRunDeps(t, spy)
-	deps.ConfigStore = &fakeStore{config: &config.Config{
-		Agent:         "custom",
-		DefaultModel:  "openai/gpt-4.1",
-		ReviewCommand: "/oc review",
-		AgentProviders: map[string]config.Agent{
-			"custom": {Command: "true"},
-		},
-	}}
-
-	var buf bytes.Buffer
-	cmd := NewRunCmd(deps)
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-	cmd.SetArgs([]string{"42"})
-
-	err := cmd.Execute()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if spy.req.Model != "" {
-		t.Fatalf("expected empty model for custom agent, got %q", spy.req.Model)
-	}
-}
-
 func TestRun_LoadConfigError(t *testing.T) {
 	spy := &spyBatchRunner{result: &batch.Result{}}
 	deps := newRunDeps(t, spy)
@@ -2253,7 +2225,7 @@ func TestRun_ContinueFlag_ExplicitZeroIdleTimeoutOverridesStoredValue(t *testing
 	}
 }
 
-func TestRun_ContinueFlag_UsesCurrentConfigAndOverridesAndEmptyTemplateFallback(t *testing.T) {
+func TestRun_ContinueFlag_UsesOverridesAndEmptyTemplateFallback(t *testing.T) {
 	dir := t.TempDir()
 	branch := "42-fix-bug"
 
@@ -2276,7 +2248,7 @@ func TestRun_ContinueFlag_UsesCurrentConfigAndOverridesAndEmptyTemplateFallback(
 	cmd := NewRunCmd(deps)
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
-	cmd.SetArgs([]string{"--continue", "--model", "gpt-override", "--parallel", "9", "--start-delay", "12", "--retries", "5", "--sandbox", "worktree", "--container-capacity", "8", "--max-containers", "6", "--base-branch", "trunk", "42"})
+	cmd.SetArgs([]string{"--continue", "--agent", "opencode", "--model", "gpt-override", "--parallel", "9", "--start-delay", "12", "--retries", "5", "--sandbox", "worktree", "--container-capacity", "8", "--max-containers", "6", "--base-branch", "trunk", "42"})
 
 	err := cmd.Execute()
 	if err != nil {
@@ -2284,7 +2256,7 @@ func TestRun_ContinueFlag_UsesCurrentConfigAndOverridesAndEmptyTemplateFallback(
 	}
 
 	if spy.req.Agent != "opencode" {
-		t.Fatalf("expected agent from current config, got %q", spy.req.Agent)
+		t.Fatalf("expected agent override, got %q", spy.req.Agent)
 	}
 	if spy.req.Model != "gpt-override" {
 		t.Fatalf("expected model override, got %q", spy.req.Model)

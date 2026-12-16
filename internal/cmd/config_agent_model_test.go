@@ -18,16 +18,28 @@ func TestConfigSet_RefusesClaudeAgentModelOnAnotherAgentAndKeepsTheFile(t *testi
 		want     string
 	}{
 		{
-			name:     "model on an opencode-v2 config",
-			original: "agent: opencode-v2\nmodel: openai/gpt-6-luna\n",
+			name:     "model on an opencode config",
+			original: "agent: opencode\nmodel: openai/gpt-6-luna\n",
 			args:     []string{"model", "claude-agent/sonnet"},
-			want:     `model "claude-agent/sonnet" cannot run on agent "opencode-v2"`,
+			want:     `model "claude-agent/sonnet" cannot run on agent "opencode"`,
 		},
 		{
-			name:     "legacy review_agent cannot redirect review_model validation",
-			original: "agent: opencode-v2\nmodel: openai/gpt-6-luna\nreview_agent: claude\nreview_model: openai/gpt-6.1-sol\n",
+			name:     "agent away from claude while the model is claude-agent",
+			original: "agent: claude\nmodel: claude-agent/sonnet\n",
+			args:     []string{"agent", "opencode"},
+			want:     `model "claude-agent/sonnet" cannot run on agent "opencode"`,
+		},
+		{
+			name:     "review_model on an opencode reviewer",
+			original: "agent: claude\nmodel: sonnet\nreview_agent: opencode\nreview_model: openai/gpt-6.1-sol\n",
 			args:     []string{"review_model", "claude-agent/opus"},
-			want:     `review_model "claude-agent/opus" cannot run on agent "opencode-v2"`,
+			want:     `review_model "claude-agent/opus" cannot run on agent "opencode"`,
+		},
+		{
+			name:     "review_agent away from claude while the review model is claude-agent",
+			original: "agent: claude\nmodel: sonnet\nreview_agent: claude\nreview_model: claude-agent/opus\n",
+			args:     []string{"review_agent", "opencode"},
+			want:     `review_model "claude-agent/opus" cannot run on agent "opencode"`,
 		},
 	}
 	for _, tc := range cases {
@@ -56,11 +68,11 @@ func TestConfigSet_RefusesClaudeAgentModelOnAnotherAgentAndKeepsTheFile(t *testi
 	}
 }
 
-// Clearing review_model restores the shared agent's preset default, not the
-// implementation model or a legacy review_agent value.
+// The review model is checked as stored: clearing it hands the review agent
+// its preset default, never the global model of another agent.
 func TestConfigSet_ClearingReviewModelIsNotRefusedForTheGlobalModel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	original := "agent: claude\nmodel: claude-agent/sonnet\nreview_agent: opencode\nreview_model: openai/gpt-5\n"
+	original := "agent: claude\nmodel: claude-agent/sonnet\nreview_agent: opencode\nreview_model: opencode/big-pickle\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -76,7 +88,7 @@ func TestConfigSet_ClearingReviewModelIsNotRefusedForTheGlobalModel(t *testing.T
 	if err != nil {
 		t.Fatalf("reload config: %v", err)
 	}
-	if got := cfg.EffectiveReviewModel(); got != config.DefaultModelForAgent("claude") {
-		t.Fatalf("review model = %q, want the configured claude preset default", got)
+	if got := cfg.EffectiveReviewModel(); got != config.DefaultModelForAgent("opencode") {
+		t.Fatalf("review model = %q, want the opencode preset default", got)
 	}
 }

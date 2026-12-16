@@ -23,6 +23,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -58,7 +59,6 @@ type prFlowProviderCase struct {
 
 type prFlowAgentOptions struct {
 	container bool
-	echo      bool
 }
 
 var prFlowProviderCases = []prFlowProviderCase{
@@ -113,6 +113,56 @@ func runPRFlowProviderCases(t *testing.T, fn func(t *testing.T, tc prFlowProvide
 	}
 }
 
+// initPRFlowBuildFixture pins the actual recipe rather than relying on the host
+// CLI version. All four fake-agent integration cases build this image.
+func initPRFlowBuildFixture(t *testing.T, repoDir, agent string) (string, error) {
+	t.Helper()
+	pinBuildOnlySmokeOpenCodeProbe(t, agent)
+	out, err := runRootCommand(t, prFlowDeps(repoDir), "init", "--agent", agent)
+	if err != nil {
+		return out, err
+	}
+	if agent == "opencode" {
+		recipe, err := os.ReadFile(filepath.Join(repoDir, ".sandman", "Dockerfile"))
+		if err != nil {
+			t.Fatalf("read PR flow Dockerfile: %v", err)
+		}
+		want := "npm install -g @opencode/cli@" + scaffold.DefaultBuiltInAgentVersion("opencode")
+		if !strings.Contains(string(recipe), want) || strings.Contains(string(recipe), "npm install -g opencode-ai@") {
+			t.Fatalf("PR flow Dockerfile must install %s, not the retired opencode-ai package", want)
+		}
+	}
+	return out, nil
+}
+
+func TestPRFlow_V2BuildFixtureScaffolds(t *testing.T) {
+	t.Setenv("SANDMAN_TEST_PROVIDERS", "opencode")
+	runPRFlowProviderCases(t, func(t *testing.T, tc prFlowProviderCase) {
+		if tc.name != "opencode" {
+			t.Fatalf("PR flow preset = %q, want opencode", tc.name)
+		}
+		repoDir := t.TempDir()
+		t.Chdir(repoDir)
+		out, err := initPRFlowBuildFixture(t, repoDir, tc.name)
+		if err != nil {
+			t.Fatalf("scaffold v2 PR flow image: %v\n%s", err, out)
+		}
+		writeParallelPRFlowPrompt(t, repoDir, tc)
+		cfg, err := config.Load(filepath.Join(repoDir, ".sandman", "config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := cfg.ResolveAgentProvider(tc.name)
+		if err != nil {
+			t.Fatalf("resolve v2 PR flow agent: %v", err)
+		}
+		if agent.Preset != "opencode" || !strings.HasPrefix(agent.Command, "opencode run --format json") ||
+			!strings.Contains(agent.Command, "{{.ModelFlag}}") {
+			t.Fatalf("PR flow did not resolve the built-in OpenCode command with model support: preset=%q command=%q", agent.Preset, agent.Command)
+		}
+	})
+}
+
 func TestPRFlow_PodmanSandboxBinaryCommitsAndPushes(t *testing.T) {
 	// CI: JUSTIFIED — calls requirePodmanE2E (real container build). The agent
 	// is faked via prFlowSandboxFakeRunner so the test no longer drives the
@@ -148,7 +198,9 @@ func TestPRFlow_PodmanSandboxBinaryCommitsAndPushes(t *testing.T) {
 		assertHostShimResolves(t, ghShimDir)
 
 		initDeps := prFlowDeps(repoDir)
-		runRootCommand(t, initDeps, "init", "--agent", tc.name)
+		if out, err := initPRFlowBuildFixture(t, repoDir, tc.name); err != nil {
+			t.Fatalf("sandman init failed: %v\noutput:\n%s", err, out)
+		}
 		for _, rel := range []string{".sandman/config.yaml", ".sandman/Dockerfile", ".sandman/prompt.md"} {
 			if _, err := os.Stat(filepath.Join(repoDir, rel)); err != nil {
 				t.Fatalf("expected scaffolded %s: %v", rel, err)
@@ -171,7 +223,7 @@ func TestPRFlow_PodmanSandboxBinaryCommitsAndPushes(t *testing.T) {
 		writePRFlowPrompt(t, repoDir)
 
 		deps := prFlowSandboxDeps(repoDir, prFlowBranch, tc.name, prFlowIssueNumber)
-		out, err := runRootCommand(t, deps, "run", "--sandbox", "podman", strconv.Itoa(prFlowIssueNumber))
+		out, err := runRootCommand(t, deps, "run", "--agent", tc.name, "--sandbox", "podman", strconv.Itoa(prFlowIssueNumber))
 		t.Logf("sandman run returned err=%v output=%s", err, out)
 
 		logPath := filepath.Join(repoDir, ".sandman", "logs", fmt.Sprintf("%d.log", prFlowIssueNumber))
@@ -654,16 +706,13 @@ func customizePRFlowAgent(t *testing.T, repoDir string, tc prFlowProviderCase, o
 		t.Fatalf("resolve %s agent: %v", tc.name, err)
 	}
 	agent.Model = tc.model
-	var prefix strings.Builder
-	if opts.echo {
-		prefix.WriteString(`printf 'containerhostname=%s\ncontainerworkdir=%s\n' "$(hostname)" "$(pwd)" && `)
-	}
 	if opts.container {
-		prefix.WriteString(`PATH=/workspace/.sandman/bin:${PATH} `)
+		putContainerShimsOnPath(t, repoDir)
 	}
 	switch tc.name {
 	case "opencode":
-		agent.Command = prefix.String() + openCodeRunCommand(tc.model)
+		// The built-in command runs; custom commands are no longer
+		// configurable, so the model travels through the model setting.
 		pinOpenCodeToModel(&agent, tc.model)
 	default:
 		t.Fatalf("unsupported provider %q", tc.name)
@@ -1262,7 +1311,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRuns(t *testing.T) {
 		assertHostShimResolves(t, ghShimDir)
 
 		initDeps := prFlowDeps(repoDir)
-		out, err := runRootCommand(t, initDeps, "init", "--agent", tc.name)
+		out, err := initPRFlowBuildFixture(t, repoDir, tc.name)
 		if err != nil {
 			t.Fatalf("sandman init failed: %v\noutput:\n%s", err, out)
 		}
@@ -1286,7 +1335,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRuns(t *testing.T) {
 		}
 		t.Logf("using provider model: %s", tc.model)
 
-		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true, echo: true})
+		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 		writeParallelPRFlowPrompt(t, repoDir, tc)
 
 		scrubGitHubEnv(t)
@@ -1295,6 +1344,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRuns(t *testing.T) {
 			{issue: parallelIssue151, branch: parallelBranch151, title: prFlowParallelTitle1, prBody: "Fixes #151", doubleReturn: "7"},
 		})
 		out, err = runRootCommand(t, deps, "run",
+			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "2",
 			"--container-capacity", "2",
@@ -1442,7 +1492,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRunsAutoCapacity(t *testing.T) {
 		assertHostShimResolves(t, ghShimDir)
 
 		initDeps := prFlowDeps(repoDir)
-		out, err := runRootCommand(t, initDeps, "init", "--agent", tc.name)
+		out, err := initPRFlowBuildFixture(t, repoDir, tc.name)
 		if err != nil {
 			t.Fatalf("sandman init failed: %v\noutput:\n%s", err, out)
 		}
@@ -1466,7 +1516,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRunsAutoCapacity(t *testing.T) {
 		}
 		t.Logf("using provider model: %s", tc.model)
 
-		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true, echo: true})
+		customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 		writeParallelPRFlowPrompt(t, repoDir, tc)
 
 		scrubGitHubEnv(t)
@@ -1475,6 +1525,7 @@ func TestPRFlow_PodmanSandboxBinaryParallelAgentRunsAutoCapacity(t *testing.T) {
 			{issue: parallelIssue151, branch: parallelBranch151, title: prFlowParallelTitle1, prBody: "Fixes #151", doubleReturn: "7"},
 		})
 		out, err = runRootCommand(t, deps, "run",
+			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "2",
 			"--container-capacity", "0",
@@ -1680,7 +1731,7 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 		assertHostShimResolves(t, ghShimDir)
 
 		initDeps := prFlowDeps(repoDir)
-		out, err := runRootCommand(t, initDeps, "init", "--agent", tc.name)
+		out, err := initPRFlowBuildFixture(t, repoDir, tc.name)
 		if err != nil {
 			t.Fatalf("sandman init failed: %v\noutput:\n%s", err, out)
 		}
@@ -1705,6 +1756,7 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 			{issue: parallelIssue152, branch: parallelBranch152, title: prFlowParallelTitle2, prBody: "Fixes #152", doubleReturn: "9", blockedBy: []int{parallelIssue150}},
 		})
 		out, err = runRootCommand(t, runDeps, "run",
+			"--agent", tc.name,
 			"--sandbox", "podman",
 			"--parallel", "1",
 			"--container-capacity", "1",
@@ -1830,25 +1882,7 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 
 func writeParallelPRFlowPrompt(t *testing.T, repoDir string, tc prFlowProviderCase) {
 	t.Helper()
-
-	cfgPath := filepath.Join(repoDir, ".sandman", "config.yaml")
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
-	agent, err := cfg.ResolveAgentProvider("opencode")
-	if err != nil {
-		t.Fatalf("resolve opencode agent: %v", err)
-	}
-	agent.Command = `printf 'containerhostname=%s\ncontainerworkdir=%s\n' "$(hostname)" "$(pwd)" && PATH=/workspace/.sandman/bin:${PATH} ` + openCodeRunCommand(tc.model)
-	pinOpenCodeToModel(&agent, tc.model)
-	if cfg.AgentProviders == nil {
-		cfg.AgentProviders = map[string]config.Agent{}
-	}
-	cfg.AgentProviders["opencode"] = agent
-	if err := config.Save(cfgPath, cfg); err != nil {
-		t.Fatalf("save config: %v", err)
-	}
+	customizePRFlowAgent(t, repoDir, tc, prFlowAgentOptions{container: true})
 }
 
 func writeFakeGHShimParallel(t *testing.T, dir string) {

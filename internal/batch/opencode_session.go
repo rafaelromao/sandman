@@ -13,15 +13,19 @@ import (
 )
 
 // opencodeSessionKind is the OpenCode session identity recorded in a Run's
-// session.json.
-var opencodeSessionKind = agentSessionKind{protocol: "opencode-session/v1", provider: "opencode"}
+// session.json. Records written while the preset was still named opencode-v2
+// carry that provider name and are read as opencode.
+var opencodeSessionKind = agentSessionKind{protocol: "opencode-session/v2", provider: "opencode", providerAlias: "opencode-v2"}
+
+// retiredOpenCodeSessionProtocol is the session protocol of the removed
+// OpenCode v1 preset. Those conversations cannot be resumed by OpenCode v2.
+const retiredOpenCodeSessionProtocol = "opencode-session/v1"
 
 type opencodeOutput struct {
 	dst           io.Writer
 	warning       io.Writer
 	capture       *opencodeSessionCapture
 	stderr        bool
-	includeFilter bool
 	modelProgress func()
 	buf           bytes.Buffer
 }
@@ -50,11 +54,7 @@ func newOpenCodeOutput(dst, warning io.Writer, stderr bool) *opencodeOutput {
 }
 
 func newSharedOpenCodeOutput(dst, warning io.Writer, stderr bool, capture *opencodeSessionCapture) *opencodeOutput {
-	return newSharedOpenCodeOutputWithIncludeFilter(dst, warning, stderr, capture, false)
-}
-
-func newSharedOpenCodeOutputWithIncludeFilter(dst, warning io.Writer, stderr bool, capture *opencodeSessionCapture, includeFilter bool) *opencodeOutput {
-	return &opencodeOutput{dst: dst, warning: warning, stderr: stderr, capture: capture, includeFilter: includeFilter}
+	return &opencodeOutput{dst: dst, warning: warning, stderr: stderr, capture: capture}
 }
 
 func (w *opencodeOutput) Write(p []byte) (int, error) {
@@ -154,7 +154,7 @@ func (w *opencodeOutput) writeLine(line []byte, newline bool) error {
 	case "tool", "tool_use", "tool_result":
 		if tool := eventTool(event); tool != "" {
 			w.captureCIRerunAction(eventType, event, tool)
-			return w.writeText(formatToolEvent(event, tool, w.includeFilter))
+			return w.writeText(formatToolEvent(event, tool))
 		}
 	}
 	return w.writeText(formatUnhandledOpenCodeJSON(value))
@@ -229,7 +229,7 @@ func formatUnhandledOpenCodeJSON(value any) string {
 	return string(formatted)
 }
 
-func formatToolEvent(event map[string]any, tool string, includeFilter bool) string {
+func formatToolEvent(event map[string]any, tool string) string {
 	input := toolInput(event)
 	state := toolState(event)
 	status, _ := state["status"].(string)
@@ -263,7 +263,7 @@ func formatToolEvent(event map[string]any, tool string, includeFilter bool) stri
 		}
 		if pattern != "" && path != "" {
 			detail = fmt.Sprintf("%q in %s", truncateString(pattern, 60), path)
-			if includeFilter && include != "" && explicitPath {
+			if include != "" && explicitPath {
 				detail += " (include " + truncateString(include, 60) + ")"
 			}
 		} else if pattern != "" {

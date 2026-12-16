@@ -61,12 +61,13 @@ contracts:
 	python3 scripts/test_opencode_fixture.py
 	python3 scripts/publication_test.py
 	python3 scripts/release_report_test.py
-	go test -tags smoke -json ./internal/cmd -run '^TestReleasePresetBuildsMissingPrewarmImage$$'
+	go test -tags smoke -json ./internal/cmd -run '^(TestReleasePresetBuildsMissingPrewarmImage|TestAddSmokeDockerDepsUsesPresetCommandExecutable|TestOpenCodeV2CredentialTransferIsolated)$$'
 	python3 scripts/ci_report_test.py
 	python3 scripts/security_policy_test.py
 	python3 scripts/security_report_test.py
 	python3 scripts/security_check_test.py
 	python3 scripts/security_scan_live_test.py
+	go test -tags e2e -json ./internal/cmd -run '^(TestPRFlow_V2BuildFixtureScaffolds|TestPresetMatrixHarness_ScriptedModelSurvivesScaffoldDefaults)$$'
 
 	python3 scripts/coverage_report_test.py
 	go test -json ./scripts ./internal/skill/...

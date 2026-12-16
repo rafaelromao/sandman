@@ -211,6 +211,7 @@ type Daemon struct {
 	ContainerCapacitySet bool
 	MaxContainers        int
 	MaxContainersSet     bool
+	Agent                string
 	Model                string
 	Variant              string
 	VariantSet           bool
@@ -1331,17 +1332,31 @@ func (d *Daemon) SocketAddr() string {
 	return d.SocketPath()
 }
 
-// effectiveAgent returns the configured agent used for delegated reviews.
+// effectiveAgent returns the review agent name to use for this run.
+// Precedence: the CLI override (Daemon.Agent, when non-empty after
+// trimming) wins; otherwise d.Config.EffectiveReviewAgent(). Returns
+// the empty string when both sources are unset.
 func (d *Daemon) effectiveAgent() string {
+	if v := strings.TrimSpace(d.Agent); v != "" {
+		return v
+	}
 	if d.Config == nil {
 		return ""
 	}
 	return d.Config.EffectiveReviewAgent()
 }
 
-// effectiveModel returns the review model name to use for this run. The
-// process-local model override wins; otherwise the configured review model
-// follows the configured agent preset.
+// effectiveModel returns the review model name to use for this run.
+// Precedence matches effectiveAgent: the CLI override (Daemon.Model)
+// wins, otherwise d.Config.EffectiveReviewModel(). Returns the empty
+// string when both sources are unset.
+//
+// A configured review model belongs to the configured review agent's
+// preset. When a CLI agent override (Daemon.Agent) selects a different
+// preset and no CLI model is given, the configured model is not handed to
+// the other provider: the empty result makes the startup and launch checks
+// fail with a clear configuration error instead of an agent-side "model not
+// found".
 func (d *Daemon) effectiveModel() string {
 	if v := strings.TrimSpace(d.Model); v != "" {
 		return v
@@ -1349,24 +1364,20 @@ func (d *Daemon) effectiveModel() string {
 	if d.Config == nil {
 		return ""
 	}
+	if d.agentOverrideChangesPreset() {
+		return ""
+	}
 	return d.Config.EffectiveReviewModel()
 }
 
-// warnCustomCommand names what a review agent loses by replacing its built-in
-// preset's command: everything Sandman does to a launch beyond running it.
-func (d *Daemon) warnCustomCommand(name string, agent config.Agent) {
-	preset, ok := config.BuiltInAgentPresets[agent.Preset]
-	if !ok || agent.Command == preset.Command {
-		return
+// agentOverrideChangesPreset reports whether the CLI agent override selects
+// a different built-in preset than the configured review agent.
+func (d *Daemon) agentOverrideChangesPreset() bool {
+	override := strings.TrimSpace(d.Agent)
+	if override == "" || d.Config == nil {
+		return false
 	}
-	lost := "Sandman adds no model or variant flags, selects no session, does not parse its output, and implementation runs on it do not wait for usage limits"
-	if preset.CredentialEnv != "" {
-		lost += "; its credentials are neither passed through nor reconciled"
-	}
-	if len(preset.PermissionModes) > 0 {
-		lost += "; it takes no permission_mode"
-	}
-	d.logf("warning: review agent %q runs a custom command under the %s preset: %s. Keep the command's own model in step with review_model and review_variant, or remove `command` to use the built-in one", name, agent.Preset, lost)
+	return d.agentPreset(override) != d.agentPreset(d.Config.EffectiveReviewAgent())
 }
 
 func (d *Daemon) agentPreset(name string) string {
@@ -1562,17 +1573,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 			return err
 		}
 		if strings.TrimSpace(d.effectiveModel()) == "" {
+			if d.agentOverrideChangesPreset() {
+				return fmt.Errorf("review model is not set for agent %q: the configured review_model belongs to review agent %q; pass --model or configure review_model for that agent", effectiveAgent, d.Config.EffectiveReviewAgent())
+			}
 			return fmt.Errorf("review model is not set; configure review_model or model in sandman config")
 		}
-		keys := config.AgentModelKeys{Agent: "agent", Model: "review_model"}
-		if strings.TrimSpace(d.Model) != "" {
-			keys = config.AgentModelKeys{Agent: "agent", Model: "--model"}
+		keys := config.AgentModelKeys{Agent: "review_agent", Model: "review_model"}
+		if strings.TrimSpace(d.Agent) != "" || strings.TrimSpace(d.Model) != "" {
+			keys = config.AgentModelKeys{Agent: "--agent", Model: "--model"}
 		}
 		if err := config.ValidateAgentModel(keys, effectiveAgent, agentCfg, d.effectiveModel()); err != nil {
 			d.logf("review agent validation failed: %v", err)
 			return err
 		}
-		d.warnCustomCommand(effectiveAgent, agentCfg)
 	}
 
 	if d.Trigger == nil {
@@ -2426,7 +2439,7 @@ func (d *Daemon) launchReviewRevision(ctx context.Context, prNumber int, focus, 
 		modelName = d.effectiveModel()
 	}
 	if agentName == "" {
-		return d.recordLaunchFailure(ctx, triggerKey, state, errors.New("review agent is not set; configure agent in sandman config"))
+		return d.recordLaunchFailure(ctx, triggerKey, state, errors.New("review agent is not set; configure review_agent or agent in sandman config"))
 	}
 	if modelName == "" {
 		return d.recordLaunchFailure(ctx, triggerKey, state, errors.New("review model is not set; configure review_model or model in sandman config"))

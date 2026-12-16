@@ -109,7 +109,7 @@ func TestScaffoldRTKImage(t *testing.T) {
 	// that is what init writes when the host has no usable RTK or no archive
 	// is confirmed for it, and it is the pin known to publish a Linux archive.
 	s := &Scaffolder{HostVersion: func(string) (string, error) { return "", os.ErrNotExist }}
-	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode-v2"}, &fakePrompter{confirm: true}); err != nil {
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	meta, found, err := readDockerfileMetadata(filepath.Join(dir, ".sandman", "Dockerfile"))

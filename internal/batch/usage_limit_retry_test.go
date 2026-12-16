@@ -260,19 +260,6 @@ func TestUsageLimitOrdinaryRetriesUseLatestWorktreeTask(t *testing.T) {
 	}
 }
 
-func TestUsageLimitAwaitExcludesCustomOpenCodePreset(t *testing.T) {
-	session := runSession{
-		issueNumber: 42,
-		agentCfg: config.Agent{
-			Preset:  opencodeSessionKind.provider,
-			Command: "custom-opencode run",
-		},
-	}
-	if session.shouldAwaitUsageLimit(AgentRunResult{UsageLimitReached: true}) {
-		t.Fatal("custom OpenCode-preset command unexpectedly entered usage-limit waiting")
-	}
-}
-
 func runUsageLimitBatch(t *testing.T, failures, idleTimeout, retries int) (*Result, *usageLimitRetrySandbox, *spyEventLog, []time.Duration) {
 	t.Helper()
 	return runUsageLimitBatchCase(t, failures, idleTimeout, retries, false, 0)

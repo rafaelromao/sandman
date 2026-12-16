@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
@@ -18,17 +19,17 @@ import (
 	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
-// Execute the rendered shell command, so a v1 flag or broken quoting cannot
+// Execute the rendered shell command, so a retired v1 flag or broken quoting cannot
 // pass simply because a recording sandbox accepts arbitrary strings.
-type fakeV2CLISandbox struct{ fakeSandbox }
+type fakeOpenCodeCLISandbox struct{ fakeSandbox }
 
-func (s *fakeV2CLISandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
+func (s *fakeOpenCodeCLISandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = s.workDir, stdout, stderr
 	return cmd.Run()
 }
 
-func TestOpenCodeV2_FakeCLIRunAndReview(t *testing.T) {
+func TestOpenCode_FakeCLIRunAndReview(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then echo 'opencode v2.1.2'; exit; fi
@@ -60,13 +61,13 @@ printf '%s\n' '{"type":"text","sessionID":"ses-v2","part":{"text":"done"}}'
 		t.Run(map[bool]string{false: "prompt", true: "review"}[review], func(t *testing.T) {
 			root := t.TempDir()
 			layout := paths.NewLayout(&config.Config{}, root)
-			sb := &fakeV2CLISandbox{fakeSandbox{workDir: root}}
+			sb := &fakeOpenCodeCLISandbox{fakeSandbox{workDir: root}}
 			run := NewAgentRunWithLayout(nil, "test", sb, layout)
-			run.preset, run.review = "opencode-v2", review
+			run.preset, run.review = "opencode", review
 			run.model, run.variant = "openai/test#old", "high effort"
 			run.dangerouslySkipPermissions = goldenBool(true)
 			run.runFolder, run.outputWriter = filepath.Join(root, "run"), &bytes.Buffer{}
-			result := run.Run(context.Background(), &spyRenderer{}, config.BuiltInAgentPresets["opencode-v2"].Command, prompt.RenderConfig{TaskPrompt: "a prompt"})
+			result := run.Run(context.Background(), &spyRenderer{}, config.BuiltInAgentPresets["opencode"].Command, prompt.RenderConfig{TaskPrompt: "a prompt"})
 			if result.Status != "success" {
 				t.Fatalf("fake v2 rejected launch: %+v", result)
 			}
@@ -74,11 +75,18 @@ printf '%s\n' '{"type":"text","sessionID":"ses-v2","part":{"text":"done"}}'
 			if err != nil || !strings.Contains(string(data), "ses-v2") {
 				t.Fatalf("v2 session not captured: %s %v", data, err)
 			}
+			var identity agentSessionIdentity
+			if err := json.Unmarshal(data, &identity); err != nil {
+				t.Fatal(err)
+			}
+			if identity.Protocol != "opencode-session/v2" || identity.Provider != "opencode" {
+				t.Fatalf("noncanonical v2 identity: %+v", identity)
+			}
 		})
 	}
 }
 
-func TestOpenCodeV2_RendersChunkedToolEventsToLiveAndSavedLogs(t *testing.T) {
+func TestOpenCode_RendersChunkedToolEventsToLiveAndSavedLogs(t *testing.T) {
 	root := t.TempDir()
 	layout := paths.NewLayout(&config.Config{}, root)
 	var live bytes.Buffer
@@ -121,11 +129,11 @@ func TestOpenCodeV2_RendersChunkedToolEventsToLiveAndSavedLogs(t *testing.T) {
 		return nil
 	}
 	run := NewAgentRunWithLayout(nil, "test", sb, layout)
-	run.preset = "opencode-v2"
+	run.preset = "opencode"
 	run.runFolder = filepath.Join(root, "run")
 	run.outputWriter = &live
 
-	result := run.Run(context.Background(), &spyRenderer{result: "prompt"}, config.BuiltInAgentPresets["opencode-v2"].Command, prompt.RenderConfig{})
+	result := run.Run(context.Background(), &spyRenderer{result: "prompt"}, config.BuiltInAgentPresets["opencode"].Command, prompt.RenderConfig{})
 	if result.Status != "success" {
 		t.Fatalf("status = %q, want success", result.Status)
 	}
@@ -203,8 +211,8 @@ func TestAgentRun_OpenCodeCarriesStructuredCIRerunEvidenceInResult(t *testing.T)
 		return err
 	}}
 	run := NewAgentRunWithLayout(&github.Issue{Number: 17}, "17-work", sb, paths.NewLayout(&config.Config{}, root))
-	run.preset = "opencode-v2"
-	result := run.Run(context.Background(), &spyRenderer{result: "task"}, config.BuiltInAgentPresets["opencode-v2"].Command, prompt.RenderConfig{})
+	run.preset = "opencode"
+	result := run.Run(context.Background(), &spyRenderer{result: "task"}, config.BuiltInAgentPresets["opencode"].Command, prompt.RenderConfig{})
 	if result.Status != "success" {
 		t.Fatalf("agent status = %q", result.Status)
 	}
@@ -219,31 +227,69 @@ func TestAgentRun_OpenCodeCarriesStructuredCIRerunEvidenceInResult(t *testing.T)
 		_, err = io.WriteString(stdout, string(textEvent)+"\n")
 		return err
 	}
-	nextAttempt := run.Run(context.Background(), &spyRenderer{result: "task"}, config.BuiltInAgentPresets["opencode-v2"].Command, prompt.RenderConfig{})
+	nextAttempt := run.Run(context.Background(), &spyRenderer{result: "task"}, config.BuiltInAgentPresets["opencode"].Command, prompt.RenderConfig{})
 	if nextAttempt.ciRerunAction != nil {
 		t.Fatalf("previous-attempt helper evidence survived a new launch: %+v", nextAttempt.ciRerunAction)
 	}
 }
 
-func TestOpenCodeV2_DoesNotReuseV1Identity(t *testing.T) {
+func TestOpenCode_DoesNotReuseRetiredV1Identity(t *testing.T) {
 	root := t.TempDir()
 	layout := paths.NewLayout(&config.Config{}, root)
-	if err := writeAgentSession(layout.RunSessionPath("prior", "run"), opencodeSessionKind, "ses-v1"); err != nil {
+	path := layout.RunSessionPath("prior", "run")
+	retired := agentSessionIdentity{Protocol: "opencode-session/v1", Provider: "opencode", SessionID: "ses-v1"}
+	if err := atomicfs.WriteAtomicJSON(path, retired, 0644); err != nil {
 		t.Fatal(err)
 	}
 	run := NewAgentRunWithLayout(nil, "", nil, layout)
 	run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
-	run.sessionWarning = &bytes.Buffer{}
-	strategy := strategyForPreset("opencode-v2")
-	session, useContinue := strategy.PrepareLaunch(run)
-	if session != "" || !useContinue {
-		t.Fatalf("v2 reused v1 identity: %q %t", session, useContinue)
+	warnings := &bytes.Buffer{}
+	run.sessionWarning = warnings
+	session, useContinue := strategyFor("opencode").PrepareLaunch(run)
+	if session != "" || useContinue {
+		t.Fatalf("OpenCode must start fresh for a retired v1 identity: %q %t", session, useContinue)
+	}
+	if !strings.Contains(warnings.String(), "opencode-session/v1") {
+		t.Fatalf("expected a warning naming the retired session protocol, got %q", warnings.String())
+	}
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), "ses-v1") {
+		t.Fatalf("the retired record was modified: %s %v", data, err)
+	}
+}
+
+func TestOpenCode_ResumesBothProviderNames(t *testing.T) {
+	for _, provider := range []string{"opencode", "opencode-v2"} {
+		t.Run(provider, func(t *testing.T) {
+			root := t.TempDir()
+			layout := paths.NewLayout(&config.Config{}, root)
+			path := layout.RunSessionPath("prior", "run")
+			data, err := json.Marshal(agentSessionIdentity{Protocol: "opencode-session/v2", Provider: provider, SessionID: "ses-existing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			identity, err := readAgentSession(path, opencodeSessionKind)
+			if err != nil || identity.Provider != "opencode" {
+				t.Fatalf("read v2 identity = %+v, %v; want canonical provider", identity, err)
+			}
+			run := NewAgentRunWithLayout(nil, "", nil, layout)
+			run.reuseSession, run.previousBatchID, run.previousRunID = true, "prior", "run"
+			session, fallback := strategyFor("opencode").PrepareLaunch(run)
+			if session != "ses-existing" || fallback {
+				t.Fatalf("session = %q, fallback = %t; want exact v2 session", session, fallback)
+			}
+		})
 	}
 }
 
 // Model the container's mount namespace by choosing its most specific mount.
 // An individual DB bind does not cover a sidecar that did not exist at startup.
-func v2MountedFile(t *testing.T, mounts []sandbox.ConfigMount, target string) string {
+func openCodeMountedFile(t *testing.T, mounts []sandbox.ConfigMount, target string) string {
 	t.Helper()
 	var source string
 	longest := -1
@@ -260,7 +306,7 @@ func v2MountedFile(t *testing.T, mounts []sandbox.ConfigMount, target string) st
 	return source
 }
 
-func TestOpenCodeV2_NewDatabaseAndSidecarsSurviveSnapshotCleanup(t *testing.T) {
+func TestOpenCode_NewDatabaseAndSidecarsSurviveSnapshotCleanup(t *testing.T) {
 	for _, existingDB := range []bool{false, true} {
 		t.Run(map[bool]string{false: "fresh-home", true: "stopped-host-service"}[existingDB], func(t *testing.T) {
 			home := t.TempDir()
@@ -274,7 +320,7 @@ func TestOpenCodeV2_NewDatabaseAndSidecarsSurviveSnapshotCleanup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			opts, err := buildStartOptions(config.BuiltInAgentPresets["opencode-v2"].Agent("opencode-v2"), lookupEnvFrom(nil))
+			opts, err := buildStartOptions(config.BuiltInAgentPresets["opencode"].Agent("opencode"), lookupEnvFrom(nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -286,17 +332,17 @@ func TestOpenCodeV2_NewDatabaseAndSidecarsSurviveSnapshotCleanup(t *testing.T) {
 			// No WAL/SHM existed when mounts were prepared. They must be created
 			// in host storage, not beside a snapshot's individually mounted DB.
 			for _, name := range []string{"opencode.db", "opencode.db-wal", "opencode.db-shm"} {
-				path := v2MountedFile(t, opts.ConfigMounts, "/.local/share/opencode/"+name)
+				path := openCodeMountedFile(t, opts.ConfigMounts, "/.local/share/opencode/"+name)
 				if err := os.WriteFile(path, []byte("session-update:"+name), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			// Replacement is another directory operation individual file binds miss.
-			replacement := v2MountedFile(t, opts.ConfigMounts, "/.local/share/opencode/opencode.db.new")
+			replacement := openCodeMountedFile(t, opts.ConfigMounts, "/.local/share/opencode/opencode.db.new")
 			if err := os.WriteFile(replacement, []byte("replacement"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Rename(replacement, v2MountedFile(t, opts.ConfigMounts, "/.local/share/opencode/opencode.db")); err != nil {
+			if err := os.Rename(replacement, openCodeMountedFile(t, opts.ConfigMounts, "/.local/share/opencode/opencode.db")); err != nil {
 				t.Fatal(err)
 			}
 			cleanup()

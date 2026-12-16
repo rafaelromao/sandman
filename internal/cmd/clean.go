@@ -35,9 +35,7 @@ func newRealGitRunner(repoPath string) *realGitRunner {
 }
 
 func (r *realGitRunner) removeWorktree(path string) error {
-	cmd := exec.Command("git", "worktree", "remove", "--force", path)
-	cmd.Dir = r.repoPath
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := sandbox.RemoveGitWorktree(r.repoPath, path); err != nil {
 		if isStaleWorktreeRemovalError(err, out) {
 			if removeErr := sandbox.RemoveWorktreeRegistration(r.repoPath, path); removeErr != nil {
 				return fmt.Errorf("remove stale worktree registration: %w", removeErr)
@@ -171,7 +169,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 				return fmt.Errorf("--all is mutually exclusive with --archived, --stale, and --orphaned")
 			}
 
-			cfg, err := deps.ConfigStore.Load()
+			cfg, err := loadConfig(cmd, deps.ConfigStore)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}

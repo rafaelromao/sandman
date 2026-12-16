@@ -602,9 +602,9 @@ func TestOpenCodeOutput_RendersToolDetails(t *testing.T) {
 			want:  "✱ Grep \"hello.*world\" in /tmp/demo\n",
 		},
 		{
-			name:  "grep preserves v1 output when include is also present",
+			name:  "grep shows the include filter when a path is also present",
 			input: `{"type":"tool_use","part":{"tool":"grep","state":{"status":"completed","input":{"pattern":"hello.*world","path":"/tmp/demo","include":"**/*.go"}}}}` + "\n",
-			want:  "✱ Grep \"hello.*world\" in /tmp/demo\n",
+			want:  "✱ Grep \"hello.*world\" in /tmp/demo (include **/*.go)\n",
 		},
 		{
 			name:  "glob with pattern",

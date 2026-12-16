@@ -19,14 +19,13 @@ import (
 // stream-json records as readable lines, and recognises subscription usage
 // limits on the final result record.
 type claudeStrategy struct {
-	builtInCommand bool
 	// readOnlyModes are the preset's permission modes in which a session
 	// cannot change anything; a session starting in one is stopped.
 	readOnlyModes []string
 }
 
-func (s claudeStrategy) ModelFlag(model, _ string) string {
-	if model == "" || !s.builtInCommand {
+func (claudeStrategy) ModelFlag(model, _ string) string {
+	if model == "" {
 		return ""
 	}
 	return "--model " + shellenv.Quote(model)
@@ -34,8 +33,8 @@ func (s claudeStrategy) ModelFlag(model, _ string) string {
 
 // VariantFlag maps Sandman's model variant to Claude Code's effort level.
 // Claude Code validates the value itself.
-func (s claudeStrategy) VariantFlag(variant string) string {
-	if variant == "" || !s.builtInCommand {
+func (claudeStrategy) VariantFlag(variant string) string {
+	if variant == "" {
 		return ""
 	}
 	return "--effort " + shellenv.Quote(variant)
@@ -54,10 +53,7 @@ func (s claudeStrategy) VariantFlag(variant string) string {
 // Otherwise a configured mode is rendered as --permission-mode. On the command
 // line it overrides a permissions.defaultMode from user or managed settings,
 // but Claude Code still refuses a mode the administrator disabled.
-func (s claudeStrategy) PermissionFlag(mode, editDir string) string {
-	if !s.builtInCommand {
-		return ""
-	}
+func (claudeStrategy) PermissionFlag(mode, editDir string) string {
 	if editDir != "" {
 		return "--allowedTools " + shellenv.Quote("Edit(/"+editDir+"/**)") + " --permission-mode dontAsk"
 	}
@@ -67,10 +63,6 @@ func (s claudeStrategy) PermissionFlag(mode, editDir string) string {
 	return ""
 }
 
-func (claudeStrategy) LaunchEnv(env map[string]string, _, _ string) map[string]string {
-	return env
-}
-
 // PrepareLaunch selects the exact session recorded in the prior Run's
 // session.json, rendered as --resume. Claude Code's working-directory-scoped
 // --continue is never used: every container worktree lives under the same
@@ -78,7 +70,7 @@ func (claudeStrategy) LaunchEnv(env map[string]string, _, _ string) map[string]s
 // recent conversation in a directory may belong to another repository. With
 // no valid recorded session the launch starts a fresh session.
 func (s claudeStrategy) PrepareLaunch(run *AgentRun) (string, bool) {
-	if !s.builtInCommand || !run.reuseSession {
+	if !run.reuseSession {
 		return "", false
 	}
 	identity, found, err := priorAgentSession(run.layout, run.previousBatchID, run.previousRunID, claudeSessionKind)
@@ -101,8 +93,8 @@ var claudeSessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-
 // RetryAfterMissingSession relaunches once when the recorded session no
 // longer exists. The relaunch renders no session selector, so it starts a
 // fresh session; the Claude preset has no --continue fallback.
-func (s claudeStrategy) RetryAfterMissingSession(run *AgentRun, priorSession string, execErr error, stdout, stderr outputParser) bool {
-	return execErr != nil && s.builtInCommand && run.reuseSession && priorSession != "" && sessionNotFound(stdout, stderr)
+func (claudeStrategy) RetryAfterMissingSession(run *AgentRun, priorSession string, execErr error, stdout, stderr outputParser) bool {
+	return execErr != nil && run.reuseSession && priorSession != "" && sessionNotFound(stdout, stderr)
 }
 
 // claudeSessionKind is the Claude Code session identity recorded in a Run's
@@ -111,26 +103,17 @@ var claudeSessionKind = agentSessionKind{protocol: "claude-session/v1", provider
 
 // PersistSession records the session ID Claude Code reported so the Run's
 // details can name the conversation to resume from the host.
-func (s claudeStrategy) PersistSession(run *AgentRun, stdout, stderr outputParser) {
-	if !s.builtInCommand {
-		return
-	}
+func (claudeStrategy) PersistSession(run *AgentRun, stdout, stderr outputParser) {
 	run.persistSession(claudeSessionKind, firstSessionID(stdout, stderr))
 }
 
 // NewOutputParsers renders the built-in command's stream-json into readable
-// lines. Custom commands keep their own output untouched.
+// lines.
 func (s claudeStrategy) NewOutputParsers(_ io.Writer, quota agentquota.Vocabulary) (outputParser, outputParser) {
-	if !s.builtInCommand {
-		return nil, nil
-	}
 	return newClaudeOutputs(quota, s.readOnlyModes...)
 }
 
-func (s claudeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActionEvidence {
-	if !s.builtInCommand {
-		return nil
-	}
+func (claudeStrategy) CIRerunAction(stdout, stderr outputParser) *ciRerunActionEvidence {
 	return ciRerunActionFromParsers(stdout, stderr)
 }
 
@@ -142,15 +125,9 @@ func (claudeStrategy) UsageLimitRule(quota agentquota.Vocabulary) func(string) b
 	return func(line string) bool { return claudeUsageLimitLine(quota, line) }
 }
 
-// UsageLimitRecordRule is nil: a custom command keeps the line rule only.
-func (claudeStrategy) UsageLimitRecordRule(agentquota.Vocabulary) func(string) bool { return nil }
+func (claudeStrategy) AwaitsUsageLimit() bool { return true }
 
-func (s claudeStrategy) AwaitsUsageLimit() bool { return s.builtInCommand }
-
-func (s claudeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time) time.Time {
-	if !s.builtInCommand {
-		return time.Time{}
-	}
+func (claudeStrategy) UsageLimitResetAt(stdout, _ outputParser, now time.Time) time.Time {
 	parser, ok := stdout.(interface{ UsageLimitResetAt(time.Time) time.Time })
 	if !ok {
 		return time.Time{}

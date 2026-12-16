@@ -41,7 +41,7 @@ func (f repairSandboxFactory) NewSandbox(string, string, string, string, sandbox
 // be available there. The selected strategy renders repairEditScope as the
 // launch's whole permission policy (for the built-in Claude Code command, a
 // .sandman/ edit allowance with every other prompt denied), replacing any
-// configured permission mode; a custom command launches as written. The daemon
+// configured permission mode. The daemon
 // never requests DangerouslySkipPermissions: a caller that does would drop the
 // edit scope and bypass every prompt instead.
 func (o *Orchestrator) RunRepair(ctx context.Context, req Request, cfg *config.Config) (*Result, error) {
@@ -77,9 +77,6 @@ func (o *Orchestrator) RunRepair(ctx context.Context, req Request, cfg *config.C
 		return nil, err
 	}
 	if model := strings.TrimSpace(req.Model); model != "" {
-		if agentCfg.Preset == "" {
-			return nil, fmt.Errorf("model override is only supported for built-in presets")
-		}
 		agentCfg.Model = model
 	}
 	if err := sandbox.ValidateAgentConfig(agentName, agentCfg); err != nil {

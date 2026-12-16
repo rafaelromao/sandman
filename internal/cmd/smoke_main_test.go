@@ -47,6 +47,14 @@ type smokePrewarmVariant struct {
 	buildTools string
 }
 
+func TestSmokePrewarmUsesOpenCode(t *testing.T) {
+	for _, variant := range smokePrewarmVariants {
+		if variant.provider != "opencode" {
+			t.Errorf("prewarm %s uses %q, want opencode", variant.buildTools, variant.provider)
+		}
+	}
+}
+
 // TestMain runs the pre-warm phase before any test executes, when the
 // smoke build tag is set. The pre-warm scaffolds each (provider,
 // buildTools) image once and stores the tag in a package-level map so

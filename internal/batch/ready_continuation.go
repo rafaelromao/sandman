@@ -245,7 +245,7 @@ func reconcileRecoveryWait(record daemon.RunWait, state events.RunState) (daemon
 		}
 		if id, deadline, ok := githubRecoveryOperation(state.AwaitEvent.Payload); ok {
 			// A GitHub recovery wait keeps its 24-hour window and its next
-			// hourly attempt across restart.
+			// scheduled attempt across restart.
 			record.OperationID, record.OperationDeadline = id, deadline
 			record.NextPollAt, _ = githubRecoveryNextAttempt(state.AwaitEvent.Payload)
 			recoveryScheduleChanged = !quotaSchedulesMatch(previous.NextPollAt, record.NextPollAt)

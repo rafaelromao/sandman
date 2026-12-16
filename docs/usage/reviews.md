@@ -18,7 +18,7 @@ Each blind round works as follows:
   general-purpose subagent in the implementation worktree. Its entire user
   message is the review prompt; it receives no implementation summary, plan,
   conversation history, or extra instructions. It uses the harness's default
-  model, not `review_model` or `review_variant`.
+  model, not `review_agent`, `review_model`, or `review_variant`.
 - **Exact daemon prompt.** One derivation shared with the review daemon renders
   the prompt for the same pull request and head: linked work item acceptance
   criteria, prior-review existence and context, formal reviews, inline comments,
@@ -192,12 +192,6 @@ classification; see [Usage-limit phrases](agent-compatibility.md#usage-limit-phr
 If that file is invalid, the failed review is retried as an ordinary launch
 failure and the daemon logs the file's error.
 
-At start the daemon warns when the review agent runs a custom `command` under a
-built-in preset, because Sandman then adds no model flags and does not parse the
-output. With a custom OpenCode command the daemon still pauses on a usage limit
-the command prints as OpenCode's raw error record; see
-[Agent Compatibility](agent-compatibility.md).
-
 ### Architectural review and escalation
 
 The reviewer reads the current diff in its review worktree. The daemon supplies
@@ -321,10 +315,6 @@ The repair agent differs from the reviewer:
     - The repair scope replaces a configured `permission_mode`, including a
       read-only mode such as `plan`: the repair always launches with
       `dontAsk` and the `.sandman/` edit rule.
-    - A custom `command` is launched as written: Sandman adds no edit scope,
-      permission mode, or bypass. Any permission flags the command carries
-      itself, a bypass included, apply to repairs unchanged, so a custom
-      command must carry its own permission rules.
   - OpenCode: the repair follows your own OpenCode permission configuration. It
     is not narrowed to `.sandman/`, and Sandman cannot detect refused actions.
 
@@ -342,10 +332,6 @@ not on the daemon's `PATH` or it is not authenticated there, is recorded as
 `.sandman/batches/<repair-run-id>/runs/<repair-run-id>/` (the daemon log names
 the repair Run ID), not in the daemon log itself. It counts toward the three
 repairs of the episode.
-
-The repair agent is also told not to add or change the `command` of an agent on
-a built-in preset: that would silently remove model flags, session selection,
-output parsing and usage-limit handling. It reports the change for you instead.
 
 Whatever the repair did, the daemon retries the original operation through its
 normal path. If review launches fail with `mise: not found`, see
@@ -426,7 +412,7 @@ Complexity analyzers are a **reviewer-only** capability. They are not invoked an
 ## See also
 
 - [Commands Reference](commands.md#sandman-review) — full `sandman review` flags
-- [Configuration](configuration.md) — `agent`, `review_command`, `review_model`, `review_variant`, and `parallel_reviews`
+- [Configuration](configuration.md) — `review_command`, `review_agent`, `review_model`, `review_variant`, and `parallel_reviews`
 - [Portal](portal.md) — watching review runs in the browser
 - [Sandman Skills](skills.md) — how skills resolve the review command and run a blind round
 - [ADR-0059](../adr/0059-blind-review-as-the-default-pull-request-review.md) — blind review as the default pull-request review

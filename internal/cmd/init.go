@@ -95,6 +95,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 			buildTools, _ := cmd.Flags().GetString("build-tools")
 			toolVersion, _ := cmd.Flags().GetString("tool-version")
 			agent, _ := cmd.Flags().GetString("agent")
+			agent = canonicalAgentFlag(cmd, agent)
 			model, _ := cmd.Flags().GetString("model")
 			variant, _ := cmd.Flags().GetString("variant")
 			reviewModel, _ := cmd.Flags().GetString("review-model")
@@ -164,6 +165,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 				OfferStatusLabels: offerStatusLabels,
 				Writer:            cmd.OutOrStdout(),
 				DiagnosticWriter:  diagnosticWriter,
+				WarningWriter:     cmd.ErrOrStderr(),
 			}, prompter); err != nil {
 				return err
 			}

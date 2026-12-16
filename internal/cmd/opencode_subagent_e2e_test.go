@@ -14,96 +14,11 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/config"
-	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
 const subagentPermissionE2EBranch = "1-fix-failing-test"
 
 const subagentMarkerEnv = "FAKE_OPENCODE_SUBAGENT"
-
-func TestOpencodeSubagentPermissionAllowAll(t *testing.T) {
-	if !testenv.E2EGateAllowed(testenv.E2EScenarioOpencodeSubagent) {
-		t.Skip("set SANDMAN_E2E_GATES=opencode_subagent (or all) to run opencode subagent permission e2e")
-	}
-	// This credential-free shell fixture is also selected by the Linux CI job.
-	if !podmanAvailable(t) {
-		return
-	}
-
-	binPath := buildSandmanBinary(t)
-
-	repoDir := t.TempDir()
-	t.Chdir(repoDir)
-	_ = initRunIntegrationRepoWithRemote(t, repoDir)
-
-	preparePermissionAgentHome(t, repoDir)
-
-	ghShimDir := t.TempDir()
-	writeMergedFakeGHShim(t, ghShimDir)
-	prependPath(t, ghShimDir)
-	installInitHostVersion(t, "opencode v1.19.3")
-
-	// This fixture exercises V1's OPENCODE_PERMISSION protocol, not the
-	// default agent selected for newly initialized projects.
-	out, err := runSandmanBinary(t, binPath, repoDir, "init", "--agent", "opencode")
-	if err != nil {
-		t.Fatalf("sandman init failed: %v\noutput:\n%s", err, out)
-	}
-
-	if _, err := runSandmanBinary(t, binPath, repoDir, "config", "set", "review_command", "/oc review"); err != nil {
-		t.Fatalf("sandman config set failed: %v", err)
-	}
-	if _, err := runSandmanBinary(t, binPath, repoDir, "config", "set", "cleanup_worktrees", "false"); err != nil {
-		t.Fatalf("sandman cleanup config set failed: %v", err)
-	}
-
-	forcePodmanSandbox(t, repoDir)
-	writeMergedFakeGHShimForContainer(t, filepath.Join(repoDir, ".sandman", "bin"))
-	installPermissionFakeOpenCodeForContainer(t, repoDir)
-	// Host `sandman run` probes `opencode --version`; resolving the container
-	// fake there would hang the probe until the run deadline.
-	if path, err := exec.LookPath("opencode"); err == nil && strings.HasPrefix(path, repoDir) {
-		t.Fatalf("host PATH resolves the container-only fake opencode at %s", path)
-	}
-
-	out, err = runSandmanBinaryWithTimeout(t, binPath, repoDir, 10*time.Minute, "run", "--verbose", "--sandbox", "podman", "1")
-	if err != nil {
-		ghLog, _ := os.ReadFile(filepath.Join(ghShimDir, "gh-calls.log"))
-		t.Fatalf("sandman run failed: %v\noutput:\n%s\ngh log:\n%s", err, out, ghLog)
-	}
-	if !strings.Contains(out, "Summary: 1 succeeded") {
-		t.Fatalf("expected run success summary, got:\n%s", out)
-	}
-
-	logPath := findIssueRunLogUnderBatches(t, repoDir, 1)
-	logData, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("read log: %v", err)
-	}
-	log := string(logData)
-	if strings.Contains(log, "permission.asked") {
-		t.Fatalf("unexpected permission.asked event in log, got:\n%s", log)
-	}
-	if !strings.Contains(log, "fake-opencode: parent invoked subagent") {
-		t.Fatalf("expected log to show parent invoked subagent, got:\n%s", log)
-	}
-	if !strings.Contains(log, "fake-opencode: subagent completed read") {
-		t.Fatalf("expected log to show subagent completed the read (no permission.asked hang), got:\n%s", log)
-	}
-	if strings.Contains(log, "fake-opencode: subagent hanging") {
-		t.Fatalf("subagent hung despite OPENCODE_PERMISSION being set; log:\n%s", log)
-	}
-
-	worktreePath := filepath.Join(repoDir, ".sandman", "worktrees", subagentPermissionE2EBranch)
-	subagentEnvPath := filepath.Join(worktreePath, ".sandman", "subagent-env.txt")
-	envData, err := os.ReadFile(subagentEnvPath)
-	if err != nil {
-		t.Fatalf("read subagent env dump: %v", err)
-	}
-	if !strings.Contains(string(envData), `"external_directory":"allow"`) {
-		t.Fatalf("expected subagent to observe OPENCODE_PERMISSION with external_directory:allow, got:\n%s", envData)
-	}
-}
 
 func preparePermissionAgentHome(t *testing.T, repoDir string) {
 	t.Helper()

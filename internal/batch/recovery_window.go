@@ -61,6 +61,14 @@ type recoveryWindow struct {
 
 func (w recoveryWindow) bound(spec recoverySpec) time.Time { return w.WindowStarted.Add(spec.Bound) }
 
+// A late poll or an older persisted schedule must not delay the final observation.
+func (w *recoveryWindow) schedule(spec recoverySpec, next time.Time) {
+	if bound := w.bound(spec); next.After(bound) {
+		next = bound
+	}
+	w.NextAttempt = next
+}
+
 func (spec recoverySpec) payload(w recoveryWindow) map[string]any {
 	payload := map[string]any{
 		"protocol":                    spec.Protocol,
@@ -93,10 +101,10 @@ func (spec recoverySpec) fromEvidence(evidence map[string]any) (recoveryWindow, 
 	}
 	window := recoveryWindow{
 		WindowStarted:  time.Unix(started, 0).UTC(),
-		NextAttempt:    time.Unix(next, 0).UTC(),
 		LookupAttempts: intValue(value["lookup_attempts"]),
 		StatusChecks:   intValue(value["status_checks"]),
 	}
+	window.schedule(spec, time.Unix(next, 0).UTC())
 	window.LookupError, _ = value["lookup_error"].(string)
 	if checked, ok := unixSecondsValue(value["last_status_check_unix_seconds"]); ok {
 		window.LastChecked = time.Unix(checked, 0).UTC()
@@ -199,7 +207,7 @@ func (o *lifecycleObserver) gateRecoveryAttempt(ctx context.Context, spec recove
 	if !now.Before(window.bound(spec)) {
 		return recoveryWaiting, causeExpired
 	}
-	window.NextAttempt = now.Add(spec.Interval)
+	window.schedule(spec, now.Add(spec.Interval))
 	return recoveryWaiting, causeResolving
 }
 
@@ -218,7 +226,7 @@ func (o *lifecycleObserver) extendRecoveryWindow(spec recoverySpec, window recov
 	if !now.Before(window.bound(spec)) {
 		return window, causeExpired
 	}
-	window.NextAttempt = now.Add(spec.Interval)
+	window.schedule(spec, now.Add(spec.Interval))
 	return window, causeResolving
 }
 

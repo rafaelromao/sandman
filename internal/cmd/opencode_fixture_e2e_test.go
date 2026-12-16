@@ -72,8 +72,8 @@ func scriptedOpenCodeTool(name string, args map[string]any) any {
 }
 
 func scriptedOpenCodeBash(command string) any {
-	return scriptedOpenCodeTool("bash", map[string]any{
-		"command": command, "description": "Execute the fixture workflow", "timeout": 10000,
+	return scriptedOpenCodeTool("shell", map[string]any{
+		"command": command, "timeout": 10000,
 	})
 }
 
@@ -81,8 +81,8 @@ func assertScriptedOpenCodeRejectsPrompt(t *testing.T, turn scriptedOpenCodeTurn
 	t.Helper()
 	config, verify := startScriptedOpenCode(t, map[string]string{}, []scriptedOpenCodeTurn{turn})
 	var provider struct {
-		Provider map[string]struct {
-			Options struct{ BaseURL string }
+		Providers map[string]struct {
+			Settings struct{ BaseURL string }
 		}
 	}
 	if err := json.Unmarshal([]byte(config), &provider); err != nil {
@@ -99,7 +99,7 @@ func assertScriptedOpenCodeRejectsPrompt(t *testing.T, turn scriptedOpenCodeTurn
 	}
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()
-	res, err := client.Post(provider.Provider["fixture"].Options.BaseURL+"/chat/completions", "application/json", bytes.NewReader(body))
+	res, err := client.Post(provider.Providers["fixture"].Settings.BaseURL+"/chat/completions", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func runInLoopbackNamespace(t *testing.T) bool {
 	isolated := len(interfaces) == 1 && interfaces[0].Flags&(net.FlagLoopback|net.FlagUp) == net.FlagLoopback|net.FlagUp
 	if isolated {
 		version, err := exec.CommandContext(t.Context(), "opencode", "--version").Output()
-		if pin := scriptedOpenCodePin(t); err != nil || strings.TrimSpace(string(version)) != pin {
+		if pin := scriptedOpenCodePin(t); err != nil || strings.TrimSpace(string(version)) != "opencode v"+pin {
 			t.Fatalf("need OpenCode CLI %s for scripted host coverage: got %q (%v)", pin, version, err)
 		}
 		return true
@@ -192,7 +192,7 @@ func prepareContainerModel(t *testing.T, turns []scriptedOpenCodeTurn) {
 		t.Fatal(err)
 	}
 	spec, err := json.Marshal(map[string]any{
-		"turns": turns, "permissions": map[string]string{"bash": "allow"}, "cli": scriptedOpenCodePin(t),
+		"turns": turns, "permissions": map[string]string{"shell": "allow"}, "cli": scriptedOpenCodePin(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,11 @@ for directory in $PATH; do
   binary=$directory/opencode
   if [ -x "$binary" ]; then
     IFS=$old_ifs
-    case "$1" in run) exec ` + containerModelCommand + `"$binary" "$@";; esac
+    case "$1" in
+      run)
+        case " $* " in *" --standalone "*) exec ` + containerModelCommand + `"$binary" "$@";; esac
+        shift; exec ` + containerModelCommand + `"$binary" run --standalone "$@";;
+    esac
     exec "$binary" "$@"
   fi
 done

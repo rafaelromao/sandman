@@ -3485,8 +3485,8 @@ func TestRunBatch_UsesVariantInCommandAndImplementationEvent(t *testing.T) {
 	if _, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, RunTS: orchTestRunTS, RunShortID: orchTestRunShortID}); err != nil {
 		t.Fatalf("unexpected configured variant run error: %v", err)
 	}
-	if !strings.Contains(sb.execCommand, `--variant 'configured/provider'`) {
-		t.Fatalf("expected configured variant in command, got %q", sb.execCommand)
+	if !strings.Contains(sb.execCommand, `--model '`+config.DefaultModel+`#configured/provider'`) {
+		t.Fatalf("expected configured variant in the model selector, got %q", sb.execCommand)
 	}
 
 	var started events.Event
@@ -3527,8 +3527,8 @@ func TestRunBatch_ExplicitEmptyVariantOmitsCommandFlagAndEventPayload(t *testing
 	}); err != nil {
 		t.Fatalf("unexpected explicit empty variant run error: %v", err)
 	}
-	if strings.Contains(sb.execCommand, "--variant") {
-		t.Fatalf("explicit empty variant rendered a command flag: %q", sb.execCommand)
+	if strings.Contains(sb.execCommand, "configured/provider") {
+		t.Fatalf("explicit empty variant reached the command: %q", sb.execCommand)
 	}
 
 	for _, event := range log.snapshot() {
@@ -3572,7 +3572,7 @@ func TestRunBatch_ReviewVariantReachesCommandAndStartEvent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("review batch: %v", err)
 	}
-	if !strings.Contains(sb.execCommand, `--variant 'provider/foo bar; echo unsafe'`) {
+	if !strings.Contains(sb.execCommand, `--model 'opencode/foo#provider/foo bar; echo unsafe'`) {
 		t.Fatalf("review command missing safely quoted variant: %q", sb.execCommand)
 	}
 	for _, event := range log.snapshot() {
@@ -3617,8 +3617,8 @@ func TestRunBatch_EmptyReviewVariantOmitsCommandFlagAndEventPayload(t *testing.T
 	}); err != nil {
 		t.Fatalf("review batch: %v", err)
 	}
-	if strings.Contains(sb.execCommand, "--variant") {
-		t.Fatalf("empty review variant rendered command flag: %q", sb.execCommand)
+	if strings.Contains(sb.execCommand, "configured/provider") {
+		t.Fatalf("empty review variant reached the command: %q", sb.execCommand)
 	}
 	for _, event := range log.snapshot() {
 		if event.Type == "run.started" {
@@ -7766,7 +7766,7 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("create .sandman: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: generic\n# sandman default-agent: opencode\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte("# sandman build-tools: generic\n# sandman default-agent: opencode\nFROM debian:bookworm-slim\n"), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
 
@@ -7778,59 +7778,61 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 		Git:         config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{
 			"opencode": {Command: "true"},
-			"claude":   {Preset: "claude", Command: "true"},
 		},
 	}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Agent: "claude", Review: true, Sandbox: "podman"})
+	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Sandbox: "podman"})
 	if err == nil {
 		t.Fatal("expected metadata drift error")
 	}
-	if !strings.Contains(err.Error(), `does not include agent "claude"`) {
-		t.Fatalf("expected missing review-agent preset error, got: %v", err)
+	if !strings.Contains(err.Error(), "scaffold metadata drift") {
+		t.Fatalf("expected drift error, got: %v", err)
 	}
 	if starter.buildImageCount != 0 {
 		t.Fatalf("expected BuildImage not to run, got %d calls", starter.buildImageCount)
 	}
 }
 
-func TestOrchestrator_ReviewPreflightUsesSharedConfiguredAgent(t *testing.T) {
-	if _, err := sandbox.ResolveRuntime("podman"); err != nil {
-		t.Skip("container runtime unavailable")
-	}
+func TestOrchestrator_ReviewAgentMissingFromImageFailsBeforeBuild(t *testing.T) {
+	fakeRuntimePath(t, "podman")
 	dir := testenv.MkdirShort(t, "sm-orch-review-")
 	t.Chdir(dir)
-	t.Setenv("HOME", t.TempDir())
 
 	if err := os.MkdirAll(filepath.Join(dir, ".sandman"), 0755); err != nil {
 		t.Fatalf("create .sandman: %v", err)
 	}
-	dockerfile := "# sandman build-tools: generic\n# sandman default-agent: claude\n# sandman installed-agents: claude\nFROM debian:bookworm-slim\n"
+	dockerfile := "# sandman build-tools: generic\n# sandman default-agent: opencode\n# sandman installed-agents: opencode\nFROM debian:bookworm-slim\n"
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "Dockerfile"), []byte(dockerfile), 0644); err != nil {
 		t.Fatalf("write Dockerfile: %v", err)
 	}
 
-	starter := &fakeContainerStarter{buildImageTag: "sandman-review:latest"}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
-		DefaultAgent: "claude",
-		Agent:        "claude",
-		Sandbox:      "podman",
-		WorktreeDir:  ".sandman/worktrees",
-		Git:          config.GitConfig{BaseBranch: "main"},
-	}}, nil,
+	starter := &fakeContainerStarter{}
+	cfg := &config.Config{
+		DefaultAgent:       "opencode",
+		Agent:              "opencode",
+		DefaultReviewAgent: "claude",
+		Sandbox:            "podman",
+		WorktreeDir:        ".sandman/worktrees",
+		Git:                config.GitConfig{BaseBranch: "main"},
+		AgentProviders: map[string]config.Agent{
+			"opencode": {Command: "true"},
+			"claude":   {Preset: "claude", Command: "true"},
+		},
+	}
+	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{Agent: "claude", Review: true, Sandbox: "podman"})
-	if err != nil {
-		t.Fatalf("review using configured agent failed preflight: %v", err)
+	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Agent: cfg.EffectiveReviewAgent(), Review: true, Sandbox: "podman"})
+	if err == nil || !strings.Contains(err.Error(), `does not include agent "claude"`) {
+		t.Fatalf("expected missing review-agent preset error, got: %v", err)
 	}
-	if starter.buildImageCount != 1 {
-		t.Fatalf("BuildImage calls = %d, want 1", starter.buildImageCount)
+	if starter.buildImageCount != 0 || starter.startCalled {
+		t.Fatalf("refused review built %d images and started=%v; want neither", starter.buildImageCount, starter.startCalled)
 	}
 }
 
@@ -9673,115 +9675,6 @@ func TestBuildStartOptions_IncludesSharedSkillsDir(t *testing.T) {
 		}
 	}
 	t.Fatalf("expected shared skills dir %q in agent config dirs, got %v", want, opts.AgentConfigDirs)
-}
-
-func TestBuildStartOptions_PopulatesOpencodeSnapshotExcludesAndLiveMounts(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	agentCfg := config.BuiltInAgentPresets["opencode"].Agent("opencode")
-	opts, err := buildStartOptions(agentCfg, lookupEnvFrom(nil))
-	if err != nil {
-		t.Fatalf("build start options: %v", err)
-	}
-
-	wantExcluded := filepath.Join(home, ".local", "share", "opencode", "token-optimizer")
-	found := false
-	for _, e := range opts.AgentConfigExcludes {
-		if e == wantExcluded {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("expected AgentConfigExcludes to contain %q, got %v", wantExcluded, opts.AgentConfigExcludes)
-	}
-
-	wantLive := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
-	found = false
-	for _, l := range opts.LiveMounts {
-		if l == wantLive {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("expected LiveMounts to contain %q, got %v", wantLive, opts.LiveMounts)
-	}
-}
-
-func TestPrepareContainerConfigMounts_OpencodePresetEndToEnd(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	opencodeDir := filepath.Join(home, ".local", "share", "opencode")
-	if err := os.MkdirAll(opencodeDir, 0755); err != nil {
-		t.Fatalf("mkdir opencode dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(opencodeDir, "auth.json"), []byte("{}"), 0644); err != nil {
-		t.Fatalf("write auth: %v", err)
-	}
-	tokenOptimizerDir := filepath.Join(opencodeDir, "token-optimizer")
-	if err := os.MkdirAll(tokenOptimizerDir, 0755); err != nil {
-		t.Fatalf("mkdir token-optimizer: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(tokenOptimizerDir, "huge.bin"), []byte("X"), 0644); err != nil {
-		t.Fatalf("write huge: %v", err)
-	}
-	dbPath := filepath.Join(opencodeDir, "opencode.db")
-	if err := os.WriteFile(dbPath, []byte("DB"), 0644); err != nil {
-		t.Fatalf("write db: %v", err)
-	}
-	configOpencodeDir := filepath.Join(home, ".config", "opencode")
-	if err := os.MkdirAll(configOpencodeDir, 0755); err != nil {
-		t.Fatalf("mkdir config/opencode: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(configOpencodeDir, "opencode.json"), []byte("{}"), 0644); err != nil {
-		t.Fatalf("write opencode.json: %v", err)
-	}
-
-	agentCfg := config.BuiltInAgentPresets["opencode"].Agent("opencode")
-	startOpts, err := buildStartOptions(agentCfg, lookupEnvFrom(nil))
-	if err != nil {
-		t.Fatalf("build start options: %v", err)
-	}
-
-	cleanup, err := PrepareContainerConfigMounts(context.Background(), t.TempDir(), "", &startOpts, func(context.Context) (string, error) { return "", nil })
-	if err != nil {
-		t.Fatalf("prepare container config mounts: %v", err)
-	}
-	defer cleanup()
-
-	var snapshotSource string
-	var dbMount *sandbox.ConfigMount
-	for i := range startOpts.ConfigMounts {
-		mount := &startOpts.ConfigMounts[i]
-		switch mount.Target {
-		case "/.local/share/opencode":
-			snapshotSource = mount.Source
-		case "/.local/share/opencode/opencode.db":
-			dbMount = mount
-		}
-	}
-	if snapshotSource == "" {
-		t.Fatalf("expected snapshot mount for /.local/share/opencode, got %v", startOpts.ConfigMounts)
-	}
-	if dbMount == nil {
-		t.Fatalf("expected live mount for opencode.db, got %v", startOpts.ConfigMounts)
-	}
-	if dbMount.Source != dbPath {
-		t.Errorf("expected live mount source to be host db path %q, got %q", dbPath, dbMount.Source)
-	}
-
-	if _, err := os.Stat(filepath.Join(snapshotSource, "auth.json")); err != nil {
-		t.Errorf("expected auth.json in snapshot copy: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(snapshotSource, "token-optimizer")); !os.IsNotExist(err) {
-		t.Errorf("expected token-optimizer to be excluded from snapshot, got: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(snapshotSource, "opencode.db")); !os.IsNotExist(err) {
-		t.Errorf("expected opencode.db to be excluded from snapshot (live mount instead), got: %v", err)
-	}
 }
 
 func TestRunBatch_UsesDotGitconfigIdentityOverRepoLocalConfig(t *testing.T) {
@@ -13225,22 +13118,6 @@ func TestBuildStartOptions_ClaudeWithoutOAuthTokenKeepsSnapshotCredentials(t *te
 	}
 	if !snapshotHasClaudeCredentials(t, &startOpts) {
 		t.Fatal("snapshot lacks .credentials.json without a token")
-	}
-}
-
-func TestBuildStartOptions_CustomClaudeCommandGetsNoTokenPassthrough(t *testing.T) {
-	claudeCredentialHome(t)
-	agentCfg := config.BuiltInAgentPresets["claude"].Agent("claude")
-	agentCfg.Command = "my-wrapper"
-	startOpts, err := buildStartOptions(agentCfg, lookupEnvFrom(map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sentinel"}))
-	if err != nil {
-		t.Fatalf("build start options: %v", err)
-	}
-	if len(startOpts.PassEnv) != 0 {
-		t.Fatalf("PassEnv = %v, want none for a custom command", startOpts.PassEnv)
-	}
-	if !snapshotHasClaudeCredentials(t, &startOpts) {
-		t.Fatal("custom command lost .credentials.json")
 	}
 }
 

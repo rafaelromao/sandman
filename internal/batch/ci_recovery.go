@@ -18,7 +18,7 @@ const (
 	ciRecoveryGate                   = "ci-recovery"
 	ciRecoveryExhaustedReason        = "CI_RECOVERY_EXHAUSTED"
 	ciRecoveryStateUnavailableReason = "CI_RECOVERY_STATE_UNAVAILABLE"
-	ciRecoveryInterval               = time.Hour
+	ciRecoveryInterval               = 10 * time.Minute
 	ciRecoveryBound                  = 24 * time.Hour
 	ciRecoveryPrerequisiteKey        = "ci_recovery_prerequisite"
 	ciRecoveryStatusEvent            = "ci.recovery.status_check"
@@ -451,7 +451,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 	nextAttempt := now.Add(ciRecoveryInterval)
 	if continued {
 		// A manual continuation starts a fresh window and gets an immediate
-		// recovery attempt. A same-RunID stall follows the ordinary hourly
+		// recovery attempt. A same-RunID stall follows the ordinary ten-minute
 		// recovery cadence.
 		nextAttempt = now
 	}
@@ -468,7 +468,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 		"branch": branch, "pull_request": recovery.PullRequest, "head_sha": recovery.HeadSHA,
 		ciRecoveryKey: recovery.payload(), ciRerunActionKey: action.payload(),
 		ciRecoveryPrerequisiteKey: cloneLifecycleExtras(prerequisite),
-		"next_action":             "wait for the hourly diagnosed CI recovery attempt",
+		"next_action":             "wait ten minutes for the next diagnosed CI recovery attempt",
 	}}
 	delete(wait.Evidence, "ci_wait")
 	return o.applyContinuityDisposition(
@@ -777,7 +777,7 @@ func ciRecoveryLeavesWindow(recovery ciRecoveryState, pr *github.PR) bool {
 	if pr == nil {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") || ciRecoveryMergeConflict(pr) {
+	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") || ciRecoveryNeedsBaseMerge(pr) {
 		return true
 	}
 	if pr.Number != recovery.PullRequest || !strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), recovery.HeadSHA) {
@@ -802,7 +802,7 @@ func ciRecoveryBoundaryLeavesWindow(recovery ciRecoveryState, pr *github.PR) boo
 		return false
 	}
 	if pr.Merged || strings.EqualFold(strings.TrimSpace(pr.State), "merged") ||
-		strings.EqualFold(strings.TrimSpace(pr.State), "closed") || ciRecoveryMergeConflict(pr) {
+		strings.EqualFold(strings.TrimSpace(pr.State), "closed") || ciRecoveryNeedsBaseMerge(pr) {
 		return true
 	}
 	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") {
@@ -824,9 +824,11 @@ func ciRecoveryBoundaryLeavesWindow(recovery ciRecoveryState, pr *github.PR) boo
 	}
 }
 
-func ciRecoveryMergeConflict(pr *github.PR) bool {
+// ciRecoveryNeedsBaseMerge reports a head that has to be replaced by merging
+// its base, so recovering its CI execution would be wasted.
+func ciRecoveryNeedsBaseMerge(pr *github.PR) bool {
 	switch strings.ToUpper(strings.TrimSpace(pr.MergeStateStatus)) {
-	case "DIRTY", "CONFLICTING":
+	case "BEHIND", "DIRTY", "CONFLICTING":
 		return true
 	}
 	return false

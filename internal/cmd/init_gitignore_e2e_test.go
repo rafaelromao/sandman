@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/rafaelromao/sandman/internal/skill"
 )
 
@@ -59,11 +60,10 @@ func TestInit_GitignoreAndUntrackRegression(t *testing.T) {
 
 	var out bytes.Buffer
 	cmd := newInitCommandForTest(t)
-	// The pre-existing config omits agent and retains the legacy v1 fallback.
-	installInitHostVersion(t, "1.19.3")
+	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	cmd.SetOut(&out)
 	cmd.SetIn(strings.NewReader("y\n"))
-	cmd.SetArgs([]string{"--build-tools", "generic"})
+	cmd.SetArgs([]string{"--agent", "opencode", "--build-tools", "generic"})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("init command failed: %v\noutput: %s", err, out.String())

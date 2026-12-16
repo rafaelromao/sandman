@@ -10,6 +10,34 @@ import (
 	"testing"
 )
 
+func TestDocGuard_ReviewAgentPresetRequiresModel(t *testing.T) {
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatalf("locate repo root: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "docs", "usage", "commands.md"))
+	if err != nil {
+		t.Fatalf("read commands reference: %v", err)
+	}
+	_, section, ok := strings.Cut(string(body), "## `sandman review`\n")
+	if !ok {
+		t.Fatal("commands reference has no sandman review section")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, line := range strings.Split(section, "\n") {
+		if strings.HasPrefix(line, "| `--agent` |") {
+			if !strings.Contains(line, "selecting a different preset requires `--model`") {
+				t.Errorf("review --agent description must require --model for a different preset: %s", line)
+			}
+			if strings.Contains(line, "unless") {
+				t.Errorf("review --agent description must not permit an exception: %s", line)
+			}
+			return
+		}
+	}
+	t.Fatal("sandman review section has no --agent flag row")
+}
+
 // TestDocGuard_QualityRulesPositivePhrasing pins the new wording
 // introduced by issue #2332 in the PR review quality rules template
 // and the PR review prompt. The check enforces:

@@ -53,6 +53,12 @@ The registered next step is the first unchecked item in the Execution Checklist.
 
 ## Managed Review Boundary
 
+Before any review request or blind round, read the pull request's merge state.
+When it is `BEHIND`, `DIRTY` or `CONFLICTING`, load `sandman-back-merge`, merge
+the base branch without rebasing and push. Wait for CI on the new head before
+requesting its review, never the old head's. An approved head that is `BEHIND`
+needs the same merge, not a new request for the old head.
+
 When Review command is empty, once CI is green load `sandman-blind-review` for
 one round. The implementor publishes the report and acts on its verdict.
 Requested changes remain owned work: fix, test and push, then yield only while

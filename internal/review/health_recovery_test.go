@@ -107,7 +107,7 @@ func newClaudeRepairDaemon(t *testing.T, script string, review func(context.Cont
 	if err := os.MkdirAll(base, 0755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{DefaultAgent: "claude", DefaultReviewModel: "sonnet", Sandbox: "podman", WorktreeDir: ".sandman/worktrees"}
+	cfg := &config.Config{DefaultReviewAgent: "claude", DefaultReviewModel: "sonnet", Sandbox: "podman", WorktreeDir: ".sandman/worktrees"}
 	log := &events.JSONLLogger{Path: filepath.Join(base, "events.jsonl")}
 	orchestrator := batch.NewOrchestrator(nil, &prompt.Engine{}, healthConfigStore{cfg}, log, batch.WithErrorLog(io.Discard))
 	gh := &fakeGH{prs: []github.PR{{Number: 17, State: "open", UpdatedAt: time.Now()}},
@@ -507,11 +507,15 @@ func TestDaemonHealthRepairPromptStatesScope(t *testing.T) {
 		"events.jsonl",
 		"If an action or verification step is not permitted, do not retry it",
 		"report the exact command or change for the operator",
-		"Do not add or change `command` for an agent on a built-in preset (claude, opencode, opencode-v2)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("repair prompt missing %q:\n%s", want, prompt)
 		}
+	}
+	// Custom agent commands are gone, so there is no `command` for the repair
+	// agent to be warned off.
+	if strings.Contains(prompt, "`command`") {
+		t.Fatalf("repair prompt still mentions a custom command:\n%s", prompt)
 	}
 }
 

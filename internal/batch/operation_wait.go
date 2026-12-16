@@ -94,6 +94,17 @@ func (s *lifecycleObserver) priorOperationEvidence(runID, branch, head string) (
 	return evidence, true
 }
 
+// operationHistoryReadable reports whether the Run's event history can be
+// read, so an absent retained operation is known rather than assumed. A Run
+// without an event log has no retained operation.
+func (s *lifecycleObserver) operationHistoryReadable() bool {
+	if s.deps.eventLog == nil {
+		return true
+	}
+	_, err := events.ReadRunStates(s.deps.eventLog)
+	return err == nil
+}
+
 func (s *lifecycleObserver) ciWaitBindingRetired(registration ciWaitRegistration) bool {
 	execution := registration.ActionsExecution
 	if execution == nil {

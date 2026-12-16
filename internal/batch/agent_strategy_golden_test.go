@@ -20,9 +20,7 @@ import (
 )
 
 // The OpenCode launch golden pins what AgentRun renders and records for the
-// built-in OpenCode preset, custom commands under that preset, and commands
-// outside any built-in preset. It was captured before the agent strategy seam
-// existed, so a diff here means the seam changed OpenCode behaviour.
+// built-in OpenCode preset, so a diff here means OpenCode behaviour changed.
 //
 // Regenerate the golden only for an intended OpenCode behaviour change:
 //
@@ -37,7 +35,6 @@ type agentLaunchGoldenCase struct {
 	variant       string
 	skip          *bool
 	env           map[string]string
-	permission    string
 	sessionName   string
 	reuse         bool
 	priorSession  string
@@ -45,14 +42,12 @@ type agentLaunchGoldenCase struct {
 	extraLiterals []string
 }
 
-const goldenCustomOpenCodeCommand = `opencode run --format json{{if .ModelFlag}} {{.ModelFlag}}{{end}}{{if .VariantFlag}} {{.VariantFlag}}{{end}}{{if .ContinueFlag}} --continue{{end}} "$(cat {{.PromptFile}})"`
-
 func goldenBool(value bool) *bool { return &value }
 
 func agentLaunchGoldenCases() []agentLaunchGoldenCase {
 	builtIn := config.BuiltInAgentPresets["opencode"].Command
-	permissionEnv := map[string]string{
-		"OPENCODE_PERMISSION": config.OpencodePermissionExternalDirectoryAllow,
+	configuredEnv := map[string]string{
+		"OPENCODE_PERMISSION": `{"external_directory":"allow"}`,
 		"EXTRA_FLAG":          "value with space",
 	}
 	textOK := opencodeExecResult{stdout: `{"type":"text","sessionID":"ses-new","part":{"text":"working"}}` + "\n"}
@@ -68,12 +63,8 @@ func agentLaunchGoldenCases() []agentLaunchGoldenCase {
 	return []agentLaunchGoldenCase{
 		{name: "builtin-defaults", preset: "opencode", command: builtIn, results: []opencodeExecResult{textOK}},
 		{name: "builtin-model-variant-session-name", preset: "opencode", command: builtIn, model: "opencode/big-pickle", variant: "high effort", sessionName: "Sandman run-1: ", results: []opencodeExecResult{textOK}},
-		{name: "builtin-dangerous-builtin-permission", preset: "opencode", command: builtIn, skip: goldenBool(true), env: permissionEnv, permission: "builtin", results: []opencodeExecResult{textOK}},
-		{name: "builtin-safe-builtin-permission", preset: "opencode", command: builtIn, skip: goldenBool(false), env: permissionEnv, permission: "builtin", results: []opencodeExecResult{textOK}},
-		{name: "builtin-safe-custom-permission", preset: "opencode", command: builtIn, skip: goldenBool(false), env: permissionEnv, permission: "custom", results: []opencodeExecResult{textOK}},
-		{name: "custom-command-opencode-preset", preset: "opencode", command: goldenCustomOpenCodeCommand, model: "opencode/big-pickle", variant: "high", skip: goldenBool(false), env: permissionEnv, permission: "builtin", reuse: true, priorSession: "ses-old", results: []opencodeExecResult{textOK}},
-		{name: "builtin-text-other-preset", preset: "custom", command: builtIn, model: "opencode/big-pickle", variant: "high", env: permissionEnv, reuse: true, priorSession: "ses-old", results: []opencodeExecResult{textOK}},
-		{name: "builtin-text-no-preset", preset: "", command: builtIn, model: "opencode/big-pickle", variant: "high", results: []opencodeExecResult{textOK}},
+		{name: "builtin-dangerous-configured-env", preset: "opencode", command: builtIn, skip: goldenBool(true), env: configuredEnv, results: []opencodeExecResult{textOK}},
+		{name: "builtin-safe-configured-env", preset: "opencode", command: builtIn, skip: goldenBool(false), env: configuredEnv, results: []opencodeExecResult{textOK}},
 		{name: "builtin-reuse-prior-session", preset: "opencode", command: builtIn, reuse: true, priorSession: "ses-old", results: []opencodeExecResult{textOK}},
 		{name: "builtin-reuse-without-prior-session", preset: "opencode", command: builtIn, reuse: true, results: []opencodeExecResult{textOK}},
 		{name: "builtin-reuse-missing-session-fallback", preset: "opencode", command: builtIn, reuse: true, priorSession: "ses-old", env: map[string]string{"TEST_ENV": "test-value"}, results: []opencodeExecResult{
@@ -84,14 +75,7 @@ func agentLaunchGoldenCases() []agentLaunchGoldenCase {
 			{stdout: `{"type":"error","sessionID":"ses-old","error":{"message":"provider exploded"}}` + "\n", err: errors.New("provider failure")},
 		}},
 		{name: "builtin-usage-limit", preset: "opencode", command: builtIn, results: []opencodeExecResult{usageLimit}},
-		{name: "custom-command-usage-limit", preset: "opencode", command: goldenCustomOpenCodeCommand, results: []opencodeExecResult{usageLimit}},
-		{name: "other-preset-usage-limit", preset: "custom", command: goldenCustomOpenCodeCommand, results: []opencodeExecResult{usageLimit}},
 		{name: "builtin-context-overflow", preset: "opencode", command: builtIn, results: []opencodeExecResult{overflow}},
-		{name: "custom-command-context-overflow", preset: "opencode", command: goldenCustomOpenCodeCommand, results: []opencodeExecResult{overflow}},
-		{name: "custom-command-configured-context-phrase", preset: "opencode", command: goldenCustomOpenCodeCommand, extraLiterals: []string{"window full"}, results: []opencodeExecResult{
-			{stderr: "Error: window full\nError: window full\n", err: errors.New("agent failed")},
-		}},
-		{name: "other-preset-context-overflow", preset: "custom", command: goldenCustomOpenCodeCommand, results: []opencodeExecResult{overflow}},
 		{name: "builtin-malformed-output", preset: "opencode", command: builtIn, results: []opencodeExecResult{
 			{stdout: "not json\n", stderr: "plain stderr\n"},
 		}},
@@ -106,11 +90,7 @@ func runAgentLaunchGoldenCase(t *testing.T, tc agentLaunchGoldenCase) string {
 	layout := paths.NewLayout(&config.Config{}, root)
 	runFolder := filepath.Join(root, "run")
 	if tc.priorSession != "" {
-		kind := opencodeSessionKind
-		if tc.preset == "opencode-v2" {
-			kind = opencodeV2SessionKind
-		}
-		if err := writeAgentSession(layout.RunSessionPath("prior-batch", "prior-run"), kind, tc.priorSession); err != nil {
+		if err := writeAgentSession(layout.RunSessionPath("prior-batch", "prior-run"), opencodeSessionKind, tc.priorSession); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,7 +106,6 @@ func runAgentLaunchGoldenCase(t *testing.T, tc agentLaunchGoldenCase) string {
 	run.variant = tc.variant
 	run.dangerouslySkipPermissions = tc.skip
 	run.env = tc.env
-	run.opencodePermissionMode = tc.permission
 	run.sessionName = tc.sessionName
 	run.reuseSession = tc.reuse
 	run.previousBatchID = "prior-batch"
@@ -182,6 +161,9 @@ func TestAgentStrategyGolden_OpenCodeLaunches(t *testing.T) {
 	for _, tc := range agentLaunchGoldenCases() {
 		captured.WriteString(runAgentLaunchGoldenCase(t, tc))
 	}
+	review := agentLaunchGoldenCases()[1]
+	review.name, review.review = "builtin-review-model-variant", true
+	captured.WriteString(runAgentLaunchGoldenCase(t, review))
 
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -204,35 +186,5 @@ func TestAgentStrategyGolden_OpenCodeLaunches(t *testing.T) {
 	}
 	if got := captured.String(); got != string(want) {
 		t.Fatalf("OpenCode launch golden mismatch\n--- want\n%s\n--- got\n%s", want, got)
-	}
-}
-
-func TestAgentStrategyGolden_OpenCodeV2Launches(t *testing.T) {
-	var captured strings.Builder
-	for _, tc := range agentLaunchGoldenCases() {
-		if tc.preset == "opencode" {
-			tc.preset = "opencode-v2"
-			if tc.command == config.BuiltInAgentPresets["opencode"].Command {
-				tc.command = config.BuiltInAgentPresets["opencode-v2"].Command
-			}
-		}
-		captured.WriteString(runAgentLaunchGoldenCase(t, tc))
-	}
-	tc := agentLaunchGoldenCases()[1]
-	tc.preset, tc.command = "opencode-v2", config.BuiltInAgentPresets["opencode-v2"].Command
-	tc.name, tc.review = "builtin-review-model-variant", true
-	captured.WriteString(runAgentLaunchGoldenCase(t, tc))
-	path := filepath.Join("agent_strategy_test", "opencode_v2_launches.golden")
-	if os.Getenv("SANDMAN_AGENT_STRATEGY_UPDATE") == "1" {
-		if err := os.WriteFile(path, []byte(captured.String()), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if captured.String() != string(want) {
-		t.Fatalf("v2 launch golden mismatch\n%s", captured.String())
 	}
 }

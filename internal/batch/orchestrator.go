@@ -1499,7 +1499,7 @@ func WithVerifyPath(v VerifyPathFunc) OrchestratorOpt {
 	return func(o *Orchestrator) { o.verifyPath = v }
 }
 
-// WithGitHubStatus sets the GitHub health check that gates hourly recovery
+// WithGitHubStatus sets the GitHub health check that gates recovery
 // attempts after a failed pull-request lookup. Production wiring passes the
 // githubstatus.com client; without it every attempt proceeds, so tests make
 // no network calls.
@@ -1632,9 +1632,6 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		return nil, err
 	}
 	if model := strings.TrimSpace(req.Model); model != "" {
-		if agentCfg.Preset == "" {
-			return nil, fmt.Errorf("model override is only supported for built-in presets")
-		}
 		agentCfg.Model = model
 	}
 	variant := strings.TrimSpace(req.Variant)
@@ -2712,8 +2709,7 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 // Dockerfile metadata. The image must install the run agent's preset. The
 // default-agent header is compared with config only when the run uses the
 // config default agent: a run that selects another agent with --agent does not
-// depend on the default agent at all. Preset-less custom providers add no
-// install requirement because Sandman cannot know which binary they run.
+// depend on the default agent at all.
 func dockerfileAgentExpectations(defaultAgent, runAgent string, runAgentCfg config.Agent) (string, []string) {
 	var required []string
 	if runAgentCfg.Preset != "" {
@@ -2795,7 +2791,7 @@ func buildStartOptions(agentCfg config.Agent, lookupEnv func(string) (string, bo
 		opts.LiveMounts = append(opts.LiveMounts, expanded...)
 		opts.LiveMountDirs = append(opts.LiveMountDirs, expanded...)
 
-		if name := preset.CredentialEnv; name != "" && agentCfg.Command == preset.Command {
+		if name := preset.CredentialEnv; name != "" {
 			if value, ok := lookupEnv(name); ok && strings.TrimSpace(value) != "" {
 				expanded, err = expandPaths(preset.CredentialFiles, "credential file")
 				if err != nil {
@@ -2811,11 +2807,10 @@ func buildStartOptions(agentCfg config.Agent, lookupEnv func(string) (string, bo
 }
 
 // credentialFiles returns the host credential files of agentCfg's preset
-// whose snapshot copies are reconciled with the host. A custom command may
-// not be the preset's agent, so it reconciles nothing.
+// whose snapshot copies are reconciled with the host.
 func credentialFiles(agentCfg config.Agent) []string {
 	preset, ok := config.BuiltInAgentPresets[agentCfg.Preset]
-	if !ok || agentCfg.Command != preset.Command {
+	if !ok {
 		return nil
 	}
 	files, err := expandPaths(preset.CredentialFiles, "credential file")
@@ -3049,6 +3044,10 @@ type runSession struct {
 	// latestMergeConflictSignature is the newest merge-conflict review identity
 	// the session knows; every wait and relaunch it writes records it.
 	latestMergeConflictSignature string
+	// backMergedHead is the last BEHIND head a relaunch was sent to back-merge;
+	// pendingBackMergeHead is the one the current decision would send.
+	backMergedHead       string
+	pendingBackMergeHead string
 	// decisionPRHead is the pull-request head the latest lifecycle decision
 	// observed; it identifies progress in a resume signature.
 	decisionPRHead string
@@ -3223,7 +3222,8 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 		return fmt.Errorf("create run folder: %w", err)
 	}
 	dst := filepath.Join(runFolder, "task.md")
-	if err := os.WriteFile(dst, content, 0o644); err != nil {
+	// Historical Tasks may contain private prompt text.
+	if err := atomicfs.WriteAtomic(dst, content, 0o600); err != nil {
 		return fmt.Errorf("write snapshot task.md: %w", err)
 	}
 	return nil
@@ -4023,7 +4023,6 @@ loop:
 				agentRun.modelProvider = s.agentCfg.ModelProvider
 				agentRun.modelName = s.agentCfg.ModelName
 				agentRun.variant = s.variant
-				agentRun.opencodePermissionMode = s.agentCfg.OpencodePermissionMode
 				agentRun.permissionMode = s.agentCfg.PermissionMode
 				agentRun.baseBranch = s.baseBranch
 				agentRun.runID = runID
@@ -4383,7 +4382,7 @@ func (s *runSession) shouldAwaitUsageLimit(result AgentRunResult) bool {
 
 func (s *runSession) usageLimitLifecycleDecision(result AgentRunResult) lifecycleVerdict {
 	eligible := s.isIssueDriven() &&
-		strategyFor(s.agentCfg.Preset, s.agentCfg.Command).AwaitsUsageLimit() &&
+		AwaitsUsageLimit(s.agentCfg.Preset) &&
 		result.UsageLimitReached &&
 		!result.ContextExhausted &&
 		!events.RunStatusFromPayload(result.Status).IsSuccess() &&

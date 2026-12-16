@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/rafaelromao/sandman/internal/agentquota"
 	"github.com/rafaelromao/sandman/internal/atomicfs"
@@ -185,6 +186,9 @@ type Options struct {
 	OfferStatusLabels func() (bool, error)
 	Writer            io.Writer
 	DiagnosticWriter  io.Writer
+	// WarningWriter receives one-line warnings init always shows, such as an
+	// unsupported host agent. Nil drops them.
+	WarningWriter io.Writer
 }
 
 // BuildToolsPreset describes a scaffold-time recipe for the container image.
@@ -316,8 +320,7 @@ var KnownBuildToolsPresets = func() []string {
 }()
 
 var builtInAgentVersionCatalog = map[string][]string{
-	"opencode-v2": {"2.1.2"},
-	"opencode":    {"1.19.3", "1.18.0", "1.15.0", "1.14.0", "1.13.0"},
+	"opencode": {"2.1.2"},
 	// 2.1.277 is the floor: the first Claude Code release that reads
 	// AGENTS.md natively.
 	"claude": {"2.1.283"},
@@ -334,10 +337,14 @@ type agentInstaller struct {
 	// is nil when init always pins the catalog head.
 	probeHostVersion func() (string, error)
 	validateVersion  func(string) error
-	hostTool         string
-	minHostVersion   string
-	hostMajor        string
-	parseHostVersion func([]string) (string, error)
+	// retiredHostWarning returns a one-line warning when the host version
+	// belongs to a generation the preset no longer supports. init then pins
+	// the catalog version instead of the host's.
+	retiredHostWarning func(hostVersion string) string
+	hostTool           string
+	minHostVersion     string
+	hostMajor          string
+	parseHostVersion   func([]string) (string, error)
 }
 
 // InstallCommand renders the Dockerfile instruction that installs version.
@@ -366,24 +373,20 @@ func (i agentInstaller) ProbeHostVersion() (string, bool) {
 // agentInstallers maps each built-in agent preset to its installer.
 var agentInstallers = map[string]agentInstaller{
 	"opencode": {
-		packageName: "opencode-ai",
-		validateVersion: func(version string) error {
-			if !strings.HasPrefix(version, "1.") {
-				return fmt.Errorf("unsupported OpenCode version %q: the opencode preset requires OpenCode V1; use --agent opencode-v2 for a V2 host, or install opencode-ai@%s and retry init", version, DefaultBuiltInAgentVersion("opencode"))
-			}
-			return nil
-		},
+		packageName: "@opencode/cli",
 		// Late-bound so tests can replace probeOpencodeVersion.
-		probeHostVersion: func() (string, error) { return probeOpencodeVersion() },
-	},
-	"opencode-v2": {
-		packageName:      "@opencode/cli",
 		probeHostVersion: func() (string, error) { return probeOpencodeVersion() },
 		validateVersion: func(version string) error {
 			if !strings.HasPrefix(version, "2.") {
-				return fmt.Errorf("unsupported OpenCode version %q: the opencode-v2 preset requires OpenCode V2; use --agent opencode for a V1 host, or install @opencode/cli@2.1.2 and retry init", version)
+				return fmt.Errorf("unsupported OpenCode version %q: the opencode preset requires OpenCode V2; install @opencode/cli@%s and retry init", version, DefaultBuiltInAgentVersion("opencode"))
 			}
 			return nil
+		},
+		retiredHostWarning: func(hostVersion string) string {
+			if !strings.HasPrefix(hostVersion, "1.") {
+				return ""
+			}
+			return fmt.Sprintf("warning: host OpenCode is v1 (%s), which is no longer supported; the image pins @opencode/cli@%s, and worktree runs need OpenCode v2 on the host", hostVersion, DefaultBuiltInAgentVersion("opencode"))
 		},
 	},
 
@@ -694,6 +697,14 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		return err
 	}
 	agentVersion := resolveAgentVersion(defaultAgent)
+	if warn := agentInstallers[defaultAgent].retiredHostWarning; warn != nil {
+		if warning := warn(agentVersion); warning != "" {
+			if opts.WarningWriter != nil {
+				fmt.Fprintln(opts.WarningWriter, warning)
+			}
+			agentVersion = DefaultBuiltInAgentVersion(defaultAgent)
+		}
+	}
 	if installer := agentInstallers[defaultAgent]; installer.hostTool != "" {
 		hostVersion := strings.TrimPrefix(s.hostSharedVersion(installer.hostTool, "v"+agentVersion), "v")
 		if strings.HasPrefix(hostVersion, installer.hostMajor) && versionAtLeast(hostVersion, installer.minHostVersion) {
@@ -742,7 +753,10 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 	if model == "" {
 		model = config.DefaultModelForAgent(defaultAgent)
 	}
-	reviewModel := strings.TrimSpace(opts.ReviewModel)
+	reviewModel := opts.ReviewModel
+	if reviewModel == "" {
+		reviewModel = config.DefaultModelForAgent(defaultAgent)
+	}
 
 	retries, err := resolveRetries(opts.Retries)
 	if err != nil {
@@ -762,6 +776,7 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		DefaultAgent:          defaultAgent,
 		DefaultModel:          model,
 		Variant:               strings.TrimSpace(opts.Variant),
+		DefaultReviewAgent:    defaultAgent,
 		DefaultReviewModel:    reviewModel,
 		ReviewVariant:         strings.TrimSpace(opts.ReviewVariant),
 		BuildTools:            preset.Name,
@@ -779,9 +794,6 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		Git: config.GitConfig{
 			BaseBranch: s.resolveBaseBranch(repoRoot, opts),
 		},
-	}
-	if err := cfg.ValidateAgentModels(); err != nil {
-		return fmt.Errorf("validate config: %w", err)
 	}
 
 	// The opt-in is the last question init asks, so scripted answers to the
@@ -975,15 +987,16 @@ func resolveReviewTimeout(override *int) (int, error) {
 // resolveDefaultAgent returns the agent init installs and records as the
 // default: the --agent flag, else the preserved config's built-in default
 // agent (so a re-init keeps the Dockerfile in step with config.yaml), else
-// OpenCode v2 for new projects. Runtime defaults remain backward-compatible.
+// OpenCode for new projects. The deprecated opencode-v2 name selects opencode.
 func (s *Scaffolder) resolveDefaultAgent(opts Options, preserved *config.Config) (string, error) {
+	opts.Agent = config.CanonicalAgentName(opts.Agent)
 	if opts.Agent == "" {
 		if preserved != nil {
 			if _, ok := config.BuiltInAgentPresets[preserved.DefaultAgent]; ok {
 				return preserved.DefaultAgent, nil
 			}
 		}
-		return "opencode-v2", nil
+		return config.DefaultAgent, nil
 	}
 	if _, ok := config.BuiltInAgentPresets[opts.Agent]; !ok {
 		return "", fmt.Errorf("unknown default agent: %q (supported: %s)", opts.Agent, strings.Join(KnownAgents, ", "))
@@ -993,7 +1006,7 @@ func (s *Scaffolder) resolveDefaultAgent(opts Options, preserved *config.Config)
 
 // validateInitAgentModels refuses a --model or --review-model the agent init
 // resolves may not run (config.ValidateAgentModel), before init writes
-// anything. Reviews use the same configured agent. On a re-init the agent
+// anything. Init records that agent for reviews too. On a re-init the agent
 // resolves through the preserved config, so an agents.<name>.preset override
 // decides its preset.
 func validateInitAgentModels(agent string, opts Options, preserved *config.Config) error {
@@ -1069,10 +1082,10 @@ func enablePreservedStatusLabels(configPath string, cfg *config.Config) (string,
 
 // switchPreservedAgent applies an explicit `init --agent` to a preserved
 // config.yaml: the default agent becomes agent, and the model becomes the
-// --model value or the agent's preset default. A derived review model follows
-// the new agent; an explicit review model remains unchanged and is validated
-// against the new agent. It returns a one-line description of the change, or
-// "" when nothing changed.
+// --model value or the agent's preset default. A review agent that followed
+// the previous default agent moves with it and gets the new agent's default
+// review model; a separately chosen review agent is kept. It returns a
+// one-line description of the change, or "" when nothing changed.
 func switchPreservedAgent(configPath string, cfg *config.Config, agent, model string) (string, error) {
 	previous := strings.TrimSpace(cfg.DefaultAgent)
 	model = strings.TrimSpace(model)
@@ -1083,15 +1096,15 @@ func switchPreservedAgent(configPath string, cfg *config.Config, agent, model st
 		model = config.DefaultModelForAgent(agent)
 	}
 	updates := [][2]string{{"agent", agent}, {"model", model}}
+	if review := strings.TrimSpace(cfg.DefaultReviewAgent); previous != agent && (review == "" || review == previous) {
+		updates = append(updates, [2]string{"review_agent", agent}, [2]string{"review_model", config.DefaultModelForAgent(agent)})
+	}
 	var changed []string
 	for _, update := range updates {
 		if err := cfg.SetValue(update[0], update[1]); err != nil {
 			return "", fmt.Errorf("update config %s: %w", update[0], err)
 		}
 		changed = append(changed, update[0]+"="+update[1])
-	}
-	if err := cfg.ValidateAgentModels(); err != nil {
-		return "", fmt.Errorf("validate config: %w", err)
 	}
 	if err := config.Save(configPath, cfg); err != nil {
 		return "", fmt.Errorf("save config: %w", err)
@@ -2919,9 +2932,12 @@ func ValidateDockerfileMetadata(repoRoot, expectedBuildTools, expectedDefaultAge
 	if strings.TrimSpace(expectedBuildTools) == "" {
 		expectedBuildTools = defaultBuildToolsPreset
 	}
-	expectedDefaultAgent = strings.TrimSpace(expectedDefaultAgent)
+	expectedDefaultAgent = config.CanonicalAgentName(strings.TrimSpace(expectedDefaultAgent))
 	layout := paths.NewLayout(&config.Config{}, repoRoot)
 	dockerfilePath := layout.DockerfilePath()
+	if err := rejectRetiredOpenCodeInstall(dockerfilePath); err != nil {
+		return err
+	}
 	meta, found, err := readDockerfileMetadata(dockerfilePath)
 	if err != nil {
 		return err
@@ -2939,13 +2955,94 @@ func ValidateDockerfileMetadata(repoRoot, expectedBuildTools, expectedDefaultAge
 		requiredAgents = []string{expectedDefaultAgent}
 	}
 	for _, agent := range requiredAgents {
-		agent = strings.TrimSpace(agent)
+		agent = config.CanonicalAgentName(strings.TrimSpace(agent))
 		if agent == "" || slices.Contains(meta.InstalledAgents, agent) {
 			continue
 		}
 		return fmt.Errorf("scaffold metadata drift: Dockerfile installed-agents %v does not include agent %q; install it in .sandman/Dockerfile and add it to the \"# sandman installed-agents:\" header", meta.InstalledAgents, agent)
 	}
 	return validateCACertMetadata(layout.SandmanDir, meta.CACerts)
+}
+
+// retiredOpenCodePackage is the npm package of OpenCode v1, which Sandman no
+// longer supports. A Dockerfile that installs it is a stale image from before
+// the opencode preset ran OpenCode v2.
+const retiredOpenCodePackage = "opencode-ai"
+
+// rejectRetiredOpenCodeInstall fails container preflight when the Dockerfile
+// installs OpenCode v1, whether or not it carries scaffold metadata, so the
+// operator re-initializes before any container starts. A missing Dockerfile is
+// not an error here; the caller decides whether one is required.
+func rejectRetiredOpenCodeInstall(dockerfilePath string) error {
+	data, err := os.ReadFile(dockerfilePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read Dockerfile: %w", err)
+	}
+	if line, found := retiredOpenCodeInstallLine(string(data)); found {
+		return fmt.Errorf("OpenCode v1 is no longer supported; re-run `sandman init` (.sandman/Dockerfile line %d installs %s)", line, retiredOpenCodePackage)
+	}
+	return nil
+}
+
+// retiredOpenCodeInstallLine returns the first line of a Dockerfile
+// instruction that installs the retired OpenCode v1 package. Comment lines,
+// including those inside a continued instruction, are ignored, and a
+// continued instruction is read as one.
+func retiredOpenCodeInstallLine(dockerfile string) (int, bool) {
+	var instruction strings.Builder
+	first := 0
+	for number, raw := range strings.Split(dockerfile, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if strings.HasPrefix(line, "#") || (line == "" && instruction.Len() == 0) {
+			continue
+		}
+		if instruction.Len() == 0 {
+			first = number + 1
+		}
+		continued := strings.HasSuffix(line, "\\")
+		instruction.WriteString(" " + strings.TrimSuffix(line, "\\"))
+		if continued {
+			continue
+		}
+		if installsRetiredOpenCode(instruction.String()) {
+			return first, true
+		}
+		instruction.Reset()
+	}
+	if instruction.Len() > 0 && installsRetiredOpenCode(instruction.String()) {
+		return first, true
+	}
+	return 0, false
+}
+
+// installsRetiredOpenCode reports whether a RUN instruction hands the retired
+// package to a JavaScript package manager's install command.
+func installsRetiredOpenCode(instruction string) bool {
+	words := strings.FieldsFunc(instruction, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";&|()\"'`", r)
+	})
+	if len(words) == 0 || !strings.EqualFold(words[0], "RUN") {
+		return false
+	}
+	var packageManager, install, retired bool
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "#") {
+			break
+		}
+		switch word {
+		case "npm", "pnpm", "yarn", "bun":
+			packageManager = true
+		case "install", "i", "add":
+			install = true
+		}
+		if word == retiredOpenCodePackage || strings.HasPrefix(word, retiredOpenCodePackage+"@") {
+			retired = true
+		}
+	}
+	return packageManager && install && retired
 }
 
 type dockerfileMetadata struct {
@@ -3010,13 +3107,13 @@ func readDockerfileMetadata(path string) (dockerfileMetadata, bool, error) {
 		case "build-tools":
 			meta.BuildToolsPreset = strings.TrimSpace(value)
 		case "default-agent":
-			meta.DefaultAgent = strings.TrimSpace(value)
+			meta.DefaultAgent = config.CanonicalAgentName(strings.TrimSpace(value))
 		case "installed-agents":
 			parts := strings.Split(strings.TrimSpace(value), ",")
 			meta.InstalledAgents = meta.InstalledAgents[:0]
 			for _, part := range parts {
 				if trimmed := strings.TrimSpace(part); trimmed != "" {
-					meta.InstalledAgents = append(meta.InstalledAgents, trimmed)
+					meta.InstalledAgents = append(meta.InstalledAgents, config.CanonicalAgentName(trimmed))
 				}
 			}
 		case "tool-version":

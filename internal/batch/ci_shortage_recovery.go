@@ -15,7 +15,7 @@ import (
 // shortage on the current head is not a code defect, so the runtime, not the
 // implementor, reruns the failed jobs of that workflow attempt. One 24-hour
 // window opens at the first verification. The first rerun is immediate, a
-// further rerun is hourly and needs fresh shortage evidence on a newer
+// further rerun waits ten minutes and needs fresh shortage evidence on a newer
 // execution, and an intent is recorded before every request so a possibly
 // committed request is never replayed. The window lives in its own durable
 // events, so it survives the ordinary CI wait that follows a replacement.
@@ -37,7 +37,7 @@ var ciShortageRecoverySpec = recoverySpec{
 	Protocol:   ciShortageRecoveryProtocol,
 	Gate:       ciShortageRecoveryGate,
 	Operation:  "ci-shortage-recovery",
-	Interval:   time.Hour,
+	Interval:   ciRecoveryInterval,
 	Bound:      24 * time.Hour,
 	Components: []github.StatusComponent{github.ComponentActions},
 }
@@ -124,7 +124,7 @@ type ciShortageRecord struct {
 	ShortageChecks       []string            `json:"shortage_checks"`
 	Writes               int                 `json:"rerun_requests"`
 	LastWriteUnixSeconds int64               `json:"last_rerun_unix_seconds,omitempty"`
-	// NotBeforeUnixSeconds defers the next request after a skipped hour,
+	// NotBeforeUnixSeconds defers the next request after a skipped interval,
 	// without claiming that a request was sent.
 	NotBeforeUnixSeconds int64                `json:"not_before_unix_seconds,omitempty"`
 	LastOutcome          string               `json:"last_rerun_outcome,omitempty"`
@@ -369,7 +369,7 @@ func managedCIShortageCandidateFor(
 		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") ||
 		strings.TrimSpace(headSHA) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) ||
-		ciRecoveryMergeConflict(pr) {
+		ciRecoveryNeedsBaseMerge(pr) {
 		return nil
 	}
 	if failure.Replacement != nil && len(failure.ReplacementShortages) > 0 {
@@ -486,7 +486,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 			return lifecycleVerdict{Action: lifecycleAborted}
 		}
 		state.LastOutcome = "skipped-github-actions-outage"
-		// A skipped hour counts as the hour's attempt.
+		// A skipped attempt counts toward the interval.
 		state.NotBeforeUnixSeconds = now.Add(ciShortageRecoverySpec.Interval).Unix()
 		if err := o.logShortageEvent(request, state, ciShortageStatusEvent, map[string]any{"status_decision": "skip"}); err != nil {
 			state.LastCause = "status evidence write failed: " + err.Error()
@@ -567,8 +567,8 @@ func (o *lifecycleObserver) observeShortageRecovery(
 }
 
 // shortageReadAfter schedules the next read while a possibly committed request
-// awaits its replacement: the ordinary cadence during the request's hour,
-// then hourly.
+// awaits its replacement: the ordinary cadence for the first ten minutes,
+// then every ten minutes.
 func (o *lifecycleObserver) shortageReadAfter(state ciShortageRecoveryState, now time.Time) time.Time {
 	if last := state.lastWrite(); last.IsZero() || now.Before(last.Add(ciShortageRecoverySpec.Interval)) {
 		return now.Add(managedObservationInterval)
@@ -590,7 +590,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 	}
 	if !strings.EqualFold(strings.TrimSpace(pr.State), "open") ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(candidate.Source.HeadSHA)) ||
-		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") || ciRecoveryMergeConflict(pr) {
+		strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") || ciRecoveryNeedsBaseMerge(pr) {
 		return "pre-mutation-pull-request-changed"
 	}
 	if strings.TrimSpace(pr.BaseRefOid) == "" {

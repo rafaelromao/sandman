@@ -17,17 +17,14 @@ import (
 func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 	for _, tc := range []struct {
 		name, preset, model, variant, want, forbidden string
-		custom                                        bool
 	}{
-		{name: "v1", preset: "opencode", model: "provider/model", variant: "high", want: "-m provider/model --variant 'high'", forbidden: "--effort"},
-		{name: "v2", preset: "opencode-v2", model: "provider/model", variant: "high", want: "--model 'provider/model#high'", forbidden: "--variant"},
+		{name: "opencode", preset: "opencode", model: "provider/model", variant: "high", want: "--model 'provider/model#high'", forbidden: "--variant"},
 		{name: "claude", preset: "claude", model: "sonnet", variant: "high", want: "--model 'sonnet' --effort 'high'", forbidden: "--variant"},
-		{name: "v2-variant-only", preset: "opencode-v2", variant: "high", want: "--model '" + config.DefaultModel + "#high'", forbidden: "--variant"},
-		{name: "v2-no-model-or-variant", preset: "opencode-v2", forbidden: "--model"},
-		{name: "v2-replace-suffix", preset: "opencode-v2", model: "provider/model#old", variant: "high", want: "--model 'provider/model#high'", forbidden: "#old"},
-		{name: "v2-retain-suffix", preset: "opencode-v2", model: "provider/model#old", want: "--model 'provider/model#old'", forbidden: "--variant"},
-		{name: "v2-quote-variant", preset: "opencode-v2", model: "provider/model", variant: "high effort", want: "--model 'provider/model#high effort'", forbidden: "--variant"},
-		{name: "v2-custom-command", preset: "opencode-v2", variant: "high", custom: true, forbidden: "--model"},
+		{name: "opencode-variant-only", preset: "opencode", variant: "high", want: "--model '" + config.DefaultModel + "#high'", forbidden: "--variant"},
+		{name: "opencode-no-model-or-variant", preset: "opencode", forbidden: "--model"},
+		{name: "opencode-replace-suffix", preset: "opencode", model: "provider/model#old", variant: "high", want: "--model 'provider/model#high'", forbidden: "#old"},
+		{name: "opencode-retain-suffix", preset: "opencode", model: "provider/model#old", want: "--model 'provider/model#old'", forbidden: "--variant"},
+		{name: "opencode-quote-variant", preset: "opencode", model: "provider/model", variant: "high effort", want: "--model 'provider/model#high effort'", forbidden: "--variant"},
 	} {
 		for _, review := range []bool{false, true} {
 			phase := "run"
@@ -41,9 +38,6 @@ func TestAgentRun_VariantTranslationAcrossPresets(t *testing.T) {
 				run.preset, run.model, run.variant, run.review = tc.preset, tc.model, tc.variant, review
 				run.runFolder, run.outputWriter = filepath.Join(root, "run"), &bytes.Buffer{}
 				command := config.BuiltInAgentPresets[tc.preset].Command
-				if tc.custom {
-					command = "custom-agent {{.ModelFlag}} {{.VariantFlag}}"
-				}
 				if result := run.Run(context.Background(), &spyRenderer{}, command, prompt.RenderConfig{TaskPrompt: "task"}); result.Status != "success" {
 					t.Fatalf("run failed: %+v", result)
 				}

@@ -60,14 +60,14 @@ func TestCIRerunRecoveryRepeatFailureKeepsWindowAndRerunsAgain(t *testing.T) {
 		{RunID: 101, RunAttempt: 4, ID: 42, Name: "quality-gate", Status: "queued"},
 	}
 
-	now = now.Add(30 * time.Minute)
+	now = now.Add(10*time.Minute - time.Second)
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	quiet := e.observeAwaitingRowLifecycle(context.Background(), row)
 	if quiet.Action != lifecycleAwait || len(client.rerunCalls) != 1 {
-		t.Fatalf("mid-hour observation = %s/%v calls=%v, want a quiet wait", quiet.status(), quiet.Evidence, client.rerunCalls)
+		t.Fatalf("early observation = %s/%v calls=%v, want a quiet wait", quiet.status(), quiet.Evidence, client.rerunCalls)
 	}
 
-	now = now.Add(30 * time.Minute)
+	now = now.Add(time.Second)
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	second := e.observeAwaitingRowLifecycle(context.Background(), row)
 	state, valid := ciRecoveryFromEvidence(second.Evidence)

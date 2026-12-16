@@ -53,10 +53,10 @@ func TestReviewWaitStabilization_PendingCIReleasesCapacityForIndependentWork(t *
 	callLogPath := filepath.Join(sandmanDir, "gh.calls")
 	prHead := strings.TrimSpace(runGit(t, repoDir, "rev-parse", "HEAD"))
 	writeReviewWaitGHShimWithDependencies(t, shimDir, statePath, callLogPath, prHead, false)
-	writeReviewWaitAgent(t, filepath.Join(shimDir, "fake-agent"), filepath.Join(sandmanDir, "agent.started"))
-	writeReviewWaitConfig(t, sandmanDir, filepath.Join(shimDir, "fake-agent"))
+	writeReviewWaitAgent(t, filepath.Join(shimDir, "opencode"), filepath.Join(sandmanDir, "agent.started"))
+	writeReviewWaitConfig(t, sandmanDir)
 
-	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "42", "43")
+	cmd := exec.Command(binPath, "run", "--agent", "opencode", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "42", "43")
 	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -110,11 +110,11 @@ func TestReviewWaitStabilization_CIFailureFixReviewMerge(t *testing.T) {
 	agentCountPath := filepath.Join(sandmanDir, "agent.count")
 	prHead := strings.TrimSpace(runGit(t, repoDir, "rev-parse", "HEAD"))
 	writeReviewRemediationGHShim(t, shimDir, statePath, callLogPath, prHead)
-	writeReviewRemediationAgent(t, filepath.Join(shimDir, "fake-agent"), statePath, agentCountPath)
-	writeReviewWaitConfig(t, sandmanDir, filepath.Join(shimDir, "fake-agent"))
+	writeReviewRemediationAgent(t, filepath.Join(shimDir, "opencode"), statePath, agentCountPath)
+	writeReviewWaitConfig(t, sandmanDir)
 
 	portalURL := startPortalBinary(t, binPath, repoDir, shimDir)
-	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42")
+	cmd := exec.Command(binPath, "run", "--agent", "opencode", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42")
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -237,12 +237,12 @@ func runReviewWaitScenario(t *testing.T, binPath string, cancelPending bool) {
 	agentStartedPath := filepath.Join(sandmanDir, "agent.started")
 	prHead := strings.TrimSpace(runGit(t, repoDir, "rev-parse", "HEAD"))
 	writeReviewWaitGHShim(t, shimDir, statePath, callLogPath, prHead)
-	writeReviewWaitAgent(t, filepath.Join(shimDir, "fake-agent"), agentStartedPath)
-	writeReviewWaitConfig(t, sandmanDir, filepath.Join(shimDir, "fake-agent"))
+	writeReviewWaitAgent(t, filepath.Join(shimDir, "opencode"), agentStartedPath)
+	writeReviewWaitConfig(t, sandmanDir)
 
 	portalURL := startPortalBinary(t, binPath, repoDir, shimDir)
 
-	cmd := exec.Command(binPath, "run", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42", "43")
+	cmd := exec.Command(binPath, "run", "--agent", "opencode", "--sandbox", "worktree", "--parallel", "1", "--retries", "0", "--run-idle-timeout", "1", "42", "43")
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -406,9 +406,11 @@ func assertReviewWaitRemainsPending(t *testing.T, eventsPath, repoDir, portalURL
 	}
 }
 
-func writeReviewWaitConfig(t *testing.T, sandmanDir, agentPath string) {
+// writeReviewWaitConfig selects the built-in opencode agent. The scenarios put
+// a fake `opencode` executable first on PATH, which the built-in command runs.
+func writeReviewWaitConfig(t *testing.T, sandmanDir string) {
 	t.Helper()
-	config := fmt.Sprintf(`agent: fake
+	config := `agent: opencode
 review_command: /oc review
 parallel: 1
 retries: 0
@@ -417,10 +419,7 @@ worktree_dir: .sandman/worktrees
 sandbox: worktree
 git:
   base_branch: main
-agents:
-  fake:
-    command: %s
-`, agentPath)
+`
 	if err := os.WriteFile(filepath.Join(sandmanDir, "config.yaml"), []byte(config), 0o644); err != nil {
 		t.Fatalf("write review-wait config: %v", err)
 	}

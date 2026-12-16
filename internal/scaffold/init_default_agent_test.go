@@ -9,7 +9,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 )
 
-func TestInitNewProjectDefaultsToOpenCodeV2(t *testing.T) {
+func TestInitNewProjectDefaultsToOpenCode(t *testing.T) {
 	dir := t.TempDir()
 	if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
@@ -18,15 +18,15 @@ func TestInitNewProjectDefaultsToOpenCodeV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "opencode-v2" || cfg.EffectiveReviewAgent() != "opencode-v2" {
-		t.Fatalf("agents = %q/%q; want opencode-v2 for implementation and review", cfg.DefaultAgent, cfg.EffectiveReviewAgent())
+	if cfg.DefaultAgent != "opencode" || cfg.DefaultReviewAgent != "opencode" {
+		t.Fatalf("agents = %q/%q; want opencode for implementation and review", cfg.DefaultAgent, cfg.DefaultReviewAgent)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "# sandman installed-agents: opencode-v2\n") {
-		t.Fatal("Dockerfile does not install the selected OpenCode v2 preset")
+	if !strings.Contains(string(data), "# sandman installed-agents: opencode\n") || !strings.Contains(string(data), "RUN npm install -g @opencode/cli@") {
+		t.Fatal("Dockerfile does not install the OpenCode v2 package")
 	}
 }
 
@@ -37,10 +37,11 @@ func TestInitDefaultAgentSelection(t *testing.T) {
 		preserved *config.Config
 		want      string
 	}{
-		{name: "new project", want: "opencode-v2"},
-		{name: "existing v1", preserved: &config.Config{DefaultAgent: "opencode"}, want: "opencode"},
+		{name: "new project", want: "opencode"},
+		{name: "existing opencode", preserved: &config.Config{DefaultAgent: "opencode"}, want: "opencode"},
 		{name: "existing claude", preserved: &config.Config{DefaultAgent: "claude"}, want: "claude"},
-		{name: "explicit v1", opts: Options{Agent: "opencode"}, want: "opencode"},
+		{name: "explicit opencode", opts: Options{Agent: "opencode"}, want: "opencode"},
+		{name: "explicit deprecated alias", opts: Options{Agent: "opencode-v2"}, want: "opencode"},
 		{name: "explicit claude", opts: Options{Agent: "claude"}, want: "claude"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

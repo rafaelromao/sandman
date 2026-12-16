@@ -54,7 +54,8 @@ queued → running ⇄ waiting → success / failure / aborted
 | Verified current-head GitHub-hosted runner shortage, no verified replacement and no confirmed code/test failure | Stay **waiting** (`ci-shortage-recovery`): the runtime reruns the attempt's failed jobs with one request, then follows the replacement under its ordinary CI wait; spend no implementor slot or repair allowance |
 | GitHub definitively refuses the runner-shortage rerun (permission or eligibility) | Finish **failure** (`CI_RERUN_REFUSED`) naming the workflow, run, attempt, cause and next action |
 | Runner-shortage recovery reaches its 24-hour bound unresolved | Finish **failure** (`CI_RECOVERY_EXHAUSTED`) with the shortage evidence and the last rerun or lookup outcome in `ci_shortage_recovery` |
-| Merge conflict | Resume bounded repair; when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Merge conflict, or a current head behind a base that requires up-to-date branches (`BEHIND`) with no running or failing CI, unanswered live review request or retained feedback | Resume bounded repair as `merge-conflict` / `MERGE_CONFLICT`, ahead of any review request, blind round, approved merge work or request expiry (any other relaunch of a `BEHIND` head, including CI repair, retained feedback and request delivery, becomes this repair, with CI repair or feedback as its follow-up; each head gets one back-merge relaunch even when earlier work used up the allowance, and neither diagnosed CI recovery nor runner-shortage recovery reruns it); when the relaunch allowance leaves the head unchanged, stay **waiting** for external recovery (rc2 behaviour) |
+| Current head already approved, idle gate (for example `BLOCKED` or `UNKNOWN`) | Resume merge work as `implementor-work-required` / `EXTERNAL_GATE_IDLE`, never `REVIEW_REQUEST_REQUIRED`; exhaustion stays **waiting** |
 | Missing PR, or an undelivered review request when a review command is configured | Perform bounded owned-work remediation (`run.retry` reason `lifecycle-owned-work`), then failure; never invent external waiting |
 | Review request delivered by an attempt that exited non-success | Register it and stay **waiting**; spend no ordinary retry |
 | Informal-feedback relaunch leaves head, request and responses unchanged | Finish **failure** (`REVIEW_FEEDBACK_STALLED`): the evidence names the feedback (source, locator, body) and the stalled resume signature, and the next action is `sandman run --continue`; never relaunch on the same evidence |
@@ -62,7 +63,7 @@ queued → running ⇄ waiting → success / failure / aborted
 | Review-request delivery stalls with a review command configured | Finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming the `implementor-work-required` gate; exhausted delivery (the final ordinary attempt) is already terminal as `REVIEW_REQUEST_REQUIRED` |
 | Informal feedback uses up its per-head relaunch allowance | Finish **failure** (`REMEDIATION_BUDGET_EXHAUSTED`) naming the `actionable-feedback` gate with the retained feedback; an unchanged relaunch finishes `REVIEW_FEEDBACK_STALLED` as above; genuine requested changes (formal `CHANGES_REQUESTED`, the review daemon's `changes_requested` verdict or an approval override) left unrepaired finish **failure** |
 | Relaunch allowance exhausted on an expired CI wait (`CI_WAIT_TIMEOUT`) or merge-conflict repair | Stay **waiting** (`RESUME_STALLED`) |
-| Review request expires with no usable response and no active resolver | Finish **failure** (`REVIEW_REQUEST_EXPIRED`) with the retained request identity; do not spend another implementation attempt |
+| Review request expires with no usable response and no active resolver, unless the current head is `BEHIND` and is back-merged first | Finish **failure** (`REVIEW_REQUEST_EXPIRED`) with the retained request identity; do not spend another implementation attempt |
 | Review request expires while current-head CI, its matching active review Run with a live daemon, or a live-daemon quota pause is resolving | Stay **waiting**; accept eligible late current-head approval or actionable feedback before terminal expiry |
 | An earlier binary parked an expired-request hold | Reobserve it; keep waiting only while one of the same resolvers is active, otherwise finish `REVIEW_REQUEST_EXPIRED` |
 | An idle gate after owned work | Stay **waiting** (continuity hold) on an open current-head PR |
@@ -124,7 +125,7 @@ duration, abort fencing, or event-sourced lifecycle decisions.
 ### Diagnosed CI recovery
 
 A qualified CI repair stall releases execution capacity into `ci-recovery`.
-The runtime stays quiet until its next hourly attempt. Reported Actions outages
+The runtime waits ten minutes between attempts. Reported Actions outages
 skip the attempt; healthy or unreachable status allows live PR and job
 revalidation. Sandman records mutation intent before rerunning the failed job
 and confirms the replacement job and dependent quality gate by read-back.
@@ -148,6 +149,25 @@ the Run waits on `ci-shortage-recovery` instead of resuming repair. Unexplained
 failures beside the shortage do not veto the rerun; a confirmed code/test
 failure resumes ordinary repair instead.
 
+Without any shortage, a complete current-head read whose failures are
+unexplained is an ordinary `CI_FAILURE`: the implementor repairs it. A
+dependent failure (an aggregate gate that failed because of another job)
+beside an unexplained failure does not change that, because it cannot route
+the Run to shortage recovery, and a finished workflow gives the same verdict
+on every read. Only an inconclusive read waits for GitHub: a failed read, a
+job still running, a failed job without a classified failure, an unknown
+classification, contradictory identity, or a dependent failure with no
+unexplained failure beside it whose cause cannot be proven.
+
+Evidence that was read but is inconclusive does not wait for GitHub while
+current-head CI is still queued or running and the PR's failed check is not
+yet superseded, for example a cancelled run's quality gate beside a newer run
+of the same workflow. The Run waits on that CI at the ordinary cadence and
+judges the result again when it finishes: green CI continues to review and
+merge, and a failure is classified afresh. A failed read, a runner shortage or
+a replacement execution keeps its own handling, and inconclusive evidence with
+no CI running still waits for GitHub.
+
 A 24-hour window opens at the first verification. The first request is
 immediate unless githubstatus.com reports an Actions outage (an unreachable
 status page is not an outage). Immediately before each request the runtime
@@ -164,7 +184,7 @@ the existing `CI_WAIT_TIMEOUT` hold. If the replacement lookup is
 inconclusive, the runtime only re-reads inside the window. The client reports
 `already-running`, `accepted-unconfirmed` and ambiguous transport results as
 possibly committed: the runtime looks for the replacement and never repeats
-the request for that source attempt. A further request is at most hourly and
+the request for that source attempt. A further request waits at least ten minutes and
 needs fresh shortage evidence on a newer execution. A definitive permission
 or eligibility refusal ends the Run with `CI_RERUN_REFUSED`.
 
@@ -221,7 +241,9 @@ shows a matching nonterminal review Run and the review daemon is live, or the
 daemon is live with a quota pause. It then reobserves the request: current-head
 approval or actionable feedback remains usable if seen before terminalization;
 unknown verdicts and stale-head evidence do not. When no resolver remains and
-there is no usable response, it finishes with `REVIEW_REQUEST_EXPIRED`.
+there is no usable response, it finishes with `REVIEW_REQUEST_EXPIRED`. A current head that is
+`BEHIND` is the exception: it is back-merged first, because the request was for a
+head that has to be replaced.
 
 One continuity decision applies these rules to every lifecycle decision;
 the attempt loop, entry continuation and runtime observation consume its
@@ -271,8 +293,8 @@ ends on its next observation, without a relaunch, because its recorded
 read failure ends the same way once the ledger is readable again. Exhausted
 review-request delivery (the final ordinary owned-work attempt) is already
 terminal as `REVIEW_REQUEST_REQUIRED`. Merge-conflict repair, the expired CI wait
-(`CI_WAIT_TIMEOUT`) and the idle gate without a review command keep their
-waits. Newly actionable merge
+(`CI_WAIT_TIMEOUT`), the idle gate without a review command and the idle gate
+of an already approved head keep their waits. Newly actionable merge
 conflicts must not be hidden behind unchanged failed CI: conflict remediation
 takes priority, allowing integration to produce a new head
 whose checks and review must be revalidated. A continuity hold
@@ -296,11 +318,20 @@ fails closed into a wait. Exhausted remediation of unusable CI wait state
 (`CI_WAIT_STATE_ERROR`) stays terminal.
 
 A failed pull-request lookup or refresh (`gh` exit status, API 5xx, timeout,
-network error) is an external outage, not evidence about the pull request. The
-Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
-whether or not a review or CI operation was established; an established
-operation is retained with its deadline unchanged and judged only after
-GitHub answers again. Recovery is attempted hourly. Before each attempt the
+network error) does not establish an outage or the pull request's state.
+Before waiting, check githubstatus.com and retry just the failed read once
+unless it reports an outage. A successful read goes straight to normal
+lifecycle selection without replaying registration or CI actions. Otherwise
+the Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
+whether or not a review or CI operation was established. An inconclusive
+managed CI observation or a failed blind-review comment listing enters the same
+wait without the immediate retry; its first attempt is ten minutes later. The
+wait's `lookup_error` names the read: `lookup-failed` (pull-request
+lookup), `refresh-failed` (pull-request refresh), `managed-ci-read-failed` (an
+Actions read failed), `managed-ci-inconclusive` (Actions evidence was read but
+is incomplete or contradictory, or the client lacks the capability) or
+`blind-review-lookup-failed`. An established operation is retained with its
+deadline unchanged and judged only after GitHub answers again. Recovery is attempted every ten minutes. Before each attempt the
 runtime reads GitHub's health from githubstatus.com: a major or critical
 incident, or a degraded API Requests, Git Operations, Pull Requests or Actions
 component, skips the attempt; a healthy or unreachable status page lets it
@@ -312,7 +343,7 @@ does the Run finish `failure` with `GATE_LOOKUP_FAILED`. Restart rehydrates the
 window and its next attempt from the event fold; the scheduler treats the
 24-hour bound as the wait's operation deadline. `sandman run <n> --continue`
 is a new RunID: it attempts observation immediately and opens a fresh 24-hour
-window. Explicit abort ends the wait at once. The window, its hourly cadence,
+window. Explicit abort ends the wait at once. The window, its ten-minute cadence,
 the 24-hour bound, the health gate and the restart rehydration are a reusable
 recovery window (`recovery_window.go`); each recovery supplies its spec,
 health-gate components and verdicts. GitHub recovery is its first user and
@@ -444,7 +475,7 @@ is never satisfied by a pending delegated request or a daemon slot.
 Transient observation failures may retry an already-established identity-valid
 CI/review operation within its original deadline and bounded recovery budget.
 A failed pull-request lookup or refresh is a separate GitHub recovery wait and
-does not require prior operation evidence; it uses the hourly, status-gated
+does not require prior operation evidence; it uses the ten-minute, status-gated
 attempts and 24-hour bound specified above. No poll, lookup retry, admission
 delay, executor reconstruction, or restart renews an operation's authorized
 lifetime.
@@ -514,7 +545,7 @@ remains terminal even when local commits have not been pushed.
 Implementation quota waits use a validated provider reset time when the selected
 agent strategy supplies one; otherwise they retain ten-minute fallback polling.
 The review daemon keeps its separate daemon-wide quota schedule, at the review
-agent's trusted provider reset or ten-minute fallback probes. Hourly
+agent's trusted provider reset or ten-minute fallback probes. Ten-minute
 GitHub recovery attempts with the outage gate and the standalone review cycle's
 own plan also keep their schedules; the 30-second cadence changes only the
 interval between ordinary managed observations. It applies to default and new
@@ -540,7 +571,8 @@ CI that is still resolving. The request also stays waiting while its matching
 review Run is nonterminal and the daemon is live, or while a quota pause is
 active with that daemon. A confirmed request alone is not a resolver beyond its
 deadline. If those guards clear without usable current-head approval or
-actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED`; an eligible
+actionable feedback, the Run ends with `REVIEW_REQUEST_EXPIRED` (unless the head
+is `BEHIND`, which is back-merged first); an eligible
 late response observed before that terminal decision still resolves the request.
 The runtime therefore observes the retained request once more at the terminal
 decision, so an eligible approval or actionable response that becomes visible

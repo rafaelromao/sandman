@@ -226,6 +226,9 @@ func (s *runSession) resumePromptFromGate(ctx context.Context, wt sandbox.Sandbo
 func (s *runSession) recordResume(evidence map[string]any, entry bool) {
 	// The launch acts on this evidence: a repeat after it can be a stall.
 	s.lastResumeSignature = s.pendingResumeSignature
+	if s.pendingBackMergeHead != "" {
+		s.backMergedHead = s.pendingBackMergeHead
+	}
 	if stringEvidence(evidence, "gate") == gateActionableFeedback {
 		if s.feedbackAllowance == nil {
 			s.feedbackAllowance = new(reviewFeedbackAllowance)

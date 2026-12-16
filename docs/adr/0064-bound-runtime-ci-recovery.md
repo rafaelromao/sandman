@@ -19,7 +19,7 @@ would hide deterministic failures and risk duplicate mutations.
   runtime recovery only with a confirmed transient rerun receipt matching the
   current repository, issue/branch, PR, head, workflow and failed job. All other
   failures keep their existing outcomes.
-- Reuse the bounded recovery window with hourly attempts and a 24-hour deadline.
+- Reuse the bounded recovery window with attempts every ten minutes (#3084) and a 24-hour deadline.
   Skip attempts during a reported Actions outage; an unreachable status page
   is not an outage. At the deadline allow only one read-only PR/check observation
   before `CI_RECOVERY_EXHAUSTED`.
@@ -43,7 +43,7 @@ keep their existing cadence and bounds.
 A verified current-head runner acquisition failure qualifies independently of
 an implementor receipt. The runtime checks for a newer execution and confirmed
 code or test failures before sending one workflow-level failed-jobs rerun.
-The first request can run immediately; further requests are at least an hour
+The first request can run immediately; further requests are at least ten minutes
 apart and require fresh shortage evidence on a newer execution. The same
 24-hour bound and Actions outage gate apply.
 

@@ -54,6 +54,9 @@ func TestBlindReviewLookupFailureUsesGitHubRecovery(t *testing.T) {
 		if got.Action != lifecycleAwait || got.Kind != lifecycleVerdictGitHubUnavailable {
 			t.Fatalf("%s lookup failure must enter bounded GitHub recovery: %+v", status, got)
 		}
+		if got.Evidence["lookup_error"] != blindReviewLookupError {
+			t.Fatalf("%s lookup_error = %v, want %q", status, got.Evidence["lookup_error"], blindReviewLookupError)
+		}
 	}
 }
 

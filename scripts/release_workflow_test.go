@@ -334,7 +334,7 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 	for _, required := range []string{
 		`SANDMAN_FULL_REGRESSION: "1"`,
 		"tier: unit", "tier: smoke", "tier: integration", "tier: scripted", "tier: scripted-host",
-		"name: Install pinned OpenCode CLI", "opencode-ai@$(", "unshare --net",
+		"name: Install pinned OpenCode CLI", "@opencode/cli@$(", "unshare --net",
 		"name: Set up Node", "name: Set up Chromium",
 		"name: Validate prerequisites and record versions",
 		"python3 scripts/release_report.py", "if: ${{ always() }}",
@@ -444,7 +444,6 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 		"matrix:",
 		"name: Install Podman",
 		"podman machine",
-		"TestOpencodeSubagentPermissionAllowAll",
 	} {
 		if strings.Contains(workflow, forbidden) {
 			t.Errorf("native compatibility workflow must leave exhaustive coverage to Linux and the native boundary to Darwin; found %q", forbidden)
@@ -470,14 +469,12 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	}
 	// The one credential-free fixture uses the real container startup path.
 	// Keep its selection exact; broad smoke/provider E2Es must remain disabled.
-	fakePermissionsStep := `      - name: Fake subagent container permissions
-        env:
-          SANDMAN_E2E_GATES: opencode_subagent
-        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(OpencodeSubagentPermissionAllowAll|PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
+	fakePermissionsStep := `      - name: Container home isolation and build secret
+        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
 
 `
 	if strings.Count(workflow, fakePermissionsStep) != 1 {
-		t.Fatal("regular Linux CI must run exactly the credential-free subagent permission fixture")
+		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation and build secret fixtures")
 	}
 	workflow = strings.Replace(workflow, fakePermissionsStep, "", 1)
 	blindReviewContainerStep := `      - name: Blind-review default container compatibility
@@ -998,6 +995,10 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 		}
 		required[key] = scenario.Test
 	}
+	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/cmd:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
+	if required[portalBinaryScenario] == "" {
+		t.Fatal("release coverage must reject a skipped built-binary Portal continuity scenario")
+	}
 	err := filepath.WalkDir("../internal", func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -1090,6 +1091,16 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 			t.Errorf("%s must validate the caller source through a local reusable workflow", job)
 		}
 	}
+	// The release branch push and the post-merge publication must both run
+	// the same mandatory browser scenario, not just separate green suites.
+	regression := extractCIJob(t, release, "regression")
+	if !strings.Contains(regression, "uses: ./.github/workflows/full-regression-linux.yml") {
+		t.Fatal("publication must reuse the release-branch Linux regression workflow")
+	}
+	tier := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	if !strings.Contains(tier, `SANDMAN_RUN_PORTAL_BINARY_E2E: "1"`) {
+		t.Fatal("release regression must enable the built-binary Portal continuity test")
+	}
 	gate := extractCIJob(t, release, "publication-gate")
 	for _, required := range []string{"always()", "needs: [candidate, quality, regression, native]", "toJSON(needs)", "python3 scripts/publication_gate.py"} {
 		if !strings.Contains(gate, required) {
@@ -1152,9 +1163,15 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	}
 	workflow := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
-	if !strings.Contains(workflow, "npm install -g \"opencode-ai@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
+	if !strings.Contains(workflow, "npm install -g \"@opencode/cli@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
 		!strings.Contains(workflow, `["providers"]["opencode"]["cli"]`) {
 		t.Fatal("release installation and prerequisite check must match the manifest pin")
+	}
+	for _, path := range []string{"go.yml", "pr-release-validation.yml"} {
+		source := readRepositoryFile(t, "../.github/workflows/"+path)
+		if !strings.Contains(source, `npm install -g "@opencode/cli@$(`) {
+			t.Errorf("%s must install the v2 package at the manifest pin", path)
+		}
 	}
 	if model := manifest.Providers["opencode"].Model; model != "fixture/scripted" {
 		t.Fatalf("release OpenCode model %q must match the scripted model", model)

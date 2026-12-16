@@ -23,16 +23,9 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "sonnet" || cfg.EffectiveReviewModel() != "sonnet" {
-		t.Fatalf("agent/model/review_model = %q/%q/%q, want claude/sonnet/sonnet",
-			cfg.DefaultAgent, cfg.DefaultModel, cfg.EffectiveReviewModel())
-	}
-	configYAML, err := os.ReadFile(filepath.Join(dir, ".sandman", "config.yaml"))
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
-	if strings.Contains(string(configYAML), "review_agent:") || strings.Contains(string(configYAML), "review_model:") {
-		t.Fatalf("scaffold persisted derived review settings:\n%s", configYAML)
+	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "sonnet" || cfg.DefaultReviewAgent != "claude" || cfg.DefaultReviewModel != "sonnet" {
+		t.Fatalf("agent/model/review_agent/review_model = %q/%q/%q/%q, want claude/sonnet/claude/sonnet",
+			cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
@@ -60,7 +53,7 @@ func TestScaffold_ClaudeAgentScaffoldsClaudeConfigAndDockerfile(t *testing.T) {
 	}
 }
 
-func TestScaffold_ExplicitOpenCodeV1DefaultsAreUnchanged(t *testing.T) {
+func TestScaffold_ExplicitOpenCodeKeepsTheDocumentedDefaults(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}
 	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true}); err != nil {
@@ -70,14 +63,14 @@ func TestScaffold_ExplicitOpenCodeV1DefaultsAreUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.EffectiveReviewModel() != config.DefaultReviewModel {
-		t.Fatalf("opencode defaults changed: %q/%q/%q", cfg.DefaultAgent, cfg.DefaultModel, cfg.EffectiveReviewModel())
+	if cfg.DefaultAgent != config.DefaultAgent || cfg.DefaultModel != config.DefaultModel || cfg.DefaultReviewAgent != config.DefaultReviewAgent || cfg.DefaultReviewModel != config.DefaultModel {
+		t.Fatalf("opencode defaults changed: %q/%q/%q/%q", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(data), "# sandman installed-agents: opencode\n") || !strings.Contains(string(data), "RUN npm install -g opencode-ai@") {
+	if !strings.Contains(string(data), "# sandman installed-agents: opencode\n") || !strings.Contains(string(data), "RUN npm install -g @opencode/cli@") || strings.Contains(string(data), "opencode-ai") {
 		t.Fatalf("opencode Dockerfile changed:\n%s", data)
 	}
 }
@@ -212,22 +205,15 @@ func TestScaffold_ReInitWithAgentSwitchesPreservedConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "sonnet" || cfg.EffectiveReviewModel() != "sonnet" {
-		t.Fatalf("agent/model/review_model = %q/%q/%q, want claude/sonnet/sonnet",
-			cfg.DefaultAgent, cfg.DefaultModel, cfg.EffectiveReviewModel())
+	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "sonnet" || cfg.DefaultReviewAgent != "claude" || cfg.DefaultReviewModel != "sonnet" {
+		t.Fatalf("agent/model/review_agent/review_model = %q/%q/%q/%q, want claude/sonnet/claude/sonnet",
+			cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 	if cfg.Retries != 7 {
 		t.Fatalf("retries = %d, want the preserved operator value 7", cfg.Retries)
 	}
-	if !strings.Contains(out.String(), "Updated .sandman/config.yaml: agent=claude, model=sonnet") {
+	if !strings.Contains(out.String(), "Updated .sandman/config.yaml: agent=claude, model=sonnet, review_agent=claude, review_model=sonnet") {
 		t.Fatalf("init output = %q, want the config update line", out.String())
-	}
-	configYAML, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(configYAML), "review_agent:") || strings.Contains(string(configYAML), "review_model:") {
-		t.Fatalf("re-init persisted derived review settings:\n%s", configYAML)
 	}
 	if err := ValidateDockerfileMetadata(dir, "generic", cfg.DefaultAgent, []string{"claude"}); err != nil {
 		t.Fatalf("re-initialised Dockerfile does not match config: %v", err)
@@ -246,7 +232,7 @@ func TestScaffold_ReInitWithAgentSwitchesPreservedConfig(t *testing.T) {
 	}
 }
 
-func TestScaffold_ReInitPreservesExplicitReviewModel(t *testing.T) {
+func TestScaffold_ReInitKeepsSeparatelyChosenReviewAgent(t *testing.T) {
 	dir := t.TempDir()
 	s := &Scaffolder{}
 	if err := s.Scaffold(dir, Options{BuildTools: "generic"}, &fakePrompter{confirm: true}); err != nil {
@@ -257,20 +243,23 @@ func TestScaffold_ReInitPreservesExplicitReviewModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.SetValue("review_model", "openai/gpt-5"); err != nil {
+	if err := cfg.SetValue("review_agent", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetValue("review_model", "sonnet"); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.Save(configPath, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "claude", Model: "opus"}, &fakePrompter{confirm: true}); err != nil {
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode", Model: "opencode/fast"}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err = config.Load(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DefaultAgent != "claude" || cfg.DefaultModel != "opus" || cfg.EffectiveReviewModel() != "openai/gpt-5" {
-		t.Fatalf("agent/model/review_model = %q/%q/%q, want claude/opus/openai/gpt-5", cfg.DefaultAgent, cfg.DefaultModel, cfg.EffectiveReviewModel())
+	if cfg.DefaultAgent != "opencode" || cfg.DefaultModel != "opencode/fast" || cfg.DefaultReviewAgent != "claude" || cfg.DefaultReviewModel != "sonnet" {
+		t.Fatalf("agent/model/review_agent/review_model = %q/%q/%q/%q, want opencode/opencode/fast/claude/sonnet", cfg.DefaultAgent, cfg.DefaultModel, cfg.DefaultReviewAgent, cfg.DefaultReviewModel)
 	}
 }

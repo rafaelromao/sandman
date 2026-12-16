@@ -41,6 +41,13 @@ to the helpers as one quoted argument. Never substitute another command.
    the standalone review cycle. Do not create, edit, or delete review state
    files. Do not write lifecycle, await, dependency, terminal, or event state.
 
+A pull request that GitHub reports `BEHIND`, `DIRTY` or `CONFLICTING` needs
+its base branch merged first: that merge replaces the head, so a review of it
+would be wasted. The helper refuses with `back-merge-required` and posts
+nothing. The caller then loads `sandman-back-merge`, pushes the new head and
+requests its review once the required checks allow it. A current-head approval
+does not remove the need for the merge.
+
 If validation, guarded delivery, or confirmation fails, return the concrete
 delivery refusal and do not post a replacement request. `REVIEW_TIMEOUT` is
 run context supplied by the caller; it is not shared skill state and this

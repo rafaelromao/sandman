@@ -10,10 +10,7 @@ import (
 func TestDockerfileAgentExpectations_DependOnlyOnTheRunAgent(t *testing.T) {
 	cfg := &config.Config{
 		DefaultAgent: "opencode",
-		Agents: map[string]config.Agent{
-			"reviewer": {Preset: "claude", Model: "haiku"},
-			"mine":     {Command: "mine run"},
-		},
+		Agents:       map[string]config.Agent{"claude": {Model: "haiku"}},
 	}
 	resolve := func(name string) config.Agent {
 		t.Helper()
@@ -32,8 +29,6 @@ func TestDockerfileAgentExpectations_DependOnlyOnTheRunAgent(t *testing.T) {
 		{name: "default agent run checks the default-agent header", runAgent: "opencode", wantDefault: "opencode", wantRequired: []string{"opencode"}},
 		{name: "empty request agent means the default agent", runAgent: "", wantDefault: "opencode", wantRequired: []string{"opencode"}},
 		{name: "another preset ignores the default agent", runAgent: "claude", wantDefault: "", wantRequired: []string{"claude"}},
-		{name: "custom agent requires its preset only", runAgent: "reviewer", wantDefault: "", wantRequired: []string{"claude"}},
-		{name: "preset-less agent requires nothing", runAgent: "mine", wantDefault: "", wantRequired: nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

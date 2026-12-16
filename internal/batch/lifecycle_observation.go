@@ -34,6 +34,7 @@ type lifecycleVerdict struct {
 	Kind             lifecycleVerdictKind
 	ImplementorWork  bool
 	ciRepairRequired bool
+	backMerge        bool
 	ciExecutionID    string
 }
 
@@ -60,8 +61,9 @@ type lifecycleObservation interface {
 
 type lifecycleObserver struct {
 	*runSession
-	outcomes     continuityTable
-	ciRecoveryPR *github.PR
+	outcomes        continuityTable
+	ciRecoveryPR    *github.PR
+	initialRecovery *githubRecovery
 	// managedCIShortage is the verified current-head runner shortage the
 	// latest decision observed; the runtime may recover it instead of
 	// relaunching the implementor.
@@ -75,11 +77,15 @@ type lifecycleObserver struct {
 }
 
 type managedCIFailureObservation struct {
-	Repository           string
-	Source               *github.ManagedCIExecution
-	Replacement          *github.ManagedCIExecution
-	IndependentFailure   bool
-	Unknown              bool
+	Repository         string
+	Source             *github.ManagedCIExecution
+	Replacement        *github.ManagedCIExecution
+	IndependentFailure bool
+	Unknown            bool
+	// ReadFailed reports that a GitHub read behind an Unknown observation
+	// failed, as opposed to evidence that was read but is incomplete,
+	// contradictory or needs a client capability that is absent.
+	ReadFailed           bool
 	ReplacementFailures  []github.ManagedCIFailureEvidence
 	ReplacementShortages []github.ManagedCIFailureEvidence
 	SourceFailures       []github.ManagedCIFailureEvidence
@@ -90,6 +96,14 @@ type managedCIFailureObservation struct {
 	VerifiedShortage bool
 	ShortageFailures []github.ManagedCIFailureEvidence
 }
+
+// lookup_error values of a github-unavailable wait whose managed CI
+// observation is unknown: a GitHub read failed, or the evidence read is
+// inconclusive (issue #3086).
+const (
+	managedCIReadFailedLookupError   = "managed-ci-read-failed"
+	managedCIInconclusiveLookupError = "managed-ci-inconclusive"
+)
 
 type managedCILifecycleObservation struct {
 	PR                 *github.PR
@@ -130,8 +144,9 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				result.Failure.Unknown = true
 			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
 				ctx, result.PR.Number,
-			); identityErr != nil ||
-				identity.PullRequest != result.PR.Number ||
+			); identityErr != nil {
+				result.Failure.Unknown, result.Failure.ReadFailed = true, true
+			} else if identity.PullRequest != result.PR.Number ||
 				identity.BaseRefName != result.PR.BaseRefName ||
 				!strings.EqualFold(identity.HeadSHA, result.PR.HeadRefOid) ||
 				result.Failure.Repository != "" &&
@@ -212,7 +227,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 				} else if errors.Is(err, github.ErrManagedCIPullRequestChanged) {
 					s.invalidateManagedCIIdentity(&result, err)
 				} else if err != nil {
-					result.Failure.Unknown = true
+					result.Failure.Unknown, result.Failure.ReadFailed = true, true
 				}
 			}
 		}
@@ -228,7 +243,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			if len(sourceFailures) > 0 {
 				readJobs, err := reader.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
 				if err != nil {
-					result.Failure.Unknown = true
+					result.Failure.Unknown, result.Failure.ReadFailed = true, true
 					result.Failure.IndependentFailure = result.ReplacementFailure != nil
 					result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
 					return result
@@ -265,6 +280,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 		name, repoErr := s.deps.githubClient.RepoName(ctx)
 		if repoErr != nil || strings.TrimSpace(name) == "" {
 			result.Failure.Unknown = true
+			result.Failure.ReadFailed = repoErr != nil
 			return false, true
 		}
 		result.Failure.Repository = strings.TrimSpace(name)
@@ -302,6 +318,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 	}
 	if refreshErr != nil || !managedCIRefreshedExecutionMatches(retained, current) {
 		result.Failure.Unknown = true
+		result.Failure.ReadFailed = result.Failure.ReadFailed || refreshErr != nil
 		return false, true
 	}
 	result.Failure.Repository = current.Repository
@@ -343,6 +360,7 @@ func (s *lifecycleObserver) applyRetainedManagedCIDiagnosis(
 	diagnosis := s.observeRetainedManagedCIExecutionFailure(ctx, execution)
 	if diagnosis.Unknown || diagnosis.Replacement == nil {
 		result.Failure.Unknown = true
+		result.Failure.ReadFailed = result.Failure.ReadFailed || diagnosis.ReadFailed
 		return false
 	}
 	result.Failure.Repository = diagnosis.Repository
@@ -451,7 +469,7 @@ func (s *runSession) observeManagedCIFailure(
 	if strings.TrimSpace(repository) == "" {
 		name, err := s.deps.githubClient.RepoName(ctx)
 		if err != nil {
-			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil}
+			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil}
 		}
 		repository = strings.TrimSpace(name)
 	}
@@ -482,7 +500,9 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	}
 	failures, err := observer.DiagnoseManagedCIExecutionFailure(ctx, execution)
 	if err != nil {
-		return managedCIFailureObservation{Repository: execution.Repository, Unknown: ctx.Err() == nil}
+		return managedCIFailureObservation{
+			Repository: execution.Repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil,
+		}
 	}
 	diagnosis := github.ManagedCIObservation{
 		Replacement: &execution, ReplacementFailures: failures,
@@ -656,6 +676,7 @@ func classifyManagedCIFailureEvidence(
 ) managedCIFailureObservation {
 	if err != nil {
 		uncertain := managedCIUncertainFailureObservation(repository, request, observation)
+		uncertain.ReadFailed = true
 		if _, verifiedShortage, _ := managedCISourceFailureKinds(observation.Failures); verifiedShortage &&
 			uncertain.Source != nil && observation.Replacement != nil &&
 			managedCIReplacementFollows(observation.Source, *observation.Replacement) {
@@ -698,7 +719,15 @@ func classifyManagedCIFailureEvidence(
 		managedCIDependentFailuresMatchShortage(observation.Failures, observation.SourceJobs)
 	// An unproven aggregate cause is not attributed to the shortage. It also
 	// cannot veto following a separately verified same-head replacement.
-	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage {
+	// Beside a completely read unexplained failure, and with no shortage at
+	// all, the aggregate cause cannot route the Run to shortage recovery, so
+	// the observation is conclusive: the PR's failed rollup takes ordinary
+	// repair rather than waiting on a verdict a finished workflow never
+	// changes (issue #3086).
+	unexplainedWithoutShortage := sourceFailureEvidenceComplete &&
+		managedCIHasUnexplainedFailure(observation.Failures)
+	if dependentClassification && !dependentFailuresMatchShortage && !verifiedShortage &&
+		!unexplainedWithoutShortage {
 		return managedCIUncertainFailureObservation(repository, request, observation)
 	}
 	if !verifiedShortage || !replacementFollows {
@@ -780,6 +809,15 @@ func managedCISourceFailureKinds(
 		}
 	}
 	return independent, shortage, dependent
+}
+
+func managedCIHasUnexplainedFailure(failures []github.ManagedCIFailureEvidence) bool {
+	for _, failure := range failures {
+		if failure.Classification == github.ManagedCIUnexplainedFailure {
+			return true
+		}
+	}
+	return false
 }
 
 func managedCIConfirmedReplacementFailures(
@@ -1354,6 +1392,10 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 			return verdict
 		}
 	}
+	o.initialRecovery = nil
+	if !recovering && !recoveryUnknown && !request.UsageLimitReached {
+		o.initialRecovery = &recovery
+	}
 	verdict := o.decideLifecycleForAttempt(
 		ctx,
 		request.WorkDir,
@@ -1365,6 +1407,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		request.AfterAgentAttempt,
 		request.CIRerunAction,
 	)
+	o.initialRecovery = nil
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
 	if (o.managedCIIdentityChanged || o.retiredAwaitCI) && verdict.Action == lifecycleAwait {
@@ -1519,7 +1562,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 					}
 					if recovering {
 						// A GitHub recovery wait selected here has not been
-						// persisted: record its window before the hourly
+						// persisted: record its window before the scheduled
 						// sleep, so a restart cannot reopen the 24-hour
 						// bound. Persist it as observed, with the retained
 						// operation and its original deadline. Every other
@@ -1560,7 +1603,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 			interval = plan[index]
 		}
 		if next, ok := githubRecoveryNextAttempt(verdict.Evidence); ok {
-			// Sleep until the next hourly recovery attempt.
+			// Sleep until the next recovery attempt.
 			interval = max(next.Sub(o.runtimeNow()), 0)
 		} else if next, ok := ciRecoveryNextAttempt(verdict.Evidence); ok {
 			interval = max(next.Sub(o.runtimeNow()), 0)
@@ -1682,6 +1725,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	allowanceRound := o.knownRoundRequest(resolvedRepairRound(signature, repairRound(verdict.Evidence, o.decisionPRHead)), knownSignature, stalled)
 	o.pendingResumeSignature = signature
 	o.pendingResumeRound = allowanceRound
+	o.pendingBackMergeHead = ""
+	if verdict.backMerge {
+		o.pendingBackMergeHead = o.decisionPRHead
+	}
 	if adopted := adoptedRepairRound(o.lastResumeRound, allowanceRound); adopted != "" {
 		o.lastResumeRound = adopted
 	}
@@ -1778,7 +1825,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		used = 0
 	}
 	repeated := signature == o.lastResumeSignature && stallsOnRepeat(verdict.Evidence)
-	if !repeated && used < o.resumeCapFor() {
+	// The base can advance after other work has used up the head's relaunches;
+	// the back-merge still gets one of its own.
+	backMergeOwed := verdict.backMerge && o.backMergedHead != o.decisionPRHead
+	if !repeated && (used < o.resumeCapFor() || backMergeOwed) {
 		return verdict
 	}
 	cause := causeExhausted
@@ -1823,7 +1873,8 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 
 func finalOwnedWorkContinuityRow(evidence map[string]any, reviewCommand string) continuityRow {
 	reason := continuityOutcomeReason(evidence, causeExhausted)
-	if reason == idleGateReason &&
+	approved, _ := evidence[approvedHeadKey].(bool)
+	if reason == idleGateReason && !approved &&
 		(strings.TrimSpace(reviewCommand) != "" || !idleGateAwaitsReview(evidence)) {
 		reason = implementorActionRequiredReason
 	}

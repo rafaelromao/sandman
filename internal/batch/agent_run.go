@@ -57,7 +57,6 @@ type AgentRun struct {
 	// permissionMode is the operator-configured agent permission mode ("" for
 	// the preset's built-in permission handling).
 	permissionMode          string
-	opencodePermissionMode  string
 	sessionName             string
 	sandbox                 sandbox.Sandbox
 	status                  string
@@ -280,7 +279,15 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 
 	// The strategy is the only source of agent-specific behaviour for the
 	// launch; see agentStrategy.
-	strategy := strategyFor(r.preset, command)
+	strategy := strategyFor(r.preset)
+	if strategy == nil {
+		// Config loading admits only built-in presets, so an agent without a
+		// strategy was assembled by a caller; there is no passthrough to run
+		// its command with.
+		r.status = "failure"
+		r.operationalError = fmt.Errorf("agent preset %q has no launch strategy", r.preset)
+		return r.Result()
+	}
 	quota, err := r.loadQuotaVocabulary()
 	if err != nil {
 		// A phrase file that does not load would misclassify the launch's
@@ -325,7 +332,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		r.status = "failure"
 		return r.Result()
 	}
-	renderedCmd, err = r.prependEnv(strategy, renderedCmd)
+	renderedCmd, err = r.prependEnv(renderedCmd)
 	if err != nil {
 		// The typed *shellenv.InvalidKeyError from shellenv.Build is
 		// intentionally not surfaced to the run result: the run is
@@ -391,25 +398,15 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		}
 	})
 	usageLines := newUsageLimitStreams(strategy.UsageLimitRule(quota), r.usageLimit)
-	// Unparsed records are classified only for a launch that serves no work
-	// item (a review, the quota probe or another prompt-only run): a
-	// recognised limit would change an implementation Run's admission and
-	// lifecycle selection.
-	var usageRecords usageLimitStreams
-	if r.issue == nil {
-		usageRecords = newUsageLimitStreams(strategy.UsageLimitRecordRule(quota), r.usageLimit)
-	}
 	stdout := io.Writer(os.Stdout)
 	stderr := io.Writer(os.Stderr)
 	if detector != nil {
 		stdout = io.MultiWriter(stdout, detector)
 		stderr = io.MultiWriter(stderr, detector)
 	}
-	for _, streams := range []usageLimitStreams{usageLines, usageRecords} {
-		if streams.stdout != nil {
-			stdout = io.MultiWriter(stdout, streams.stdout)
-			stderr = io.MultiWriter(stderr, streams.stderr)
-		}
+	if usageLines.stdout != nil {
+		stdout = io.MultiWriter(stdout, usageLines.stdout)
+		stderr = io.MultiWriter(stderr, usageLines.stderr)
 	}
 	parsedStdout, parsedStderr := strategy.NewOutputParsers(r.warningWriter(), quota)
 	persistSessionsAsObserved(strategy, r, parsedStdout, parsedStderr)
@@ -481,7 +478,6 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		detector.Flush()
 	}
 	usageLines.Flush()
-	usageRecords.Flush()
 	if detector != nil && detector.Triggered() {
 		r.contextExhausted = true
 		r.status = "failure"
@@ -498,7 +494,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		if ctx.Err() == nil && attemptCtx.Err() == nil {
 			renderedCmd, err = render("", true)
 			if err == nil {
-				renderedCmd, err = r.prependEnv(strategy, renderedCmd)
+				renderedCmd, err = r.prependEnv(renderedCmd)
 			}
 			if err == nil {
 				fallbackUsed = true
@@ -541,13 +537,6 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 			}
 			return r.Result()
 		}
-	}
-	if usageRecords.Triggered() && ctx.Err() == nil {
-		// A wrapper around the agent can exit zero after the provider
-		// refused the launch, so the record counts whatever the status.
-		r.usageLimitReached = true
-		r.status = "failure"
-		return r.Result()
 	}
 	if execErr != nil {
 		r.usageLimitReached = ctx.Err() == nil &&
@@ -598,17 +587,14 @@ func (r *AgentRun) persistSession(kind agentSessionKind, sessionID string) {
 }
 
 // prependEnv returns command prefixed with `export KEY=VALUE; ...` entries
-// for the environment the strategy exports for this launch (for example, the
-// OpenCode strategy drops its built-in OPENCODE_PERMISSION allow-list from
-// runs that keep permission prompts). The *shellenv.InvalidKeyError returned
-// by shellenv.Build is propagated unchanged so the caller can surface a
-// typed failure.
-func (r *AgentRun) prependEnv(strategy agentStrategy, command string) (string, error) {
+// for the environment this launch exports. The *shellenv.InvalidKeyError
+// returned by shellenv.Build is propagated unchanged so the caller can surface
+// a typed failure.
+func (r *AgentRun) prependEnv(command string) (string, error) {
 	env := make(map[string]string, len(r.env)+2)
 	for key, value := range r.env {
 		env[key] = value
 	}
-	env = strategy.LaunchEnv(env, r.opencodePermissionMode, command)
 	if guard, ok := r.sandbox.(sandbox.AgentGitGuardProvider); ok {
 		guardDir, err := guard.AgentGitGuardPath()
 		if err != nil {

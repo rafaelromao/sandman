@@ -20,11 +20,18 @@ branch in the run loop, the orchestrator, the review daemon, and the scaffold.
 
 ## Decision
 
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> OpenCode v2 becomes the single `opencode` preset. Custom providers, custom
+> commands, the passthrough strategy and the `builtInCommand` switch were
+> removed: `strategyFor(preset)` takes only a preset and returns the full
+> built-in strategy, and a preset without a strategy fails the launch. Read the
+> custom-command and passthrough remarks below as history.
+
 > Amended by [ADR-0065](0065-deliver-prompts-on-stdin-and-bound-review-relaunch-loops.md):
 > built-in commands read the prompt on stdin, a former built-in command still
 > means built-in, and launches of a custom OpenCode command that serve no work
 > item also recognise the raw usage-limit record.
->
+
 **Agent strategy seam.** Agent-specific run-loop behaviour lives behind one
 `agentStrategy` interface in `internal/batch`, selected once per launch by
 `strategyFor(preset, command)`: command flags (model, variant), the launch
@@ -104,14 +111,6 @@ falls back to the account's most expensive model, while `opencode` keeps
 deferring to its CLI. `review_model` defaults to the review
 agent's preset default, and a review agent override that changes preset never
 inherits a model configured for another provider.
-
-> **Later change (annotated 2026-12-11, #3077):** Delegated reviews use the
-> configured `agent`, selected only through `sandman init --agent`; neither
-> `sandman run` nor `sandman review` accepts an `--agent` override, and
-> `sandman config set agent` is rejected. An unset `review_model` follows
-> that agent's preset default (preset-less custom agents retain the historical
-> fallback); an explicit `review_model` remains independent and is validated
-> against the configured agent. Legacy `review_agent` YAML is ignored.
 
 **The scaffold installs the default agent through the installer table.** The
 Dockerfile's `installed-agents` header lists the installed presets, and

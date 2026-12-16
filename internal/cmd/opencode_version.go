@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var opencodePinRe = regexp.MustCompile(`(?m)^RUN\s+npm install -g (?:opencode-ai|@opencode/cli)@([A-Za-z0-9._\-+]+)\s*$`)
+var opencodePinRe = regexp.MustCompile(`(?m)^RUN\s+npm install -g @opencode/cli@([A-Za-z0-9._\-+]+)\s*$`)
 
 func ParseOpencodePinFromDockerfile(content string) (string, bool) {
 	match := opencodePinRe.FindStringSubmatch(content)
@@ -72,7 +72,8 @@ func FormatMismatchWarning(hostVersion, sandboxVersion, repoRoot string) string 
 // resolved default when sandboxFlag is empty. repoRoot is the
 // host-absolute repository path used to locate .sandman/Dockerfile.
 func warnOpencodeVersionMismatch(cmd *cobra.Command, agentName, sandboxFlag, repoRoot string, cfg *config.Config) {
-	if agentName != "opencode" && agentName != "opencode-v2" {
+	agentName = config.CanonicalAgentName(agentName)
+	if agentName != config.OpenCodeAgent {
 		return
 	}
 	sandboxMode := strings.TrimSpace(sandboxFlag)

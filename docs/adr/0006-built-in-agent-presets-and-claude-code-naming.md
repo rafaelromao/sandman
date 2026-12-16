@@ -19,10 +19,10 @@ We will model built-in agent providers as first-class presets keyed by `opencode
 3. Sandman no longer supports repo-local custom providers in `.sandman/config.yaml`.
 4. User-facing and domain-facing text will use only supported built-in agent names.
 
-> **Later change (annotated 2026-12-11, #3077):** Agent selection is now
-> performed only with `sandman init --agent`; `sandman run --agent` and
-> `sandman review --agent` are not available. See ADR-0056 for the shared
-> implementation/review agent decision.
+> **Later decision (accepted in [ADR-0070](0070-single-opencode-preset-and-no-custom-agent-providers.md)):**
+> The supported presets become `opencode` (OpenCode v2) and `claude`, and custom
+> agent providers and custom agent commands were removed: a config that still
+> uses one fails to load with the config-contract error.
 
 ## Consequences
 

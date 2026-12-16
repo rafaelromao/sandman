@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +31,7 @@ func TestBuiltInCommands_DeliverLargePromptOnStdin(t *testing.T) {
 	if len(task) <= 128*1024 {
 		t.Fatalf("test prompt is only %d bytes", len(task))
 	}
-	binaries := map[string]string{"opencode": "opencode", "opencode-v2": "opencode", "claude": "claude"}
+	binaries := map[string]string{"opencode": "opencode", "claude": "claude"}
 	for name, preset := range config.BuiltInAgentPresets {
 		binary, ok := binaries[name]
 		if !ok {
@@ -82,40 +81,5 @@ func TestBuiltInCommands_DeliverLargePromptOnStdin(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// TestFormerBuiltInCommandKeepsBuiltInLaunchBehaviour covers a config that
-// still spells out the claude command which passed the prompt as an argument.
-func TestFormerBuiltInCommandKeepsBuiltInLaunchBehaviour(t *testing.T) {
-	preset := config.BuiltInAgentPresets["claude"]
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	content := "agents:\n  claude:\n    command: >-\n      " + preset.FormerCommands[0] + "\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent, err := cfg.ResolveAgentProvider("claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	startOpts, err := buildStartOptions(agent, lookupEnvFrom(map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sentinel"}))
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(startOpts.PassEnv, "CLAUDE_CODE_OAUTH_TOKEN") {
-		t.Fatalf("PassEnv = %v, want the preset's credential", startOpts.PassEnv)
-	}
-	if len(credentialFiles(agent)) == 0 {
-		t.Fatal("credential files are not reconciled")
-	}
-	strategy := strategyFor(agent.Preset, agent.Command)
-	if !strategy.AwaitsUsageLimit() || strategy.ModelFlag("sonnet", "") == "" {
-		t.Fatalf("launch strategy treats the former command as custom: %#v", strategy)
 	}
 }

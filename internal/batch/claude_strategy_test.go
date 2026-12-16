@@ -35,7 +35,7 @@ const claudeUsageLimitResult = `{"duration_api_ms":0,"stop_reason":"stop_sequenc
 
 func TestClaudeStrategy_ExtractsResetFromTerminalResult(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
-	strategy := claudeStrategy{builtInCommand: true}
+	strategy := claudeStrategy{}
 	stdout, stderr := strategy.NewOutputParsers(io.Discard, agentquota.Default())
 	stdout.setDestination(io.Discard)
 	result := strings.Replace(claudeUsageLimitResult, "resets 3pm (America/Sao_Paulo)", "resets 9:37am (America/Sao_Paulo)", 1)
@@ -230,7 +230,7 @@ func TestClaudeStrategy_RejectsUntrustworthyResetEvidence(t *testing.T) {
 			},
 		},
 	}
-	strategy := claudeStrategy{builtInCommand: true}
+	strategy := claudeStrategy{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			testNow := tt.now
@@ -255,25 +255,6 @@ func TestClaudeStrategy_RejectsUntrustworthyResetEvidence(t *testing.T) {
 			got := strategy.UsageLimitResetAt(stdout, stderr, testNow)
 			if !got.Equal(tt.want) {
 				t.Fatalf("reset = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestStrategiesWithoutResetSupportUseFallback(t *testing.T) {
-	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name     string
-		strategy agentStrategy
-	}{
-		{name: "custom Claude command", strategy: strategyFor("claude", "claude -p {{.PromptFile}}")},
-		{name: "custom OpenCode command", strategy: strategyFor("opencode", "opencode-wrapper {{.PromptFile}}")},
-		{name: "custom OpenCode v2 command", strategy: strategyFor("opencode-v2", "opencode2-wrapper {{.PromptFile}}")},
-		{name: "passthrough", strategy: strategyFor("custom", "custom-agent")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.strategy.UsageLimitResetAt(nil, nil, now); !got.IsZero() {
-				t.Fatalf("unsupported strategy reset = %v, want no reset evidence", got)
 			}
 		})
 	}
@@ -335,7 +316,6 @@ func runClaudeLaunch(t *testing.T, configure func(*AgentRun), results ...opencod
 	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Claude"}, "42-claude", sb, paths.NewLayout(&config.Config{}, root))
 	run.preset = agent.Preset
 	run.env = agent.Env
-	run.opencodePermissionMode = agent.OpencodePermissionMode
 	run.runID = "run-1"
 	run.batchID = "batch-1"
 	run.runFolder = filepath.Join(root, "run")
@@ -546,20 +526,16 @@ func TestAgentRun_ClaudeWithoutDenialsReportsNone(t *testing.T) {
 }
 
 // Only Claude Code takes a permission mode or a scoped edit allowance from the
-// command line; other agents and custom commands launch exactly as before.
+// command line; OpenCode reads its permissions from its own configuration.
 func TestPermissionFlagIsClaudeOnly(t *testing.T) {
-	claude := config.BuiltInAgentPresets["claude"].Command
-	opencode := config.BuiltInAgentPresets["opencode"].Command
 	for _, tc := range []struct {
-		name, preset, command, wantScope, wantMode string
+		name, preset, wantScope, wantMode string
 	}{
-		{name: "claude", preset: "claude", command: claude, wantScope: "--allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk", wantMode: "--permission-mode 'acceptEdits'"},
-		{name: "claude custom command", preset: "claude", command: `claude -p "$(cat {{.PromptFile}})"`},
-		{name: "opencode", preset: "opencode", command: opencode},
-		{name: "custom provider", preset: "", command: "my-agent {{.PromptFile}}"},
+		{name: "claude", preset: "claude", wantScope: "--allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk", wantMode: "--permission-mode 'acceptEdits'"},
+		{name: "opencode", preset: "opencode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			strategy := strategyFor(tc.preset, tc.command)
+			strategy := strategyFor(tc.preset)
 			if got := strategy.PermissionFlag("", ".sandman"); got != tc.wantScope {
 				t.Fatalf("PermissionFlag(scope) = %q, want %q", got, tc.wantScope)
 			}
