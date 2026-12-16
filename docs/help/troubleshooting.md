@@ -40,7 +40,7 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 - Confirm `.sandman/Dockerfile` exists. If not, re-run `sandman init` to scaffold it.
 - Confirm the chosen runtime (`podman` or `docker`) is on `PATH` and the sandbox user has permission to run containers.
 - Confirm `keychain_auth: false` on the active agent preset. **Keychain auth is explicitly rejected in container mode** — see [Agent Compatibility > Container auth model](../usage/agent-compatibility.md#container-auth-model).
-- `scaffold metadata drift: Dockerfile installed-agents [...] does not include agent "claude"` means the run's agent is not installed in the image. Re-run `sandman init --agent claude`, or add the agent's install line and list it in the `# sandman installed-agents:` header (see [Scaffolding > Agents in the image](../usage/scaffolding.md#agents-in-the-image)).
+- `scaffold metadata drift: Dockerfile installed-agents [...] does not include agent "claude"` means the run's agent is not installed in the image. Re-run `sandman init --install-agents opencode,claude` (list every agent the image should install), or add the agent's install line and list it in the `# sandman installed-agents:` header (see [Scaffolding > Agents in the image](../usage/scaffolding.md#agents-in-the-image)).
 
 ## Claude Code runs fail in containers
 

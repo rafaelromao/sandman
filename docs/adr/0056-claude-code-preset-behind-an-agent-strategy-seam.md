@@ -121,6 +121,12 @@ default agent; a run on another agent does not depend on the default agent.
 An explicit `init --agent` on an existing project switches the preserved
 config's default agent and models to that preset.
 
+> **Later decision (accepted in [ADR-0071](0071-repository-chosen-installed-agents-and-owned-model-providers.md)):**
+> The repository chooses the installed agents with `init --install-agents`; the
+> scaffold installs every chosen agent and no longer writes or reads the
+> `default-agent` header, and the installed agents are enforced at every entry
+> point in container modes.
+
 **Skills are bridged by symlink.** Claude Code discovers skills only under
 `~/.claude/skills/<name>/SKILL.md`. Skill sync keeps writing the shared tree
 to `~/.agents/skills/sandman` and links `~/.claude/skills/sandman` and

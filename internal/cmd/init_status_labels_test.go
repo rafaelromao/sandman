@@ -68,7 +68,7 @@ func runInit(t *testing.T, dir, stdin string, labeler *initLabeler, args ...stri
 		opts = append(opts, WithLabelEnsurer(labeler))
 	}
 	installInitHostVersion(t, "2.1.2")
-	opts = append(opts, WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+	opts = append(opts, WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 
 	var out, errOut bytes.Buffer
 	cmd := NewInitCmd(opts...)

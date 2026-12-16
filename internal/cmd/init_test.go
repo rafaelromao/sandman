@@ -32,6 +32,10 @@ func installInitHostVersion(t *testing.T, output string) {
 // whatever the machine running the test has installed.
 func hermeticHostVersion(string) (string, error) { return "", os.ErrNotExist }
 
+// hermeticHostAgentOnPath reports no agent CLI on the PATH, so init installs
+// only the configured agents whatever the machine running the tests has.
+func hermeticHostAgentOnPath(string) bool { return false }
+
 // hermeticAssetAvailable confirms no release asset, so a test never reaches the
 // network: init keeps the bundled pins unless the test injects its own lookup.
 func hermeticAssetAvailable(string) (bool, error) { return false, errors.New("no network in tests") }
@@ -39,7 +43,7 @@ func hermeticAssetAvailable(string) (bool, error) { return false, errors.New("no
 func newInitCommandForTest(t *testing.T) *cobra.Command {
 	t.Helper()
 	installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion("opencode"))
-	return NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+	return NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 }
 
 // initMiseInstall is the fail-fast mise install `sandman init` scaffolds.
@@ -202,7 +206,7 @@ func TestInit_OpenCodeHostGenerations(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, "opencode v"+tc.version)
-			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 			var stderr bytes.Buffer
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&stderr)
@@ -416,8 +420,8 @@ func TestInit_GenericBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "# sandman build-tools: generic") {
 		t.Fatalf("Dockerfile missing build-tools metadata, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "# sandman default-agent: opencode") {
-		t.Fatalf("Dockerfile missing default-agent metadata, got:\n%s", dockerfile)
+	if strings.Contains(dockerfile, "default-agent") {
+		t.Fatalf("Dockerfile must not carry a default-agent header, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", dockerfile)
@@ -1490,7 +1494,7 @@ func TestInit_ModelSettingsForEveryBuiltInAgent(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+			cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(""))
 			cmd.SetArgs([]string{"--build-tools", "generic", "--agent", agent, "--model", "implementation-model", "--variant", "high", "--review-model", "review-model", "--review-variant", "  low  "})
@@ -1517,7 +1521,7 @@ func TestInit_IndependentReviewSettings(t *testing.T) {
 			t.Run(agent+"/"+setting, func(t *testing.T) {
 				t.Chdir(t.TempDir())
 				installInitHostVersion(t, scaffold.DefaultBuiltInAgentVersion(agent))
-				cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable))
+				cmd := NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 				cmd.SetOut(&bytes.Buffer{})
 				cmd.SetIn(strings.NewReader(""))
 				args := []string{"--build-tools", "generic", "--agent", agent}
@@ -1567,5 +1571,97 @@ func TestInit_ReviewSettingsPreserveExistingConfig(t *testing.T) {
 	}
 	if cfg.DefaultModel != "original" || cfg.Variant != "high" || cfg.DefaultReviewModel != "original-review" || cfg.ReviewVariant != "low" {
 		t.Fatalf("preserved config changed: implementation=%q/%q review=%q/%q", cfg.DefaultModel, cfg.Variant, cfg.DefaultReviewModel, cfg.ReviewVariant)
+	}
+}
+
+// runInitInstallAgents runs `sandman init --build-tools generic` with args in a
+// fresh directory and returns the directory, its stderr and the error.
+func runInitInstallAgents(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	t.Chdir(dir)
+	cmd := newInitCommandForTest(t)
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetArgs(append([]string{"--build-tools", "generic"}, args...))
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func TestInit_InstallAgentsFlagIsRepeatableAndCommaSeparated(t *testing.T) {
+	for name, args := range map[string][]string{
+		"comma separated": {"--agent", "opencode", "--install-agents", "opencode,claude"},
+		"repeated":        {"--agent", "opencode", "--install-agents", "opencode", "--install-agents", "claude"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			out, err := runInitInstallAgents(t, dir, args...)
+			if err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dockerfile := string(data)
+			for _, want := range []string{
+				"# sandman installed-agents: opencode, claude\n",
+				"RUN npm install -g @opencode/cli@",
+				"RUN npm install -g @anthropic-ai/claude-code@",
+			} {
+				if !strings.Contains(dockerfile, want) {
+					t.Errorf("Dockerfile missing %q:\n%s", want, dockerfile)
+				}
+			}
+			if strings.Contains(dockerfile, "default-agent") {
+				t.Errorf("Dockerfile must not carry a default-agent header:\n%s", dockerfile)
+			}
+			if !strings.Contains(out, "Agents:") || !strings.Contains(out, "@anthropic-ai/claude-code@") {
+				t.Errorf("init summary does not list both agents:\n%s", out)
+			}
+			cfg, err := config.Load(filepath.Join(dir, ".sandman", "config.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.DefaultAgent != "opencode" {
+				t.Errorf("--agent keeps meaning the default agent: agent = %q", cfg.DefaultAgent)
+			}
+		})
+	}
+}
+
+func TestInit_InstallAgentsWithoutTheAgentWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	_, err := runInitInstallAgents(t, dir, "--agent", "opencode", "--install-agents", "claude")
+	if err == nil || !strings.Contains(err.Error(), `agent "opencode"`) || !strings.Contains(err.Error(), "--install-agents") {
+		t.Fatalf("error = %v, want the missing default agent named", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".sandman")); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused init wrote .sandman: %v", statErr)
+	}
+}
+
+func TestInitViaRoot_InstallsTheAgentsFoundOnTheHostPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	installInitHostVersion(t, "2.1.2")
+	deps := newTestDeps(t)
+	deps.HostAgentOnPath = func(binary string) bool { return binary == "claude" }
+	rootCmd := NewRootCmd(deps)
+	var buf bytes.Buffer
+	rootCmd.SetOut(&buf)
+	rootCmd.SetErr(&buf)
+	rootCmd.SetIn(strings.NewReader(""))
+	rootCmd.SetArgs([]string{"init", "--build-tools", "generic"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("init: %v\n%s", err, buf.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# sandman installed-agents: opencode, claude\n") {
+		t.Fatalf("a host with claude on the PATH installs it too:\n%s", data)
 	}
 }

@@ -109,6 +109,10 @@ type Agent struct {
 	// preset's built-in permission handling; set, it is the custom mode every
 	// launch renders.
 	PermissionMode string `yaml:"permission_mode,omitempty"`
+	// Borrows are the agents whose container auth this launch borrows: the
+	// owners of the model's provider (see WithBorrowedAuth). It is resolved per
+	// launch in container modes and is never configuration.
+	Borrows []Agent `yaml:"-"`
 }
 
 // AgentPreset defines the built-in defaults for a provider preset.
@@ -159,11 +163,12 @@ type AgentPreset struct {
 	// PermissionHint tells an operator where an agent without
 	// PermissionModes takes its permissions from instead.
 	PermissionHint string
-	// ExclusiveModelProviders are model providers (the part of a model
-	// before its first "/") whose models only an agent on this preset may
-	// use: such a provider runs this preset's own CLI, which other presets
-	// neither install nor sign in. See ValidateAgentModel.
-	ExclusiveModelProviders []string
+	// OwnedModelProviders are model providers (the part of a model before its
+	// first "/") that run this preset's own CLI, which other presets neither
+	// install nor sign in. An agent on another preset may use their models only
+	// when this preset is among the installed agents, and such a launch borrows
+	// this preset's container auth. See ModelProviderOwner and ValidateInstalled.
+	OwnedModelProviders []string
 }
 
 // BuiltInAgentPresets lists the provider presets Sandman knows about without repo-specific config.
@@ -254,8 +259,9 @@ var BuiltInAgentPresets = map[string]AgentPreset{
 		// OpenCode v2's claude-agent provider starts the Claude Code CLI as
 		// a subprocess. Only this preset installs Claude Code in the image
 		// and reconciles its credentials with the host, so an OpenCode run
-		// of a claude-agent model fails every launch.
-		ExclusiveModelProviders: []string{"claude-agent"},
+		// of a claude-agent model needs claude among the installed agents
+		// and borrows this preset's container auth.
+		OwnedModelProviders: []string{"claude-agent"},
 	},
 }
 
@@ -542,9 +548,6 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	if err := validatePermissionModes(cfg.Agents); err != nil {
-		return nil, fmt.Errorf("validate config: %w", err)
-	}
-	if err := cfg.ValidateAgentModels(); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	return &cfg, nil

@@ -219,7 +219,7 @@ func TestScaffoldRTKUpgradeKeepsConfiguredPreset(t *testing.T) {
 	if strings.Contains(string(upgraded), "v0.42.0") {
 		t.Error("regenerated Dockerfile still pins the old RTK")
 	}
-	if err := ValidateDockerfileMetadata(dir, "node", "opencode", nil); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "node", []string{"opencode"}); err != nil {
 		t.Fatalf("regenerated Dockerfile does not match the configured preset: %v", err)
 	}
 }
@@ -270,7 +270,7 @@ func TestScaffoldRTKUpgradePreservesConfig(t *testing.T) {
 	if err != nil || string(upgraded) != string(dockerfile) {
 		t.Fatalf("re-init did not regenerate Dockerfile: %v", err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "opencode", nil); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", []string{"opencode"}); err != nil {
 		t.Fatal(err)
 	}
 }

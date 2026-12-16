@@ -82,9 +82,9 @@ func (o *Orchestrator) RunRepair(ctx context.Context, req Request, cfg *config.C
 	if err := sandbox.ValidateAgentConfig(agentName, agentCfg); err != nil {
 		return nil, err
 	}
-	if err := config.ValidateAgentModel(config.AgentModelKeys{Agent: "agent", Model: "model"}, agentName, agentCfg, agentCfg.Model); err != nil {
-		return nil, err
-	}
+	// Repair runs on the host repository, not in a container image, so no
+	// installed-agents check applies: host tools and credentials are the
+	// operator's responsibility, as in worktree sandbox mode.
 	reviewTimeout, err := resolveReviewTimeout(req, cfg)
 	if err != nil {
 		return nil, err

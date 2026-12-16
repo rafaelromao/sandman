@@ -306,7 +306,8 @@ Useful init flags:
 
 | Flag | Purpose |
 |------|---------|
-| `--agent` | Default built-in agent preset (`opencode` or `claude`); it is installed in the Dockerfile and written as `agent` and `review_agent`, with the preset's default model |
+| `--agent` | Default built-in agent preset (`opencode` or `claude`); written as `agent` and `review_agent`, with the preset's default model, and always installed in the image |
+| `--install-agents` | The agents the image installs, repeatable or comma-separated (`--install-agents opencode,claude`); see [Agents in the image](#agents-in-the-image) |
 | `--model` | Default agent model |
 | `--variant` | Default provider-specific implementation model variant |
 | `--build-tools` | Build-tools preset |
@@ -341,16 +342,21 @@ The config value controls future runs, and re-running `init` regenerates the sca
 
 ## Agents in the image
 
-The scaffolded Dockerfile starts with `# sandman ...` metadata comments. `# sandman installed-agents:` lists the built-in agent presets installed in the image; `init` installs only the default agent. Before a container run, Sandman requires `installed-agents` to contain the run agent's preset, so a missing agent fails early with a metadata error instead of `command not found` inside the container. `# sandman default-agent:` must match the config `agent` only when the run uses that default agent; a run that selects another agent with `--agent`, or a review run, depends only on its own agent.
+The repository chooses which agents the image installs. The scaffolded Dockerfile starts with `# sandman ...` metadata comments, and `# sandman installed-agents:` lists the built-in agent presets installed in the image: one install line per agent, plus the header.
 
-To use OpenCode and Claude Code from one image, add the second agent's install line and list both in the header:
-
-```dockerfile
-# sandman installed-agents: opencode, claude
-RUN npm install -g @anthropic-ai/claude-code@2.1.283
+```bash
+sandman init --agent opencode --install-agents opencode,claude
 ```
 
-Dockerfiles without `# sandman` metadata are treated as custom and are not validated.
+`--install-agents` is repeatable or comma-separated, and `--agent` still means only the default agent. Without it, the installed agents are the agents already in the header, plus the built-in agent CLIs found on the host `PATH`, plus the default agent and the review agent, so re-running `init` never removes an agent from the image. An explicit set must contain `agent` and `review_agent`; otherwise `init` fails before it writes any file. There is no interactive prompt.
+
+In a container sandbox mode, Sandman checks the header before any GitHub lookup, worktree or container work:
+
+- `sandman run --agent` / `--model` (also with `--continue`), `sandman review --agent` / `--model`, `sandman config set agent|review_agent|model|review_model`, each batch of a running review daemon, and the container preflight refuse an agent that is not installed, and a `claude-agent/<model>` model whose owner (`claude`) is not installed.
+- The error names the missing agent and the fix, for example ``re-run `sandman init --install-agents opencode,claude` ``.
+- Worktree sandbox mode runs the host's own tools and credentials, so it skips these checks.
+
+`# sandman default-agent:` is no longer written and is ignored when read; an image scaffolded by an earlier version keeps working. Dockerfiles without `# sandman` metadata are treated as custom and are not validated.
 
 ## See also
 

@@ -2091,6 +2091,9 @@ func runRootCommand(t *testing.T, deps Dependencies, args ...string) (string, er
 	if deps.AssetAvailable == nil {
 		deps.AssetAvailable = hermeticAssetAvailable
 	}
+	if deps.HostAgentOnPath == nil {
+		deps.HostAgentOnPath = hermeticHostAgentOnPath
+	}
 	var buf bytes.Buffer
 	root := NewRootCmd(deps)
 	root.SetOut(&buf)

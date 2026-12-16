@@ -132,12 +132,12 @@ func TestScaffold_NoCACertsKeepsDockerfileUnchangedForEveryPreset(t *testing.T) 
 		t.Run(preset, func(t *testing.T) {
 			s := &Scaffolder{}
 			p := BuildToolsPreset{Name: preset, BaseImage: "debian:bookworm-slim", SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
-			without := s.renderBuildToolsDockerfile(p, "opencode", "1.0.0", "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", nil)
+			without := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: "1.0.0"}}, "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", nil)
 			if strings.Contains(without, "sandman ca-certs") || strings.Contains(without, "update-ca-certificates") {
 				t.Fatalf("no-cert Dockerfile mentions CA certificates:\n%s", without)
 			}
 			ca := newTestCA(t, "Corp Root")
-			with := s.renderBuildToolsDockerfile(p, "opencode", "1.0.0", "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", []string{caCertFingerprint(ca.cert)})
+			with := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: "1.0.0"}}, "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", []string{caCertFingerprint(ca.cert)})
 			assertTrustBeforeHTTPS(t, with)
 			stripped := strings.Replace(with, renderCACertMetadataLine([]string{caCertFingerprint(ca.cert)}), "", 1)
 			stripped = strings.Replace(stripped, renderCACertInstall([]string{caCertFingerprint(ca.cert)}), "", 1)
@@ -263,7 +263,7 @@ func TestValidateDockerfileMetadata_DetectsCACertDrift(t *testing.T) {
 	if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic", CACerts: []string{writeTestFile(t, ca.pem)}}, &fakePrompter{confirm: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "", nil); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", nil); err != nil {
 		t.Fatalf("fresh scaffold reports drift: %v", err)
 	}
 
@@ -272,7 +272,7 @@ func TestValidateDockerfileMetadata_DetectsCACertDrift(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "certs", "other.crt"), other.pem, 0644); err != nil {
 		t.Fatal(err)
 	}
-	err := ValidateDockerfileMetadata(dir, "generic", "", nil)
+	err := ValidateDockerfileMetadata(dir, "generic", nil)
 	if err == nil || !strings.Contains(err.Error(), "ca-certs") || !strings.Contains(err.Error(), "sandman init") {
 		t.Fatalf("added cert: err = %v, want ca-certs drift with sandman init remediation", err)
 	}
@@ -281,7 +281,7 @@ func TestValidateDockerfileMetadata_DetectsCACertDrift(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(dir, ".sandman", "certs")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "", nil); err == nil || !strings.Contains(err.Error(), "ca-certs") {
+	if err := ValidateDockerfileMetadata(dir, "generic", nil); err == nil || !strings.Contains(err.Error(), "ca-certs") {
 		t.Fatalf("removed certs: err = %v, want ca-certs drift", err)
 	}
 }
@@ -298,7 +298,7 @@ func TestValidateDockerfileMetadata_DetectsCertsAddedToPlainScaffold(t *testing.
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "certs", "corp.crt"), ca.pem, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "", nil); err == nil || !strings.Contains(err.Error(), "ca-certs") {
+	if err := ValidateDockerfileMetadata(dir, "generic", nil); err == nil || !strings.Contains(err.Error(), "ca-certs") {
 		t.Fatalf("err = %v, want ca-certs drift", err)
 	}
 }
@@ -314,7 +314,7 @@ func TestValidateDockerfileMetadata_CustomDockerfileIgnoresCACerts(t *testing.T)
 	if err := os.WriteFile(filepath.Join(dir, ".sandman", "certs", "junk.crt"), []byte("junk"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateDockerfileMetadata(dir, "generic", "", nil); err != nil {
+	if err := ValidateDockerfileMetadata(dir, "generic", nil); err != nil {
 		t.Fatalf("metadata-free Dockerfile: %v", err)
 	}
 }

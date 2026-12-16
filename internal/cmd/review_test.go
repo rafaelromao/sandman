@@ -189,3 +189,64 @@ var errReviewDaemonReached = &reviewDaemonReachedError{}
 type reviewDaemonReachedError struct{}
 
 func (*reviewDaemonReachedError) Error() string { return "daemon reached" }
+
+func TestReviewCmd_RefusesAnAgentMissingFromTheImageBeforeTheDaemonStarts(t *testing.T) {
+	for name, args := range map[string][]string{
+		"--agent":               {"--agent", "claude", "--model", "sonnet"},
+		"--model of an owner":   {"--model", "claude-agent/opus"},
+		"--sandbox is podman":   {"--sandbox", "podman", "--agent", "claude", "--model", "sonnet"},
+		"the configured config": {"--agent", "opencode-v2", "--model", "claude-agent/opus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeInstalledAgentsDockerfile(t, root, "opencode")
+			cfg := &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "openai/gpt-6"}
+			deps := Dependencies{ConfigStore: &fakeStore{config: cfg}, RepoRoot: root}
+
+			reached := false
+			prev := reviewDaemonRunner
+			reviewDaemonRunner = func(context.Context, Dependencies, *config.Config, reviewDaemonOptions, io.Writer) error {
+				reached = true
+				return nil
+			}
+			defer func() { reviewDaemonRunner = prev }()
+
+			cmd := NewReviewCmd(deps)
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "re-run `sandman init --install-agents opencode,claude`") {
+				t.Fatalf("sandman review %v: error %v, want the fix named", args, err)
+			}
+			if reached {
+				t.Fatal("the daemon started for a refused review selection")
+			}
+		})
+	}
+}
+
+func TestReviewCmd_WorktreeModeAndInstalledAgentsAreAccepted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		image string
+		args  []string
+	}{
+		"worktree skips the check": {"opencode", []string{"--sandbox", "worktree", "--agent", "claude", "--model", "sonnet"}},
+		"claude installed":         {"opencode, claude", []string{"--model", "claude-agent/opus"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeInstalledAgentsDockerfile(t, root, tc.image)
+			cfg := &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "openai/gpt-6"}
+			deps := Dependencies{ConfigStore: &fakeStore{config: cfg}, RepoRoot: root}
+			prev := reviewDaemonRunner
+			reviewDaemonRunner = func(context.Context, Dependencies, *config.Config, reviewDaemonOptions, io.Writer) error { return nil }
+			defer func() { reviewDaemonRunner = prev }()
+
+			cmd := NewReviewCmd(deps)
+			cmd.SetArgs(tc.args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("sandman review %v: %v", tc.args, err)
+			}
+		})
+	}
+}
