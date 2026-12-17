@@ -149,6 +149,8 @@ func RestoreWorktreeGitPaths(repoPath, worktreePath string) error {
 		return nil
 	}
 
+	absRepo = resolveBase(absRepo)
+
 	gitFile := filepath.Join(worktreePath, ".git")
 	data, err := os.ReadFile(gitFile)
 	if err != nil {

@@ -2506,7 +2506,7 @@ func TestRun_ContinueFlag_WrongBranchRegistrationPromotesToOverride(t *testing.T
 
 func TestRun_ContinueFlag_NormalizesContainerPathsBeforeClassification(t *testing.T) {
 	fixture := newContinuationRunFixture(t)
-	absRepo, err := filepath.Abs(fixture.repoDir)
+	absRepo, err := filepath.EvalSymlinks(fixture.repoDir)
 	if err != nil {
 		t.Fatalf("resolve repo path: %v", err)
 	}
