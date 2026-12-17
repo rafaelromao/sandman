@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -65,8 +66,17 @@ type triggerResponseEvidence struct {
 	Response github.PRComment
 }
 
+// errMissingAuthenticatedLogin is returned when trigger selection runs
+// without the daemon's own GitHub login. Without it the author filter cannot
+// tell the daemon's requests from anyone else's, so selection refuses to run.
+var errMissingAuthenticatedLogin = errors.New("select review triggers: authenticated GitHub login is required")
+
 func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (triggerSelection, error) {
 	selection := triggerSelection{Dispositions: make(map[string]triggerDisposition)}
+	login := strings.TrimSpace(input.AuthenticatedLogin)
+	if login == "" {
+		return selection, errMissingAuthenticatedLogin
+	}
 	comments := append([]github.PRComment(nil), input.Comments...)
 	sort.Slice(comments, func(i, j int) bool {
 		return comments[i].CreatedAt.Before(comments[j].CreatedAt)
@@ -75,7 +85,7 @@ func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (tri
 
 	var candidates []reviewTrigger
 	for _, comment := range comments {
-		if input.AuthenticatedLogin != "" && (strings.TrimSpace(comment.AuthorLogin) == "" || !strings.EqualFold(strings.TrimSpace(comment.AuthorLogin), input.AuthenticatedLogin)) {
+		if author := strings.TrimSpace(comment.AuthorLogin); author == "" || !strings.EqualFold(author, login) {
 			if _, ok := ParseTrigger(comment.Body); ok {
 				selection.Dispositions[reviewTriggerKey(comment)] = triggerDispositionFilteredAuthor
 			}
@@ -131,7 +141,7 @@ func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (tri
 		}
 		eligible = append(eligible, candidate)
 	}
-	if len(eligible) > 0 && input.AuthenticatedLogin != "" {
+	if len(eligible) > 0 {
 		if input.CurrentHead == nil {
 			return selection, fmt.Errorf("observe response head: current-head lookup is unavailable")
 		}
@@ -141,7 +151,7 @@ func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (tri
 		}
 		unanswered := eligible[:0]
 		for _, candidate := range eligible {
-			response, answered := matchingDaemonReviewResponse(candidate.comment, comments, input.AuthenticatedLogin, head)
+			response, answered := matchingDaemonReviewResponse(candidate.comment, comments, login, head)
 			if answered {
 				selection.Dispositions[candidate.key] = triggerDispositionAnswered
 				selection.Answered = append(selection.Answered, triggerResponseEvidence{Trigger: candidate, Response: response})

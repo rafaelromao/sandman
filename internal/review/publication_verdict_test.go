@@ -25,7 +25,7 @@ func TestDaemon_PublicationCarriesTheMachineReadableVerdict(t *testing.T) {
 			const prNumber = 2916
 			gh := &fakeGH{
 				prs:      []github.PR{{Number: prNumber, State: "open"}},
-				comments: map[int][]github.PRComment{prNumber: {{ID: "c-verdict", Body: "/sandman review"}}},
+				comments: map[int][]github.PRComment{prNumber: {{ID: "c-verdict", Body: "/sandman review", AuthorLogin: "sandman"}}},
 				prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "verdict", Body: "body"}},
 			}
 			runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: tc.body}

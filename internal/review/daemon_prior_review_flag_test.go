@@ -21,7 +21,7 @@ func TestDaemon_PriorReviewFlag_NoComments_RendersNO(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "trigger-1", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour)},
+				{ID: "trigger-1", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour), AuthorLogin: "sandman"},
 			},
 		},
 	}
@@ -56,7 +56,7 @@ func TestDaemon_PriorReviewFlag_HumanReview_RendersYES(t *testing.T) {
 		comments: map[int][]github.PRComment{
 			42: {
 				{ID: "human-1", Body: "LGTM, no blockers.", CreatedAt: now.Add(1 * time.Hour)},
-				{ID: "trigger-1", Body: "/sandman review focus on tests", CreatedAt: now.Add(2 * time.Hour)},
+				{ID: "trigger-1", Body: "/sandman review focus on tests", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
 			},
 		},
 	}
@@ -101,7 +101,7 @@ func TestDaemon_PriorReviewFlag_BotSelfPost_RendersYES(t *testing.T) {
 					Body:      "## Previous review progress\nFirst pass.\n\n## Summary\nLGTM.",
 					CreatedAt: now.Add(1 * time.Hour),
 				},
-				{ID: "trigger-1", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour)},
+				{ID: "trigger-1", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
 			},
 		},
 	}
@@ -127,7 +127,7 @@ func TestDaemon_PriorReviewContext_IncludesFormalAndInlineHistory(t *testing.T) 
 	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: 42, State: "open"}},
-		comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now}}},
+		comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 		formalReviews: map[int][]github.PRReview{42: {{
 			ID: "review-1", State: "CHANGES_REQUESTED", Body: "Please add coverage.", CreatedAt: now,
 		}}},
@@ -166,7 +166,7 @@ func TestDaemon_PriorReviewContext_FailsClosedOnHistoryError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGH{
 				prs:      []github.PR{{Number: 42, State: "open"}},
-				comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now}}},
+				comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 			}
 			configure(gh)
 			runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: "ok"}
@@ -206,7 +206,7 @@ func TestDaemon_ReviewPrompt_FailsClosedWhenAcceptanceCriteriaUnavailable(t *tes
 		t.Run(name, func(t *testing.T) {
 			base := &fakeGH{
 				prs:      []github.PR{{Number: 42, State: "open"}},
-				comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now}}},
+				comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 				prFetch:  map[int]*github.PR{42: {Number: 42, Title: "T", Body: "Closes #99"}},
 			}
 			gh := &linkedIssueReviewGH{fakeGH: base, issue: input.issue, err: input.err}

@@ -59,7 +59,7 @@ func TestReviewSnapshotHeadChangeDoesNotPublishOrConsumeRequest(t *testing.T) {
 	root := testenv.MkdirShort(t, "sm-pub-")
 	t.Chdir(root)
 	initReviewTestGitRepo(t, root)
-	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, prFetch: map[int]*github.PR{36: {Number: 36, HeadRefOid: "old-head"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now()}}}}
+	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, prFetch: map[int]*github.PR{36: {Number: 36, HeadRefOid: "old-head"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}}}}
 	runner := batchFunc(func(_ context.Context, req batch.Request) (*batch.Result, error) {
 		gh.mu.Lock()
 		gh.prFetch[36].HeadRefOid = "new-head"
@@ -166,7 +166,7 @@ func TestReviewSnapshotInvalidProofCannotRecoverAfterAnotherRestart(t *testing.T
 			if err := writePendingPublicationMarker(dir, pendingPublicationMarker{Version: 2, PR: 36, CommentID: "request", Body: publicationBody("old decision", "request", "head")}); err != nil {
 				t.Fatal(err)
 			}
-			gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now()}}}}
+			gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}}}}
 			posts, launches := 0, 0
 			runner := batchFunc(func(context.Context, batch.Request) (*batch.Result, error) {
 				launches++
@@ -199,7 +199,7 @@ func TestReviewSnapshotUnavailableObservationRetainsPublicationAcrossRestart(t *
 	root := testenv.MkdirShort(t, "sm-observe-")
 	t.Chdir(root)
 	initReviewTestGitRepo(t, root)
-	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now()}}}}
+	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}}}}
 	launches, posts := 0, 0
 	runner := batchFunc(func(_ context.Context, req batch.Request) (*batch.Result, error) {
 		launches++
@@ -229,7 +229,7 @@ func TestReviewSnapshotEditedRequestCannotPublishOldDecision(t *testing.T) {
 	root := testenv.MkdirShort(t, "sm-edit-")
 	t.Chdir(root)
 	initReviewTestGitRepo(t, root)
-	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now()}}}}
+	gh := &fakeGH{prs: []github.PR{{Number: 36, State: "open"}}, comments: map[int][]github.PRComment{36: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}}}}
 	runner := batchFunc(func(_ context.Context, req batch.Request) (*batch.Result, error) {
 		gh.mu.Lock()
 		gh.comments[36][0].UpdatedAt = time.Now()

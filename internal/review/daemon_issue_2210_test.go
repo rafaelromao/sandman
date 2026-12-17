@@ -216,7 +216,7 @@ func TestDaemon_LaunchFailureBackoff_RegressionFiveFailures(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 2210", Body: "Body"}},
 	}
@@ -280,7 +280,7 @@ func TestDaemon_LaunchFailureBackoff_SleepsInProductionSchedule(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 2210", Body: "Body"}},
 	}

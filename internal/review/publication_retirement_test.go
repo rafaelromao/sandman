@@ -32,7 +32,7 @@ func TestDaemon_InvalidatedPublicationRetiresItsOutbox(t *testing.T) {
 		commentID = "c-moved-head"
 		body      = "## Decision\n**APPROVED**\nstale body\n"
 	)
-	trigger := github.PRComment{ID: commentID, Body: "/sandman review"}
+	trigger := github.PRComment{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{prNumber: {trigger}},
@@ -71,7 +71,7 @@ func TestDaemon_StartupRetiresTheOutboxOfInvalidatedProvenance(t *testing.T) {
 		commentID = "c-invalidated"
 		body      = "## Decision\n**APPROVED**\ninvalidated body\n"
 	)
-	trigger := github.PRComment{ID: commentID, Body: "/sandman review"}
+	trigger := github.PRComment{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{prNumber: {trigger}},

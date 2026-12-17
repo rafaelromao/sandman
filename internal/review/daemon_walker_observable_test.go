@@ -318,7 +318,7 @@ func TestDaemon_S4_RehydratePost_HappyPath(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:00Z")}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:00Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S4", Body: "Body"}},
 	}
@@ -413,7 +413,7 @@ func TestDaemon_S4_RehydratePost_FailedPost_KeepsEntry(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:01Z")}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:01Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S4 fail", Body: "Body"}},
 	}
@@ -521,7 +521,7 @@ func TestDaemon_S4_RehydratePost_StaleEntry_FallsThroughLaunch(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z")}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S4 stale", Body: "Body"}},
 	}
@@ -560,7 +560,7 @@ func TestDaemon_S4_RehydratePost_StaleEntry_FallsThroughLaunch(t *testing.T) {
 	// CI runners; the Slice-C happy-path test (above) covers the
 	// launch path. The contract under test here is the rehydrate
 	// branch's decision logic, NOT the launch goroutine.
-	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z")}
+	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z"), AuthorLogin: "sandman"}
 	if handled := d.tryRehydratePost(context.Background(), prNumber, comment); handled {
 		t.Fatalf("tryRehydratePost should return false for a stale entry (decision.md missing) so processPR falls through to launch")
 	}
@@ -573,7 +573,7 @@ func TestDaemon_S4_RehydratePost_StaleEntry_FallsThroughLaunch(t *testing.T) {
 	// falls through to the launch path. Issue #1849 (S6): the
 	// lazy-verify pendingSet filter is gone; the launch path is
 	// the only fallback for a stale rehydrate entry.
-	comment2 := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z")}
+	comment2 := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-06T13:00:02Z"), AuthorLogin: "sandman"}
 	if handled := d.tryRehydratePost(context.Background(), prNumber, comment2); handled {
 		t.Fatalf("tryRehydratePost should return false after the stale entry has been dropped (no entry to dispatch)")
 	}

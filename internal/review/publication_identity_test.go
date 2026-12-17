@@ -68,7 +68,7 @@ func TestDaemon_AmbiguousPostMatchesTheLandedPublicationByIdentity(t *testing.T)
 	)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "ambiguous identity", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -95,7 +95,7 @@ func TestDaemon_StartupRetiresTheOutboxOfASupersededTrigger(t *testing.T) {
 		commentID = "c-outbox-superseded"
 		body      = "## Decision\n**APPROVED**\nsuperseded body\n"
 	)
-	trigger := github.PRComment{ID: commentID, Body: "/sandman review"}
+	trigger := github.PRComment{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{prNumber: {trigger}},
@@ -126,7 +126,7 @@ func TestDaemon_StartupRetiresTheOutboxOfASupersededTrigger(t *testing.T) {
 // identity rule, so a normalized rendering still suppresses a relaunch.
 func TestDaemonReviewResponse_NormalizedPublicationIdentitySuppressesRelaunch(t *testing.T) {
 	triggeredAt := time.Now().Add(-time.Hour)
-	trigger := github.PRComment{ID: "c-filter", Body: "/sandman review", CreatedAt: triggeredAt}
+	trigger := github.PRComment{ID: "c-filter", Body: "/sandman review", CreatedAt: triggeredAt, AuthorLogin: "sandman"}
 	published := normalizedPublication(publicationBody("## Summary\nok\n\n## Decision\n**APPROVED**\n", reviewTriggerKey(trigger), "head"))
 	comments := []github.PRComment{trigger, {ID: "published", AuthorLogin: "sandman", Body: published, CreatedAt: triggeredAt.Add(time.Minute)}}
 

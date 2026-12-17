@@ -39,7 +39,7 @@ func TestDaemon_PR1942_DecisionInWorktreeFallback(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: time.Now()}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1942", Body: "Body"}},
 	}

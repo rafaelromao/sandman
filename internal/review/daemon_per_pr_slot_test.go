@@ -59,15 +59,15 @@ func TestDaemon_PerPRSlotTable_AllowsCrossPRConcurrency(t *testing.T) {
 		},
 		comments: map[int][]github.PRComment{
 			11: {
-				{ID: "c11", Body: "/sandman review", CreatedAt: now},
+				{ID: "c11", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c11-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 			22: {
-				{ID: "c22", Body: "/sandman review", CreatedAt: now},
+				{ID: "c22", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c22-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 			33: {
-				{ID: "c33", Body: "/sandman review", CreatedAt: now},
+				{ID: "c33", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c33-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 		},
@@ -199,11 +199,11 @@ func TestDaemon_PerPRSlotTable_ReleasesOnCompletion(t *testing.T) {
 		},
 		comments: map[int][]github.PRComment{
 			41: {
-				{ID: "c41", Body: "/sandman review", CreatedAt: now},
+				{ID: "c41", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c41-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 			42: {
-				{ID: "c42", Body: "/sandman review", CreatedAt: now},
+				{ID: "c42", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c42-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 		},
@@ -278,7 +278,7 @@ func TestDaemon_PerPRSlotTable_NewTriggerMidFlight_IsNotDropped(t *testing.T) {
 		prs: []github.PR{{Number: 7, State: "open"}},
 		comments: map[int][]github.PRComment{
 			7: {
-				{ID: "first", Body: "/sandman review", CreatedAt: now},
+				{ID: "first", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "first-reply", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -345,9 +345,10 @@ func TestDaemon_PerPRSlotTable_NewTriggerMidFlight_IsNotDropped(t *testing.T) {
 	gh.mu.Lock()
 	gh.comments[7] = append(gh.comments[7],
 		github.PRComment{
-			ID:        "second",
-			Body:      "/sandman review focus on perf",
-			CreatedAt: now.Add(2 * time.Minute),
+			ID:          "second",
+			Body:        "/sandman review focus on perf",
+			CreatedAt:   now.Add(2 * time.Minute),
+			AuthorLogin: "sandman",
 		},
 		github.PRComment{
 			ID:        "second-reply",
@@ -433,7 +434,7 @@ func TestDaemon_PerPRSlotTable_HeldSlotReturnsSilently(t *testing.T) {
 		prs: []github.PR{{Number: 9, State: "open"}},
 		comments: map[int][]github.PRComment{
 			9: {
-				{ID: "early", Body: "/sandman review", CreatedAt: now},
+				{ID: "early", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "early-reply", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},

@@ -25,7 +25,7 @@ func TestDaemon_ReviewVariantPrecedenceReachesBatchRequest(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			gh := &fakeGH{
 				prs:      []github.PR{{Number: 42, State: "open"}},
-				comments: map[int][]github.PRComment{42: {{ID: "100", Body: "/sandman review", CreatedAt: now}}},
+				comments: map[int][]github.PRComment{42: {{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 				prFetch:  map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "body"}},
 			}
 			runner := &capturedRequest{}

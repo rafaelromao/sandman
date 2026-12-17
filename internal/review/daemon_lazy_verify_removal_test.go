@@ -34,7 +34,7 @@ func TestDaemon_1949_S6_MissingDecision_RetriesAcrossTicks(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S6", Body: "Body"}},
 	}
@@ -107,7 +107,7 @@ func TestDaemon_1949_DecisionIsDirectory_RegistersPendingPost(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1949 dir", Body: "Body"}},
 	}
@@ -199,7 +199,7 @@ func TestDaemon_1949_MissingDecision_RetriesAcrossTicks(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1949", Body: "Body"}},
 	}
@@ -273,7 +273,7 @@ func TestDaemon_PostRetriesOnTransientFailure(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1891", Body: "Body"}},
 	}
@@ -326,7 +326,7 @@ func TestDaemon_PostFinalFailure_RegistersPendingPost(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1891", Body: "Body"}},
 	}
@@ -408,7 +408,7 @@ func TestDaemon_PostFinalFailure_NextTickRehydrates(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1891", Body: "Body"}},
 	}
@@ -464,7 +464,7 @@ func TestDaemon_PostRetry_CtxCancelStopsRetrying(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 1891", Body: "Body"}},
 	}

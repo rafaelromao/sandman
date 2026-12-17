@@ -64,7 +64,7 @@ func (s *slowFakeGH) ListPRComments(ctx context.Context, number int) ([]github.P
 func TestDaemon_HungGhReleaseOnCancel(t *testing.T) {
 	gh := newSlowFakeGH()
 	gh.prs = []github.PR{{Number: 7, State: "open"}}
-	gh.comments = map[int][]github.PRComment{7: {{ID: "c1", Body: "/sandman review", CreatedAt: time.Now()}}}
+	gh.comments = map[int][]github.PRComment{7: {{ID: "c1", Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}}}
 
 	d, _, _ := newDaemonForTest(t, gh, &capturedRequest{}, &config.Config{})
 
