@@ -137,9 +137,13 @@ func TestRestoreWorktreeGitPaths_RestoresWorktreeAndRegistrationPointers(t *test
 		removeBranch(t, repoDir, branch)
 	})
 
-	absRepo, err := filepath.Abs(repoDir)
+	absRepo, err := filepath.EvalSymlinks(repoDir)
 	if err != nil {
 		t.Fatalf("resolve repo path: %v", err)
+	}
+	alias := filepath.Join(t.TempDir(), "repo-alias")
+	if err := os.Symlink(absRepo, alias); err != nil {
+		t.Fatalf("link checkout alias: %v", err)
 	}
 	gitlinkPath := filepath.Join(wt.WorkDir(), ".git")
 	gitlink, err := os.ReadFile(gitlinkPath)
@@ -162,7 +166,7 @@ func TestRestoreWorktreeGitPaths_RestoresWorktreeAndRegistrationPointers(t *test
 	if state, _ := ContinuationWorktreeStatus(repoDir, worktreeBase, branch); state != ContinuationWorktreeMissing {
 		t.Fatalf("expected container-only registration to be missing from host, got state %v", state)
 	}
-	if state, _ := ContinuationWorktreeStatusReadOnly(repoDir, worktreeBase, branch); state != ContinuationWorktreeReusable {
+	if state, _ := ContinuationWorktreeStatusReadOnly(alias, filepath.Join(".sandman", "worktrees"), branch); state != ContinuationWorktreeReusable {
 		t.Fatalf("read-only container-mapped inspection = %v, want reusable", state)
 	}
 	for _, path := range []string{gitlinkPath, registrationGitdirPath} {
@@ -171,7 +175,7 @@ func TestRestoreWorktreeGitPaths_RestoresWorktreeAndRegistrationPointers(t *test
 			t.Fatalf("read-only inspection changed %q: %q err=%v", path, data, err)
 		}
 	}
-	if err := RestoreWorktreeGitPaths(repoDir, wt.WorkDir()); err != nil {
+	if err := RestoreWorktreeGitPaths(alias, wt.WorkDir()); err != nil {
 		t.Fatalf("restore host paths: %v", err)
 	}
 
@@ -200,7 +204,7 @@ func TestRestoreWorktreeGitPaths_RestoresWorktreeAndRegistrationPointers(t *test
 		t.Fatalf("stat restored registration pointer: %v", err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if err := RestoreWorktreeGitPaths(repoDir, wt.WorkDir()); err != nil {
+	if err := RestoreWorktreeGitPaths(alias, wt.WorkDir()); err != nil {
 		t.Fatalf("repeat host path restoration: %v", err)
 	}
 	gitlinkInfoAfter, err := os.Stat(gitlinkPath)
