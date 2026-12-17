@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
@@ -81,9 +83,11 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 			if err := cfg.SetValue(args[0], args[1]); err != nil {
 				return err
 			}
-			// The change is checked whole, as Load checks the file, so a
-			// refused pairing is never saved.
-			if err := cfg.ValidateAgentModels(); err != nil {
+			// An agent or model the image does not support is refused before
+			// anything is saved. Only the pairing the key changes is checked,
+			// so the fix is never blocked by a setting it does not touch, and
+			// worktree mode skips the check.
+			if err := cfg.ValidateInstalledKey(args[0], installedAgentsOfStore(store, cfg)); err != nil {
 				return err
 			}
 
@@ -97,4 +101,24 @@ func NewConfigSetCmd(store config.Store) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// configLocator is implemented by a store whose configuration lives in a file,
+// so the image that sits beside it in .sandman/ can be found without knowing
+// the concrete store.
+type configLocator interface {
+	ConfigPath() string
+}
+
+// installedAgentsOfStore reads the agents the sandbox image installs from the
+// Dockerfile next to the config file, as the scaffold lays them out in
+// .sandman/. A store that does not live in a file has no image to check
+// against.
+func installedAgentsOfStore(store config.Store, cfg *config.Config) config.InstalledAgents {
+	locator, ok := store.(configLocator)
+	if !ok {
+		return config.InstalledAgents{}
+	}
+	dockerfile := filepath.Join(filepath.Dir(locator.ConfigPath()), "Dockerfile")
+	return scaffold.InstalledAgentsAt(dockerfile, effectiveSandboxMode("", cfg))
 }

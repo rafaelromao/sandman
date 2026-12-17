@@ -1608,7 +1608,6 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 	if sandboxMode == "" {
 		sandboxMode = cfg.Sandbox
 	}
-
 	resolvedMode, err := sandbox.ResolveRuntime(sandboxMode)
 	if err != nil {
 		return nil, fmt.Errorf("resolve runtime: %w", err)
@@ -1641,8 +1640,21 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 	if err := sandbox.ValidateAgentConfig(agentName, agentCfg); err != nil {
 		return nil, err
 	}
-	if err := config.ValidateAgentModel(config.AgentModelKeys{Agent: "agent", Model: "model"}, agentName, agentCfg, agentCfg.Model); err != nil {
+	installed := scaffold.InstalledAgentsFor(o.requestRepoRoot(req), sandboxMode)
+	if err := config.ValidateInstalled(config.AgentModelKeys{Agent: "agent", Model: "model"}, agentName, agentCfg, agentCfg.Model, installed); err != nil {
 		return nil, err
+	}
+	if sandboxMode != "worktree" {
+		// A model of a provider another agent owns borrows that agent's
+		// container auth. The host runs it with the host's own tools.
+		if agentCfg, err = cfg.WithBorrowedAuth(agentCfg); err != nil {
+			return nil, err
+		}
+		for _, owner := range agentCfg.Borrows {
+			if err := sandbox.ValidateAgentConfig(owner.Preset, owner); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	baseBranch := strings.TrimSpace(req.BaseBranch)
@@ -2513,12 +2525,7 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		}
 	}
 
-	defaultAgent := strings.TrimSpace(cfg.DefaultAgent)
-	if defaultAgent == "" {
-		defaultAgent = strings.TrimSpace(cfg.Agent)
-	}
-	expectedDefaultAgent, requiredAgents := dockerfileAgentExpectations(defaultAgent, req.Agent, agentCfg)
-	if err := scaffold.ValidateDockerfileMetadata(repoRoot, cfg.BuildTools, expectedDefaultAgent, requiredAgents); err != nil {
+	if err := scaffold.ValidateDockerfileMetadata(repoRoot, cfg.BuildTools, requiredDockerfileAgents(agentCfg)); err != nil {
 		return nil, err
 	}
 
@@ -2705,20 +2712,19 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 	_ = eventLog.Log(event)
 }
 
-// dockerfileAgentExpectations returns what a container run requires of the
-// Dockerfile metadata. The image must install the run agent's preset. The
-// default-agent header is compared with config only when the run uses the
-// config default agent: a run that selects another agent with --agent does not
-// depend on the default agent at all.
-func dockerfileAgentExpectations(defaultAgent, runAgent string, runAgentCfg config.Agent) (string, []string) {
+// requiredDockerfileAgents returns the agent presets a container run needs the
+// image to install: the preset of the run's agent, and the owner of the model's
+// provider when another preset owns it, because that launch borrows the owner's
+// CLI and credentials.
+func requiredDockerfileAgents(runAgentCfg config.Agent) []string {
 	var required []string
 	if runAgentCfg.Preset != "" {
-		required = []string{runAgentCfg.Preset}
+		required = append(required, runAgentCfg.Preset)
 	}
-	if runAgent = strings.TrimSpace(runAgent); runAgent != "" && runAgent != defaultAgent {
-		return "", required
+	if owner, ok := config.ModelProviderOwner(runAgentCfg.Model); ok && owner != runAgentCfg.Preset {
+		required = append(required, owner)
 	}
-	return defaultAgent, required
+	return required
 }
 
 // buildStartOptions resolves container start options for agentCfg.
@@ -2771,53 +2777,117 @@ func buildStartOptions(agentCfg config.Agent, lookupEnv func(string) (string, bo
 		}
 	}
 
-	if preset, ok := config.BuiltInAgentPresets[agentCfg.Preset]; ok {
-		expanded, err := expandPaths(preset.SnapshotExcludes, "snapshot exclude")
-		if err != nil {
-			return sandbox.StartOptions{}, err
-		}
-		opts.AgentConfigExcludes = append(opts.AgentConfigExcludes, expanded...)
+	if err := addPresetStartOptions(&opts, agentCfg.Preset, lookupEnv); err != nil {
+		return sandbox.StartOptions{}, err
+	}
 
-		expanded, err = expandPaths(preset.LiveMounts, "live mount")
-		if err != nil {
+	// A launch that borrows another agent's auth (a model of a provider that
+	// agent owns) gets that agent's config, live mounts and credential
+	// handling, exactly as its own launch would; nothing else does.
+	for _, owner := range agentCfg.Borrows {
+		if err := addBorrowedStartOptions(&opts, owner, lookupEnv); err != nil {
 			return sandbox.StartOptions{}, err
-		}
-		opts.LiveMounts = append(opts.LiveMounts, expanded...)
-
-		expanded, err = expandPaths(preset.LiveMountDirs, "live mount directory")
-		if err != nil {
-			return sandbox.StartOptions{}, err
-		}
-		opts.LiveMounts = append(opts.LiveMounts, expanded...)
-		opts.LiveMountDirs = append(opts.LiveMountDirs, expanded...)
-
-		if name := preset.CredentialEnv; name != "" {
-			if value, ok := lookupEnv(name); ok && strings.TrimSpace(value) != "" {
-				expanded, err = expandPaths(preset.CredentialFiles, "credential file")
-				if err != nil {
-					return sandbox.StartOptions{}, err
-				}
-				opts.PassEnv = append(opts.PassEnv, name)
-				opts.AgentConfigExcludes = append(opts.AgentConfigExcludes, expanded...)
-			}
 		}
 	}
 
 	return opts, nil
 }
 
-// credentialFiles returns the host credential files of agentCfg's preset
-// whose snapshot copies are reconciled with the host.
-func credentialFiles(agentCfg config.Agent) []string {
-	preset, ok := config.BuiltInAgentPresets[agentCfg.Preset]
+// addPresetStartOptions adds what the built-in preset itself contributes to a
+// container launch: snapshot excludes, live mounts, and the credential env by
+// name with its credential files kept out of the snapshot. A name that is not
+// a built-in preset adds nothing.
+func addPresetStartOptions(opts *sandbox.StartOptions, presetName string, lookupEnv func(string) (string, bool)) error {
+	preset, ok := config.BuiltInAgentPresets[presetName]
 	if !ok {
 		return nil
 	}
-	files, err := expandPaths(preset.CredentialFiles, "credential file")
+	expanded, err := expandPaths(preset.SnapshotExcludes, "snapshot exclude")
 	if err != nil {
-		return nil
+		return err
+	}
+	opts.AgentConfigExcludes = append(opts.AgentConfigExcludes, expanded...)
+
+	expanded, err = expandPaths(preset.LiveMounts, "live mount")
+	if err != nil {
+		return err
+	}
+	opts.LiveMounts = append(opts.LiveMounts, expanded...)
+
+	expanded, err = expandPaths(preset.LiveMountDirs, "live mount directory")
+	if err != nil {
+		return err
+	}
+	opts.LiveMounts = append(opts.LiveMounts, expanded...)
+	opts.LiveMountDirs = append(opts.LiveMountDirs, expanded...)
+
+	if name := preset.CredentialEnv; name != "" {
+		if value, ok := lookupEnv(name); ok && strings.TrimSpace(value) != "" {
+			expanded, err = expandPaths(preset.CredentialFiles, "credential file")
+			if err != nil {
+				return err
+			}
+			opts.PassEnv = append(opts.PassEnv, name)
+			opts.AgentConfigExcludes = append(opts.AgentConfigExcludes, expanded...)
+		}
+	}
+	return nil
+}
+
+// addBorrowedStartOptions adds the container auth of an owner agent whose
+// model provider the launch uses: its resolved config dirs and files, which
+// the launch's own agent may already mount, and its preset's contribution.
+func addBorrowedStartOptions(opts *sandbox.StartOptions, owner config.Agent, lookupEnv func(string) (string, bool)) error {
+	dirs, err := expandPaths(owner.ConfigDirs, "config dir")
+	if err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		if !slices.Contains(opts.AgentConfigDirs, dir) {
+			opts.AgentConfigDirs = append(opts.AgentConfigDirs, dir)
+		}
+	}
+	files, err := expandPaths(owner.ConfigFiles, "config file")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if !slices.Contains(opts.AgentConfigFiles, file) {
+			opts.AgentConfigFiles = append(opts.AgentConfigFiles, file)
+		}
+	}
+	return addPresetStartOptions(opts, owner.Preset, lookupEnv)
+}
+
+// credentialFiles returns the host credential files of agentCfg's preset, and
+// of the agents whose auth the launch borrows, whose snapshot copies are
+// reconciled with the host.
+func credentialFiles(agentCfg config.Agent) []string {
+	var files []string
+	for _, presetName := range append([]string{agentCfg.Preset}, borrowedPresets(agentCfg)...) {
+		preset, ok := config.BuiltInAgentPresets[presetName]
+		if !ok {
+			continue
+		}
+		expanded, err := expandPaths(preset.CredentialFiles, "credential file")
+		if err != nil {
+			continue
+		}
+		for _, file := range expanded {
+			if !slices.Contains(files, file) {
+				files = append(files, file)
+			}
+		}
 	}
 	return files
+}
+
+func borrowedPresets(agentCfg config.Agent) []string {
+	presets := make([]string, 0, len(agentCfg.Borrows))
+	for _, owner := range agentCfg.Borrows {
+		presets = append(presets, owner.Preset)
+	}
+	return presets
 }
 
 func expandPaths(paths []string, label string) ([]string, error) {

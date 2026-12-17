@@ -38,21 +38,38 @@ func resolveModel(model string, cfg *config.Config, agent config.Agent) string {
 	return config.DefaultModelForAgent(agent.Preset)
 }
 
-// validateRunAgentModel refuses, before a run does any work, a model its agent
-// may not run (config.ValidateAgentModel). The model is the one the run would
-// launch: resolveModel's choice, else the agent's own configured model. When
-// either flag is given the error names the flags, since the fix is on the
-// command line; otherwise it names the config keys.
-func validateRunAgentModel(cfg *config.Config, agentName, agentFlag, modelFlag string, agent config.Agent) error {
+// validateRunAgentModel refuses, before a run does any work, an agent or a
+// model its image does not support (config.ValidateInstalled): an agent that
+// is not installed, or a model whose provider another agent owns when that
+// owner is not installed. The model is the one the run would launch:
+// resolveModel's choice, else the agent's own configured model. When either
+// flag is given the error names the flags, since the fix is on the command
+// line; otherwise it names the config keys.
+func validateRunAgentModel(cfg *config.Config, agentName, agentFlag, modelFlag string, agent config.Agent, installed config.InstalledAgents) error {
 	model := resolveModel(modelFlag, cfg, agent)
 	if model == "" {
 		model = agent.Model
 	}
 	keys := config.AgentModelKeys{Agent: "agent", Model: "model"}
-	if strings.TrimSpace(agentFlag) != "" || strings.TrimSpace(modelFlag) != "" {
-		keys = config.AgentModelKeys{Agent: "--agent", Model: "--model"}
+	if strings.TrimSpace(agentFlag) != "" {
+		keys.Agent = "--agent"
 	}
-	return config.ValidateAgentModel(keys, agentName, agent, model)
+	if strings.TrimSpace(modelFlag) != "" {
+		keys.Model = "--model"
+	}
+	return config.ValidateInstalled(keys, agentName, agent, model, installed)
+}
+
+// effectiveSandboxMode is the sandbox mode a command runs in: its --sandbox
+// flag, else the config's sandbox, else the default.
+func effectiveSandboxMode(flag string, cfg *config.Config) string {
+	if mode := strings.TrimSpace(flag); mode != "" {
+		return mode
+	}
+	if cfg != nil && strings.TrimSpace(cfg.Sandbox) != "" {
+		return strings.TrimSpace(cfg.Sandbox)
+	}
+	return config.DefaultSandbox
 }
 
 // defaultAgentPreset returns the built-in preset of the config default agent,

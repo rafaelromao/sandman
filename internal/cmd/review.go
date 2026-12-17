@@ -74,6 +74,11 @@ func NewReviewCmd(deps Dependencies) *cobra.Command {
 				}
 				repoRoot = resolved
 			}
+			// The image must install the review agent, and the owner of an
+			// owned-provider review model, before the daemon touches GitHub.
+			if err := review.ValidateInstalledAgents(cfg, repoRoot, sandboxFlag, agentFlag, modelFlag); err != nil {
+				return err
+			}
 			// Review classification reads the phrase file again on every
 			// launch; failing here reports an invalid file before the daemon
 			// starts.

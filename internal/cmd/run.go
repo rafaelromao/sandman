@@ -323,7 +323,9 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := validateRunAgentModel(cfg, agentName, agentFlag, modelFlag, agentCfg); err != nil {
+			sandboxFlag, _ := cmd.Flags().GetString("sandbox")
+			installed := scaffold.InstalledAgentsFor(repoRoot, effectiveSandboxMode(sandboxFlag, cfg))
+			if err := validateRunAgentModel(cfg, agentName, agentFlag, modelFlag, agentCfg, installed); err != nil {
 				return err
 			}
 

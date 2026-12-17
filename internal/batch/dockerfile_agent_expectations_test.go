@@ -7,39 +7,36 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 )
 
-func TestDockerfileAgentExpectations_DependOnlyOnTheRunAgent(t *testing.T) {
+func TestRequiredDockerfileAgents_AreTheRunAgentAndTheOwnerOfItsModelProvider(t *testing.T) {
 	cfg := &config.Config{
 		DefaultAgent: "opencode",
 		Agents:       map[string]config.Agent{"claude": {Model: "haiku"}},
 	}
-	resolve := func(name string) config.Agent {
-		t.Helper()
-		agent, err := cfg.ResolveAgentProvider(name)
-		if err != nil {
-			t.Fatalf("resolve %q: %v", name, err)
-		}
-		return agent
-	}
-	tests := []struct {
-		name         string
-		runAgent     string
-		wantDefault  string
-		wantRequired []string
+	for _, tt := range []struct {
+		agent string
+		model string
+		want  []string
 	}{
-		{name: "default agent run checks the default-agent header", runAgent: "opencode", wantDefault: "opencode", wantRequired: []string{"opencode"}},
-		{name: "empty request agent means the default agent", runAgent: "", wantDefault: "opencode", wantRequired: []string{"opencode"}},
-		{name: "another preset ignores the default agent", runAgent: "claude", wantDefault: "", wantRequired: []string{"claude"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			agentName := tt.runAgent
-			if agentName == "" {
-				agentName = cfg.DefaultAgent
+		{agent: "opencode", want: []string{"opencode"}},
+		{agent: "claude", want: []string{"claude"}},
+		{agent: "claude", model: "claude-agent/claude-haiku-4-5-20251001", want: []string{"claude"}},
+		{agent: "opencode", model: "claude-agent/claude-haiku-4-5-20251001", want: []string{"opencode", "claude"}},
+		{agent: "opencode", model: "opencode/big-pickle", want: []string{"opencode"}},
+	} {
+		t.Run(tt.agent+"/"+tt.model, func(t *testing.T) {
+			agent, err := cfg.ResolveAgentProvider(tt.agent)
+			if err != nil {
+				t.Fatalf("resolve %q: %v", tt.agent, err)
 			}
-			gotDefault, gotRequired := dockerfileAgentExpectations(cfg.DefaultAgent, tt.runAgent, resolve(agentName))
-			if gotDefault != tt.wantDefault || !reflect.DeepEqual(gotRequired, tt.wantRequired) {
-				t.Fatalf("expectations = (%q, %v), want (%q, %v)", gotDefault, gotRequired, tt.wantDefault, tt.wantRequired)
+			if tt.model != "" {
+				agent.Model = tt.model
+			}
+			if got := requiredDockerfileAgents(agent); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("required agents = %v, want %v", got, tt.want)
 			}
 		})
+	}
+	if got := requiredDockerfileAgents(config.Agent{}); got != nil {
+		t.Fatalf("an agent without a preset requires nothing, got %v", got)
 	}
 }
