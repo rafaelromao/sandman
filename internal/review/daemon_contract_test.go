@@ -50,7 +50,7 @@ func TestDaemon_IncompatibleReviewPromptRefusesLaunch(t *testing.T) {
 	now := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: 42, State: "open"}},
-		comments: map[int][]github.PRComment{42: {{ID: "c1", Body: "/sandman review", CreatedAt: now}}},
+		comments: map[int][]github.PRComment{42: {{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Closes #7", HeadRefOid: "abc", BaseRefName: "main"}},
 	}
 	runner := &capturedRequest{}
@@ -89,7 +89,7 @@ func TestDaemon_RecordsReviewContractWithoutChangingPublication(t *testing.T) {
 	const prNumber, commentID = 3083, "c-contract"
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "contract", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: staleReviewReport}
