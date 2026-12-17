@@ -36,7 +36,7 @@ func TestPostDecision_PersistsDecisionMDToRunFolder(t *testing.T) {
 			prNumber: {Number: prNumber, Title: "PR 2224", Body: "Body"},
 		},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review"}},
+			prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 	}
 	runner := &seamRunner{
@@ -99,7 +99,7 @@ func TestPostDecision_PersistsBeforeCleanup(t *testing.T) {
 			prNumber: {Number: prNumber, Title: "PR 2224 ordering", Body: "Body"},
 		},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review"}},
+			prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 	}
 	runner := &seamRunner{
@@ -157,7 +157,7 @@ func TestPostDecision_NoCopyOnMissingDecisionMD(t *testing.T) {
 			prNumber: {Number: prNumber, Title: "PR 2224 missing", Body: "Body"},
 		},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review"}},
+			prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 	}
 	runner := &seamRunner{

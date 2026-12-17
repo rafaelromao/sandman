@@ -1684,17 +1684,26 @@ func (d *Daemon) tick(ctx context.Context) error {
 		d.logf("scan: previous tick still running, skipping")
 		return nil
 	}
-	if _, recoverable := d.Runner.(repairRunner); recoverable && d.authenticatedLogin == "" {
+	// Only comments written by the daemon's own GitHub account may trigger a
+	// review, so no scan may start until that account is known. Every tick
+	// re-checks, whatever the runner, so a daemon whose login was never
+	// resolved fails closed instead of answering anyone's /sandman review.
+	if d.authenticatedLogin == "" {
+		_, recoverable := d.Runner.(repairRunner)
 		login, err := d.GitHub.AuthenticatedLogin(ctx)
 		if err == nil && strings.TrimSpace(login) == "" {
 			err = errors.New("authenticated GitHub login is empty")
 		}
 		if err != nil {
-			d.observeHealthFailure(ctx, "authentication", "authenticated GitHub login", 0, err)
+			if recoverable {
+				d.observeHealthFailure(ctx, "authentication", "authenticated GitHub login", 0, err)
+			}
 			return fmt.Errorf("authenticated GitHub login: %w", err)
 		}
 		d.authenticatedLogin = strings.TrimSpace(login)
-		d.resolveHealthOperation("authentication")
+		if recoverable {
+			d.resolveHealthOperation("authentication")
+		}
 	}
 
 	if d.isQuotaPaused() {

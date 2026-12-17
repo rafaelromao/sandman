@@ -84,10 +84,11 @@ func TestDaemonProcessesEditedReviewTriggerAsNewRevision(t *testing.T) {
 	)
 	createdAt := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
 	first := github.PRComment{
-		ID:        commentID,
-		Body:      "/sandman review first pass",
-		CreatedAt: createdAt,
-		UpdatedAt: createdAt,
+		ID:          commentID,
+		Body:        "/sandman review first pass",
+		CreatedAt:   createdAt,
+		UpdatedAt:   createdAt,
+		AuthorLogin: "sandman",
 	}
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
@@ -148,10 +149,11 @@ func TestDaemonRepeatedTerminalSeenObservationsAreSilent(t *testing.T) {
 	)
 	createdAt := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
 	comment := github.PRComment{
-		ID:        commentID,
-		Body:      "/sandman review",
-		CreatedAt: createdAt,
-		UpdatedAt: createdAt,
+		ID:          commentID,
+		Body:        "/sandman review",
+		CreatedAt:   createdAt,
+		UpdatedAt:   createdAt,
+		AuthorLogin: "sandman",
 	}
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
@@ -199,7 +201,7 @@ func TestDaemonMigratesLegacyTerminalStateBeforeRevisionDedup(t *testing.T) {
 	)
 	dir := testenv.MkdirShort(t, "sm-review-")
 	seedPriorReviewEntry(t, dir, batchID, prNumber, commentID, "success")
-	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), UpdatedAt: time.Now(), AuthorLogin: "sandman"}
 	gh := &fakeGH{prs: []github.PR{{Number: prNumber, State: "open"}}, comments: map[int][]github.PRComment{prNumber: {comment}}}
 	runner := &capturedRequest{}
 	d := New(dir, gh, &prompt.Engine{}, runner, &config.Config{WorktreeDir: ".sandman/worktrees"}, &lockedBuffer{}, 0, false, nil)
@@ -226,7 +228,7 @@ func TestDaemonMigratesLegacyPendingStateBeforeRehydration(t *testing.T) {
 	)
 	dir := testenv.MkdirShort(t, "sm-review-")
 	seedPriorReviewEntry(t, dir, batchID, prNumber, commentID, "pending")
-	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	comment := github.PRComment{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), UpdatedAt: time.Now(), AuthorLogin: "sandman"}
 	// The old state key can migrate only while independent snapshot provenance
 	// already binds the actual revision that produced this decision.
 	if err := writeReviewSnapshot(runDirForTest(t, dir, batchID, prNumber), reviewSnapshot{Version: 1, PR: prNumber, Request: reviewTriggerKey(comment), Head: "head"}); err != nil {
@@ -520,9 +522,9 @@ func TestDaemon_ProcessPRCommentsSortedByCreatedAt(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "102", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour)},
-				{ID: "101", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour)},
-				{ID: "103", Body: "/sandman review", CreatedAt: now.Add(3 * time.Hour)},
+				{ID: "102", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
+				{ID: "101", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour), AuthorLogin: "sandman"},
+				{ID: "103", Body: "/sandman review", CreatedAt: now.Add(3 * time.Hour), AuthorLogin: "sandman"},
 			},
 		},
 	}
@@ -557,9 +559,9 @@ func TestDaemon_OnlyNewestUnseenTriggerProcessed(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "102", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour)},
-				{ID: "101", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour)},
-				{ID: "103", Body: "/sandman review focus on x", CreatedAt: now.Add(3 * time.Hour)},
+				{ID: "102", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
+				{ID: "101", Body: "/sandman review", CreatedAt: now.Add(1 * time.Hour), AuthorLogin: "sandman"},
+				{ID: "103", Body: "/sandman review focus on x", CreatedAt: now.Add(3 * time.Hour), AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nApproved", CreatedAt: now.Add(4 * time.Hour)},
 			},
 		},
@@ -633,7 +635,7 @@ func TestDaemon_TickLaunchesReviewForAnySandmanCommand(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
-			42: {{ID: "100", Body: "/sandman check the parser", CreatedAt: now}},
+			42: {{ID: "100", Body: "/sandman check the parser", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body of 42"}},
 	}
@@ -662,7 +664,7 @@ func TestDaemon_TickLaunchesReviewForTriggerComment(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review focus on tests", CreatedAt: now},
+				{ID: "100", Body: "/sandman review focus on tests", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -735,7 +737,7 @@ func TestDaemon_UserEditedPromptAppearsInLaunchedRequest(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -792,11 +794,11 @@ func TestDaemon_TickLaunchesReviewsInParallel(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}, {Number: 2, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "101", Body: "## Summary\nLGTM", CreatedAt: after},
 			},
 			2: {
-				{ID: "200", Body: "/sandman review", CreatedAt: now},
+				{ID: "200", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "201", Body: "## Summary\nLGTM", CreatedAt: after},
 			},
 		},
@@ -860,9 +862,9 @@ func TestDaemon_ParallelOverrideCapsSlotPool(t *testing.T) {
 			{Number: 3, State: "open"},
 		},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "100", Body: "/sandman review", CreatedAt: now}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: after}},
-			2: {{ID: "200", Body: "/sandman review", CreatedAt: now}, {ID: "201", Body: "## Summary\nLGTM", CreatedAt: after}},
-			3: {{ID: "300", Body: "/sandman review", CreatedAt: now}, {ID: "301", Body: "## Summary\nLGTM", CreatedAt: after}},
+			1: {{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: after}},
+			2: {{ID: "200", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "201", Body: "## Summary\nLGTM", CreatedAt: after}},
+			3: {{ID: "300", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "301", Body: "## Summary\nLGTM", CreatedAt: after}},
 		},
 		prFetch: map[int]*github.PR{
 			1: {Number: 1, Title: "PR 1", Body: "Body 1"},
@@ -913,7 +915,7 @@ func TestDaemon_EffectiveParallelPrefersOverride(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "100", Body: "/sandman review", CreatedAt: now}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
+			1: {{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body 1"}},
 	}
@@ -938,7 +940,7 @@ func TestDaemon_EffectiveParallelFallsBackToConfig(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "100", Body: "/sandman review", CreatedAt: now}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
+			1: {{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "101", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body 1"}},
 	}
@@ -961,7 +963,7 @@ func TestDaemon_LaunchReviewPropagatesAgentModelParallelOverrides(t *testing.T) 
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 30, State: "open"}},
 		comments: map[int][]github.PRComment{
-			30: {{ID: "c30", Body: "/sandman review"}},
+			30: {{ID: "c30", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{30: {Number: 30, Title: "PR 30", Body: "Body"}},
 	}
@@ -1005,7 +1007,7 @@ func TestDaemon_LaunchReviewPropagatesQualityRulesPath(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 30, State: "open"}},
 		comments: map[int][]github.PRComment{
-			30: {{ID: "c30", Body: "/sandman review"}},
+			30: {{ID: "c30", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{30: {Number: 30, Title: "PR 30", Body: "Body"}},
 	}
@@ -1051,7 +1053,7 @@ func TestDaemon_TickAddsReactionAndRemovesAfterReview(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review focus on tests", CreatedAt: now},
+				{ID: "100", Body: "/sandman review focus on tests", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body of 42"}},
@@ -1116,7 +1118,7 @@ func TestDaemon_ReactionRemovedOnRunBatchError(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "x", Body: "/sandman review"}},
+			1: {{ID: "x", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "Body"}},
 	}
@@ -1156,7 +1158,7 @@ func TestDaemon_TickSkipsSeenComment(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
-			42: {{ID: "100", Body: "/sandman review again", CreatedAt: now}},
+			42: {{ID: "100", Body: "/sandman review again", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 	}
 	runner := &capturedRequest{}
@@ -1229,9 +1231,9 @@ func TestDaemon_StaleTriggersLogged(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "old1", Body: "/sandman review", CreatedAt: now},
-				{ID: "old2", Body: "/sandman review", CreatedAt: now.Add(1 * time.Minute)},
-				{ID: "latest", Body: "/sandman review", CreatedAt: now.Add(10 * time.Minute)},
+				{ID: "old1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
+				{ID: "old2", Body: "/sandman review", CreatedAt: now.Add(1 * time.Minute), AuthorLogin: "sandman"},
+				{ID: "latest", Body: "/sandman review", CreatedAt: now.Add(10 * time.Minute), AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: now.Add(11 * time.Minute)},
 			},
 		},
@@ -1266,9 +1268,9 @@ func TestDaemon_MixedSeenAndUnseenTriggers(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "already-seen", Body: "/sandman review", CreatedAt: now},
-				{ID: "unseen-new", Body: "/sandman review focus: newer", CreatedAt: now.Add(5 * time.Minute)},
-				{ID: "unseen-old", Body: "/sandman review focus: older", CreatedAt: now.Add(2 * time.Minute)},
+				{ID: "already-seen", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
+				{ID: "unseen-new", Body: "/sandman review focus: newer", CreatedAt: now.Add(5 * time.Minute), AuthorLogin: "sandman"},
+				{ID: "unseen-old", Body: "/sandman review focus: older", CreatedAt: now.Add(2 * time.Minute), AuthorLogin: "sandman"},
 			},
 		},
 	}
@@ -1349,7 +1351,7 @@ func TestDaemon_TickCaseInsensitive(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 7, State: "open"}},
 		comments: map[int][]github.PRComment{
-			7: {{ID: "1", Body: "/SANDMAN Review please"}},
+			7: {{ID: "1", Body: "/SANDMAN Review please", AuthorLogin: "sandman"}},
 		},
 	}
 	runner := &capturedRequest{}
@@ -1866,7 +1868,7 @@ func TestDaemon_LaunchReviewPropagatesSandboxParams(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 10, State: "open"}},
 		comments: map[int][]github.PRComment{
-			10: {{ID: "c1", Body: "/sandman review"}},
+			10: {{ID: "c1", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{10: {Number: 10, Title: "PR 10", Body: "Body"}},
 	}
@@ -1908,7 +1910,7 @@ func TestDaemon_LaunchReviewPropagatesAgentModelOverrides(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 20, State: "open"}},
 		comments: map[int][]github.PRComment{
-			20: {{ID: "c-agent", Body: "/sandman review"}},
+			20: {{ID: "c-agent", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{20: {Number: 20, Title: "PR 20", Body: "Body"}},
 	}
@@ -1946,7 +1948,7 @@ func TestDaemon_LaunchReviewPropagatesRunDirToRenderedPrompt(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
-			42: {{ID: "c-rundir", Body: "/sandman review"}},
+			42: {{ID: "c-rundir", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body"}},
 	}
@@ -1998,7 +2000,7 @@ func TestDaemon_LaunchReviewRebasesRunDirForContainerSandbox(t *testing.T) {
 			gh := &fakeGH{
 				prs: []github.PR{{Number: 42, State: "open"}},
 				comments: map[int][]github.PRComment{
-					42: {{ID: "c-cpath", Body: "/sandman review"}},
+					42: {{ID: "c-cpath", Body: "/sandman review", AuthorLogin: "sandman"}},
 				},
 				prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body"}},
 			}
@@ -2067,7 +2069,7 @@ func TestDaemon_LaunchReviewNoOpRunDirWhenBaseDirNotSandman(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
-			42: {{ID: "c-noop", Body: "/sandman review"}},
+			42: {{ID: "c-noop", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body"}},
 	}
@@ -2102,7 +2104,7 @@ func TestDaemon_LaunchReviewFallsBackToConfigForAgentModel(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 21, State: "open"}},
 		comments: map[int][]github.PRComment{
-			21: {{ID: "c-fallback", Body: "/sandman review"}},
+			21: {{ID: "c-fallback", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{21: {Number: 21, Title: "PR 21", Body: "Body"}},
 	}
@@ -2134,7 +2136,7 @@ func TestDaemon_LaunchReviewFallsBackToConfigSandbox(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 11, State: "open"}},
 		comments: map[int][]github.PRComment{
-			11: {{ID: "c2", Body: "/sandman review"}},
+			11: {{ID: "c2", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{11: {Number: 11, Title: "PR 11", Body: "Body"}},
 	}
@@ -2162,9 +2164,9 @@ func TestDaemon_ProcessPRLaunchesNewestTriggerOnly(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "1", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC)},
-				{ID: "2", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 11, 0, 0, 0, time.UTC)},
-				{ID: "3", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)},
+				{ID: "1", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC), AuthorLogin: "sandman"},
+				{ID: "2", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 11, 0, 0, 0, time.UTC), AuthorLogin: "sandman"},
+				{ID: "3", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC), AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body"}},
@@ -2196,7 +2198,7 @@ func TestDaemon_OnlyNewestTriggerIgnoredWhenAllStale(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "1", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC)},
+				{ID: "1", Body: "/sandman review", CreatedAt: time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC), AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: time.Date(2026, 6, 10, 11, 0, 0, 0, time.UTC)},
 			},
 		},
@@ -2272,7 +2274,7 @@ func TestDaemon_ContextCancellationPropagates(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "1", Body: "/sandman review"}},
+			1: {{ID: "1", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body"}},
 	}
@@ -2315,7 +2317,7 @@ func TestDaemon_ClaimFailureSkipsComment(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "100", Body: "/sandman review"}},
+			1: {{ID: "100", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body"}},
 	}
@@ -2425,7 +2427,7 @@ func TestDaemon_LaunchReviewCreatesControlSocketAndManifest(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now}, {ID: "vc1", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
+			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "vc1", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "B"}},
 	}
@@ -2506,7 +2508,7 @@ func TestDaemon_LaunchReview_ConcurrentBatchesShareOrchestrator(t *testing.T) {
 			1: {Number: 1, Title: "First", Body: "first body"},
 			2: {Number: 2, Title: "Second", Body: "second body"},
 		},
-		comments: map[int][]github.PRComment{1: {{ID: "comment-1", Body: "/sandman review"}}, 2: {{ID: "comment-2", Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{1: {{ID: "comment-1", Body: "/sandman review", AuthorLogin: "sandman"}}, 2: {{ID: "comment-2", Body: "/sandman review", AuthorLogin: "sandman"}}},
 	}
 	cfg := &config.Config{
 		DefaultReviewAgent: "opencode",
@@ -2665,7 +2667,7 @@ func TestDaemon_LaunchReviewReplacesStaleSocket(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now}, {ID: "vc2", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
+			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "vc2", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "B"}},
 	}
@@ -2741,7 +2743,7 @@ func TestDaemon_LaunchReviewRoutesOutputToPerPRSock(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now}, {ID: "vc3", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
+			1: {{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}, {ID: "vc3", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "B"}},
 	}
@@ -2810,7 +2812,7 @@ func TestDaemon_TickFailingReviewRecordsFailure(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "x", Body: "/sandman review"}},
+			1: {{ID: "x", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "Body"}},
 	}
@@ -2870,7 +2872,7 @@ func TestDaemon_AbortedReviewRetriesOnNextTick(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "x", Body: "/sandman review"}},
+			1: {{ID: "x", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "Body"}},
 	}
@@ -2946,7 +2948,7 @@ func TestDaemon_TickFailingReviewRetriesOnNextTick(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
-			1: {{ID: "x", Body: "/sandman review"}},
+			1: {{ID: "x", Body: "/sandman review", AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "T", Body: "Body"}},
 	}
@@ -3005,11 +3007,11 @@ func TestDaemon_ConcurrentPRsDoNotClobberSharedPrompt(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}, {Number: 2, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "c1", Body: "/sandman review focus alpha", CreatedAt: now},
+				{ID: "c1", Body: "/sandman review focus alpha", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "reply1", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 			2: {
-				{ID: "c2", Body: "/sandman review focus beta", CreatedAt: now},
+				{ID: "c2", Body: "/sandman review focus beta", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "reply2", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -3106,8 +3108,8 @@ func TestDaemon_ReMaterializesDeletedPromptBeforeNextRender(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "c1", Body: "/sandman review", CreatedAt: now},
-				{ID: "c2", Body: "/sandman review", CreatedAt: now.Add(1 * time.Minute)},
+				{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
+				{ID: "c2", Body: "/sandman review", CreatedAt: now.Add(1 * time.Minute), AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "B"}},
@@ -3152,7 +3154,7 @@ func TestDaemon_UserEditedPromptWithUnknownKeyNeverLaunchesReview(t *testing.T) 
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "B"}},
@@ -3194,11 +3196,11 @@ func TestDaemon_ConcurrentPRsPreserveUserEditedPrompt(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}, {Number: 2, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "c1", Body: "/sandman review focus alpha", CreatedAt: now},
+				{ID: "c1", Body: "/sandman review focus alpha", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "reply1", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 			2: {
-				{ID: "c2", Body: "/sandman review focus beta", CreatedAt: now},
+				{ID: "c2", Body: "/sandman review focus beta", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "reply2", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -3303,10 +3305,10 @@ func TestDaemon_TickSaturationDoesNotDropTriggers(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}, {Number: 2, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 			2: {
-				{ID: "200", Body: "/sandman review", CreatedAt: now},
+				{ID: "200", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "201", Body: "## Review\nLooks good!", CreatedAt: afterReview},
 			},
 		},

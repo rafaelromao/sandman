@@ -158,7 +158,7 @@ func TestDaemon_S3_HappyPath_PostsRedactedDecision(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: "c-s3-1", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:00Z")}},
+			prNumber: {{ID: "c-s3-1", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:00Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S3", Body: "Body"}},
 	}
@@ -248,7 +248,7 @@ func TestDaemon_S3_MissingDecision_FailsClosed(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: "c-s3-2", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:01Z")}},
+			prNumber: {{ID: "c-s3-2", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:01Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S3 missing", Body: "Body"}},
 	}
@@ -310,7 +310,7 @@ func TestDaemon_S3_FailedPost_FallsBackToPending(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: "c-s3-3", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:02Z")}},
+			prNumber: {{ID: "c-s3-3", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:02Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S3 postfail", Body: "Body"}},
 	}
@@ -383,7 +383,7 @@ func TestDaemon_S3_CtxCancelDuringPost_StaysPending(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: "c-s3-4", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:03Z")}},
+			prNumber: {{ID: "c-s3-4", Body: "/sandman review", CreatedAt: mustParseTime(t, "2026-07-04T12:00:03Z"), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR S3 cancel", Body: "Body"}},
 	}
