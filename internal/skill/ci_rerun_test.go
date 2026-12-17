@@ -289,15 +289,7 @@ func runCIRerunHelper(t *testing.T, fixture *ciRerunFixture) ciRerunHelperResult
 
 func runCIRerunHelperWithDiagnosis(t *testing.T, fixture *ciRerunFixture, diagnosis string) ciRerunHelperResult {
 	t.Helper()
-	root, err := os.MkdirTemp(".", "ci-rerun-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
-			t.Errorf("remove test fixture directory: %v", err)
-		}
-	})
+	root := t.TempDir()
 	fixturePath := filepath.Join(root, "fixture.json")
 	data, err := json.Marshal(fixture)
 	if err != nil {

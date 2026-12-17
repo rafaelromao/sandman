@@ -240,6 +240,8 @@ func ContinuationWorktreeStatusReadOnly(repoPath, worktreeBase, branch string) (
 	if err != nil {
 		return state, ref
 	}
+	// Git records physical paths; map the container mount to the same root.
+	repo = resolveBase(repo)
 	if !filepath.IsAbs(worktreeBase) {
 		worktreeBase = filepath.Join(repo, worktreeBase)
 	}
