@@ -20,6 +20,15 @@ const (
 )
 
 func TestSyncReviewPost_PersistsConfirmedPrimaryTrigger(t *testing.T) {
+	checkPrimaryTrigger(t, "")
+}
+
+func TestSyncReviewPost_CarriesScopeQuestionAfterRepair(t *testing.T) {
+	checkPrimaryTrigger(t, `Does "retain filters" include the user's date range?`)
+}
+
+func checkPrimaryTrigger(t *testing.T, question string) {
+	t.Helper()
 	root, skillText := installRenderedPRReviewSkill(t)
 	workDir := t.TempDir()
 	stateDir := filepath.Join(workDir, "cycle-state")
@@ -35,9 +44,16 @@ func TestSyncReviewPost_PersistsConfirmedPrimaryTrigger(t *testing.T) {
 	script := reviewHarnessScript(
 		root,
 		reviewGuardBlock(t, skillText, requestFile, headFile),
-		reviewPrimaryPostBlock(t, skillText, requestFile, headFile),
+		"clarification="+shellQuote(question)+"\n"+reviewPrimaryPostBlock(t, skillText, requestFile, headFile),
 	)
 	runReviewHarness(t, script, workDir, bin, root, postMarker)
+	context, err := os.ReadFile(postMarker + ".context")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.TrimSuffix(string(context), "\n") != question {
+		t.Errorf("new head request context = %q, want %q", context, question)
+	}
 
 	var request map[string]any
 	readJSONFile(t, requestFile, &request)
@@ -461,12 +477,22 @@ func TestSyncReviewPost_UpdatesExistingEnvelopeForFollowUp(t *testing.T) {
 	postMarker := filepath.Join(t.TempDir(), "post-count")
 	writeFollowUpReviewGH(t, bin)
 
+	const question = `Does "retain filters" include the user's date range?`
 	script := reviewHarnessScript(
 		root,
 		reviewGuardBlock(t, skillText, requestFile, headFile),
-		reviewFollowUpPostBlock(t, skillText, requestFile, headFile),
+		"clarification="+shellQuote(question)+"\n"+reviewFollowUpPostBlock(t, skillText, requestFile, headFile),
 	)
 	runReviewHarness(t, script, workDir, bin, root, postMarker)
+	for flag, want := range map[string]string{"prefix": reviewPrefix, "context": question} {
+		got, err := os.ReadFile(postMarker + "." + flag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want+"\n" {
+			t.Errorf("clarification %s = %q, want %q", flag, got, want)
+		}
+	}
 
 	var after map[string]any
 	readJSONFile(t, requestFile, &after)
@@ -615,6 +641,8 @@ printf x >> "$POST_MARKER"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--trigger-prefix" ]; then
     printf '%s\n' "$2" >> "$POST_MARKER.prefix"
+  elif [ "$1" = "--context" ]; then
+    printf '%s\n' "$2" >> "$POST_MARKER.context"
   fi
   shift
 done
