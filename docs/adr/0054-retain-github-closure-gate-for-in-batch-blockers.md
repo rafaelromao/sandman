@@ -22,6 +22,8 @@ Implementation is the in-batch closure check already present in `internal/batch/
 
 > **Later change (annotated 2026-12-11, #2981):** ADR-0069 supersedes this decision for in-batch blockers: a dependent is released by its in-batch blockers' terminal `success` alone, without a GitHub issue-state read. The `closed` check this ADR applies to external blockers is replaced by ADR-0069's shared satisfied predicate (#2982): an external blocker is satisfied when it is Implemented into the dependent's Base branch or closed. A blocker that is closed stays satisfied exactly as before.
 
+> **Later change (annotated 2026-12-13, #2983):** Selection and Specification child expansion apply the same predicate: a closed or Implemented work item is skipped.
+
 ## Consequences
 
 ### Positive

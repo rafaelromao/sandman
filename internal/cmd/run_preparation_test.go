@@ -214,6 +214,10 @@ func TestRun_PreparationClosedFilterUsesLiveFallback(t *testing.T) {
 
 // Keep the existing command filter regression cases pointed at the relocated
 // production implementation.
+func filterClosedIssues(ctx context.Context, numbers []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer) ([]int, error) {
+	return batch.FilterClosedIssues(ctx, numbers, search, fetch, warnings)
+}
+
 func filterClosedIssuesAfterExpansion(ctx context.Context, expanded, selected []int, search func(context.Context, string) ([]github.Issue, error), fetch func(context.Context, int) (*github.Issue, error), warnings io.Writer) ([]int, error) {
 	return batch.FilterClosedIssuesAfterExpansion(ctx, expanded, selected, search, fetch, warnings)
 }

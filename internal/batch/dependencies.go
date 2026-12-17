@@ -59,9 +59,25 @@ type DependencyResolver struct {
 	// It is the live client when the resolver reads a snapshot, because
 	// Implemented state must be fresh; nil means githubClient.
 	lookupClient github.Client
-	// resolveBase names the Base branch external blockers are Implemented
-	// into; nil means the repository's default branch.
+	// resolveBase names the request Base branch, the one rows without a Base
+	// of their own execute on; nil means the repository's default branch. It
+	// is used only when evidence is nil.
 	resolveBase baseBranchResolver
+	// evidence is the satisfaction evidence the command already holds; nil
+	// starts an empty one for this pass.
+	evidence *SatisfactionEvidence
+	// candidates says on which Base each row executes and whether a
+	// dependency candidate must reach the Run lifecycle whatever its satisfied
+	// state; nil puts every row on the request Base.
+	candidates CandidateClassifier
+	// excluded are work items selection already judged satisfied on the Base
+	// they would execute on; dependency expansion never re-adds them.
+	excluded map[int]struct{}
+	// resolveFilteredChildren judges the Specification children Batch
+	// preparation filtered out against each parent's Base instead of dropping
+	// them from the Parent completion gate, because a child can be satisfied
+	// on its own Base and not on its parent's.
+	resolveFilteredChildren bool
 }
 
 func NewDependencyResolver(githubClient github.Client) *DependencyResolver {
@@ -92,15 +108,25 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		return nil, fmt.Errorf("github client is required")
 	}
 
-	lookup := r.lookupClient
-	if lookup == nil {
-		lookup = r.githubClient
+	evidence := r.evidence
+	if evidence == nil {
+		lookup := r.lookupClient
+		if lookup == nil {
+			lookup = r.githubClient
+		}
+		evidence = NewSatisfactionEvidence(lookup, r.resolveBase)
 	}
-	resolveBase := r.resolveBase
-	if resolveBase == nil {
-		resolveBase = repositoryBaseBranch("", lookup)
+	candidates := r.candidates
+	if candidates == nil {
+		candidates = requestBaseCandidates{}
 	}
-	satisfaction := newBlockerSatisfaction(lookup, resolveBase)
+	rowBase := func(number int) (string, error) {
+		candidate, err := candidates.ClassifyCandidate(ctx, number)
+		if err != nil {
+			return "", err
+		}
+		return candidate.Base, nil
+	}
 
 	deps := make(map[int][]int, len(requested))
 	blocked := make(map[int][]int)
@@ -133,29 +159,70 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		if issue == nil {
 			return nil, fmt.Errorf("fetch issue #%d: not found", issueNum)
 		}
+		base, err := rowBase(issueNum)
+		if err != nil {
+			return nil, fmt.Errorf("classify issue #%d: %w", issueNum, err)
+		}
 
 		blockers := uniqueSortedIssues(issue.BlockedBy)
-		blockerEntries := fetchBlockersParallel(ctx, fetches, r.githubClient, blockers, issueNum, r.maxConcurrentFetches)
+		// A Specification child stays an in-batch gate edge only while it runs
+		// on its parent's Base: its terminal success is then the evidence. A
+		// child that left the batch, or that runs on another Base, is judged
+		// like an external blocker against the parent's Base (ADR-0069).
+		externalChildren := map[int]struct{}{}
+		for _, child := range uniqueSortedIssues(parentChildren[issueNum]) {
+			if child == issueNum {
+				continue
+			}
+			if _, present := known[child]; present {
+				childBase, err := rowBase(child)
+				if err != nil {
+					return nil, fmt.Errorf("classify issue #%d: %w", child, err)
+				}
+				same, err := evidence.SameBase(ctx, base, childBase)
+				if err != nil {
+					return nil, fmt.Errorf("resolve parent gate Base: %w", err)
+				}
+				if same {
+					continue
+				}
+			} else if !r.resolveFilteredChildren {
+				continue
+			}
+			externalChildren[child] = struct{}{}
+		}
+		allBlockers := append([]int(nil), blockers...)
+		for child := range externalChildren {
+			allBlockers = append(allBlockers, child)
+		}
+		allBlockers = uniqueSortedIssues(allBlockers)
+		blockerEntries := fetchBlockersParallel(ctx, fetches, r.githubClient, allBlockers, issueNum, r.maxConcurrentFetches)
 		activeBlockers := make([]int, 0, len(blockers))
 
 		// Blockers outside the batch are satisfied by closure or by being
-		// Implemented into the Base branch; both are decided together so one
-		// grouped lookup covers every open blocker of this issue.
-		external := make(map[int]string, len(blockers))
-		for _, blocker := range blockers {
+		// Implemented into this row's Base branch; both are decided together so
+		// one grouped lookup covers every open blocker of this issue. A state
+		// confirmed earlier in the command replaces the snapshot.
+		external := make(map[int]string, len(allBlockers))
+		for _, blocker := range allBlockers {
 			entry := blockerEntries[blocker]
 			if blocker == issueNum || entry.err != nil || entry.issue == nil {
 				continue
 			}
-			if _, ok := known[blocker]; !ok {
+			_, knownBlocker := known[blocker]
+			if _, child := externalChildren[blocker]; !knownBlocker || child {
 				external[blocker] = entry.issue.State
 			}
 		}
-		satisfied, err := satisfaction.satisfied(ctx, external)
+		satisfied, err := evidence.Satisfied(ctx, base, external)
 		if err != nil {
 			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
 		}
+		openSatisfied := func(blocker int) bool {
+			return !github.IsClosedState(evidence.state(blocker, external[blocker]))
+		}
 
+		var candidatesToAdd []int
 		for _, blocker := range blockers {
 			if blocker == issueNum {
 				continue
@@ -174,21 +241,38 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				continue
 			}
 
-			if _, ok := known[blocker]; ok {
+			_, knownBlocker := known[blocker]
+			_, child := externalChildren[blocker]
+			if knownBlocker && !child {
 				activeBlockers = append(activeBlockers, blocker)
 				continue
 			}
 			if satisfied[blocker] {
-				if !github.IsClosedState(blockerIssue.State) {
+				if openSatisfied(blocker) {
 					released[issueNum] = append(released[issueNum], blocker)
 				}
 				continue
 			}
-			if !includeDeps {
+			if !includeDeps || knownBlocker {
 				blocked[issueNum] = append(blocked[issueNum], blocker)
 				continue
 			}
+			candidatesToAdd = append(candidatesToAdd, blocker)
+		}
 
+		// Run admission is decided apart from dependency satisfaction: a
+		// blocker unsatisfied for this row joins the batch only when it still
+		// needs a Run on the Base it would execute on. One that does not keeps
+		// this row blocked without scheduling duplicate work.
+		added, err := r.blockersNeedingRuns(ctx, evidence, candidates, candidatesToAdd, external)
+		if err != nil {
+			return nil, fmt.Errorf("check candidate blockers of #%d: %w", issueNum, err)
+		}
+		for _, blocker := range candidatesToAdd {
+			if _, ok := added[blocker]; !ok {
+				blocked[issueNum] = append(blocked[issueNum], blocker)
+				continue
+			}
 			activeBlockers = append(activeBlockers, blocker)
 			known[blocker] = struct{}{}
 			queue = append(queue, blocker)
@@ -203,7 +287,29 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		// is never persisted to GitHub and only lives in
 		// ResolvedBatch.Deps. See ADR-0047.
 		if synthetic, ok := parentChildren[issueNum]; ok {
-			activeBlockers = mergeSyntheticBlockers(activeBlockers, synthetic, known)
+			var localChildren []int
+			for _, child := range synthetic {
+				if _, external := externalChildren[child]; !external {
+					localChildren = append(localChildren, child)
+					continue
+				}
+				if evidence.Closed(child) {
+					continue
+				}
+				entry := blockerEntries[child]
+				if entry.err != nil || entry.issue == nil {
+					missing[child] = struct{}{}
+					continue
+				}
+				if satisfied[child] {
+					if openSatisfied(child) {
+						released[issueNum] = append(released[issueNum], child)
+					}
+				} else {
+					blocked[issueNum] = append(blocked[issueNum], child)
+				}
+			}
+			activeBlockers = mergeSyntheticBlockers(activeBlockers, localChildren, known)
 		}
 
 		if len(activeBlockers) == 0 {
@@ -226,7 +332,53 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		return nil, err
 	}
 
+	for issue := range blocked {
+		blocked[issue] = uniqueSortedIssues(blocked[issue])
+	}
+	for issue := range released {
+		released[issue] = uniqueSortedIssues(released[issue])
+	}
 	return &ResolvedBatch{Issues: ordered, Deps: deps, Blocked: blocked, Released: released}, nil
+}
+
+// blockersNeedingRuns returns the dependency candidates that still need a Run
+// of their own: a continuation the Run lifecycle must see, or a work item not
+// satisfied on the Base it would execute on. Selection's own rejections never
+// come back. Candidates sharing a Base are judged in one grouped lookup.
+func (r *DependencyResolver) blockersNeedingRuns(ctx context.Context, evidence *SatisfactionEvidence, candidates CandidateClassifier, blockers []int, states map[int]string) (map[int]struct{}, error) {
+	needed := make(map[int]struct{}, len(blockers))
+	groups := map[string]map[int]string{}
+	var bases []string
+	for _, blocker := range blockers {
+		if _, excluded := r.excluded[blocker]; excluded {
+			continue
+		}
+		candidate, err := candidates.ClassifyCandidate(ctx, blocker)
+		if err != nil {
+			return nil, fmt.Errorf("classify issue #%d: %w", blocker, err)
+		}
+		if candidate.Continuation {
+			needed[blocker] = struct{}{}
+			continue
+		}
+		if groups[candidate.Base] == nil {
+			groups[candidate.Base] = map[int]string{}
+			bases = append(bases, candidate.Base)
+		}
+		groups[candidate.Base][blocker] = states[blocker]
+	}
+	for _, base := range bases {
+		satisfied, err := evidence.Satisfied(ctx, base, groups[base])
+		if err != nil {
+			return nil, err
+		}
+		for blocker := range groups[base] {
+			if !satisfied[blocker] {
+				needed[blocker] = struct{}{}
+			}
+		}
+	}
+	return needed, nil
 }
 
 // mergeSyntheticBlockers unions the declared activeBlockers with the

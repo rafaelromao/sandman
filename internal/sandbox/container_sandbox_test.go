@@ -162,6 +162,15 @@ func TestRestoreWorktreeGitPaths_RestoresWorktreeAndRegistrationPointers(t *test
 	if state, _ := ContinuationWorktreeStatus(repoDir, worktreeBase, branch); state != ContinuationWorktreeMissing {
 		t.Fatalf("expected container-only registration to be missing from host, got state %v", state)
 	}
+	if state, _ := ContinuationWorktreeStatusReadOnly(repoDir, worktreeBase, branch); state != ContinuationWorktreeReusable {
+		t.Fatalf("read-only container-mapped inspection = %v, want reusable", state)
+	}
+	for _, path := range []string{gitlinkPath, registrationGitdirPath} {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "/workspace") {
+			t.Fatalf("read-only inspection changed %q: %q err=%v", path, data, err)
+		}
+	}
 	if err := RestoreWorktreeGitPaths(repoDir, wt.WorkDir()); err != nil {
 		t.Fatalf("restore host paths: %v", err)
 	}

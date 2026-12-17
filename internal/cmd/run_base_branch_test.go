@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +11,60 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
 )
+
+type changingDefaultGitHub struct {
+	*implementedPlanningGitHub
+	defaultCalls int
+}
+
+func (c *changingDefaultGitHub) FetchDefaultBranch(context.Context) (string, error) {
+	c.defaultCalls++
+	if c.defaultCalls == 1 {
+		return "main", nil
+	}
+	return "develop", nil
+}
+
+type unavailableDefaultGitHub struct{ *implementedPlanningGitHub }
+
+func (*unavailableDefaultGitHub) FetchDefaultBranch(context.Context) (string, error) {
+	return "", errors.New("default unavailable")
+}
+
+func TestRun_ContinuedSavedBaseNeedsNoDefault(t *testing.T) {
+	f := newCompactFixture(t, nil)
+	cfg := f.deps.ConfigStore.(*fakeStore).config
+	cfg.Git.BaseBranch = ""
+	gh := &unavailableDefaultGitHub{&implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{
+			42: {Number: 42, State: "open"},
+		}),
+	}}
+	f.deps.GitHubClient = gh
+	out, err := f.run(t, "--continue", "42")
+	if err != nil || !f.spy.called || f.spy.req.BaseBranches[42] != "main" {
+		t.Fatalf("err=%v called=%v bases=%v output=%s", err, f.spy.called, f.spy.req.BaseBranches, out)
+	}
+}
+
+func TestRun_SelectionPinsDefaultBaseThroughLaunch(t *testing.T) {
+	spy := &spyBatchRunner{result: &batch.Result{}}
+	deps := newRunDeps(t, spy)
+	deps.ConfigStore = &fakeStore{config: &config.Config{Agent: "opencode", ReviewCommand: "/oc review"}}
+	gh := &changingDefaultGitHub{implementedPlanningGitHub: &implementedPlanningGitHub{
+		specDiscoveryGitHubClient: newSpecDiscoveryGitHub(map[int]*github.Issue{43: {Number: 43, State: "open"}}),
+		merged:                    map[string]map[int]int{"develop": {43: 70}},
+	}}
+	deps.GitHubClient = gh
+	cmd := NewRunCmd(deps)
+	cmd.SetArgs([]string{"43"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !spy.called || spy.req.BaseBranch != "main" || gh.defaultCalls != 1 || !slices.Equal(gh.lookupBases(), []string{"main"}) {
+		t.Fatalf("called=%v base=%q default reads=%d lookups=%v", spy.called, spy.req.BaseBranch, gh.defaultCalls, gh.lookupBases())
+	}
+}
 
 // The unset Base is the default GitHub reports for the repository, not the
 // local origin/HEAD ref, which newRunDeps leaves pointing at main and which

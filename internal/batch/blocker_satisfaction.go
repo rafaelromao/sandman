@@ -77,10 +77,20 @@ type blockerSatisfaction struct {
 	// implemented holds every answer already read: true when the blocker is
 	// Implemented into the Base branch, false when it is not.
 	implemented map[int]bool
+	// implementing holds the merged pull request behind every true answer, so a
+	// caller can say which one made a work item satisfied.
+	implementing map[int]github.ImplementingPR
 }
 
 func newBlockerSatisfaction(client github.Client, resolveBase baseBranchResolver) *blockerSatisfaction {
-	return &blockerSatisfaction{client: client, resolveBase: resolveBase, implemented: map[int]bool{}}
+	return &blockerSatisfaction{client: client, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}}
+}
+
+// implementingPR names the merged pull request that made a work item
+// satisfied by being Implemented; a closed work item has none.
+func (s *blockerSatisfaction) implementingPR(blocker int) (github.ImplementingPR, bool) {
+	pr, ok := s.implementing[blocker]
+	return pr, ok
 }
 
 // satisfied returns the set of blockers in states (blocker number to its GitHub
@@ -128,6 +138,7 @@ func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]stri
 		pr, ok := found[blocker]
 		s.implemented[blocker] = ok && pr.Number > 0
 		if s.implemented[blocker] {
+			s.implementing[blocker] = pr
 			result[blocker] = true
 		}
 	}

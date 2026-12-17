@@ -888,6 +888,7 @@ JSON
     ;;
   api)
     path=""
+    graphql=0
     while [ $# -gt 0 ]; do
       case "$1" in
         -H)
@@ -900,11 +901,21 @@ JSON
           path="$1"
           shift
           ;;
+        graphql)
+          graphql=1
+          shift
+          ;;
         *)
           shift
           ;;
       esac
     done
+    # Selection asks which merged pull requests implement the candidate issues.
+    # An empty repository answer means none does, so nothing is skipped.
+    if [ "$graphql" = "1" ]; then
+      printf '{"data":{"repository":{}}}\n'
+      exit 0
+    fi
     case "$path" in
       repos/example/sandbox/issues/1)
         cat <<'JSON'
@@ -1155,6 +1166,7 @@ JSON
     ;;
   api)
     path=""
+    graphql=0
     while [ $# -gt 0 ]; do
       case "$1" in
         -H)
@@ -1167,11 +1179,21 @@ JSON
           path="$1"
           shift
           ;;
+        graphql)
+          graphql=1
+          shift
+          ;;
         *)
           shift
           ;;
       esac
     done
+    # Selection asks which merged pull requests implement the candidate issues.
+    # An empty repository answer means none does, so nothing is skipped.
+    if [ "$graphql" = "1" ]; then
+      printf '{"data":{"repository":{}}}\n'
+      exit 0
+    fi
     case "$path" in
       repos/example/sandbox/issues/1)
         cat <<'JSON'
@@ -1936,6 +1958,7 @@ JSON
     ;;
   api)
     path=""
+    graphql=0
     while [ $# -gt 0 ]; do
       case "$1" in
         -H)
@@ -1948,11 +1971,21 @@ JSON
           path="$1"
           shift
           ;;
+        graphql)
+          graphql=1
+          shift
+          ;;
         *)
           shift
           ;;
       esac
     done
+    # Selection asks which merged pull requests implement the candidate issues.
+    # An empty repository answer means none does, so nothing is skipped.
+    if [ "$graphql" = "1" ]; then
+      printf '{"data":{"repository":{}}}\n'
+      exit 0
+    fi
     case "$path" in
       repos/example/sandbox/issues/150)
         cat <<'JSON'

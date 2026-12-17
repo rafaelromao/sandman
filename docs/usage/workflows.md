@@ -60,6 +60,27 @@ sandman run --query "label:bug is:open"
 
 Selects issues matching a GitHub search query. Any valid GitHub issue search query works.
 
+## Skipping work items that are already done
+
+Every selection mode skips a work item that no longer needs a Run: explicit numbers, ranges, `--label`, `--query` and the interactive picker, and the children of a Specification when Sandman expands it. Two kinds are skipped:
+
+- **Closed** work items print `Issue #42 is closed, skipping`.
+- **Implemented** work items, whose pull request already merged into the Run's Base branch while the issue is still open, print `Issue #42 is implemented (PR #70 merged into main), skipping`. A pull request merged into some other branch does not count.
+
+```bash
+sandman run 41 42 43
+```
+
+If #41 is closed and #42 is Implemented, only #43 runs.
+
+A selection that names only closed or Implemented work items fails with `all explicit issues are closed or implemented`, the same way a selection of only closed work items always has. An open-ended range such as `42:` tolerates it, and a label or query that finds nothing left reports `no issues selected`. The picker does not list Implemented work items. Closed results of a `--query` asking for `is:closed` or `state:closed` remain selectable; any open results are still filtered. The exception is a selection in which Sandman expands a Specification into new children: the closure check of that expansion covers the whole selection and drops every closed work item, so only open work runs.
+
+A Specification keeps running when some of its children are skipped: a closed child, or one Implemented into the Specification's Base branch, leaves the batch and the Specification's completion gate stops waiting for it. A child skipped because it is Implemented into another Base branch, such as a continued child saved on another Base, still holds the Specification back. If every child is skipped and none holds it back, the Specification runs on its own.
+
+Each work item is judged against the Base branch its Run would execute on. Continued rows keep their saved Base unless `--base-branch` replaces it, and ready continuations keep the Base of the Run they resume. Every other row, fresh or promoted from `--continue` to `--override`, executes on the request Base: the `--base-branch` flag; else, without `--continue`, `git.base_branch`; else the Base every selected row saved from its earlier Run, when they all saved the same one; else `git.base_branch`; else the repository's default branch, read at most once. A selection that only resumes earlier Runs on their own Bases never reads the default branch. Sandman settles the request Base from the selection before it judges or expands anything, so the Specification children and dependencies it adds later execute on that same Base. If GitHub cannot say whether a work item is Implemented, or cannot name the default branch (set `git.base_branch` or pass `--base-branch`), the command fails instead of guessing. Ready continuations that resume earlier Runs are never filtered.
+
+Because Sandman skips Implemented work items the way it skips closed ones, rework on an Implemented work item goes in a new work item.
+
 ## Running without an issue
 
 ```bash
@@ -199,7 +220,7 @@ Recursively includes all transitive blockers of issue #100. If #100 is blocked b
 
 Once the dependency graph is resolved:
 
-- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its work is Implemented in the Base branch (its pull request merged, or the Run reported the work already resolved), even while its issue is still open; an external blocker is satisfied once it is Implemented into the dependent's Base branch (a merged pull request into that base holds a native closing link to it or closes it with a body closing reference, even while the blocker is still open) or closed on GitHub, whatever the close reason. A blocker implemented only into another base, or not implemented and still open, keeps its dependent blocked, and `--include-dependencies` still pulls it into the batch
+- **Blocked issues** only start when all their blockers are satisfied: an in-batch blocker is satisfied by its own `success`, which means its work is Implemented in the Base branch (its pull request merged, or the Run reported the work already resolved), even while its issue is still open; an external blocker is satisfied once it is Implemented into the dependent's Base branch (a merged pull request into that base holds a native closing link to it or closes it with a body closing reference, even while the blocker is still open) or closed on GitHub, whatever the close reason. A blocker implemented only into another base, or not implemented and still open, keeps its dependent blocked. `--include-dependencies` pulls such a blocker into the batch when it still needs a Run on the Base branch it would execute on; one already Implemented there, such as a continuation saved on another Base, is not run again and its dependent stays blocked. A work item the selection skipped is never pulled back in
 - **Independent issues** run concurrently (up to `--parallel`)
 - **Failed blockers** cause dependent issues to be marked as `blocked` (skipped)
 - **Topological ordering** ensures blockers complete before dependents start

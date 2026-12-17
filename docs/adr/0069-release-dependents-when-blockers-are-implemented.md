@@ -104,10 +104,31 @@ oracle non-success, named under "Success is base-checked", has no issue of its
 own; it is recorded here as a deliberate separate decision, not as deferred
 work this change depends on.
 
+> **Later change (annotated 2026-12-13, #2983):** Selection and Specification
+> expansion now skip Implemented work items as well as closed ones; ready
+> continuations remain exempt.
+
 ADR-0054 is superseded by this ADR. ADR-0061 stays `rejected`. ADR-0016's
 in-batch rule is restored; ADR-0054's external-blocker closure check is replaced
 by the shared predicate for dependency resolution and the pre-launch recheck
 (#2982) and remains in force only for the paths #2983 has yet to change.
+
+> **Later change (annotated 2026-12-13, #2983):** Selection and Specification
+> expansion now use the satisfied predicate for fresh work.
+
+> **Later change (annotated 2026-12-16, #2983):** Every candidate, whether
+> selected, discovered as a Specification child or added by
+> `--include-dependencies`, is judged against the Base branch its Run would
+> execute on, and one request Base serves every row without a Base of its own.
+> Selection settles that request Base before it judges or expands anything,
+> and launch uses it unchanged. Whether a candidate needs a Run of its own is
+> decided on its own Base; whether it releases a dependent is decided on the
+> dependent's Base, so `--include-dependencies` leaves out a blocker that is
+> Implemented where it would run but not where its dependent runs, and the
+> dependent stays blocked. A closure a live read confirms during the command
+> satisfies a work item on every Base, even where an older issue snapshot
+> still reads it as open; absence from an open-issue search is not such a
+> confirmation. The pre-launch recheck still reads GitHub again.
 
 ## Consequences
 
@@ -134,6 +155,10 @@ by the shared predicate for dependency resolution and the pre-launch recheck
   work item will go into a new work item, because Sandman will skip Implemented
   items the way it skips closed ones. Until then selection still skips only
   closed items.
+
+  > **Later change (annotated 2026-12-13, #2983):** Rework now goes into a new
+  > work item; fresh Implemented items are skipped during selection and expansion.
+
 - GitHub's "Blocked" badge can persist on a dependent after Sandman has started
   it, until the team closes the blocker.
 
