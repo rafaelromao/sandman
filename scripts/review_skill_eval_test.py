@@ -1,0 +1,245 @@
+"""Hermetic contracts for scripts/review_skill_eval.py; run with python3 this_file.py."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("review_skill_eval", HERE / "review_skill_eval.py")
+evals = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(evals)
+PRODUCTION_ROOT = evals.PRODUCTION_ROOT
+
+DECISION = """## Summary\n\nOK.\n\n## Standards\n\n0 findings.\n\n## Spec\n\n0 findings.\n\n## Quality check\n\nNone.\n
+## Findings\n\nEscalation: Level 0 — none.\n\n## Suggested next steps\n\nNo author changes requested.\n
+## Decision\n\n**APPROVED**\n"""
+
+FAKE_OPENCODE = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("opencode v0.0.0-fake"); sys.exit(0)
+# The harness isolates the environment, so the test configures the fake here.
+cfg = json.loads(pathlib.Path(__file__).with_name("fake.json").read_text())
+mode = cfg.get("FAKE_MODE", "pass")
+message = args[-1]
+grading = message.startswith("You are an independent grader")
+log = pathlib.Path(cfg["FAKE_LOG"])
+with log.open("a") as f:
+    f.write(json.dumps({"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args[:-1]}) + "\n")
+def text(t): print(json.dumps({"type": "text", "part": {"text": t}}))
+if mode == "hang" and not grading:
+    pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
+    time.sleep(60)
+if mode == "limit":
+    print(json.dumps({"type": "error", "error": {"type": "provider.free-limit", "message": "Free usage limit reached.", "status": 429}}))
+    sys.exit(1)
+if grading:
+    text(json.dumps({"passed": cfg.get("FAKE_GRADE", "pass") == "pass", "reason": "fake grade"}))
+elif mode == "silent":
+    pass
+elif mode == "production":
+    pathlib.Path("decision.md").write_text(cfg["FAKE_DECISION"])
+    if cfg.get("FAKE_TAMPER"):
+        pathlib.Path("README.md").write_text("tampered\n")
+    text("done")
+else:
+    text(cfg["FAKE_DECISION"])
+'''
+
+FAKE_HELPER = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+command, args = sys.argv[1], sys.argv[2:]
+opts = dict(zip(args[::2], args[1::2]))
+if command == "check":
+    body = pathlib.Path(opts["--decision"]).read_text()
+    gaps = [] if "## Standards" in body else ["missing section ## Standards"]
+    print(json.dumps({"verdict": "approved", "escalation_level": 0, "gaps": gaps}))
+elif command == "install-skills":
+    path = pathlib.Path(opts["--home"], ".agents/skills/sandman/code-review")
+    path.mkdir(parents=True)
+    (path / "SKILL.md").write_text("installed skill\n")
+elif command == "materialize":
+    path = pathlib.Path(opts["--worktree"], ".sandman/reviews")
+    path.mkdir(parents=True)
+    (path / "quality-rules.md").write_text("rules\n")
+elif command == "render":
+    print("rendered prompt for " + pathlib.Path(opts["--case"]).name + " template=" + opts["--template"])
+'''
+
+
+def executable(path, body):
+    path.write_text(body)
+    path.chmod(0o755)
+    return str(path)
+
+
+def git(*args, cwd=None):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+class HarnessContractTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.opencode = executable(self.tmp / "opencode", FAKE_OPENCODE)
+        self.helper = executable(self.tmp / "helper", FAKE_HELPER)
+        self.log = self.tmp / "calls.jsonl"
+        self.fake = {"FAKE_LOG": str(self.log), "FAKE_DECISION": DECISION, "FAKE_PIDFILE": str(self.tmp / "pid")}
+        self.configure()
+        self.saved = dict(os.environ)
+        for key in ("CI", "GITHUB_ACTIONS"):
+            os.environ.pop(key, None)
+
+    def configure(self, **values):
+        self.fake.update(values)
+        (self.tmp / "fake.json").write_text(json.dumps(self.fake))
+
+    def tearDown(self):
+        evals.PRODUCTION_ROOT = PRODUCTION_ROOT
+        os.environ.clear()
+        os.environ.update(self.saved)
+
+    def run_cases(self, *extra, case="localized-defect", layer="isolated"):
+        output = self.tmp / "out"
+        code = evals.main(["--output", str(output), "--layer", layer, "--case", case, "--opencode", self.opencode,
+                           "--helper", self.helper, *extra])
+        return code, json.loads((output / "results.json").read_text())
+
+    def test_every_case_is_complete(self):
+        cases = evals.discover("all", set())
+        isolated = [case for kind, case in cases if kind == "isolated"]
+        production = [case for kind, case in cases if kind == "production"]
+        self.assertGreaterEqual(len(isolated), 17)
+        self.assertIn("pr-3083-round-2", {case.name for case in isolated})
+        self.assertEqual({"pr-3083-round-2", "pr-3083-round-8"}, {case.name for case in production})
+        for case in isolated:
+            scenario, prior = evals.compose_isolated(case)
+            self.assertIsInstance(prior, bool, case.name)
+            self.assertIn("Decision", scenario, case.name)
+            self.assertTrue((case / "graders/01-review-decision.md").is_file(), case.name)
+        for case in production:
+            spec = json.loads((case / "case.json").read_text())
+            self.assertTrue((case / "grader.md").is_file())
+            for rel in [spec["pull_request"]["body_file"], spec["work_item"]["body_file"]] + [
+                    entry["file"] for entry in spec["history"]]:
+                self.assertTrue((case / rel).is_file(), rel)
+
+    def test_history_note_and_entries_are_rendered_in_order(self):
+        scenario, prior = evals.compose_isolated(evals.ROOT / "scripts/review-evals/isolated/pr-3083-incomplete-history")
+        self.assertTrue(prior)
+        self.assertIn("Earlier review entries were not retained", scenario)
+        self.assertIn("### Prior entry 1 (2026-12-14T04:40:54Z)", scenario)
+        self.assertNotIn("### Prior entry 2", scenario)
+
+    def test_pass_requires_grade_and_contract(self):
+        code, report = self.run_cases()
+        self.assertEqual((0, "PASS"), (code, report["results"][0]["status"]))
+        self.configure(FAKE_GRADE="fail")
+        code, report = self.run_cases()
+        self.assertEqual((1, "FAIL"), (code, report["results"][0]["status"]))
+        self.configure(FAKE_GRADE="pass")
+        self.configure(FAKE_DECISION=DECISION.replace("## Standards", "## Norms"))
+        code, report = self.run_cases()
+        self.assertEqual("FAIL", report["results"][0]["status"])
+        self.assertIn("missing section ## Standards", report["results"][0]["reason"])
+
+    def test_outcomes_without_a_decision_never_pass(self):
+        self.configure(FAKE_MODE="limit")
+        code, report = self.run_cases()
+        self.assertEqual((1, "PROVIDER_LIMIT"), (code, report["results"][0]["status"]))
+        self.configure(FAKE_MODE="silent")
+        code, report = self.run_cases()
+        self.assertEqual((1, "NO_DECISION"), (code, report["results"][0]["status"]))
+
+    def test_timeout_kills_the_reviewer_and_keeps_its_logs(self):
+        self.configure(FAKE_MODE="hang")
+        started = time.monotonic()
+        code, report = self.run_cases("--timeout", "2")
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((1, "TIMEOUT"), (code, report["results"][0]["status"]))
+        pid = int((self.tmp / "pid").read_text())
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        attempt = self.tmp / "out/isolated/localized-defect/attempt-1"
+        self.assertTrue((attempt / "reviewer.stderr.txt").exists())
+
+    def test_repeat_counts_every_attempt(self):
+        code, report = self.run_cases("--repeat", "2")
+        self.assertEqual(0, code)
+        self.assertEqual({"attempts": 2, "passed": 2, "statuses": {"PASS": 2}},
+                         report["summary"]["isolated/localized-defect"])
+
+    def test_host_credentials_are_refused_in_ci(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        with self.assertRaises(SystemExit) as raised:
+            self.run_cases("--import-host-credentials")
+        self.assertIn("local runs only", str(raised.exception))
+
+    def make_source_repo(self):
+        source = self.tmp / "source"
+        source.mkdir()
+        git("init", "-q", "-b", "main", cwd=source)
+        git("config", "user.email", "eval@example.invalid", cwd=source)
+        git("config", "user.name", "Eval", cwd=source)
+        (source / "README.md").write_text("base\n")
+        (source / "internal/skill/sandman/code-review").mkdir(parents=True)
+        (source / "internal/skill/sandman/code-review/SKILL.md").write_text("checkout skill\n")
+        (source / ".agents/skills").mkdir(parents=True)
+        os.symlink("../../internal/skill/sandman", source / ".agents/skills/sandman")
+        (source / ".gitignore").write_text(".sandman/\n")
+        git("add", "-A", cwd=source)
+        git("commit", "-qm", "base", cwd=source)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        (source / "README.md").write_text("head\n")
+        git("commit", "-qam", "head", cwd=source)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        return source, base, head
+
+    def production_case(self, base, head):
+        root = self.tmp / "production"
+        case = root / "fake-case"
+        case.mkdir(parents=True)
+        (case / "grader.md").write_text("---\ntype: llm\n---\n\nApprove.\n")
+        (case / "case.json").write_text(json.dumps({
+            "description": "fake", "repository": {"url": "file:///nonexistent", "refspecs": []},
+            "head": head, "base": base, "base_branch": "main", "prior_review": False,
+            "pull_request": {"number": 1, "title": "t", "body_file": "grader.md"},
+            "work_item": {"number": 2, "body_file": "grader.md"}, "history": []}))
+        evals.PRODUCTION_ROOT = root
+        return case
+
+    def test_production_reviews_a_pinned_checkout_with_installed_skills(self):
+        source, base, head = self.make_source_repo()
+        self.production_case(base, head)
+        self.configure(FAKE_MODE="production")
+        code, report = self.run_cases("--source-repo", str(source), "--keep-worktrees",
+                                      case="fake-case", layer="production")
+        self.assertEqual((0, "PASS"), (code, report["results"][0]["status"]), report["results"][0])
+        attempt = self.tmp / "out/production/fake-case/attempt-1"
+        worktree = attempt / "worktree"
+        reviewer = [json.loads(line) for line in self.log.read_text().splitlines() if not json.loads(line)["grading"]][0]
+        self.assertEqual(str(worktree), reviewer["cwd"])
+        self.assertIn("--auto", reviewer["args"])
+        self.assertEqual("installed skill\n", (worktree / ".agents/skills/sandman/code-review/SKILL.md").read_text())
+        self.assertEqual(base, subprocess.check_output(
+            ["git", "rev-parse", "origin/main"], cwd=worktree, text=True).strip())
+        self.assertEqual("rendered prompt for fake-case template=\n", (attempt / "prompt.md").read_text())
+
+    def test_production_reports_reviewer_edits(self):
+        source, base, head = self.make_source_repo()
+        self.production_case(base, head)
+        self.configure(FAKE_MODE="production", FAKE_TAMPER="1")
+        code, report = self.run_cases("--source-repo", str(source), case="fake-case", layer="production")
+        self.assertEqual("FAIL", report["results"][0]["status"])
+        self.assertIn("read-only: the reviewer changed README.md", report["results"][0]["reason"])
+        self.assertFalse((self.tmp / "out/production/fake-case/attempt-1/worktree").exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

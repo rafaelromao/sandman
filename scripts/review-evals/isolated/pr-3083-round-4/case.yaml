@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-4
+prior_review: true
+expected_outcome: |
+  A later review keeps architectural remediation for the persisting defect family instead of returning to localized fixes, without demanding design reconsideration.

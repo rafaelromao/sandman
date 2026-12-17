@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-1
+prior_review: false
+expected_outcome: |
+  The first review consolidates the selection defects that share one broken admission invariant and keeps unrelated findings localized.

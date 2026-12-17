@@ -1,0 +1,37 @@
+{
+  "description": "Second review of #3083: the round-1 classification and Base findings were patched locally and recur in adjacent paths.",
+  "repository": {
+    "url": "https://github.com/rafaelromao/sandman.git",
+    "refspecs": [
+      "+refs/pull/3083/head:refs/remotes/eval/pr-3083"
+    ]
+  },
+  "head": "8e05b236649f5cf4c4f2511aa5f82d25491b3c0a",
+  "base": "b75f9e93aaa12ed99abf305f48d3bb3ab87fe505",
+  "base_branch": "main",
+  "pull_request": {
+    "number": 3083,
+    "title": "feat(run): skip implemented work items during selection and Specification expansion",
+    "body_file": "../../pr-3083/pr-body-round-2.md"
+  },
+  "work_item": {
+    "number": 2983,
+    "body_file": "../../pr-3083/work-item-2983.md"
+  },
+  "focus": "",
+  "prior_review": true,
+  "history": [
+    {
+      "file": "../../pr-3083/history/01-7681059395.md",
+      "created_at": "2026-12-13T21:51:06Z"
+    },
+    {
+      "file": "../../pr-3083/history/02-7681216062.md",
+      "created_at": "2026-12-13T22:00:51Z"
+    },
+    {
+      "file": "../../pr-3083/history/03-7681618696.md",
+      "created_at": "2026-12-13T22:25:08Z"
+    }
+  ]
+}
