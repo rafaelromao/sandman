@@ -3,9 +3,11 @@ package prompt
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -695,9 +697,13 @@ func TestDefaultPRReviewPrompt_EmbeddedTemplate(t *testing.T) {
 func TestIsLegacyDefaultPRReviewPrompt(t *testing.T) {
 	legacy := []byte("legacy generated review prompt")
 	sum := sha256.Sum256(legacy)
-	original := legacyPRReviewPromptSHA256
-	legacyPRReviewPromptSHA256 = hex.EncodeToString(sum[:])
-	t.Cleanup(func() { legacyPRReviewPromptSHA256 = original })
+	current := sha256.Sum256([]byte(DefaultPRReviewPrompt()))
+	if reviewTemplates[0] != hex.EncodeToString(current[:]) {
+		t.Fatal("prepend the current default SHA-256 to review-templates.sha256; retain older generations")
+	}
+	original := reviewTemplates
+	reviewTemplates = append(reviewTemplates, hex.EncodeToString(sum[:]))
+	t.Cleanup(func() { reviewTemplates = original })
 
 	if !IsLegacyDefaultPRReviewPrompt(legacy) {
 		t.Fatal("exact legacy prompt should be eligible for upgrade")
@@ -965,13 +971,12 @@ func TestDefaultPRReviewPrompt_DefinesReadOnlyReviewer(t *testing.T) {
 }
 
 // TestIsLegacyDefaultPRReviewPrompt_PriorDefaultIsUpgradeable pins the
-// legacy-upgrade contract: the production legacy hash must match the
-// immediately previous generated default, so repositories that
-// materialized that generation get upgraded to the new default while
-// user edits (any other bytes) are preserved. When the embedded default
-// changes, rotate legacyPRReviewPromptSHA256 to the prior content and
-// update fixtures/prior_default_pr_review_prompt.md with that same prior
-// content.
+// upgrade contract with a frozen earlier generation. Every generation in
+// review-templates.sha256 stays upgradeable, so repositories that materialized
+// any of them get the current default while user edits (any other bytes) are
+// preserved, and this fixture never needs rotating. When the embedded default
+// changes, prepend its new digest to the inventory:
+// TestIsLegacyDefaultPRReviewPrompt fails until you do (#3124).
 func TestIsLegacyDefaultPRReviewPrompt_PriorDefaultIsUpgradeable(t *testing.T) {
 	frozen, err := os.ReadFile(filepath.Join("fixtures", "prior_default_pr_review_prompt.md"))
 	if err != nil {
@@ -1182,7 +1187,7 @@ func TestRenderReview_PromptFlagOverridesDefault(t *testing.T) {
 func TestRenderReview_ReadsReviewPromptFile(t *testing.T) {
 	engine := &Engine{}
 	templatePath := filepath.Join(t.TempDir(), "review-prompt.md")
-	custom := "# repo review prompt\nReview #{{PR_NUMBER}}: {{PR_TITLE}}\nFocus: {{REVIEW_FOCUS}}\n"
+	custom := "# repo review prompt\nReview #{{PR_NUMBER}}: {{PR_TITLE}}\nFocus: {{REVIEW_FOCUS}}\n" + reviewContractLines
 	if err := os.WriteFile(templatePath, []byte(custom), 0644); err != nil {
 		t.Fatalf("write review prompt file: %v", err)
 	}
@@ -1228,7 +1233,7 @@ func TestRenderReview_EmptyReviewPromptFileFallsBackToDefault(t *testing.T) {
 func TestRenderReview_UnknownKeyInReviewPromptFileReturnsError(t *testing.T) {
 	engine := &Engine{}
 	templatePath := filepath.Join(t.TempDir(), "review-prompt.md")
-	custom := "PR #{{PR_NUMBER}} unknown={{UNKNOWN}}"
+	custom := "PR #{{PR_NUMBER}} unknown={{UNKNOWN}}" + reviewContractLines
 	if err := os.WriteFile(templatePath, []byte(custom), 0644); err != nil {
 		t.Fatalf("write review prompt file: %v", err)
 	}
@@ -1470,5 +1475,83 @@ func TestRenderReview_StillErrorsOnUnknownTemplateKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "NOPE") {
 		t.Errorf("error should mention NOPE, got: %v", err)
+	}
+}
+
+// reviewContractLines carries every ReviewPromptContract element, as a
+// customized review prompt must.
+const reviewContractLines = "\nLoad `sandman-code-review`. Criteria: {{ACCEPTANCE_CRITERIA}} Prior: {{PRIOR_REVIEW_EXISTS}} {{PRIOR_REVIEW_CONTEXT}} Decision: {{RUN_DIR}}/decision.md\n"
+
+func TestRenderReview_RefusesACustomizationWithoutTheReviewContract(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review-prompt.md")
+	// The section order of the stale customization that #3124 found in
+	// production: no acceptance criteria, no history and no skill.
+	stale := "# PR Review\nReview pull request #{{PR_NUMBER}}: {{PR_TITLE}}\n{{PR_BODY}}\nThe flag is `{{PRIOR_REVIEW_EXISTS}}`.\nWrite {{RUN_DIR}}/decision.md.\n"
+	if err := os.WriteFile(path, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (&Engine{}).RenderReview(RenderConfig{ReviewPromptFile: path}, PRData{Number: 1})
+	var incompatible *IncompatibleReviewPromptError
+	if !errors.As(err, &incompatible) {
+		t.Fatalf("RenderReview() error = %v, want IncompatibleReviewPromptError", err)
+	}
+	want := []string{"{{ACCEPTANCE_CRITERIA}}", "{{PRIOR_REVIEW_CONTEXT}}", "sandman-code-review"}
+	if incompatible.Path != path || !reflect.DeepEqual(incompatible.Missing, want) {
+		t.Fatalf("error = %+v, want path %s missing %q", incompatible, path, want)
+	}
+	for _, text := range append(want, path, "sandman init") {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("error %q must mention %q", err, text)
+		}
+	}
+	// An explicit prompt is the caller's own text and is not checked.
+	if _, err := (&Engine{}).RenderReview(RenderConfig{PromptFlag: stale}, PRData{Number: 1}); err != nil {
+		t.Fatalf("prompt flag render: %v", err)
+	}
+}
+
+func TestRenderReview_UpgradesAnEarlierGenerationInMemory(t *testing.T) {
+	frozen, err := os.ReadFile(filepath.Join("fixtures", "prior_default_pr_review_prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "review-prompt.md")
+	if err := os.WriteFile(path, frozen, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data := PRData{Number: 3, Title: "T", AcceptanceCriteria: "Criteria", RunDir: "/run"}
+	got, err := (&Engine{}).RenderReview(RenderConfig{ReviewPromptFile: path}, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := (&Engine{}).RenderReview(RenderConfig{}, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatal("an unedited earlier generation must render as the current default")
+	}
+}
+
+func TestReviewPromptOrigin(t *testing.T) {
+	frozen, err := os.ReadFile(filepath.Join("fixtures", "prior_default_pr_review_prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"current default", []byte(DefaultPRReviewPrompt()), ReviewPromptDefault},
+		{"earlier generation", frozen, ReviewPromptGenerated},
+		{"edited earlier generation", append(frozen, "\nLocal edit.\n"...), ReviewPromptCustomized},
+	} {
+		if got := ReviewPromptOrigin(tc.data); got != tc.want {
+			t.Errorf("%s: ReviewPromptOrigin() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if gaps := ReviewPromptGaps(DefaultPRReviewPrompt()); len(gaps) != 0 {
+		t.Fatalf("the default review prompt lacks %q", gaps)
 	}
 }

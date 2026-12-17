@@ -918,6 +918,13 @@ func (s *Scaffolder) Scaffold(repoRoot string, opts Options, p Prompter) error {
 		w = io.Discard
 	}
 	fmt.Fprint(w, caCerts.report+configUpdate+summary)
+	// Generated review prompts were upgraded above; a customization that
+	// lacks the review contract would make every review launch fail.
+	if body, err := os.ReadFile(layout.ReviewPromptPath()); err == nil {
+		if missing := prompt.ReviewPromptGaps(string(body)); len(missing) > 0 {
+			fmt.Fprintf(w, "\nWarning: %v\n", &prompt.IncompatibleReviewPromptError{Path: layout.ReviewPromptPath(), Missing: missing})
+		}
+	}
 
 	return nil
 }

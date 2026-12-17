@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/review"
@@ -71,7 +72,7 @@ func run(args []string, stdout io.Writer) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(path, []byte(prompt.DefaultQualityRules()), 0o644)
+		return atomicfs.WriteAtomic(path, []byte(prompt.DefaultQualityRules()), 0o644)
 	case "render":
 		caseDir := flags.String("case", "", "production case directory")
 		template := flags.String("template", "", "project review prompt; empty renders the built-in default")

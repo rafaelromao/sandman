@@ -580,6 +580,49 @@ corpus is re-asserted with and without the footer. Run helper changes through
 `shellcheck --severity=warning`, as `make workflow-check` does for every `.sh`.
 
 
+### Code-review evaluations
+
+`scripts/review_skill_eval.py` evaluates reviewer behavior in two layers and
+writes one `results.json` with the model, CLI version, every attempt and a
+per-case summary:
+
+- **isolated** runs the `sandman-code-review` skill text against
+  self-contained fixtures: the ten cases under
+  `internal/skill/sandman/code-review/evals/` and the #3083 regression
+  snapshots under `scripts/review-evals/isolated/` (rounds 1, 2, 4, 6, 8 and
+  9, and an incomplete-history control);
+- **production** reviews pinned historical checkouts of #3083
+  (`scripts/review-evals/production/`). Sandman's own code installs the skills
+  into an isolated HOME, renders the reviewer prompt from the template,
+  acceptance criteria and authoritative history, and the reviewer must load
+  the skill and write `decision.md`. The reviewer gets read tools, the
+  precomputed diff and permission to write only `decision.md`; it cannot run
+  shell commands, so executed checks are out of scope.
+
+Every attempt passes the mechanical report-contract check (the same check the
+daemon records in `review-contract.json`) and, for production, the read-only
+and skill-load checks. An independent grader call judges the reasoning
+against the case rubric. `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and
+`ERROR` are reported separately and never count as passes. Attempt
+directories keep the prompt, the decision, the grade and a sanitized event
+trace without tool output.
+
+```bash
+python3 scripts/review_skill_eval.py --output /tmp/review-evals --layer all \
+  --source-repo . --repeat 3
+# Local only, with your OpenCode credentials and another model:
+python3 scripts/review_skill_eval.py --output /tmp/review-evals-sol \
+  --model 'openai/gpt-6.2-sol#high' --import-host-credentials --case pr-3083-round-2
+# Check that the stale customized template from #3083 is now refused:
+python3 scripts/review_skill_eval.py --output /tmp/review-evals-stale --layer production \
+  --source-repo . --template scripts/review-evals/templates/stale-customized-2026-07-22.md
+```
+
+The `code-review-evals` job of PR Release Validation runs both layers on the
+OpenCode free tier (`opencode/big-pickle`); the harness refuses other models
+and imported credentials under CI. `python3 scripts/review_skill_eval_test.py`
+covers the harness hermetically with a fake CLI.
+
 ## Cleanup after interrupted tests
 
 Smoke and e2e tests can create worktrees, containers, batch directories, temp directories, and shim state. If a run is interrupted before cleanup executes, remove residue with `sandman clean --all` (or pick a specific mode flag from the recipes below — bare `sandman clean` is a hard error).

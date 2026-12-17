@@ -213,14 +213,64 @@ established by reading the code, and where evidence is incomplete.
 | Architectural remediation | A defect persists across two reviewed revisions, survives root-cause remediation, or is already systemic on the first review | Reassesses the design assumptions and recommends where to enforce the required behavior. |
 | Design reconsideration | Architectural remediation leaves the defect unresolved | Evaluates viable alternatives and recommends the smallest structural change that would prevent recurrence. |
 
-The reviewer uses the evidence across revisions and leaves uncertain round
-counts unspecified. For an escalated finding, the posted report explains the
-root cause, the violated invariant, the affected paths, and the proposed fix.
-Its **Suggested next steps** give the implementer a minimal regression-test
-matrix and specify what to report before requesting another review. The
-implementer owns the code changes and verification. The daemon publishes the
+The reviewer assesses escalation explicitly in every report. The first line of
+**Findings** states the highest current level, the defect family and the
+decisive evidence, for example
+`Escalation: Level 2 — row admission: the Base defect recurred in three selectors`.
+A defect family is a set of findings that share the decision that should
+enforce one invariant, even across files, execution paths and reviewed
+revisions. Level 3 requires that an architectural remediation for that family
+was actually implemented and failed; the number of review rounds never
+justifies it on its own. A family keeps its level when the head changes until
+the current change enforces the invariant on the affected paths; resolving one
+manifestation does not de-escalate it. Once the invariant holds, the reviewer
+records the family as resolved and approves when nothing else blocks.
+
+Architectural remediation that an acceptance criterion or a correctness or
+safety invariant requires is in scope. The smallest acceptable remediation is
+the smallest coherent correction that removes the whole defect family, not the
+patch with the fewest changed lines. Architectural preferences, complexity
+metrics and unrelated technical debt stay non-blocking.
+
+For a Level 2 or Level 3 finding the report labels its **Root cause**,
+**Violated invariant**, **Blast radius**, **Remediation strategy**,
+**Verification matrix** and **Completion evidence**. The reviewer owns that
+diagnosis. The implementor validates it, implements one coherent correction
+for every affected path (or an equivalent design that keeps the invariant),
+turns the verification matrix into tests, and posts a pull-request comment
+with the completion evidence before requesting another review. That comment is
+part of the history the next reviewer receives. The daemon publishes the
 reviewer's decision. The delivery workflow checks current-head approval, CI,
 and mergeability before merging.
+
+The prior-review history supplied to the reviewer labels each earlier comment.
+Sandman review reports are numbered in order with their verdict, for example
+`### Sandman review report 2: CHANGES_REQUESTED (2026-12-13T23:45:28Z)`; other
+comments appear as `### Comment (<time>)`. The reviewer uses the evidence
+across revisions and leaves round counts unspecified when the history is
+incomplete. History alone never justifies requesting changes.
+
+### Review contract diagnostics
+
+After a delegated review, the daemon checks the decision mechanically against
+the default report contract and records the result in the run folder as
+`review-contract.json`, with the reviewer agent and model and the identity of
+the review prompt template. It checks for:
+
+- the Summary, Standards, Spec, Quality check, Findings, Suggested next steps
+  and Decision sections;
+- a Previous review progress section exactly when prior review exists;
+- a verdict alone on its line;
+- the escalation assessment line, and the six labelled elements of a Level 2
+  or Level 3 change request;
+- the invisible marker that the `sandman-code-review` skill adds, whose absence
+  suggests that the reviewer did not load the skill.
+
+The daemon logs one line per decision, naming any gap. The check is
+diagnostic: the daemon publishes the reviewer's decision unchanged, never
+approves, discards or retries a review because of it, and cannot judge whether
+the reasoning is sound. A customized template with a different report format
+also reports gaps.
 
 ## Review command guard
 
@@ -374,6 +424,23 @@ has no trigger, so `{{REVIEW_FOCUS}}` is empty, and its `{{RUN_DIR}}` is the
 round's temporary directory outside the worktree.
 
 The file is preserved across re-runs of `sandman init`. When it is missing, the daemon atomically re-materializes it from the built-in default before rendering the next review, so the shared template always exists on disk. An empty or whitespace-only template is treated as if it were missing and renders the built-in default.
+
+Sandman recognises every earlier built-in template by its digest. `sandman init`
+and the daemon replace an unedited earlier template with the current one, and
+both renderers use the current template in its place, so generated templates
+never go stale.
+
+A customized template is never overwritten, but it must keep the review
+contract: `{{ACCEPTANCE_CRITERIA}}`, `{{PRIOR_REVIEW_EXISTS}}`,
+`{{PRIOR_REVIEW_CONTEXT}}`, `{{RUN_DIR}}` and the instruction to load
+`sandman-code-review`. Without them the reviewer would silently lose the
+acceptance criteria, the review history or the escalation policy. Sandman
+refuses to render such a template instead: the daemon logs
+`incompatible review prompt (missing …)` for each launch attempt, a blind round
+fails with `REVIEW_PROMPT_TEMPLATE_INCOMPATIBLE`, and `sandman init` prints the
+same warning. To recover, delete the file and run `sandman init` to restore the
+current template, then reapply your edits, or add the missing elements to the
+customization.
 
 ### Reviewer versus implementor roles
 

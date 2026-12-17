@@ -27,11 +27,18 @@ if args == ["--version"]:
 # The harness isolates the environment, so the test configures the fake here.
 cfg = json.loads(pathlib.Path(__file__).with_name("fake.json").read_text())
 mode = cfg.get("FAKE_MODE", "pass")
-message = args[-1]
+message = sys.stdin.read()
 grading = message.startswith("You are an independent grader")
 log = pathlib.Path(cfg["FAKE_LOG"])
 with log.open("a") as f:
-    f.write(json.dumps({"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args[:-1]}) + "\n")
+    record = {"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args,
+              "message": message[:200]}
+    if mode == "production" and not grading:
+        import subprocess
+        record["skill"] = pathlib.Path(".agents/skills/sandman/code-review/SKILL.md").read_text()
+        record["origin_main"] = subprocess.check_output(["git", "rev-parse", "origin/main"], text=True).strip()
+        record["diff"] = pathlib.Path(".sandman/review.diff").read_text()
+    f.write(json.dumps(record) + "\n")
 def text(t): print(json.dumps({"type": "text", "part": {"text": t}}))
 if mode == "hang" and not grading:
     pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
@@ -39,11 +46,17 @@ if mode == "hang" and not grading:
 if mode == "limit":
     print(json.dumps({"type": "error", "error": {"type": "provider.free-limit", "message": "Free usage limit reached.", "status": 429}}))
     sys.exit(1)
+if mode == "quota":
+    print(json.dumps({"type": "error", "error": {"type": "provider.quota", "message": "Quota exceeded."}}))
+    sys.exit(1)
 if grading:
     text(json.dumps({"passed": cfg.get("FAKE_GRADE", "pass") == "pass", "reason": "fake grade"}))
 elif mode == "silent":
     pass
 elif mode == "production":
+    if not cfg.get("FAKE_SKIP_SKILL"):
+        print(json.dumps({"type": "tool", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": "sandman-code-review"}}}}))
     pathlib.Path("decision.md").write_text(cfg["FAKE_DECISION"])
     if cfg.get("FAKE_TAMPER"):
         pathlib.Path("README.md").write_text("tampered\n")
@@ -105,7 +118,9 @@ class HarnessContractTest(unittest.TestCase):
         os.environ.update(self.saved)
 
     def run_cases(self, *extra, case="localized-defect", layer="isolated"):
-        output = self.tmp / "out"
+        # Earlier results are never overwritten, so every run gets its own directory.
+        self.runs = getattr(self, "runs", 0) + 1
+        output = self.tmp / ("out" if self.runs == 1 else f"out-{self.runs}")
         code = evals.main(["--output", str(output), "--layer", layer, "--case", case, "--opencode", self.opencode,
                            "--helper", self.helper, *extra])
         return code, json.loads((output / "results.json").read_text())
@@ -152,6 +167,9 @@ class HarnessContractTest(unittest.TestCase):
         self.configure(FAKE_MODE="limit")
         code, report = self.run_cases()
         self.assertEqual((1, "PROVIDER_LIMIT"), (code, report["results"][0]["status"]))
+        self.configure(FAKE_MODE="quota")
+        code, report = self.run_cases()
+        self.assertEqual((1, "PROVIDER_LIMIT"), (code, report["results"][0]["status"]))
         self.configure(FAKE_MODE="silent")
         code, report = self.run_cases()
         self.assertEqual((1, "NO_DECISION"), (code, report["results"][0]["status"]))
@@ -167,7 +185,9 @@ class HarnessContractTest(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
         attempt = self.tmp / "out/isolated/localized-defect/attempt-1"
-        self.assertTrue((attempt / "reviewer.stderr.txt").exists())
+        trace = json.loads((attempt / "reviewer.json").read_text())
+        self.assertIn("exit", trace)
+        self.assertIn("seconds", trace)
 
     def test_repeat_counts_every_attempt(self):
         code, report = self.run_cases("--repeat", "2")
@@ -218,27 +238,26 @@ class HarnessContractTest(unittest.TestCase):
         source, base, head = self.make_source_repo()
         self.production_case(base, head)
         self.configure(FAKE_MODE="production")
-        code, report = self.run_cases("--source-repo", str(source), "--keep-worktrees",
-                                      case="fake-case", layer="production")
+        code, report = self.run_cases("--source-repo", str(source), case="fake-case", layer="production")
         self.assertEqual((0, "PASS"), (code, report["results"][0]["status"]), report["results"][0])
         attempt = self.tmp / "out/production/fake-case/attempt-1"
-        worktree = attempt / "worktree"
         reviewer = [json.loads(line) for line in self.log.read_text().splitlines() if not json.loads(line)["grading"]][0]
-        self.assertEqual(str(worktree), reviewer["cwd"])
-        self.assertIn("--auto", reviewer["args"])
-        self.assertEqual("installed skill\n", (worktree / ".agents/skills/sandman/code-review/SKILL.md").read_text())
-        self.assertEqual(base, subprocess.check_output(
-            ["git", "rev-parse", "origin/main"], cwd=worktree, text=True).strip())
-        self.assertEqual("rendered prompt for fake-case template=\n", (attempt / "prompt.md").read_text())
+        self.assertEqual("rendered prompt for fake-case template=", reviewer["message"].splitlines()[0])
+        self.assertEqual("installed skill\n", reviewer["skill"])
+        self.assertEqual(base, reviewer["origin_main"])
+        self.assertIn("-base\n+head", reviewer["diff"])
+        self.assertFalse(Path(reviewer["cwd"]).exists(), "the production sandbox must be removed")
+        inputs = json.loads((attempt / "inputs.json").read_text())
+        self.assertEqual((head, base), (inputs["head"], inputs["base"]))
 
-    def test_production_reports_reviewer_edits(self):
+    def test_production_reports_reviewer_edits_and_missing_skill_load(self):
         source, base, head = self.make_source_repo()
         self.production_case(base, head)
-        self.configure(FAKE_MODE="production", FAKE_TAMPER="1")
+        self.configure(FAKE_MODE="production", FAKE_TAMPER="1", FAKE_SKIP_SKILL="1")
         code, report = self.run_cases("--source-repo", str(source), case="fake-case", layer="production")
         self.assertEqual("FAIL", report["results"][0]["status"])
         self.assertIn("read-only: the reviewer changed README.md", report["results"][0]["reason"])
-        self.assertFalse((self.tmp / "out/production/fake-case/attempt-1/worktree").exists())
+        self.assertIn("the reviewer did not load sandman-code-review", report["results"][0]["reason"])
 
 
 if __name__ == "__main__":

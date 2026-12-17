@@ -63,14 +63,22 @@ The supplied prior-review context is authoritative. Do not fetch pull-request hi
 
 ### Architectural escalation
 
-Use the supplied prior-review context to determine whether the implementation is converging toward correctness or repeatedly addressing symptoms. Group current and previous findings by root cause across files, functions, and reproduction scenarios. Apply the highest level supported by the evidence:
+Use the supplied prior-review context to determine whether the implementation is converging toward correctness or repeatedly addressing symptoms. Group current and previous findings into defect families by the decision that should enforce the violated invariant, across files, functions, execution paths and reviewed revisions, even when their symptoms differ. Keep independent defects separate. Apply the highest level supported by the evidence:
 
 - **Level 0 — Normal review.** Evaluate acceptance criteria, documented standards, correctness, safety, and applicable quality rules.
 - **Level 1 — Root cause remediation.** When a finding recurs or appears in an adjacent execution path, identify the underlying cause, inspect related callers and consumers, and request a correction for the defect family.
 - **Level 2 — Architectural remediation.** When a defect family persists across two reviewed revisions or survives root-cause remediation, reassess the design assumptions, boundaries, state ownership, transitions, and verification gaps. Provide a coherent remediation strategy and, when applicable, explain why the earlier fix failed. Apply this level immediately when multiple current findings expose the same broken invariant or a single finding demonstrates a systemic correctness or safety defect, even on the first review.
-- **Level 3 — Design reconsideration.** When architectural remediation fails to eliminate the defect family, evaluate viable alternative approaches against the existing architecture and acceptance criteria. Recommend the smallest structural change that enforces the invariant and prevents related regressions.
+- **Level 3 — Design reconsideration.** When an architectural remediation for the family was actually implemented and still fails to enforce the invariant, evaluate viable alternative approaches against the existing architecture and acceptance criteria. Identify the attempted strategy and the counterexample that defeats it, and recommend the smallest structural change that enforces the invariant and prevents related regressions. A long review history or a high round count alone never justifies this level.
 
-Escalation follows the evidence across revisions, including when the reviewed commit changes. Cite the current evidence and any relevant prior findings. Use substantiated recurrence even when comments cannot be assigned to distinct rounds. Count rounds only when the supplied context independently identifies them, and omit the count when it is ambiguous. State material history gaps and do not fetch additional history. Review history alone does not justify a change request. Reopen a resolved finding only when the current change shows a remaining defect or regression.
+Assess escalation explicitly in every pull-request review. Record the highest current level as the first line of `## Findings`, unless the invoking prompt's output contract places it elsewhere: `Escalation: Level <0-3> — <defect family, or none>: <decisive evidence>`.
+
+To find a family, follow each input through every origin that reaches the same decision, including late discovery, exemptions, retries and empty results, and check that the final consumer honors the earlier decision. Distinguish a fixed manifestation from a fixed family: compare the actual repair with the invariant. A new helper, a shared cache or more patched callers is partial coverage while independent decision paths remain. A family keeps its level across new heads until current evidence shows its invariant enforced at the owning boundary and its verification matrix covered. Then record it as resolved, reassess the remaining findings from Level 0, and approve when nothing else blocks.
+
+Architectural remediation that is required to satisfy an acceptance criterion or to enforce a correctness or safety invariant is within scope and can be Blocking or Important. The smallest acceptable remediation is the smallest coherent correction that eliminates the demonstrated defect family across its affected paths, not the patch with the fewest changed lines. Architectural preferences, complexity metrics and unrelated technical debt stay non-blocking under the existing severity rules. Documented owner decisions and optional follow-ups remain visible without blocking approval.
+
+Escalation follows the evidence across revisions, including when the reviewed commit changes. Cite the current evidence and any relevant prior findings, including the levels, remediation strategies and completion evidence recorded earlier. Use substantiated recurrence even when comments cannot be assigned to distinct rounds. Count rounds only when the supplied context independently identifies them, and omit the count when it is ambiguous. State material history gaps and do not fetch additional history. Review history alone does not justify a change request. Reopen a resolved finding only when the current change shows a remaining defect or regression.
+
+When the invocation omits the acceptance criteria, the prior-review flag or history, or the decision destination, or when it instructs you to fetch history, change, push to or remediate the pull request, write `Review contract incomplete:` followed by the missing or conflicting input in `## Summary`. Stay read-only and review with the evidence you have.
 
 ### 1. Establish the expected behavior
 
@@ -127,13 +135,15 @@ For escalated findings, provide a minimal regression-test matrix covering the in
 
 ### 6. Write the reviewer decision
 
-The invoking pull-request review prompt defines the decision output contract — the required sections, the quality-check rendering, the verdict rule, and the conditional `## Previous review progress` slot. Follow that contract. Write the full Markdown decision to the supplied `decision.md` path using an atomic temp-file-and-rename write. The surrounding workflow reads and posts that file; do not post it yourself.
+The invoking pull-request review prompt defines the decision output contract — the required sections, the quality-check rendering, the escalation assessment line, the verdict rule, and the conditional `## Previous review progress` slot. Follow that contract. Write the full Markdown decision to the supplied `decision.md` path using an atomic temp-file-and-rename write. The surrounding workflow reads and posts that file; do not post it yourself. Add the invisible line `<!-- review-skill: sandman-code-review -->` at the end of `## Summary` so the surrounding workflow can confirm that this procedure was applied.
 
-For escalated defect families, the reviewer owns the diagnosis and remediation strategy. Perform the relevant analysis in the review worktree. Use the existing `## Findings` and `## Suggested next steps` sections to provide the implementor with:
+Report each escalated defect family as one finding that names the family, the manifestations it covers and which of them earlier changes already fixed. In `## Previous review progress`, report the status of each prior finding and of each escalated family, keeping its level, the attempted remediation and the outstanding verification across head changes.
+
+For escalated defect families at Level 2 or Level 3, the reviewer owns the diagnosis and remediation strategy. Perform the relevant analysis in the review worktree. Use the existing `## Findings` and `## Suggested next steps` sections to provide the implementor with the following elements, each labelled with its name. A Level 1 finding names the defect family and its root cause.
 
 1. **Root cause.** Explain why the defects occur, distinguishing observed evidence from hypotheses.
 2. **Violated invariant.** State the required behavior and cite its authoritative source.
-3. **Affected blast radius.** Identify the relevant files, components, callers, consumers, and execution paths.
+3. **Blast radius.** Identify the relevant files, components, callers, consumers, and execution paths.
 4. **Remediation strategy.** Recommend the boundary or shared mechanism that should enforce the invariant and identify its ownership and compatibility constraints.
 5. **Verification matrix.** Specify the minimum behavior-level scenarios that demonstrate the correction across the affected paths.
 6. **Completion evidence.** Request the audited paths, remediation decisions, verification results, and unresolved limitations before re-review.

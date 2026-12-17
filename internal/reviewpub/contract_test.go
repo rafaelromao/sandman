@@ -9,6 +9,7 @@ import (
 const completeApproval = `## Summary
 
 Adds the encoder limit.
+<!-- review-skill: sandman-code-review -->
 
 ## Standards
 
@@ -40,6 +41,7 @@ No author changes requested.
 const escalatedRequest = `## Summary
 
 Three selectors classify rows independently.
+<!-- review-skill: sandman-code-review -->
 
 ## Standards
 
@@ -139,6 +141,7 @@ Separate ready rows before filtering.
 			want: []string{
 				"missing section ## Standards",
 				"missing section ## Spec",
+				"missing the sandman-code-review marker; the reviewer may not have loaded the skill",
 				"missing escalation assessment (`Escalation: Level <0-3>`) in ## Findings",
 			},
 		},

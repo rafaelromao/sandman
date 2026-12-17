@@ -168,6 +168,23 @@ func nonEmptyLines(body string) []string {
 	return lines
 }
 
+// ReportVerdict identifies a Sandman review report among prior pull-request
+// comments: report is true when a line carries a publication identity, and
+// verdict is the last verdict marker line, if any. It labels review history
+// for the next reviewer and is never approval evidence; the blind review
+// helper applies the same line rules.
+func ReportVerdict(body string) (verdict Verdict, report bool) {
+	for _, line := range strings.Split(body, "\n") {
+		if identityLine.MatchString(line) {
+			report = true
+		}
+		if match := verdictLine.FindStringSubmatch(line); match != nil {
+			verdict = Verdict(match[1])
+		}
+	}
+	return verdict, report
+}
+
 // StripMarkers removes the invisible publication lines from body.
 func StripMarkers(body string) string {
 	return verdictLine.ReplaceAllString(identityLine.ReplaceAllString(body, ""), "")

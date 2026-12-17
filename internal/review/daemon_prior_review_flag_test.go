@@ -79,7 +79,7 @@ func TestDaemon_PriorReviewFlag_HumanReview_RendersYES(t *testing.T) {
 	if !strings.Contains(prompt, "deterministic prior-review flag is `YES`") {
 		t.Errorf("rendered prompt must substitute {{PRIOR_REVIEW_EXISTS}}=YES when a human review exists (issue #1892), got prompt:\n%s", prompt)
 	}
-	if !strings.Contains(prompt, "## Authoritative prior review entries\n\nLGTM, no blockers.") {
+	if !strings.Contains(prompt, "## Authoritative prior review entries\n\n### Comment (") || !strings.Contains(prompt, ")\n\nLGTM, no blockers.") {
 		t.Errorf("rendered prompt must supply prior review entries to the daemon-review agent, got prompt:\n%s", prompt)
 	}
 }

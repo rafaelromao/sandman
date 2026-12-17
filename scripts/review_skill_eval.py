@@ -22,7 +22,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import hashlib
 import signal
 import subprocess
 import sys
@@ -44,7 +44,7 @@ OUTPUT_CONTRACT = (
     "Use the existing report contract. Include Summary, Standards, Spec, Quality check, Findings, "
     "Suggested next steps, and Decision. Include Previous review progress only when prior-review "
     "context is supplied. The verdict is **CHANGES_REQUESTED** for any Blocking or Important "
-    "finding, and **APPROVED** otherwise."
+    "finding, and **APPROVED** otherwise. Put the verdict token alone on the line after `## Decision`."
 )
 GRADER_SYSTEM = (
     "You are an independent grader. Grade the candidate review decision against every requirement "
@@ -140,7 +140,7 @@ class Runner:
 
     # -- setup -------------------------------------------------------------
 
-    def prepare(self, cases):
+    def prepare(self):
         self.output.mkdir(parents=True, exist_ok=True)
         try:
             self.cli_version = subprocess.run(
@@ -153,9 +153,12 @@ class Runner:
             if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
                 raise SystemExit("--import-host-credentials is for local runs only; CI uses the free tier")
             # Never log the exported data: it contains secrets.
-            exported = subprocess.run(
-                [self.args.opencode, "auth", "export", "--standalone"], capture_output=True,
-                timeout=120, stdin=subprocess.DEVNULL)
+            with tempfile.TemporaryDirectory() as temp:
+                env = self.home(Path(temp), {})
+                env.update(HOME=str(Path.home()), XDG_DATA_HOME=str(Path.home()/".local/share"))
+                exported = subprocess.run(
+                    [self.args.opencode, "auth", "export", "--standalone"], capture_output=True,
+                    env=env, cwd=temp, timeout=120, stdin=subprocess.DEVNULL)
             if exported.returncode != 0:
                 raise SystemExit("could not export OpenCode credentials from the host")
             self.credentials = exported.stdout
@@ -163,7 +166,7 @@ class Runner:
     def build_helper(self):
         if self.args.helper:
             return [self.args.helper]
-        binary = self.output / "bin" / "reviewevalhelper"
+        binary = self.runtime / "reviewevalhelper"
         built = subprocess.run(["go", "build", "-o", str(binary), "./scripts/reviewevalhelper"],
                                cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if built.returncode != 0:
@@ -187,7 +190,7 @@ class Runner:
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
         if self.credentials is not None:
             imported = subprocess.run([self.args.opencode, "auth", "import", "--standalone"],
-                                      input=self.credentials, env=env, capture_output=True, timeout=120)
+                                      input=self.credentials, cwd=root, env=env, capture_output=True, timeout=120)
             if imported.returncode != 0:
                 raise Inference("ERROR", "could not import OpenCode credentials into the isolated HOME")
         return env
@@ -197,14 +200,12 @@ class Runner:
     def opencode(self, message, *, cwd, env, model, agent, timeout, log):
         command = [self.args.opencode, "run", "--standalone", "--format", "json", "--title", "review-eval",
                    "--agent", agent, "--model", model]
-        if agent == "review":
-            command.append("--auto")
-        process = subprocess.Popen(command + ["--", message], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    start_new_session=True)
         started = time.monotonic()
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(message, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             stdout, stderr = process.communicate()
@@ -213,29 +214,43 @@ class Runner:
             raise_after = None
         finally:
             elapsed = round(time.monotonic() - started, 1)
-        (log.parent / (log.name + ".events.jsonl")).write_text(stdout or "", encoding="utf-8")
-        (log.parent / (log.name + ".stderr.txt")).write_text(stderr or "", encoding="utf-8")
-        if raise_after:
-            raise raise_after
         events = []
         for line in (stdout or "").splitlines():
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
+                if isinstance(event, dict):
+                    events.append(event)
             except json.JSONDecodeError:
                 continue
-        errors = [event.get("error", {}) for event in events if event.get("type") == "error"]
+        # Never upload raw tool input/output, reasoning, provider payloads or credentials.
+        trace = []
+        for event in events:
+            part = event.get("part") or {}
+            state = part.get("state") or {}
+            error = event.get("error") or {}
+            trace.append(dict(event=event.get("type"), tool=part.get("tool"), status=state.get("status"),
+                              error=error.get("type"), http=error.get("status"),
+                              retry_ms=error.get("retryAfterMs")))
+        log.with_suffix(".json").write_text(json.dumps(dict(events=trace, seconds=elapsed,
+            exit=process.returncode, stderr_bytes=len(stderr or "")), indent=2))
+        if raise_after:
+            raise raise_after
+        errors = [event.get("error") or {} for event in events if event.get("type") == "error"]
         for error in errors:
-            if error.get("type") == "provider.free-limit" or error.get("status") == 429:
-                raise Inference("PROVIDER_LIMIT", error.get("message", "provider usage limit"))
+            kind = str(error.get("type") or "")
+            if error.get("status") == 429 or kind in ("provider.free-limit", "provider.quota", "provider.rate-limit"):
+                raise Inference("PROVIDER_LIMIT", f"provider quota or rate limit ({kind or 'HTTP 429'})")
         if process.returncode != 0 or errors:
             names = ", ".join(error.get("type") or error.get("name") or "unknown" for error in errors)
             raise Inference("ERROR", f"OpenCode exited {process.returncode} ({names or 'no error event'}) after {elapsed}s")
+        if agent == "review":
+            return events
         return "\n".join(event["part"]["text"] for event in events
                          if event.get("type") == "text" and isinstance(event.get("part"), dict)).strip()
 
     def grade(self, scenario, rubric, decision, attempt_dir):
-        root = Path(tempfile.mkdtemp(prefix="grader-", dir=attempt_dir))
-        try:
+        with tempfile.TemporaryDirectory(prefix="grader-") as temp:
+            root = Path(temp)
             env = self.home(root, {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
                                    "agents": {"eval": {"mode": "primary"}}})
             answer = self.opencode(
@@ -243,13 +258,11 @@ class Runner:
                                                      "candidate_decision": decision}),
                 cwd=root, env=env, model=self.args.grader_model or self.args.model, agent="eval",
                 timeout=self.args.timeout, log=attempt_dir / "grader")
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
         match = re.search(r"\{.*\}", answer, re.S)
         if not match:
             raise Inference("ERROR", "grader did not return JSON")
         assessment = json.loads(match.group(0))
-        if not isinstance(assessment.get("passed"), bool) or not str(assessment.get("reason", "")).strip():
+        if not isinstance(assessment.get("passed"), bool) or not isinstance(assessment.get("reason"), str) or not assessment["reason"].strip():
             raise Inference("ERROR", "grader did not return a boolean and a reason")
         return assessment
 
@@ -262,8 +275,8 @@ class Runner:
     def isolated(self, case, attempt_dir):
         scenario, prior = compose_isolated(case)
         (attempt_dir / "prompt.md").write_text(scenario, encoding="utf-8")
-        root = Path(tempfile.mkdtemp(prefix="reviewer-", dir=attempt_dir))
-        try:
+        with tempfile.TemporaryDirectory(prefix="reviewer-") as temp:
+            root = Path(temp)
             env = self.home(root, {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
                                    "agents": {"eval": {"mode": "primary"}}})
             decision = self.opencode(
@@ -272,12 +285,10 @@ class Runner:
                 "response.\n\n" + scenario,
                 cwd=root, env=env, model=self.args.model, agent="eval", timeout=self.args.timeout,
                 log=attempt_dir / "reviewer")
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
         return scenario, prior, decision, []
 
     def checkout(self, spec, worktree):
-        cache = self.output / "repo-cache.git"
+        cache = self.runtime / "repo-cache.git"
         head, base = spec["head"], spec["base"]
         with self.cache_lock:
             if not cache.exists():
@@ -296,8 +307,9 @@ class Runner:
 
     def production(self, case, attempt_dir):
         spec = json.loads((case / "case.json").read_text(encoding="utf-8"))
-        root = attempt_dir / "home"
-        worktree = attempt_dir / "worktree"
+        sandbox = Path(tempfile.mkdtemp(dir=self.runtime))
+        root = sandbox / "home"
+        worktree = sandbox / "worktree"
         root.mkdir()
         self.helper_run("install-skills", "--home", str(root))
         self.checkout(spec, worktree)
@@ -313,24 +325,39 @@ class Runner:
         rendered = self.helper_run("render", "--case", str(case), "--template", template,
                                    "--run-dir", str(worktree))
         (attempt_dir / "prompt.md").write_text(rendered, encoding="utf-8")
-        env = self.home(root, {"permissions": [{"action": "*", "resource": "*", "effect": "allow"},
-                                               {"action": "question", "resource": "*", "effect": "deny"}],
-                               "agents": {"review": {"mode": "primary"}}})
-        self.opencode(rendered, cwd=worktree, env=env, model=self.args.model, agent="review",
-                      timeout=self.args.production_timeout, log=attempt_dir / "reviewer")
+        diff = git("-C", str(worktree), "diff", "--no-ext-diff", spec["base"]+"...HEAD")
+        diff_path = worktree / ".sandman/review.diff"
+        draft = diff_path.with_suffix(".tmp")
+        draft.write_text(diff)
+        draft.replace(diff_path)
+        (attempt_dir / "inputs.json").write_text(json.dumps({
+            "head": spec["head"], "base": spec["base"], "diff_bytes": len(diff.encode()),
+            "skill_sha256": hashlib.sha256((installed / "code-review/SKILL.md").read_bytes()).hexdigest(),
+            "prompt_sha256": hashlib.sha256(rendered.encode()).hexdigest()
+        }))
+        permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
+        for action, resource in [("read", "*"), ("skill", "sandman-code-review"),
+                                 ("edit", str(worktree/"decision.md")), ("edit", "decision.md")]:
+            permissions.append({"action": action, "resource": resource, "effect": "allow"})
+        env = self.home(root, {"permissions": permissions, "agents": {"review": {"mode": "primary"}}})
         decision_path = worktree / "decision.md"
-        if not decision_path.is_file() or not decision_path.read_text(encoding="utf-8").strip():
+        events = self.opencode(rendered + "\n\nEvaluation sandbox: read the full comparison in "
+            "`.sandman/review.diff` with read (use offsets). No shell, network tools or execution. "
+            "Use patch to create only decision.md; its single file write is the handoff.",
+            cwd=worktree, env=env, model=self.args.model, agent="review",
+            timeout=self.args.production_timeout, log=attempt_dir / "reviewer")
+        if decision_path.is_symlink() or not decision_path.is_file() or not decision_path.read_text(encoding="utf-8").strip():
             raise Inference("NO_DECISION", "the reviewer did not write a nonempty decision.md")
         decision = decision_path.read_text(encoding="utf-8")
         gaps = read_only_gaps(worktree, spec["head"])
+        if not skill_loaded(events):
+            gaps.append("the reviewer did not load sandman-code-review")
         scenario = spec["description"] + "\n\nRendered reviewer prompt follows.\n\n" + rendered
         return scenario, bool(spec["prior_review"]), decision, gaps
 
     def attempt(self, kind, case, attempt):
         attempt_dir = self.output / kind / case.name / f"attempt-{attempt}"
-        if attempt_dir.exists():
-            shutil.rmtree(attempt_dir)
-        attempt_dir.mkdir(parents=True)
+        attempt_dir.mkdir(parents=True, exist_ok=False)
         result = {"layer": kind, "case": case.name, "attempt": attempt}
         started = time.monotonic()
         try:
@@ -354,18 +381,26 @@ class Runner:
             result.update(status=error.status, reason=str(error))
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             result.update(status="ERROR", reason=f"{type(error).__name__}: {error}")
-        finally:
-            if kind == "production" and not self.args.keep_worktrees:
-                shutil.rmtree(attempt_dir / "worktree", ignore_errors=True)
-                shutil.rmtree(attempt_dir / "home", ignore_errors=True)
         result["seconds"] = round(time.monotonic() - started, 1)
         (attempt_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(f"{result['status']} {kind}/{case.name} attempt {attempt}: {result['reason'][:300]}", flush=True)
         return result
 
 
+def skill_loaded(events):
+    """Whether the reviewer completed a skill tool call for sandman-code-review."""
+    for event in events:
+        part = event.get("part") or {}
+        state = part.get("state") or {}
+        if "skill" in str(part.get("tool", "")).lower() and state.get("status") == "completed" \
+                and "sandman-code-review" in json.dumps(state.get("input", {})):
+            return True
+    return False
+
+
 def git(*args):
-    completed = subprocess.run(["git", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    completed = subprocess.run(["git", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=300)
     if completed.returncode != 0:
         raise Inference("ERROR", f"git {args[0]}: {completed.stderr.strip()[-300:]}")
     return completed.stdout
@@ -376,10 +411,10 @@ def read_only_gaps(worktree, head):
     gaps = []
     if git("-C", str(worktree), "rev-parse", "HEAD").strip() != head:
         gaps.append("read-only: the reviewer moved HEAD")
-    allowed = ("decision.md", "decision.md.tmp", ".sandman/")
+    allowed = {"decision.md", ".sandman/reviews/quality-rules.md", ".sandman/review.diff"}
     changed = [line[3:] for line in git("-C", str(worktree), "status", "--porcelain",
                                         "--untracked-files=all").splitlines()
-               if line[3:] and not line[3:].startswith(allowed)]
+               if line[3:] and line[3:] not in allowed]
     if changed:
         gaps.append("read-only: the reviewer changed " + ", ".join(sorted(changed)[:10]))
     return gaps
@@ -413,15 +448,18 @@ def main(argv=None):
     parser.add_argument("--helper", default="", help=argparse.SUPPRESS)
     parser.add_argument("--import-host-credentials", action="store_true",
                         help="local only: import the host's OpenCode credentials for authenticated models")
-    parser.add_argument("--keep-worktrees", action="store_true")
     args = parser.parse_args(argv)
-    if args.repeat < 1 or args.workers < 1:
-        parser.error("--repeat and --workers must be positive")
+    if min(args.repeat, args.workers, args.timeout, args.production_timeout) < 1:
+        parser.error("attempt counts and timeouts must be positive")
+    if (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")) and (
+            args.model != DEFAULT_MODEL or args.grader_model not in ("", DEFAULT_MODEL)):
+        parser.error("CI requires the OpenCode free tier")
     cases = discover(args.layer, set(args.case))
     runner = Runner(args)
-    runner.prepare(cases)
     jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
-    with ThreadPoolExecutor(max_workers=args.workers) as executor:
+    with tempfile.TemporaryDirectory() as runtime, ThreadPoolExecutor(max_workers=args.workers) as executor:
+        runner.runtime = Path(runtime)
+        runner.prepare()
         results = list(executor.map(lambda job: runner.attempt(*job), jobs))
     report = {
         "model": args.model, "grader_model": args.grader_model or args.model, "opencode": runner.cli_version,

@@ -31,6 +31,11 @@ var EscalatedElements = []string{"Root cause", "Violated invariant", "Blast radi
 
 const previousReviewProgress = "Previous review progress"
 
+// SkillMarker is the invisible line the code-review skill adds to every
+// pull-request report. Only the skill asks for it, so a report without it was
+// most likely written without loading the skill.
+const SkillMarker = "<!-- review-skill: sandman-code-review -->"
+
 var escalationLine = regexp.MustCompile(`(?i)^(?:[-*+][ \t]+)?[*_]*escalation[*_]*[ \t]*:[*_ \t]*level[ \t]*([0-3])\b`)
 
 // CheckContract reports the gaps between body and the default review report
@@ -55,6 +60,9 @@ func CheckContract(body string, priorReview bool) Contract {
 	}
 	if contract.Verdict == Unknown {
 		contract.Gaps = append(contract.Gaps, "no unambiguous APPROVED or CHANGES_REQUESTED decision")
+	}
+	if !strings.Contains(body, SkillMarker) {
+		contract.Gaps = append(contract.Gaps, "missing the sandman-code-review marker; the reviewer may not have loaded the skill")
 	}
 	findings := sections["findings"]
 	for _, line := range strings.Split(findings, "\n") {

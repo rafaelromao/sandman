@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/skill"
 )
 
 //go:embed default-task-prompt.md
@@ -39,13 +41,31 @@ var promptVersion string
 // <repo>/.sandman when cfg.PromptFile ends in .sandman/prompt.md.
 const promptVersionFile = "state/.prompt-version"
 
-// legacyPRReviewPromptSHA256 is the SHA-256 of the immediately previous
-// generated default PR review prompt. When the embedded default changes,
-// this hash is rotated to the prior content so repositories that
-// materialized that generation are upgraded to the new default while
-// user edits are preserved. Files older than the immediately previous
-// generation are treated as user edits and left untouched.
-var legacyPRReviewPromptSHA256 = "589bcf16a67e784e2f058bc7a1afc6e345cb871e21cc68ec09288d1a9dd29698"
+// reviewTemplates is the inventory of built-in review prompt generations,
+// newest first. It ships with the blind reviewer so both renderers recognise
+// the same generations: the first digest is the current default and every
+// later digest is an earlier default that is upgraded in place.
+var reviewTemplates = skill.ReviewTemplateDigests()
+
+// ReviewPromptContract lists what every review prompt template must contain
+// for the reviewer to receive Sandman's review contract: the authoritative
+// acceptance criteria, the prior-review flag and history, the decision
+// destination, and the instruction to load the code-review skill, which owns
+// the review procedure and the architectural escalation policy.
+var ReviewPromptContract = []string{
+	"{{ACCEPTANCE_CRITERIA}}",
+	"{{PRIOR_REVIEW_EXISTS}}",
+	"{{PRIOR_REVIEW_CONTEXT}}",
+	"{{RUN_DIR}}",
+	"sandman-code-review",
+}
+
+// Review prompt origins reported by ReviewPromptOrigin.
+const (
+	ReviewPromptDefault    = "default"
+	ReviewPromptGenerated  = "generated"
+	ReviewPromptCustomized = "customized"
+)
 
 func init() {
 	sum := sha256.Sum256([]byte(defaultPrompt))
@@ -59,11 +79,50 @@ func DefaultPrompt() string { return defaultPrompt }
 // `sandman review` daemon.
 func DefaultPRReviewPrompt() string { return defaultPRReviewPrompt }
 
-// IsLegacyDefaultPRReviewPrompt reports whether data is the prior generated
-// review prompt and can therefore be upgraded without overwriting user edits.
+// IsLegacyDefaultPRReviewPrompt reports whether data is an earlier generated
+// review prompt, unedited, and can therefore be upgraded without overwriting
+// user edits.
 func IsLegacyDefaultPRReviewPrompt(data []byte) bool {
+	return ReviewPromptOrigin(data) == ReviewPromptGenerated
+}
+
+// ReviewPromptOrigin classifies a review prompt template as the current
+// default, an unedited earlier default, or a customization.
+func ReviewPromptOrigin(data []byte) string {
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]) == legacyPRReviewPromptSHA256
+	digest := hex.EncodeToString(sum[:])
+	switch {
+	case len(reviewTemplates) > 0 && digest == reviewTemplates[0]:
+		return ReviewPromptDefault
+	case len(reviewTemplates) > 1 && slices.Contains(reviewTemplates[1:], digest):
+		return ReviewPromptGenerated
+	}
+	return ReviewPromptCustomized
+}
+
+// ReviewPromptGaps returns the ReviewPromptContract elements template lacks.
+func ReviewPromptGaps(template string) []string {
+	var missing []string
+	for _, element := range ReviewPromptContract {
+		if !strings.Contains(template, element) {
+			missing = append(missing, element)
+		}
+	}
+	return missing
+}
+
+// IncompatibleReviewPromptError reports a customized review prompt template
+// that would withhold part of the review contract from the reviewer. Sandman
+// refuses to render it instead of silently reviewing without that context.
+type IncompatibleReviewPromptError struct {
+	Path    string
+	Missing []string
+}
+
+func (e *IncompatibleReviewPromptError) Error() string {
+	// The remedy comes before the path: console summaries are truncated.
+	return fmt.Sprintf("incompatible review prompt (missing %s; delete it and run `sandman init` to restore the current template, or add them to the customization): %s",
+		strings.Join(e.Missing, ", "), e.Path)
 }
 
 // DefaultQualityRules returns the built-in PR review quality rules template.
@@ -246,6 +305,7 @@ func (e *Engine) render(cfg RenderConfig, data IssueData, nonce string) (string,
 // these keys.
 func (e *Engine) RenderReview(cfg RenderConfig, data PRData) (string, error) {
 	template := defaultPRReviewPrompt
+	source := ""
 	switch {
 	case strings.TrimSpace(cfg.PromptFlag) != "":
 		template = cfg.PromptFlag
@@ -254,11 +314,11 @@ func (e *Engine) RenderReview(cfg RenderConfig, data PRData) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read template file: %w", err)
 		}
-		template = string(content)
+		template, source = string(content), cfg.TemplateFlag
 	case cfg.ReviewPromptFile != "":
 		content, err := os.ReadFile(cfg.ReviewPromptFile)
 		if err == nil {
-			template = string(content)
+			template, source = string(content), cfg.ReviewPromptFile
 		} else if !os.IsNotExist(err) {
 			return "", fmt.Errorf("read review prompt file: %w", err)
 		}
@@ -268,7 +328,18 @@ func (e *Engine) RenderReview(cfg RenderConfig, data PRData) (string, error) {
 	// review request. Missing files are materialised by the daemon's
 	// initPromptTemplate before rendering (issue #2501).
 	if strings.TrimSpace(template) == "" {
-		template = defaultPRReviewPrompt
+		template, source = defaultPRReviewPrompt, ""
+	}
+	if source != "" {
+		// An unedited earlier default renders as the current one, and a
+		// customization must still carry the whole review contract: a stale
+		// template silently dropped the acceptance criteria, the prior-review
+		// history and the skill instruction (#3124).
+		if IsLegacyDefaultPRReviewPrompt([]byte(template)) {
+			template = defaultPRReviewPrompt
+		} else if missing := ReviewPromptGaps(template); len(missing) > 0 {
+			return "", &IncompatibleReviewPromptError{Path: source, Missing: missing}
+		}
 	}
 	result := ApplyPRSubstitutions(template, data)
 
