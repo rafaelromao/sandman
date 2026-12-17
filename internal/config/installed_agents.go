@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -188,10 +189,8 @@ func (c *Config) WithBorrowedAuth(agent Agent) (Agent, error) {
 	borrowed := agent
 	borrowed.Borrows = append(slices.Clone(agent.Borrows), ownerAgent)
 	if len(ownerAgent.Env) > 0 {
-		env := copyStringMap(ownerAgent.Env)
-		for k, v := range agent.Env {
-			env[k] = v
-		}
+		env := maps.Clone(ownerAgent.Env)
+		maps.Copy(env, agent.Env)
 		borrowed.Env = env
 	}
 	return borrowed, nil

@@ -49,6 +49,10 @@ func TestWithBorrowedAuth_TheAgentsOwnEnvWinsAndTheOriginalIsNeverMutated(t *tes
 	if len(agent.Borrows) != 0 {
 		t.Fatalf("the input agent was mutated: %+v", agent.Borrows)
 	}
+	got.Env["IS_SANDBOX"] = "modified"
+	if agent.Env["IS_SANDBOX"] != "0" || got.Borrows[0].Env["IS_SANDBOX"] != "1" {
+		t.Fatal("the merged env aliases a source map")
+	}
 }
 
 func TestWithBorrowedAuth_OtherLaunchesBorrowNothing(t *testing.T) {

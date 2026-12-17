@@ -356,6 +356,45 @@ func TestAgentWithOverrides_UserEnvOverridesPreset(t *testing.T) {
 	}
 }
 
+func TestAgentWithOverrides_EnvCopyContract(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		base map[string]string
+		user map[string]string
+		want map[string]string
+	}{
+		{name: "nil env"},
+		{name: "empty env stays nil", base: map[string]string{}, user: map[string]string{}},
+		{name: "preset only", base: map[string]string{"SHARED": "base"}, want: map[string]string{"SHARED": "base"}},
+		{name: "override only", user: map[string]string{"SHARED": "user"}, want: map[string]string{"SHARED": "user"}},
+		{
+			name: "explicit empty override wins",
+			base: map[string]string{"SHARED": "base", "BASE_ONLY": "1"},
+			user: map[string]string{"SHARED": ""},
+			want: map[string]string{"SHARED": "", "BASE_ONLY": "1"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			preset := AgentPreset{Env: tt.base}
+			override := Agent{Env: tt.user}
+			resolved := preset.AgentWithOverrides("opencode", override)
+			if !reflect.DeepEqual(resolved.Env, tt.want) {
+				t.Fatalf("resolved env = %v, want %v", resolved.Env, tt.want)
+			}
+			if resolved.Env == nil {
+				return
+			}
+			resolved.Env["SHARED"] = "modified"
+			if tt.base["SHARED"] == "modified" || tt.user["SHARED"] == "modified" {
+				t.Fatal("mutating resolved env changed a source map")
+			}
+			if fresh := preset.AgentWithOverrides("opencode", override).Env; !reflect.DeepEqual(fresh, tt.want) {
+				t.Fatalf("next resolution = %v, want %v", fresh, tt.want)
+			}
+		})
+	}
+}
+
 func keysOf(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
