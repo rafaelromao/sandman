@@ -33,6 +33,43 @@ func TestReviewCycleRetainsRequestScopedReviewBehavior(t *testing.T) {
 	}
 }
 
+func TestReviewCycleOwnsRequestedChangesThroughLastPass(t *testing.T) {
+	text := strings.Join(strings.Fields(readSkillFile(t, "review-cycle/SKILL.md")), " ")
+	for _, rule := range []string{
+		"Classify top-level-only responses in Step 6 before any follow-up",
+		"Repair every actionable blocker, including repeated findings and feedback on pass ten",
+		"If the reviewer reaffirms the requirement, implement it",
+	} {
+		if !strings.Contains(text, rule) {
+			t.Errorf("missing delegated feedback rule %q", rule)
+		}
+	}
+	if strings.Contains(text, "CHANGES_REQUESTED_UNRESOLVED") {
+		t.Error("requested changes must lead to agent work, not a terminal diagnostic")
+	}
+}
+
+func TestReviewCycleChecksProgressBeforePassExhaustion(t *testing.T) {
+	text := strings.Join(strings.Fields(readSkillFile(t, "review-cycle/SKILL.md")), " ")
+	_, repeat, ok := strings.Cut(text, "#### Step 8: Repeat")
+	if !ok {
+		t.Fatal("missing repeat decision")
+	}
+	for _, rule := range []string{
+		"green CI before a fresh guarded request",
+		"Carry unresolved scope questions across the push",
+		"Resolve outstanding scope questions before accepting approval",
+		"latest confirmed request on the current head",
+		"no actionable repair remains",
+		"REVIEW_PASSES_EXHAUSTED",
+		"Leave PR-Review unchecked",
+	} {
+		if !strings.Contains(repeat, rule) {
+			t.Errorf("missing repeat decision %q", rule)
+		}
+	}
+}
+
 func TestReviewCycleUsesEphemeralStateAndFreshRestart(t *testing.T) {
 	data, err := os.ReadFile("review-cycle/SKILL.md")
 	if err != nil {

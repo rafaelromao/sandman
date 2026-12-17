@@ -97,7 +97,7 @@ func runBlindReviewManagedScenario(t *testing.T, home, reviewCommand string) {
 			{"tool", blindReviewFixtureCriteria, scriptedOpenCodeBash("printf '## Decision\\nAPPROVED\\n' >" + shellQuote(decisionPath+".tmp") +
 				" && mv " + shellQuote(decisionPath+".tmp") + " " + shellQuote(decisionPath) + " && printf 'DECISION_WRITTEN\\n'")},
 			{"tool", "DECISION_WRITTEN", "Child completed review."},
-			{"tool", "Child completed review.", scriptedOpenCodeBash("sh " + shellQuote(filepath.Join(skillRoot, "blind-review", "publish-v1.sh")) +
+			{"subagent-result", "Child completed review.", scriptedOpenCodeBash("sh " + shellQuote(filepath.Join(skillRoot, "blind-review", "publish-v1.sh")) +
 				args + " --head-sha" + headArg + " --decision-file " + shellQuote(decisionPath))},
 			{"tool", `"verdict":"approved"`, "Publication confirmed."},
 		}
@@ -207,7 +207,7 @@ Retain the round's prompt and report files for the caller's test verification.
 	cmd.SetErr(&output)
 	cmd.SetArgs([]string{"--sandbox", "worktree", "--agent", "opencode", "--prompt", task, "42"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		t.Fatalf("real managed review: %v\n%s", err, output.String())
+		t.Fatalf("real managed review: %v\nmodel fixture: %v\n%s", err, verifyModel(), output.String())
 	}
 	if err := verifyModel(); err != nil {
 		t.Fatal(err)
@@ -354,16 +354,18 @@ func blindReviewChildPrompts(t *testing.T, home string) []blindReviewChildInput 
 db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
 children = []
 for session_id, created in db.execute("select id, time_created from session_v2 where parent_id is not null"):
-    messages = list(db.execute("select type, data from session_message where session_id = ? order by seq", (session_id,)))
-    user = next((json.loads(data)["text"] for kind, data in messages if kind == "user"), None)
+    message = db.execute("select data from session_message where session_id = ? and type = 'user' order by seq limit 1", (session_id,)).fetchone()
+    user = json.loads(message[0])["text"] if message else None
     reads = []
-    for kind, data in messages:
-        if kind != "assistant":
-            continue
-        for part in json.loads(data).get("content", []):
-            state = part.get("state", {})
-            if part.get("type") == "tool" and part.get("name") == "read" and state.get("status") == "completed":
-                reads.append(state.get("input", {}).get("path", ""))
+    # OpenCode 2.5.1 stores assistant content in session_part, not in the message JSON.
+    for (data,) in db.execute("""select part.data from session_part part
+        join session_message msg on msg.id = part.message_id and msg.session_id = part.session_id
+        where part.session_id = ? and part.type = 'tool' and msg.type = 'assistant'
+        order by msg.seq, part.ordinal""", (session_id,)):
+        part = json.loads(data)
+        state = part.get("state", {})
+        if part.get("name") == "read" and state.get("status") == "completed":
+            reads.append(state.get("input", {}).get("path", ""))
     children.append(dict(prompt=user, reads=reads, created=created))
 print(json.dumps(children))
 `
