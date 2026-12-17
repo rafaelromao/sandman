@@ -41,7 +41,7 @@ func TestDaemon_LaunchReviewReturnsFastAndRecordsPending(t *testing.T) {
 		prs: []github.PR{{Number: 7, State: "open"}},
 		comments: map[int][]github.PRComment{
 			7: {
-				{ID: "trigger", Body: "/sandman review", CreatedAt: now},
+				{ID: "trigger", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{7: {Number: 7, Title: "PR 7", Body: "Body"}},
@@ -110,7 +110,7 @@ func TestDaemon_NextTickIsNoOpAfterSuccess(t *testing.T) {
 		prs: []github.PR{{Number: 11, State: "open"}},
 		comments: map[int][]github.PRComment{
 			11: {
-				{ID: "trigger", Body: "/sandman review", CreatedAt: now},
+				{ID: "trigger", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				// The agent's review comment arrives between ticks.
 				{ID: "review-reply", Body: "## Summary\nApproved", CreatedAt: afterReview},
 			},
@@ -194,7 +194,7 @@ func TestDaemon_LaunchReviewReturnsFastOnRunBatchError(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: 21, State: "open"}},
 		comments: map[int][]github.PRComment{
-			21: {{ID: "trigger", Body: "/sandman review", CreatedAt: now}},
+			21: {{ID: "trigger", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{21: {Number: 21, Title: "PR 21", Body: "Body"}},
 	}

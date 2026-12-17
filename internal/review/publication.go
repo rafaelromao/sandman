@@ -28,8 +28,13 @@ func publicationIdentified(body, triggerKey, head string) bool {
 // count: a quoted copy by anyone else is not acknowledgement evidence.
 func publicationPosted(comments []github.PRComment, triggerKey, head, login string) bool {
 	login = strings.TrimSpace(login)
+	if login == "" {
+		// Without the daemon's login no comment can be proven to be its own
+		// publication; a copy posted by anyone else must not count.
+		return false
+	}
 	for _, comment := range comments {
-		if login != "" && !strings.EqualFold(strings.TrimSpace(comment.AuthorLogin), login) {
+		if !strings.EqualFold(strings.TrimSpace(comment.AuthorLogin), login) {
 			continue
 		}
 		if publicationIdentified(comment.Body, triggerKey, head) {

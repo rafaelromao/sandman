@@ -39,7 +39,7 @@ func TestDaemon_ReviewRunIDAndFolder_AreCanonical(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{42: {Number: 42, Title: "PR 42", Body: "Body of 42"}},
@@ -137,7 +137,7 @@ func TestDaemon_ReviewRunIDAndFolder_AreCanonicalWithLinkedIssue(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{
@@ -230,7 +230,7 @@ func TestDaemon_ReviewBatchDirName_MatchesPerRowRunID(t *testing.T) {
 				prs: []github.PR{{Number: 42, State: "open"}},
 				comments: map[int][]github.PRComment{
 					42: {
-						{ID: "100", Body: "/sandman review", CreatedAt: now},
+						{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 					},
 				},
 				prFetch: map[int]*github.PR{
@@ -281,7 +281,7 @@ func TestDaemon_ReviewRunManifest_BatchIDAgreesWithPerRowRunID(t *testing.T) {
 			gh := &fakeGH{
 				prs: []github.PR{{Number: 42, State: "open"}},
 				comments: map[int][]github.PRComment{
-					42: {{ID: "100", Body: "/sandman review", CreatedAt: now}},
+					42: {{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 				},
 				prFetch: map[int]*github.PR{
 					42: {Number: 42, Title: "PR 42", Body: tt.prBody},

@@ -33,7 +33,7 @@ func TestDaemon_ReviewsDirContainsDaemonState(t *testing.T) {
 		prs: []github.PR{{Number: 7, State: "open"}},
 		comments: map[int][]github.PRComment{
 			7: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -91,7 +91,7 @@ func TestDaemon_ProcessPRWritesReviewStateToRunFolder(t *testing.T) {
 		prs: []github.PR{{Number: 9, State: "open"}},
 		comments: map[int][]github.PRComment{
 			9: {
-				{ID: "c1", Body: "/sandman review", CreatedAt: now},
+				{ID: "c1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "review-comment", Body: "## Summary\nApproved", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -184,7 +184,7 @@ func TestDaemon_SharedReviewPromptFileExists(t *testing.T) {
 		prs: []github.PR{{Number: 5, State: "open"}},
 		comments: map[int][]github.PRComment{
 			5: {
-				{ID: "100", Body: "/sandman review", CreatedAt: now},
+				{ID: "100", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: now.Add(1 * time.Minute)},
 			},
 		},
@@ -294,7 +294,7 @@ func TestDaemon_ConcurrentTickOnlyLaunchesOnce(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "trigger1", Body: "/sandman review", CreatedAt: now},
+				{ID: "trigger1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body"}},
@@ -359,7 +359,7 @@ func TestDaemon_FailedLaunchRetriesNextTick(t *testing.T) {
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "trigger1", Body: "/sandman review", CreatedAt: now},
+				{ID: "trigger1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{1: {Number: 1, Title: "PR 1", Body: "Body"}},

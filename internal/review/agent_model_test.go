@@ -111,7 +111,7 @@ func TestDaemon_EveryBatchChecksTheInstalledAgentsBeforeLaunching(t *testing.T) 
 	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: 1, State: "open"}},
-		comments: map[int][]github.PRComment{1: {{ID: "101", Body: "/sandman review", CreatedAt: now.Add(time.Hour)}}},
+		comments: map[int][]github.PRComment{1: {{ID: "101", Body: "/sandman review", CreatedAt: now.Add(time.Hour), AuthorLogin: "sandman"}}},
 	}
 	cfg := &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "claude-agent/opus"}
 	runner := &capturedRequest{}

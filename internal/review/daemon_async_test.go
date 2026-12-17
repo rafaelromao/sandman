@@ -24,7 +24,7 @@ func TestDaemon_AsyncLaunch_TickReturnsImmediately(t *testing.T) {
 		prs: []github.PR{{Number: 5, State: "open"}},
 		comments: map[int][]github.PRComment{
 			5: {
-				{ID: "c5", Body: "/sandman review", CreatedAt: now},
+				{ID: "c5", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c5-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 		},
@@ -131,7 +131,7 @@ func TestDaemon_AsyncLaunch_CrossTickSlotAccumulation(t *testing.T) {
 	// Tick 1: only PR 11 has a trigger.
 	gh.mu.Lock()
 	gh.comments[11] = []github.PRComment{
-		{ID: "c11", Body: "/sandman review", CreatedAt: now},
+		{ID: "c11", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 		{ID: "c11-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 	}
 	gh.mu.Unlock()
@@ -143,7 +143,7 @@ func TestDaemon_AsyncLaunch_CrossTickSlotAccumulation(t *testing.T) {
 	// Tick 2: PR 22 gets a trigger while PR 11's review is still in-flight.
 	gh.mu.Lock()
 	gh.comments[22] = []github.PRComment{
-		{ID: "c22", Body: "/sandman review", CreatedAt: now},
+		{ID: "c22", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 		{ID: "c22-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 	}
 	gh.mu.Unlock()
@@ -155,7 +155,7 @@ func TestDaemon_AsyncLaunch_CrossTickSlotAccumulation(t *testing.T) {
 	// Tick 3: PR 33 gets a trigger while PRs 11+22 are still in-flight.
 	gh.mu.Lock()
 	gh.comments[33] = []github.PRComment{
-		{ID: "c33", Body: "/sandman review", CreatedAt: now},
+		{ID: "c33", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 		{ID: "c33-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 	}
 	gh.mu.Unlock()
@@ -199,7 +199,7 @@ func TestDaemon_AsyncLaunch_CommandPickupDuringInFlight(t *testing.T) {
 		},
 		comments: map[int][]github.PRComment{
 			7: {
-				{ID: "c7", Body: "/sandman review", CreatedAt: now},
+				{ID: "c7", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 				{ID: "c7-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 			},
 		},
@@ -239,7 +239,7 @@ func TestDaemon_AsyncLaunch_CommandPickupDuringInFlight(t *testing.T) {
 	// Add a trigger on PR 8 while PR 7's review is in-flight.
 	gh.mu.Lock()
 	gh.comments[8] = []github.PRComment{
-		{ID: "c8", Body: "/sandman review", CreatedAt: now.Add(30 * time.Second)},
+		{ID: "c8", Body: "/sandman review", CreatedAt: now.Add(30 * time.Second), AuthorLogin: "sandman"},
 		{ID: "c8-reply", Body: "## Summary\nLGTM", CreatedAt: afterReview},
 	}
 	gh.mu.Unlock()
@@ -276,7 +276,7 @@ func TestDaemon_AsyncLaunch_RunBatchErrorRetryable(t *testing.T) {
 		prs: []github.PR{{Number: 9, State: "open"}},
 		comments: map[int][]github.PRComment{
 			9: {
-				{ID: "c9", Body: "/sandman review", CreatedAt: now},
+				{ID: "c9", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{9: {Number: 9, Title: "PR 9", Body: "B"}},

@@ -81,7 +81,7 @@ func (p *remoteAcceptThenErrorPoster) PostComment(context.Context, int, string) 
 	p.calls++
 	if p.calls == 1 {
 		p.gh.mu.Lock()
-		p.gh.comments[p.pr] = append(p.gh.comments[p.pr], github.PRComment{ID: "accepted", Body: p.body})
+		p.gh.comments[p.pr] = append(p.gh.comments[p.pr], github.PRComment{ID: "accepted", Body: p.body, AuthorLogin: "sandman"})
 		p.gh.mu.Unlock()
 		return errors.New("remote response lost")
 	}
@@ -97,7 +97,7 @@ func TestDaemon_PostFailure_RehydratesDurableDecisionAfterCleanup(t *testing.T) 
 
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "durable review", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -192,7 +192,7 @@ func TestDaemon_PublicationOutboxPersistsExactRedactedBodyBeforePost(t *testing.
 	)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "outbox body", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: rawBody}
@@ -239,7 +239,7 @@ func TestDaemon_AmbiguousPostResultUsesRemoteMatchBeforeRetry(t *testing.T) {
 	)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "ambiguous post", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -266,7 +266,7 @@ func TestDaemon_InitialPublicationPostsWhenPriorCommentHasSameBody(t *testing.T)
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{prNumber: {
-			{ID: commentID, Body: "/sandman review"},
+			{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"},
 			{ID: "prior-publication", Body: body},
 		}},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "prior identical body", Body: "body"}},
@@ -290,7 +290,7 @@ func TestDaemon_PublicationOutboxFailurePreservesWorktreeWithoutPosting(t *testi
 	)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "outbox failure", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: "decision"}
@@ -326,11 +326,11 @@ func TestDaemon_RehydrateExactOutboxMatchAcknowledgesWithoutDuplicatePost(t *tes
 		commentID = "c-outbox-match"
 		body      = "## Decision\n**APPROVED**\npersisted body\n"
 	)
-	trigger := github.PRComment{ID: commentID, Body: "/sandman review"}
+	trigger := github.PRComment{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}
 	boundBody := publicationBody(body, reviewTriggerKey(trigger), "head")
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {trigger, {ID: "published", Body: boundBody}}},
+		comments: map[int][]github.PRComment{prNumber: {trigger, {ID: "published", Body: boundBody, AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "outbox match", Body: "body"}},
 	}
 	runner := &capturedRequest{}
@@ -488,8 +488,8 @@ func TestDaemon_PendingPublicationDoesNotConsumeCapacityForAnotherPR(t *testing.
 		pendingBody  = "pending publication body"
 		launchedBody = "launched publication body"
 	)
-	pendingTrigger := github.PRComment{ID: pendingID, Body: "/sandman review"}
-	launchTrigger := github.PRComment{ID: launchID, Body: "/sandman review"}
+	pendingTrigger := github.PRComment{ID: pendingID, Body: "/sandman review", AuthorLogin: "sandman"}
+	launchTrigger := github.PRComment{ID: launchID, Body: "/sandman review", AuthorLogin: "sandman"}
 	gh := &fakeGH{
 		prs: []github.PR{{Number: pendingPR, State: "open"}, {Number: launchPR, State: "open"}},
 		comments: map[int][]github.PRComment{
@@ -548,7 +548,7 @@ func TestDaemon_CancelAfterDurableDecision_RehydratesSameProcess(t *testing.T) {
 	updatedAt := mustParseTime(t, "2026-07-06T13:00:05Z")
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt, AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "cancelled publication", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -628,7 +628,7 @@ func TestDaemon_CancelAfterDurableDecision_RehydratesAfterRestart(t *testing.T) 
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{prNumber: {
-			{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt},
+			{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt, AuthorLogin: "sandman"},
 			{ID: "prior-publication", Body: body},
 		}},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "restart cancellation", Body: "body"}},
@@ -686,7 +686,7 @@ func TestDaemon_CancelAfterDecisionPersistenceFailure_PreservesWorktree(t *testi
 	)
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "worktree fallback", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -739,7 +739,7 @@ func TestDaemon_PendingStateWriteFailure_RehydratesAfterRestart(t *testing.T) {
 	updatedAt := mustParseTime(t, "2026-07-06T13:00:07Z")
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: updatedAt, UpdatedAt: updatedAt, AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "state write failure", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -798,7 +798,7 @@ func TestDaemon_RestartRehydratesDurableDecisionAfterCleanup(t *testing.T) {
 
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "durable restart", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -849,7 +849,7 @@ func TestDaemon_DecisionPersistenceFailurePreservesWorktreeForRecovery(t *testin
 
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "preserve review", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}
@@ -913,7 +913,7 @@ func TestDaemon_DecisionPersistenceFailurePreservesWorktreeAfterSuccessfulPost(t
 
 	gh := &fakeGH{
 		prs:      []github.PR{{Number: prNumber, State: "open"}},
-		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review"}}},
+		comments: map[int][]github.PRComment{prNumber: {{ID: commentID, Body: "/sandman review", AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{prNumber: {Number: prNumber, Title: "preserve success", Body: "body"}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: body}

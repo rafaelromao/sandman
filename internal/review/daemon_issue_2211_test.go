@@ -119,8 +119,8 @@ func TestDaemon_StaggeredFailures_LaunchIndependently(t *testing.T) {
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
 			prNumber: {
-				{ID: "c-stale", Body: "/sandman review", CreatedAt: now.Add(-5 * time.Minute)},
-				{ID: "c-fresh", Body: "/sandman review", CreatedAt: now},
+				{ID: "c-stale", Body: "/sandman review", CreatedAt: now.Add(-5 * time.Minute), AuthorLogin: "sandman"},
+				{ID: "c-fresh", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 2211", Body: "Body"}},
@@ -169,7 +169,7 @@ func TestDaemon_RestartSurvivesStamp(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "PR 2211", Body: "Body"}},
 	}
