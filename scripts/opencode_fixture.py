@@ -5,12 +5,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from threading import Lock, Thread
 
 MODEL = "scripted"
 MODEL_REF = f"fixture/{MODEL}"
+SUBAGENT_ACK = re.compile(r"The subagent is working in the background \(sessionID: ([^\s)]+)\)\.")
+
+
+def message_text(message):
+    content = message.get("content")
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content)
+    return content
 
 
 def cli_version_matches(output, pin):
@@ -36,6 +45,8 @@ class Script:
         self.position = 0
         self.errors = []
         self.pending_tools = []
+        self.background_call = None
+        self.background_acknowledged = False
         self.lock = Lock()
 
     def config(self, permissions):
@@ -69,28 +80,56 @@ class Script:
 
     def verify(self):
         with self.lock:
-            if self.errors or self.position != len(self.turns) or self.pending_tools:
+            if self.errors or self.position != len(self.turns) or self.pending_tools or self.background_call:
                 details = "; ".join(self.errors)
                 if self.pending_tools:
                     details += f"; {len(self.pending_tools)} tool result(s) outstanding"
+                if self.background_call:
+                    details += "; subagent completion outstanding"
                 raise AssertionError(f"model fixture: {self.position} of {len(self.turns)} exchanges; {details}")
+
+    def subagent_session(self, messages):
+        if not self.background_call:
+            raise ValueError("no scripted subagent is outstanding")
+        for i in range(len(messages) - 1, 0, -1):
+            result, call = messages[i], messages[i - 1]
+            if result.get("role") != "tool" or result.get("tool_call_id") != self.background_call:
+                continue
+            match = SUBAGENT_ACK.match(message_text(result) or "")
+            if match and call.get("role") == "assistant" and any(
+                tool.get("id") == self.background_call and tool.get("function", {}).get("name") == "subagent"
+                for tool in call.get("tool_calls", [])
+            ):
+                return match[1]
+        raise ValueError("expected launch acknowledgement for the scripted subagent call")
 
     def exchange(self, request):
         with self.lock:
             try:
                 if request.get("model") != MODEL or request.get("stream") is not True:
                     raise ValueError("expected a streaming request for the fixture model")
+                messages = request["messages"]
+                last = messages[-1]
+                content = message_text(last)
+                if self.background_call and last.get("role") == "tool" and last.get("tool_call_id") == self.background_call:
+                    if self.background_acknowledged:
+                        raise ValueError("duplicate subagent launch acknowledgement")
+                    self.subagent_session(messages)
+                    self.background_acknowledged = True
+                    # The parent can acknowledge launch before, during, or after the child's own turns.
+                    return f"ack-{self.background_call}", "Waiting for the subagent's completion notice."
                 if self.position >= len(self.turns):
                     raise ValueError("unexpected request after script completed")
                 turn = self.turns[self.position]
-                messages = request["messages"]
-                last = messages[-1]
-                content = last.get("content")
-                if isinstance(content, list):
-                    content = "".join(part.get("text", "") for part in content)
-                if last.get("role") != turn.role or not isinstance(content, str):
+                role = "user" if turn.role == "subagent-result" else turn.role
+                if last.get("role") != role or not isinstance(content, str):
                     raise ValueError(
                         f"turn {self.position + 1}: expected {turn.role} message")
+                if turn.role == "subagent-result":
+                    session = self.subagent_session(messages[:-1])
+                    prefix = f'<background-result kind="subagent" sessionID="{session}" state="completed"'
+                    if not content.startswith(prefix) or not content.endswith("</background-result>"):
+                        raise ValueError("expected completion from the launched subagent session")
                 expected = [turn.contains] if isinstance(turn.contains, str) else turn.contains
                 cursor = 0
                 for phrase in expected:
@@ -112,14 +151,23 @@ class Script:
                     for item in request.get("tools", [])
                 ):
                     raise ValueError(f"turn {self.position + 1}: expected offered tool {turn.reply.name!r}")
+                if isinstance(turn.reply, Tool) and turn.reply.name == "subagent" and self.background_call:
+                    raise ValueError("another scripted subagent call is still outstanding")
             except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
                 self.errors.append(str(error))
                 raise ValueError(str(error)) from error
             self.position += 1
             if turn.role == "tool":
                 self.pending_tools.pop()
+            if turn.role == "subagent-result":
+                self.background_call = None
+                self.background_acknowledged = False
             if isinstance(turn.reply, Tool):
-                self.pending_tools.append((f"call_{self.position}", turn.reply.name))
+                call_id = f"call_{self.position}"
+                if turn.reply.name == "subagent":
+                    self.background_call = call_id
+                else:
+                    self.pending_tools.append((call_id, turn.reply.name))
             return self.position, turn.reply
 
 
