@@ -1,10 +1,12 @@
 package batchindex
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 
 	"github.com/rafaelromao/sandman/internal/paths"
 )
@@ -163,10 +165,7 @@ func (idx *Index) BatchLocations(layout paths.Layout) ([]paths.BatchLocation, er
 			locations[k] = loc
 		}
 	}
-	result := make([]paths.BatchLocation, 0, len(locations))
-	for _, loc := range locations {
-		result = append(result, loc)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Dir < result[j].Dir })
+	result := slices.AppendSeq(make([]paths.BatchLocation, 0, len(locations)), maps.Values(locations))
+	slices.SortFunc(result, func(a, b paths.BatchLocation) int { return cmp.Compare(a.Dir, b.Dir) })
 	return result, nil
 }
