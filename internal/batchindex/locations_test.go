@@ -136,3 +136,14 @@ func TestLocations_LocateBatchIdentity(t *testing.T) {
 		t.Error("empty identity lost its canonical comparison")
 	}
 }
+
+func TestLocations_EmptyDiscoveryIsNonNil(t *testing.T) {
+	layout := paths.NewLayout(nil, t.TempDir())
+	locations, err := DiscoverBatchLocations(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locations == nil || len(locations) != 0 {
+		t.Fatalf("locations = %#v, want a non-nil empty slice", locations)
+	}
+}
