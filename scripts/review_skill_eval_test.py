@@ -191,6 +191,17 @@ class HarnessContractTest(unittest.TestCase):
         self.assertIn("exit", trace)
         self.assertIn("seconds", trace)
 
+    def test_error_events_keep_a_truncated_message_in_the_trace(self):
+        self.configure(FAKE_MODE="quota")
+        self.run_cases()
+        trace = json.loads((self.tmp / "out/isolated/localized-defect/attempt-1/reviewer.json").read_text())
+        errors = [event for event in trace["events"] if event["event"] == "error"]
+        self.assertEqual("provider.quota", errors[0]["error"])
+        self.assertEqual("Quota exceeded.", errors[0]["message"])
+        for event in trace["events"]:
+            if event["event"] != "error":
+                self.assertNotIn("message", event)
+
     def test_repeat_counts_every_attempt(self):
         code, report = self.run_cases("--repeat", "2")
         self.assertEqual(0, code)

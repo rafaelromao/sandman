@@ -221,7 +221,11 @@ A defect family is a set of findings that share the decision that should
 enforce one invariant, even across files, execution paths and reviewed
 revisions. Level 3 requires that an architectural remediation for that family
 was actually implemented and failed; the number of review rounds never
-justifies it on its own. A family keeps its level when the head changes until
+justifies it on its own. Repairs that patch the reported paths one by one are
+partial coverage, so the family stays at Level 2 until the remediation that
+moves the decision to one owning boundary has been implemented. A Level 3
+report names that remediation, its owning boundary and the counterexample that
+defeats it. A family keeps its level when the head changes until
 the current change enforces the invariant on the affected paths; resolving one
 manifestation does not de-escalate it. Once the invariant holds, the reviewer
 records the family as resolved and approves when nothing else blocks.
@@ -234,7 +238,9 @@ metrics and unrelated technical debt stay non-blocking.
 
 For a Level 2 or Level 3 finding the report labels its **Root cause**,
 **Violated invariant**, **Blast radius**, **Remediation strategy**,
-**Verification matrix** and **Completion evidence**. The reviewer owns that
+**Verification matrix** and **Completion evidence**. The remediation strategy
+names the single boundary that should own the decision, so that every affected
+path consults it. The reviewer owns that
 diagnosis. The implementor validates it, implements one coherent correction
 for every affected path (or an equivalent design that keeps the invariant),
 turns the verification matrix into tests, and posts a pull-request comment

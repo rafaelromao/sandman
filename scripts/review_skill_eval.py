@@ -272,9 +272,13 @@ class Runner:
             part = event.get("part") or {}
             state = part.get("state") or {}
             error = event.get("error") or {}
-            trace.append(dict(event=event.get("type"), tool=part.get("tool"), status=state.get("status"),
-                              error=error.get("type"), http=error.get("status"),
-                              retry_ms=error.get("retryAfterMs")))
+            entry = dict(event=event.get("type"), tool=part.get("tool"), status=state.get("status"),
+                         error=error.get("type"), http=error.get("status"),
+                         retry_ms=error.get("retryAfterMs"))
+            if event.get("type") == "error":
+                # An opaque error type such as provider.unknown is undiagnosable without its message.
+                entry["message"] = str(error.get("message") or "")[:300]
+            trace.append(entry)
         log.with_suffix(".json").write_text(json.dumps(dict(events=trace, seconds=elapsed,
             exit=process.returncode, stderr_bytes=len(stderr or "")), indent=2))
         if raise_after:
