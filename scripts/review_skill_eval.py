@@ -40,6 +40,9 @@ PASSTHROUGH_ENV = (
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
 )
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
+CLAUDE_AGENT = "claude-agent"
+# The temporary copy of the Claude Code login must not need a refresh while it runs.
+CLAUDE_LOGIN_MIN_SECONDS = 2 * 3600
 OUTPUT_CONTRACT = (
     "Use the existing report contract. Include Summary, Standards, Spec, Quality check, Findings, "
     "Suggested next steps, and Decision. Include Previous review progress only when prior-review "
@@ -129,11 +132,39 @@ def compose_isolated(case):
     return "\n\n".join(parts) + "\n", bool(spec["prior_review"])
 
 
+def claude_agent_models(*models):
+    """The provider declaration OpenCode needs to route claude-agent models in an isolated config."""
+    names = sorted({model.split("#")[0].partition("/")[2] for model in models
+                    if model.startswith(CLAUDE_AGENT + "/")})
+    return {CLAUDE_AGENT: {"models": {name: {} for name in names}}} if names else {}
+
+
+def read_claude_login(path=None):
+    """The host's Claude Code login file, refused when it is close to expiry.
+
+    claude-agent models run through the Claude Code CLI, which reads its login from HOME. The isolated
+    HOME receives a temporary copy of this one file. A refresh inside that copy could invalidate the
+    host's login, so a login that is about to expire is refused instead.
+    """
+    path = path or Path.home() / ".claude" / ".credentials.json"
+    try:
+        data = path.read_bytes()
+        expires = float(json.loads(data)["claudeAiOauth"]["expiresAt"]) / 1000
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SystemExit(f"no usable Claude Code login at {path}; run `claude auth login` first")
+    remaining = expires - time.time()
+    if remaining < CLAUDE_LOGIN_MIN_SECONDS:
+        raise SystemExit(f"the Claude Code login expires in {max(int(remaining // 60), 0)} minutes; start `claude` "
+                         "to renew it first, so the isolated copy never has to refresh the host login")
+    return data
+
+
 class Runner:
     def __init__(self, args):
         self.args = args
         self.output = args.output.resolve()
         self.credentials = None
+        self.claude_login = None
         self.cache_lock = threading.Lock()
         self.helper = None
         self.cli_version = ""
@@ -162,6 +193,10 @@ class Runner:
             if exported.returncode != 0:
                 raise SystemExit("could not export OpenCode credentials from the host")
             self.credentials = exported.stdout
+        if any(model.startswith(CLAUDE_AGENT + "/") for model in (self.args.model, self.args.grader_model)):
+            if not self.args.import_host_credentials:
+                raise SystemExit("claude-agent models use the host's Claude Code login: pass --import-host-credentials (local only)")
+            self.claude_login = read_claude_login()
 
     def build_helper(self):
         if self.args.helper:
@@ -187,7 +222,16 @@ class Runner:
         for kind in ("CONFIG", "DATA", "CACHE", "STATE"):
             env[f"XDG_{kind}_HOME"] = str(root / kind.lower())
         env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
+        providers = claude_agent_models(self.args.model, self.args.grader_model)
+        if providers:
+            config = {**config, "providers": {**config.get("providers", {}), **providers}}
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        if self.claude_login is not None:
+            login = root / ".claude" / ".credentials.json"
+            login.parent.mkdir(mode=0o700, exist_ok=True)
+            descriptor = os.open(login, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(self.claude_login)
         if self.credentials is not None:
             imported = subprocess.run([self.args.opencode, "auth", "import", "--standalone"],
                                       input=self.credentials, cwd=root, env=env, capture_output=True, timeout=120)

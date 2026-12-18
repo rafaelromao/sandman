@@ -31,8 +31,10 @@ message = sys.stdin.read()
 grading = message.startswith("You are an independent grader")
 log = pathlib.Path(cfg["FAKE_LOG"])
 with log.open("a") as f:
+    login = pathlib.Path(os.environ["HOME"], ".claude", ".credentials.json")
     record = {"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args,
-              "message": message[:200]}
+              "message": message[:200], "config": os.environ.get("OPENCODE_CONFIG_CONTENT", ""),
+              "claude_login": oct(login.stat().st_mode & 0o777) if login.exists() else None}
     if mode == "production" and not grading:
         import subprocess
         record["skill"] = pathlib.Path(".agents/skills/sandman/code-review/SKILL.md").read_text()
@@ -194,6 +196,54 @@ class HarnessContractTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual({"attempts": 2, "passed": 2, "statuses": {"PASS": 2}},
                          report["summary"]["isolated/localized-defect"])
+
+    def host_login(self, hours):
+        """A host HOME whose Claude Code login expires in the given number of hours."""
+        host = self.tmp / "host-home"
+        (host / ".claude").mkdir(parents=True, exist_ok=True)
+        (host / ".claude" / ".credentials.json").write_text(json.dumps(
+            {"claudeAiOauth": {"accessToken": "host-secret", "expiresAt": int((time.time() + hours * 3600) * 1000)}}))
+        os.environ["HOME"] = str(host)
+
+    def test_claude_agent_models_are_declared_for_the_isolated_config(self):
+        self.assertEqual({}, evals.claude_agent_models("opencode/big-pickle", "openai/gpt-6.2-sol#high", ""))
+        self.assertEqual({"claude-agent": {"models": {"haiku": {}, "opus": {}}}},
+                         evals.claude_agent_models("claude-agent/haiku", "claude-agent/opus#high", "openai/x"))
+
+    def test_claude_agent_runs_with_a_private_copy_of_the_host_login(self):
+        self.host_login(5)
+        code, report = self.run_cases("--model", "claude-agent/haiku", "--import-host-credentials")
+        self.assertEqual((0, "PASS"), (code, report["results"][0]["status"]))
+        runs = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
+        self.assertEqual({True, False}, {call["grading"] for call in runs})  # reviewer and grader
+        for call in runs:
+            self.assertNotEqual(os.environ["HOME"], call["home"])
+            self.assertEqual("0o600", call["claude_login"])
+            self.assertEqual({"claude-agent": {"models": {"haiku": {}}}}, json.loads(call["config"])["providers"])
+        for artifact in (self.tmp / "out").rglob("*"):
+            if artifact.is_file():
+                self.assertNotIn("host-secret", artifact.read_text(errors="replace"), artifact)
+
+    def test_other_models_never_receive_the_claude_login(self):
+        self.host_login(5)
+        code, _ = self.run_cases("--model", "openai/gpt-6.2-sol", "--import-host-credentials")
+        self.assertEqual(0, code)
+        runs = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
+        self.assertTrue(runs)
+        for call in runs:
+            self.assertIsNone(call["claude_login"])
+            self.assertNotIn("providers", json.loads(call["config"]))
+
+    def test_claude_agent_needs_a_usable_login_and_the_local_flag(self):
+        self.host_login(5)
+        with self.assertRaisesRegex(SystemExit, "--import-host-credentials"):
+            self.run_cases("--model", "claude-agent/haiku")
+        self.host_login(0.5)
+        with self.assertRaisesRegex(SystemExit, "expires in 29 minutes"):
+            self.run_cases("--model", "claude-agent/haiku", "--import-host-credentials")
+        (Path(os.environ["HOME"]) / ".claude" / ".credentials.json").write_text("{}")
+        with self.assertRaisesRegex(SystemExit, "claude auth login"):
+            self.run_cases("--model", "claude-agent/haiku", "--import-host-credentials")
 
     def test_host_credentials_are_refused_in_ci(self):
         os.environ["GITHUB_ACTIONS"] = "true"

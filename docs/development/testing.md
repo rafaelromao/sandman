@@ -613,10 +613,21 @@ python3 scripts/review_skill_eval.py --output /tmp/review-evals --layer all \
 # Local only, with your OpenCode credentials and another model:
 python3 scripts/review_skill_eval.py --output /tmp/review-evals-sol \
   --model 'openai/gpt-6.2-sol#high' --import-host-credentials --case pr-3083-round-2
+# Local only, through the Claude Code login (reviewer and grader):
+python3 scripts/review_skill_eval.py --output /tmp/review-evals-haiku --layer all \
+  --source-repo . --model claude-agent/haiku --import-host-credentials
 # Check that the stale customized template from #3083 is now refused:
 python3 scripts/review_skill_eval.py --output /tmp/review-evals-stale --layer production \
   --source-repo . --template scripts/review-evals/templates/stale-customized-2026-07-22.md
 ```
+
+`claude-agent/*` models run through the Claude Code CLI, which reads its login
+from `HOME`. With `--import-host-credentials` the harness declares the model in
+the isolated OpenCode configuration and places a private (mode 0600) copy of
+only `~/.claude/.credentials.json` in each temporary HOME; the copy is deleted
+with the run and never reaches the output directory. A login that expires
+within two hours is refused, so the copy never has to refresh it and cannot
+invalidate the host login: start `claude` to renew it first.
 
 The `code-review-evals` job of PR Release Validation runs both layers on the
 OpenCode free tier (`opencode/big-pickle`); the harness refuses other models
