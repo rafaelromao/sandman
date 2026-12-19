@@ -24,7 +24,9 @@ Rationale: the daemon enables the full automated workflow (AFK agent finishes wo
 
 ### Authenticated trigger author
 
-The daemon resolves its authenticated GitHub login at startup and only accepts review commands authored by that login. It rejects an unavailable or blank login before opening its socket or polling, and ignores commands from every other user.
+The daemon resolves its authenticated GitHub login at startup and only accepts review commands authored by that login. It rejects an unavailable or blank login before opening its socket or polling, and ignores commands from every other user, including comments with a blank author.
+
+The check fails closed at every layer, not only at startup: each scan resolves the login again whenever it is not yet known and lists no pull requests until it is, trigger selection refuses to run without a login, and a publication counts as the daemon's own only when that login posted it.
 
 Rationale: the review command launches local agents with repository access. Restricting daemon-triggered reviews to its authenticated account prevents another GitHub user from consuming that local capability. One-shot mode remains available for manual or CI-driven reviews that use a different invocation path.
 

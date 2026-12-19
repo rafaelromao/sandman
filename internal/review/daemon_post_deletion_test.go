@@ -91,7 +91,7 @@ func TestDaemon_ProcessPR_ImplementorTriggerStillLaunches_WhenTriggerHashNotReco
 		prs: []github.PR{{Number: 1, State: "open"}},
 		comments: map[int][]github.PRComment{
 			1: {
-				{ID: "trigger", Body: triggerBody, CreatedAt: now},
+				{ID: "trigger", Body: triggerBody, CreatedAt: now, AuthorLogin: "sandman"},
 			},
 		},
 	}

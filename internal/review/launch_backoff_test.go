@@ -36,7 +36,7 @@ func newBackoffHarness(t *testing.T) *backoffHarness {
 	h := &backoffHarness{t: t, dir: dir, now: now, runner: &failureRunner{err: errors.New("opencode: Argument list too long")}}
 	h.gh = &fakeGH{
 		prs:      []github.PR{{Number: backoffPR, State: "open"}},
-		comments: map[int][]github.PRComment{backoffPR: {{ID: "c1", Body: "/sandman review", CreatedAt: now, UpdatedAt: now}}},
+		comments: map[int][]github.PRComment{backoffPR: {{ID: "c1", Body: "/sandman review", CreatedAt: now, UpdatedAt: now, AuthorLogin: "sandman"}}},
 		prFetch:  map[int]*github.PR{backoffPR: {Number: backoffPR, Title: "T", Body: "B"}},
 	}
 	h.restart()

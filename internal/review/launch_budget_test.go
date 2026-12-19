@@ -58,7 +58,7 @@ func TestReviewerLaunchRecoveryAcrossDaemonRestart(t *testing.T) {
 				writeObsoleteReviewerBudget(t, dir, "request", "current-head", corrupt)
 				gh := &fakeGH{
 					prs:      []github.PR{{Number: 17, State: "open", HeadRefOid: "current-head"}},
-					comments: map[int][]github.PRComment{17: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now().UTC()}}},
+					comments: map[int][]github.PRComment{17: {{ID: "request", Body: "/sandman review", CreatedAt: time.Now().UTC(), AuthorLogin: "sandman"}}},
 					prFetch:  map[int]*github.PR{17: {Number: 17, State: "open", HeadRefOid: "current-head"}},
 				}
 				var calls, posts atomic.Int32
@@ -78,7 +78,7 @@ func TestReviewerLaunchRecoveryAcrossDaemonRestart(t *testing.T) {
 					d.CommentPoster = ownershipCommentPoster(func(_ context.Context, pr int, body string) error {
 						count := posts.Add(1)
 						gh.mu.Lock()
-						gh.comments[pr] = append(gh.comments[pr], github.PRComment{ID: fmt.Sprintf("publication-%d", count), Body: body, CreatedAt: time.Now().UTC()})
+						gh.comments[pr] = append(gh.comments[pr], github.PRComment{ID: fmt.Sprintf("publication-%d", count), Body: body, CreatedAt: time.Now().UTC(), AuthorLogin: "sandman"})
 						gh.mu.Unlock()
 						return nil
 					})
@@ -197,7 +197,7 @@ func TestReviewerRequestArtifactsStayExclusiveAcrossHeads(t *testing.T) {
 	initReviewTestGitRepo(t, root)
 	base := filepath.Join(root, ".sandman")
 	cfg := &config.Config{DefaultReviewAgent: "custom", DefaultReviewModel: "model", WorktreeDir: filepath.Join(base, "worktrees")}
-	gh := &fakeGH{prFetch: map[int]*github.PR{17: {Number: 17, HeadRefOid: "H1"}}, comments: map[int][]github.PRComment{17: {{ID: "request", Body: "/sandman review"}}}}
+	gh := &fakeGH{prFetch: map[int]*github.PR{17: {Number: 17, HeadRefOid: "H1"}}, comments: map[int][]github.PRComment{17: {{ID: "request", Body: "/sandman review", AuthorLogin: "sandman"}}}}
 	started, release := make(chan struct{}), make(chan struct{})
 	var calls, posts atomic.Int32
 	runner := batchFunc(func(ctx context.Context, req batch.Request) (*batch.Result, error) {

@@ -137,7 +137,7 @@ func TestDaemon_SeenCacheHydratedAtConstruction(t *testing.T) {
 	gh := &fakeGH{
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
-			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: time.Now()}},
+			prNumber: {{ID: commentID, Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"}},
 		},
 		prFetch: map[int]*github.PR{prNumber: {Number: prNumber, Title: "T", Body: "B"}},
 	}
@@ -191,7 +191,7 @@ func TestDaemon_ProcessPRScalesConstantlyWithPriorBatches(t *testing.T) {
 	)
 	comments := map[int][]github.PRComment{
 		freshPR: {
-			{ID: triggerID, Body: "/sandman review", CreatedAt: time.Now()},
+			{ID: triggerID, Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"},
 			// Add a follow-up review comment so verifyReviewPosted
 			// succeeds on the first attempt (no 5-second backoff).
 			{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: time.Now().Add(1 * time.Minute)},
@@ -318,7 +318,7 @@ func TestDaemon_SeenCacheConcurrentReadWriteSafe(t *testing.T) {
 	for i := 0; i < numPRs; i++ {
 		prs[i] = github.PR{Number: 100 + i, State: "open"}
 		comments[100+i] = []github.PRComment{
-			{ID: "c-" + itoa(0, i), Body: "/sandman review", CreatedAt: time.Now()},
+			{ID: "c-" + itoa(0, i), Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"},
 		}
 		prFetch[100+i] = &github.PR{Number: 100 + i, Title: "T", Body: "B"}
 	}
@@ -395,7 +395,7 @@ func TestDaemon_ReviewStateStore_MarkSeenInvalidatesCacheMidProcess(t *testing.T
 		prs: []github.PR{{Number: prNumber, State: "open"}},
 		comments: map[int][]github.PRComment{
 			prNumber: {
-				{ID: triggerID, Body: "/sandman review", CreatedAt: time.Now()},
+				{ID: triggerID, Body: "/sandman review", CreatedAt: time.Now(), AuthorLogin: "sandman"},
 				{ID: "review-reply", Body: "## Summary\nLGTM", CreatedAt: time.Now().Add(1 * time.Minute)},
 			},
 		},

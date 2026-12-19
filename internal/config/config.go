@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -799,10 +800,9 @@ func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	}
 	if len(override.Env) > 0 {
 		if agent.Env == nil {
-			agent.Env = make(map[string]string, len(override.Env))
-		}
-		for k, v := range override.Env {
-			agent.Env[k] = v
+			agent.Env = maps.Clone(override.Env)
+		} else {
+			maps.Copy(agent.Env, override.Env)
 		}
 	}
 	if len(override.ConfigDirs) > 0 {
@@ -824,11 +824,7 @@ func copyStringMap(src map[string]string) map[string]string {
 	if len(src) == 0 {
 		return nil
 	}
-	dst := make(map[string]string, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
+	return maps.Clone(src)
 }
 
 // GetValue returns the string representation of a config field by its dot-notation key.
