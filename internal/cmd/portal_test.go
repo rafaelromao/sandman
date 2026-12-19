@@ -1946,6 +1946,9 @@ func TestPortal_SavedLogFile_StripsLabelsInPortalDisplay(t *testing.T) {
 		"[issue-860] 18:51:05 working on PR",
 		"[issue-854] 18:51:05 sibling work",
 		"[issue-860] 18:51:06 more PR work",
+		"[issue-860]  \tindented [payload]",
+		"embedded [payload]",
+		"[unterminated",
 		"",
 	}, "\n")
 	logPath := filepath.Join(logsDir, "860.log")
@@ -1959,15 +1962,17 @@ func TestPortal_SavedLogFile_StripsLabelsInPortalDisplay(t *testing.T) {
 	// "[<label>] HH:MM:SS msg".
 	got := (&portalRunsView{}).readPortalTextFile(logPath)
 
-	for _, want := range []string{"18:51:05 working on PR", "18:51:05 sibling work", "18:51:06 more PR work"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("expected portal display to show %q, got:\n%s", want, got)
-		}
-	}
-	for _, banned := range []string{"[issue-860]", "[issue-854]"} {
-		if strings.Contains(got, banned) {
-			t.Fatalf("expected portal display to strip label %q, got:\n%s", banned, got)
-		}
+	want := strings.Join([]string{
+		"18:51:05 working on PR",
+		"18:51:05 sibling work",
+		"18:51:06 more PR work",
+		"\tindented [payload]",
+		"embedded [payload]",
+		"[unterminated",
+		"",
+	}, "\n")
+	if got != want {
+		t.Fatalf("portal display = %q, want %q", got, want)
 	}
 }
 
