@@ -3084,11 +3084,10 @@ func stripLogLabel(line string) string {
 	if !strings.HasPrefix(line, "[") {
 		return line
 	}
-	end := strings.Index(line, "]")
-	if end < 0 {
+	_, rest, found := strings.Cut(line, "]")
+	if !found {
 		return line
 	}
-	rest := line[end+1:]
 	return strings.TrimLeft(rest, " ")
 }
 
