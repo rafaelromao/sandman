@@ -29,8 +29,10 @@ pull request, never from managed lifecycle files.
    - **Approved**, with no Blocking or Important findings or outstanding
      formal requested changes: mark PR-Review complete and return current-head
      approval to the composing workflow. A formal approval is not required.
-   - **Changes requested:** read the published findings, verify their scope,
-     make the minimal repair, test, commit and push. Return to Step 2, not merge.
+   - **Changes requested:** read the published findings and verify their
+     scope. Repair them as the parent's Step 7 describes, including its
+     escalated-finding handoff and completion-evidence comment, then test,
+     commit and push. Return to Step 2, not merge.
    - **Ambiguous or unknown:** publish a clarification note on the pull request
      explaining the ambiguity; run a fresh blind round so it receives that note
      in the same authoritative history used by a daemon review.

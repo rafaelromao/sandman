@@ -754,7 +754,7 @@ func TestDaemon_UserEditedPromptAppearsInLaunchedRequest(t *testing.T) {
 	if err := os.MkdirAll(reviewsDir, 0755); err != nil {
 		t.Fatalf("mkdir reviews: %v", err)
 	}
-	edited := []byte("# repo-specific review prompt\nReview PR #{{PR_NUMBER}} with extreme care. Always load `sandman-code-review`.\n")
+	edited := []byte("# repo-specific review prompt\nReview PR #{{PR_NUMBER}} with extreme care. Always load `sandman-code-review`.\n" + reviewContractLines)
 	if err := os.WriteFile(filepath.Join(reviewsDir, "review-prompt.md"), edited, 0644); err != nil {
 		t.Fatalf("write review-prompt.md: %v", err)
 	}
@@ -3170,7 +3170,7 @@ func TestDaemon_UserEditedPromptWithUnknownKeyNeverLaunchesReview(t *testing.T) 
 	if err := os.MkdirAll(reviewsDir, 0755); err != nil {
 		t.Fatalf("mkdir reviews: %v", err)
 	}
-	broken := []byte("# broken prompt\nPR #{{PR_NUMBER}} {{UNKNOWN_KEY}}\n")
+	broken := []byte("# broken prompt\nPR #{{PR_NUMBER}} {{UNKNOWN_KEY}}\n" + reviewContractLines)
 	if err := os.WriteFile(filepath.Join(reviewsDir, "review-prompt.md"), broken, 0644); err != nil {
 		t.Fatalf("write review-prompt.md: %v", err)
 	}
@@ -3231,7 +3231,7 @@ func TestDaemon_ConcurrentPRsPreserveUserEditedPrompt(t *testing.T) {
 	})
 	d.Clock = func() time.Time { return now.Add(-1 * time.Minute) }
 
-	edited := []byte("# repo-specific review prompt\nReview PR #{{PR_NUMBER}} {{PR_TITLE}} focus={{REVIEW_FOCUS}} with care. Always load `sandman-code-review`.\n")
+	edited := []byte("# repo-specific review prompt\nReview PR #{{PR_NUMBER}} {{PR_TITLE}} focus={{REVIEW_FOCUS}} with care. Always load `sandman-code-review`.\n" + reviewContractLines)
 	reviewsDir := filepath.Join(d.BaseDir, "reviews")
 	if err := os.MkdirAll(reviewsDir, 0755); err != nil {
 		t.Fatalf("mkdir reviews: %v", err)
@@ -3374,3 +3374,7 @@ func TestDaemon_TickSaturationDoesNotDropTriggers(t *testing.T) {
 		t.Errorf("expected 1 batch run, got %d", calls)
 	}
 }
+
+// reviewContractLines carries every element a customized review prompt must
+// contain (prompt.ReviewPromptContract).
+const reviewContractLines = "\nLoad `sandman-code-review`. Criteria: {{ACCEPTANCE_CRITERIA}} Prior: {{PRIOR_REVIEW_EXISTS}} {{PRIOR_REVIEW_CONTEXT}} Decision: {{RUN_DIR}}/decision.md\n"

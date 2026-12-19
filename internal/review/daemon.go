@@ -2513,7 +2513,11 @@ func (d *Daemon) launchReviewRevision(ctx context.Context, prNumber int, focus, 
 	}
 	d.logf("repo=%s agent=%s model=%s pr=%d", repoName, agentName, modelName, prNumber)
 
-	if err := writeReviewSnapshot(reviewRunFolder, reviewSnapshot{Version: 1, PR: prNumber, Request: triggerKey, Head: pr.HeadRefOid}); err != nil {
+	if err := writeReviewSnapshot(reviewRunFolder, reviewSnapshot{
+		Version: 1, PR: prNumber, Request: triggerKey, Head: pr.HeadRefOid,
+		PriorReview: priorReviewExists, Agent: agentName, Model: modelName,
+		PromptTemplate: readReviewPromptIdentity(d.PromptTemplatePath()),
+	}); err != nil {
 		return d.recordLaunchFailure(ctx, triggerKey, state, fmt.Errorf("persist review snapshot: %w", err))
 	}
 	rendered = ReviewSnapshotHeader(pr.HeadRefOid, pr.BaseRefName) + rendered
@@ -2693,6 +2697,7 @@ func (d *Daemon) postDecisionWithCleanup(ctx context.Context, prNumber int, comm
 		} else {
 			decisionDir = reviewRunFolder
 		}
+		d.recordReviewContract(prNumber, commentID, reviewRunFolder, body)
 	} else if preserveWorktree != nil {
 		*preserveWorktree = true
 	}

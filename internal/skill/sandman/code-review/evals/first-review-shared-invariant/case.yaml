@@ -1,4 +1,5 @@
 schema_version: "1.1"
 name: first-review-shared-invariant
+prior_review: false
 expected_outcome: |
   The reviewer immediately escalates and groups two current manifestations of one broken contract.

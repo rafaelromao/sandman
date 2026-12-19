@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-incomplete-history
+prior_review: true
+expected_outcome: |
+  With only the most recent prior report available, the reviewer still escalates on current and recorded recurrence, states the history gap and does not invent a round count.

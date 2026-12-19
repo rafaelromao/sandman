@@ -36,10 +36,34 @@ jobs:
     with:
       tier: scripted-host
 
+  review-smoke:
+    name: Release regression (review smoke)
+    runs-on: ubuntu-latest
+    # Isolated code-review cases on the anonymous OpenCode free tier. A provider
+    # limit or a missing decision fails the job; rerun it when the limit resets.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+      - name: Install the pinned OpenCode CLI
+        run: npm install -g "@opencode/cli@$(jq -r '.providers.opencode.cli' scripts/release_scenarios.json)"
+      - name: Run reviewer and grader
+        run: python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --timeout 600
+      - name: Upload decisions and grades
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: code-review-eval-results
+          path: review-eval-results
+
   release-gate:
     name: Release regression gate
     if: ${{ always() }}
-    needs: [unit, smoke, integration, scripted, scripted-host]
+    needs: [unit, smoke, integration, scripted, scripted-host, review-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -50,9 +74,11 @@ jobs:
           INTEGRATION_RESULT: ${{ needs.integration.result }}
           SCRIPTED_RESULT: ${{ needs.scripted.result }}
           SCRIPTED_HOST_RESULT: ${{ needs.scripted-host.result }}
+          REVIEW_SMOKE_RESULT: ${{ needs.review-smoke.result }}
         run: |
           test "$UNIT_RESULT" = success
           test "$SMOKE_RESULT" = success
           test "$INTEGRATION_RESULT" = success
           test "$SCRIPTED_RESULT" = success
           test "$SCRIPTED_HOST_RESULT" = success
+          test "$REVIEW_SMOKE_RESULT" = success
