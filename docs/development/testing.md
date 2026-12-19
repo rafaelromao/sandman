@@ -630,9 +630,16 @@ within two hours is refused, so the copy never has to refresh it and cannot
 invalidate the host login: start `claude` to renew it first.
 
 The `code-review-evals` job of PR Release Validation runs both layers on the
-OpenCode free tier (`opencode/big-pickle`); the harness refuses other models
+OpenCode free tier (`opencode/deepseek-v4.1-flash-free`); the harness refuses other models
 and imported credentials under CI. `python3 scripts/review_skill_eval_test.py`
 covers the harness hermetically with a fake CLI.
+
+The free tier refuses a request whose `read` tool is denied, and reports it as
+`provider.free-limit` ("Free usage limit reached"), the same as a real quota
+([anomalyco/opencode#51241](https://github.com/anomalyco/opencode/issues/51241)).
+The grader and isolated reviewers therefore allow `read` for one path that never
+exists. If every text-only call is refused within seconds while production
+reviewers still run, check this rule before waiting for a quota reset.
 
 ## Cleanup after interrupted tests
 

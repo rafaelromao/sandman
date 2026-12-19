@@ -202,6 +202,18 @@ class HarnessContractTest(unittest.TestCase):
             if event["event"] != "error":
                 self.assertNotIn("message", event)
 
+    def test_text_only_calls_list_read_without_allowing_any_real_file(self):
+        # The free tier refuses requests whose `read` tool is denied outright, and the temporary HOME
+        # of these calls can hold credentials, so exactly one path that never exists may be allowed.
+        self.run_cases()
+        runs = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
+        self.assertEqual({True, False}, {call["grading"] for call in runs})  # reviewer and grader
+        for call in runs:
+            rules = json.loads(call["config"])["permissions"]
+            self.assertEqual({"action": "*", "resource": "*", "effect": "deny"}, rules[0])
+            self.assertEqual([("read", "eval-placeholder-never-created", "allow")],
+                             [(r["action"], r["resource"], r["effect"]) for r in rules[1:]])
+
     def test_repeat_counts_every_attempt(self):
         code, report = self.run_cases("--repeat", "2")
         self.assertEqual(0, code)

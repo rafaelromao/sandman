@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "internal/skill/sandman/code-review"
 ISOLATED_ROOTS = (SKILL_DIR / "evals", ROOT / "scripts/review-evals/isolated")
 PRODUCTION_ROOT = ROOT / "scripts/review-evals/production"
-DEFAULT_MODEL = "opencode/big-pickle"
+DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free"
 PASSTHROUGH_ENV = (
     "PATH", "LANG", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
@@ -130,6 +130,17 @@ def compose_isolated(case):
                      + "\n\n---\n\n".join(entries))
     parts += [f"## Current worktree evidence\n\n{read(spec['evidence_file'])}", OUTPUT_CONTRACT]
     return "\n\n".join(parts) + "\n", bool(spec["prior_review"])
+
+
+# The grader and isolated reviewers need no tool, but OpenCode's free tier refuses a request whose
+# `read` tool is denied, with an error worded like an exhausted quota (anomalyco/opencode#51241).
+# Allowing `read` for one path that never exists keeps the tool listed while every real read, including
+# of the credentials in these temporary HOMEs, still matches the deny.
+TEXT_ONLY_CONFIG = {
+    "permissions": [{"action": "*", "resource": "*", "effect": "deny"},
+                    {"action": "read", "resource": "eval-placeholder-never-created", "effect": "allow"}],
+    "agents": {"eval": {"mode": "primary"}},
+}
 
 
 def claude_agent_models(*models):
@@ -299,8 +310,7 @@ class Runner:
     def grade(self, scenario, rubric, decision, attempt_dir):
         with tempfile.TemporaryDirectory(prefix="grader-") as temp:
             root = Path(temp)
-            env = self.home(root, {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-                                   "agents": {"eval": {"mode": "primary"}}})
+            env = self.home(root, TEXT_ONLY_CONFIG)
             answer = self.opencode(
                 GRADER_SYSTEM + "\n\n" + json.dumps({"scenario": scenario, "rubric": rubric,
                                                      "candidate_decision": decision}),
@@ -325,8 +335,7 @@ class Runner:
         (attempt_dir / "prompt.md").write_text(scenario, encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="reviewer-") as temp:
             root = Path(temp)
-            env = self.home(root, {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-                                   "agents": {"eval": {"mode": "primary"}}})
+            env = self.home(root, TEXT_ONLY_CONFIG)
             decision = self.opencode(
                 markdown_body(SKILL_DIR / "SKILL.md") + "\n\nThis is a text-only evaluation. The fixture "
                 "supplies all review evidence. Return the exact Markdown contents of decision.md as your "
