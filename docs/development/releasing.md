@@ -56,7 +56,10 @@ validation reports, then the draft and GoReleaser output. A failed or incomplete
 gate prevents tag and release creation. See recovery instructions below.
 
 Release validation uses real OpenCode with a scripted local model endpoint.
-Neither OpenCode nor Claude hosted providers run in CI or gate publication.
+The one exception is the review smoke, which asks the anonymous OpenCode free
+tier to review and grade a few code-review cases and gates publication; a
+free-tier limit fails it, so rerun the job after the limit resets. No provider
+credential and no Claude hosted model runs in CI or gates publication.
 Use the explicit local diagnostics in [testing.md](testing.md#local-live-provider-diagnostics)
 when hosted behavior needs investigation.
 

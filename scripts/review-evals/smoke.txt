@@ -1,0 +1,14 @@
+# Isolated cases that release CI runs with the free-tier model (--suite smoke).
+# Only cases that pass consistently with it belong here; every other case is run
+# locally with a frontier reviewer (see docs/development/testing.md).
+adjacent-consumer-ambiguous-history
+failed-architectural-remediation
+first-review-shared-invariant
+first-review-systemic-defect
+incomplete-history-unrelated-findings
+incomplete-specification
+localized-defect
+persistent-after-root-cause-remediation
+pr-3083-round-9-clean-merge
+resolved-finding
+successful-architectural-remediation

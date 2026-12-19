@@ -127,6 +127,12 @@ class HarnessContractTest(unittest.TestCase):
                            "--helper", self.helper, *extra])
         return code, json.loads((output / "results.json").read_text())
 
+    def run_suite(self, *extra):
+        self.runs = getattr(self, "runs", 0) + 1
+        output = self.tmp / f"suite-{self.runs}"
+        code = evals.main(["--output", str(output), "--opencode", self.opencode, "--helper", self.helper, *extra])
+        return code, json.loads((output / "results.json").read_text())
+
     def test_every_case_is_complete(self):
         cases = evals.discover("all", set())
         isolated = [case for kind, case in cases if kind == "isolated"]
@@ -213,6 +219,16 @@ class HarnessContractTest(unittest.TestCase):
             self.assertEqual({"action": "*", "resource": "*", "effect": "deny"}, rules[0])
             self.assertEqual([("read", "eval-placeholder-never-created", "allow")],
                              [(r["action"], r["resource"], r["effect"]) for r in rules[1:]])
+
+    def test_smoke_suite_runs_exactly_the_listed_isolated_cases(self):
+        listed = evals.smoke_cases()
+        self.assertTrue(listed)
+        code, report = self.run_suite("--suite", "smoke")
+        self.assertEqual({("isolated", name) for name in listed},
+                         {(result["layer"], result["case"]) for result in report["results"]})
+        for extra in (["--case", "localized-defect"], ["--layer", "all"]):
+            with self.assertRaises(SystemExit):
+                self.run_suite("--suite", "smoke", *extra)
 
     def test_repeat_counts_every_attempt(self):
         code, report = self.run_cases("--repeat", "2")

@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "internal/skill/sandman/code-review"
 ISOLATED_ROOTS = (SKILL_DIR / "evals", ROOT / "scripts/review-evals/isolated")
 PRODUCTION_ROOT = ROOT / "scripts/review-evals/production"
+SMOKE_MANIFEST = ROOT / "scripts/review-evals/smoke.txt"
 DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free"
 PASSTHROUGH_ENV = (
     "PATH", "LANG", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -98,6 +99,12 @@ def discover(layer, names):
     if not cases:
         raise SystemExit("no evaluation cases selected")
     return cases
+
+
+def smoke_cases():
+    """The isolated cases release CI runs with the free-tier model."""
+    lines = SMOKE_MANIFEST.read_text(encoding="utf-8").splitlines()
+    return {line.strip() for line in lines if line.strip() and not line.startswith("#")}
 
 
 def compose_isolated(case):
@@ -492,6 +499,8 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--layer", choices=("isolated", "production", "all"), default="isolated")
     parser.add_argument("--case", action="append", default=[], help="run only this case (repeatable)")
+    parser.add_argument("--suite", choices=("full", "smoke"), default="full",
+                        help="smoke: the release CI subset listed in scripts/review-evals/smoke.txt")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--grader-model", default="", help="defaults to --model")
     parser.add_argument("--repeat", type=int, default=1)
@@ -511,7 +520,9 @@ def main(argv=None):
     if (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")) and (
             args.model != DEFAULT_MODEL or args.grader_model not in ("", DEFAULT_MODEL)):
         parser.error("CI requires the OpenCode free tier")
-    cases = discover(args.layer, set(args.case))
+    if args.suite == "smoke" and (args.case or args.layer != "isolated"):
+        parser.error("--suite smoke selects its own isolated cases")
+    cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))
     runner = Runner(args)
     jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
     with tempfile.TemporaryDirectory() as runtime, ThreadPoolExecutor(max_workers=args.workers) as executor:

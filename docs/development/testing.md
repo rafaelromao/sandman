@@ -211,7 +211,7 @@ The required `CI / portal-continuity-browser` job provisions Node and Chromium o
 
 Release Please branch updates add two release-validation workflows:
 
-- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets. None need model-provider credentials.
+- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. None need model-provider credentials.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
 The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
@@ -629,10 +629,27 @@ with the run and never reaches the output directory. A login that expires
 within two hours is refused, so the copy never has to refresh it and cannot
 invalidate the host login: start `claude` to renew it first.
 
-The `code-review-evals` job of PR Release Validation runs both layers on the
-OpenCode free tier (`opencode/deepseek-v4.1-flash-free`); the harness refuses other models
-and imported credentials under CI. `python3 scripts/review_skill_eval_test.py`
-covers the harness hermetically with a fake CLI.
+Release CI runs only a smoke suite: the `review-smoke` job of the release
+regression workflow runs `--suite smoke`, the isolated cases listed in
+`scripts/review-evals/smoke.txt`, on the anonymous OpenCode free tier
+(`opencode/deepseek-v4.1-flash-free`), and the release gate requires it. The
+harness refuses other models and imported credentials under CI. A free-tier
+limit fails the job rather than passing it; rerun it after the limit resets.
+Keep a case in the list only while it passes consistently with that model.
+
+The complete suite, including the #3083 snapshots and the production path, is
+a local run with a frontier reviewer, because pull requests are reviewed with
+frontier models. Run it before changing the code-review skill or the review
+prompt, and fix the instructions, not the rubric, when a case fails:
+
+```bash
+python3 scripts/review_skill_eval.py --output /tmp/review-evals-opus --layer all \
+  --source-repo . --model claude-agent/opus --import-host-credentials \
+  --timeout 900 --production-timeout 2700 --workers 2
+```
+
+`python3 scripts/review_skill_eval_test.py` covers the harness hermetically
+with a fake CLI.
 
 The free tier refuses a request whose `read` tool is denied, and reports it as
 `provider.free-limit` ("Free usage limit reached"), the same as a real quota
