@@ -230,6 +230,15 @@ the current change enforces the invariant on the affected paths; resolving one
 manifestation does not de-escalate it. Once the invariant holds, the reviewer
 records the family as resolved and approves when nothing else blocks.
 
+The same mechanical omission repeated across tests, fixtures, documentation or
+configuration, fixed by the same local edit at each site, stays one localized
+finding. Findings that one boundary deciding once would prevent belong to one
+family, and an earlier finding counts as resolved only when the rule it broke
+holds on every path, not just in the example it cited: the reviewer also traces
+the other value sources and routes that reach the same decision. A blocking finding needs
+a demonstrated defect: a reproduction, or a concrete input traced through the
+code to the wrong result.
+
 Architectural remediation that an acceptance criterion or a correctness or
 safety invariant requires is in scope. The smallest acceptable remediation is
 the smallest coherent correction that removes the whole defect family, not the

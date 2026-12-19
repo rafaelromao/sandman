@@ -151,10 +151,19 @@ TEXT_ONLY_CONFIG = {
 
 
 def claude_agent_models(*models):
-    """The provider declaration OpenCode needs to route claude-agent models in an isolated config."""
-    names = sorted({model.split("#")[0].partition("/")[2] for model in models
-                    if model.startswith(CLAUDE_AGENT + "/")})
-    return {CLAUDE_AGENT: {"models": {name: {} for name in names}}} if names else {}
+    """The provider declaration OpenCode needs to route claude-agent models in an isolated config.
+
+    A `#variant` is a reasoning effort, and it must be declared here: the isolated configuration has
+    no model catalog, and Claude Code then receives it as `--effort`.
+    """
+    declared = {}
+    for model in models:
+        if model.startswith(CLAUDE_AGENT + "/"):
+            name, _, variant = model.partition("/")[2].partition("#")
+            entry = declared.setdefault(name, {})
+            if variant and not any(item["id"] == variant for item in entry.get("variants", [])):
+                entry.setdefault("variants", []).append({"id": variant, "settings": {"effort": variant}})
+    return {CLAUDE_AGENT: {"models": dict(sorted(declared.items()))}} if declared else {}
 
 
 def read_claude_login(path=None):
@@ -345,8 +354,8 @@ class Runner:
             env = self.home(root, TEXT_ONLY_CONFIG)
             decision = self.opencode(
                 markdown_body(SKILL_DIR / "SKILL.md") + "\n\nThis is a text-only evaluation. The fixture "
-                "supplies all review evidence. Return the exact Markdown contents of decision.md as your "
-                "response.\n\n" + scenario,
+                "supplies all review evidence. Your whole response is saved verbatim as decision.md: "
+                "give the document only, with no code fence, preamble or closing remarks.\n\n" + scenario,
                 cwd=root, env=env, model=self.args.model, agent="eval", timeout=self.args.timeout,
                 log=attempt_dir / "reviewer")
         return scenario, prior, decision, []

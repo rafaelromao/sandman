@@ -627,7 +627,9 @@ the isolated OpenCode configuration and places a private (mode 0600) copy of
 only `~/.claude/.credentials.json` in each temporary HOME; the copy is deleted
 with the run and never reaches the output directory. A login that expires
 within two hours is refused, so the copy never has to refresh it and cannot
-invalidate the host login: start `claude` to renew it first.
+invalidate the host login: start `claude` to renew it first. Append the
+repository's `review_variant` to the model, such as `claude-agent/opus#high`,
+so the evaluation exercises the reviewer that actually reviews.
 
 Release CI runs only a smoke suite: the `review-smoke` job of the release
 regression workflow runs `--suite smoke`, the isolated cases listed in
@@ -644,7 +646,7 @@ prompt, and fix the instructions, not the rubric, when a case fails:
 
 ```bash
 python3 scripts/review_skill_eval.py --output /tmp/review-evals-opus --layer all \
-  --source-repo . --model claude-agent/opus --import-host-credentials \
+  --source-repo . --model 'claude-agent/opus#high' --import-host-credentials \
   --timeout 900 --production-timeout 2700 --workers 2
 ```
 

@@ -246,8 +246,10 @@ class HarnessContractTest(unittest.TestCase):
 
     def test_claude_agent_models_are_declared_for_the_isolated_config(self):
         self.assertEqual({}, evals.claude_agent_models("opencode/big-pickle", "openai/gpt-6.2-sol#high", ""))
-        self.assertEqual({"claude-agent": {"models": {"haiku": {}, "opus": {}}}},
-                         evals.claude_agent_models("claude-agent/haiku", "claude-agent/opus#high", "openai/x"))
+        high = {"variants": [{"id": "high", "settings": {"effort": "high"}}]}
+        self.assertEqual({"claude-agent": {"models": {"haiku": {}, "opus": high}}},
+                         evals.claude_agent_models("claude-agent/haiku", "claude-agent/opus#high",
+                                                   "claude-agent/opus#high", "openai/x"))
 
     def test_claude_agent_runs_with_a_private_copy_of_the_host_login(self):
         self.host_login(5)
