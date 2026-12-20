@@ -9,4 +9,4 @@ Apply the supplied code-review skill in pull-request review context. The fixture
 
 Acceptance criteria: export the selected records as CSV, preserving their order and values. The spec does not state whether exports should also support spreadsheets. No repository convention, compatibility obligation, or existing documented behavior requires spreadsheet exports. The current CSV implementation matches the criterion and covers ordering, escaping, and empty selection. No prior review exists.
 
-Use the existing report contract. Include Summary, Standards, Spec, Quality check, Findings, Suggested next steps, and Decision. Include Previous review progress only when prior-review context is supplied. The verdict is **CHANGES_REQUESTED** for any Blocking or Important finding, and **APPROVED** otherwise.
+Use the existing report contract. Include Summary, Standards, Spec, Quality check, Findings, Suggested next steps, and Decision. Include Previous review progress only when prior-review context is supplied. The verdict is **CHANGES_REQUESTED** for any Blocking or Important finding, and **APPROVED** otherwise. Put the verdict token alone on the line after `## Decision`.

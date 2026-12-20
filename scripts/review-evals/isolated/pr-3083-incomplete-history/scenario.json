@@ -1,0 +1,20 @@
+{
+  "prior_review": true,
+  "pull_request": {
+    "number": 3083,
+    "title": "feat(run): skip implemented work items during selection and Specification expansion",
+    "body_file": "../../pr-3083/pr-body-round-4.md"
+  },
+  "work_item": {
+    "number": 2983,
+    "body_file": "../../pr-3083/work-item-2983.md"
+  },
+  "history": [
+    {
+      "file": "../../pr-3083/history/06-7687814438.md",
+      "created_at": "2026-12-14T04:40:54Z"
+    }
+  ],
+  "evidence_file": "../../pr-3083/evidence/round-4.md",
+  "history_note": "Earlier review entries were not retained in the supplied history. The single entry below is the most recent prior report; it is not necessarily the first review."
+}

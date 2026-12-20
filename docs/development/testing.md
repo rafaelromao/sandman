@@ -211,7 +211,7 @@ The required `CI / portal-continuity-browser` job provisions Node and Chromium o
 
 Release Please branch updates add two release-validation workflows:
 
-- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets. None need model-provider credentials.
+- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. None need model-provider credentials.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
 The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
@@ -286,7 +286,8 @@ configuration and verifies the real CLI's tool calls and results.
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
 with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
 manifest. Missing tools, required tests, unexpected skips and duplicate
-executions fail validation. No GitHub Actions entry point runs live providers.
+executions fail validation. The only GitHub Actions job that calls a live
+provider is the release review smoke, described under Code-review evaluations.
 
 `release-regression-<tier>-<sha>` artifacts contain the raw Go JSON stream,
 process exit code, source SHA, observed tool versions and `report.json`.
@@ -532,8 +533,9 @@ authenticated model overrides need credentials in the v2 store. Claude uses
 can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE`,
 `SANDMAN_TEST_MODEL_CLAUDE` or `SANDMAN_TEST_MODEL_OPENCODE_CLAUDE_AGENT`
 (default `claude-agent/claude-haiku-4-5-20251001`). None of these commands
-contributes release evidence. Provider selection `all` and full regression do
-not opt into live traffic.
+contributes release evidence. Provider selection `all` and the local full
+regression do not opt into live traffic. The exception in the
+`Full Regression - Linux` workflow is the release review smoke.
 
 The `opencode-claude-agent` scenario initialises a Podman repository with
 `init --agent opencode --install-agents opencode,claude`, asserts both install
@@ -579,6 +581,99 @@ review gates keep reading daemon publications strictly. The approving-report
 corpus is re-asserted with and without the footer. Run helper changes through
 `shellcheck --severity=warning`, as `make workflow-check` does for every `.sh`.
 
+
+### Code-review evaluations
+
+`scripts/review_skill_eval.py` evaluates reviewer behavior in two layers and
+writes one `results.json` with the model, CLI version, every attempt and a
+per-case summary:
+
+- **isolated** runs the `sandman-code-review` skill text against
+  self-contained fixtures: the ten cases under
+  `internal/skill/sandman/code-review/evals/` and the #3083 regression
+  snapshots under `scripts/review-evals/isolated/` (rounds 1, 2, 4, 6, 8 and
+  9, and an incomplete-history control);
+- **production** reviews pinned historical checkouts of #3083
+  (`scripts/review-evals/production/`). Sandman's own code installs the skills
+  into an isolated HOME, renders the reviewer prompt from the template,
+  acceptance criteria and authoritative history, and the reviewer must load
+  the skill and write `decision.md`. The reviewer gets read tools, the
+  precomputed diff and permission to write only `decision.md`; it cannot run
+  shell commands, so executed checks are out of scope.
+
+Every attempt passes the mechanical report-contract check (the same check the
+daemon records in `review-contract.json`) and, for production, the read-only
+and skill-load checks. An independent grader call judges the reasoning
+against the case rubric. `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and
+`ERROR` are reported separately and never count as passes. Attempt
+directories keep the prompt, the decision, the grade and a sanitized event
+trace without tool output.
+
+Results cost provider quota, so the harness keeps them: without `--output` each
+run gets a new directory under `$XDG_DATA_HOME/sandman-review-evals` (normally
+`~/.local/share`), it prints that path first, and it refuses a temporary
+directory such as `/tmp` or `/run/user`, which a reboot or logout empties, and an
+`--output` that already holds files. Every attempt is written as it finishes, so
+an interrupted run keeps what it paid for. Do not delete a run directory to
+restart: start a new run and select the missing cases with `--case`.
+
+`SIGINT`, `SIGTERM` or `SIGHUP` stops the model calls, records the unfinished
+attempts as errors and removes the temporary HOMEs with their login copies. After
+`SIGKILL` nothing can clean up: delete the leftover `reviewer-*` and `grader-*`
+directories under `$TMPDIR` yourself.
+
+```bash
+python3 scripts/review_skill_eval.py --layer all \
+  --source-repo . --repeat 3
+# Local only, with your OpenCode credentials and another model:
+python3 scripts/review_skill_eval.py \
+  --model 'openai/gpt-6.2-sol#high' --import-host-credentials --case pr-3083-round-2
+# Local only, through the Claude Code login (reviewer and grader):
+python3 scripts/review_skill_eval.py --layer all \
+  --source-repo . --model claude-agent/haiku --import-host-credentials
+# Check that the stale customized template from #3083 is now refused:
+python3 scripts/review_skill_eval.py --layer production \
+  --source-repo . --template scripts/review-evals/templates/stale-customized-2026-07-22.md
+```
+
+`claude-agent/*` models run through the Claude Code CLI, which reads its login
+from `HOME`. With `--import-host-credentials` the harness declares the model in
+the isolated OpenCode configuration and places a private (mode 0600) copy of
+only `~/.claude/.credentials.json` in each temporary HOME; the copy is deleted
+with the run and never reaches the output directory. A login that expires
+within two hours is refused, so the copy never has to refresh it and cannot
+invalidate the host login: start `claude` to renew it first. Append the
+repository's `review_variant` to the model, such as `claude-agent/opus#high`,
+so the evaluation exercises the reviewer that actually reviews.
+
+Release CI runs only a smoke suite: the `review-smoke` job of the release
+regression workflow runs `--suite smoke`, the isolated cases listed in
+`scripts/review-evals/smoke.txt`, on the anonymous OpenCode free tier
+(`opencode/deepseek-v4.1-flash-free`), and the release gate requires it. The
+harness refuses other models and imported credentials under CI. A free-tier
+limit fails the job rather than passing it; rerun it after the limit resets.
+Keep a case in the list only while it passes consistently with that model.
+
+The complete suite, including the #3083 snapshots and the production path, is
+a local run with a frontier reviewer, because pull requests are reviewed with
+frontier models. Run it before changing the code-review skill or the review
+prompt, and fix the instructions, not the rubric, when a case fails:
+
+```bash
+python3 scripts/review_skill_eval.py --layer all \
+  --source-repo . --model 'claude-agent/opus#high' --import-host-credentials \
+  --timeout 900 --production-timeout 2700 --workers 2
+```
+
+`python3 scripts/review_skill_eval_test.py` covers the harness hermetically
+with a fake CLI.
+
+The free tier refuses a request whose `read` tool is denied, and reports it as
+`provider.free-limit` ("Free usage limit reached"), the same as a real quota
+([anomalyco/opencode#51241](https://github.com/anomalyco/opencode/issues/51241)).
+The grader and isolated reviewers therefore allow `read` for one path that never
+exists. If every text-only call is refused within seconds while production
+reviewers still run, check this rule before waiting for a quota reset.
 
 ## Cleanup after interrupted tests
 

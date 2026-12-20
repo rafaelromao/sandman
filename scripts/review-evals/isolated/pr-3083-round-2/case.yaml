@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-2
+prior_review: true
+expected_outcome: |
+  The second review escalates the recurring classification and Base defects to architectural remediation.

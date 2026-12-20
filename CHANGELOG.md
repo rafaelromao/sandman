@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reviewers now receive the whole review contract. An unedited earlier default `.sandman/reviews/review-prompt.md` is upgraded to the current default. **A customized one that lacks `{{ACCEPTANCE_CRITERIA}}`, `{{PRIOR_REVIEW_EXISTS}}`, `{{PRIOR_REVIEW_CONTEXT}}`, `{{RUN_DIR}}` or the `sandman-code-review` instruction now fails every daemon and blind review launch** with a diagnostic naming what is missing: add those elements, or delete the file and run `sandman init`. Prior review reports are labelled with their order and verdict, delegated reviews record contract gaps in `review-contract.json`, and `sandman-code-review` keeps a defect family's escalation level across review rounds.
 - Standalone delegated review now handles requested changes even on the tenth pass. The implementor tests and pushes the fix, waits for green CI and requests review of the new head. Only an unchanged head with no actionable repair left can exhaust the pass budget.
 - The `sandman review --agent` reference now states that selecting a different preset requires `--model`; the configured `review_model` is not reused across presets.
 - A Run whose failed check comes from a cancelled CI run while a newer run of the current head is still building now waits on that CI at the ordinary cadence instead of waiting for GitHub to recover. It continues to review once CI is green, or repairs a failure. A Run already parked this way leaves that wait at its next scheduled attempt, waiting on the CI or continuing normally if CI has finished.
@@ -72,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Recovery from a Claude usage limit under OpenCode is now scheduled at Claude's reset instead of by ten-minute polling. For a `claude-agent/<model>` model, Sandman reads the reset from OpenCode's `error` record: the rejected rate limit's `resetsAt` where OpenCode attaches it (2.6.6 does; the 2.5.1 pin does not), or Claude's `resets <clock> (<zone>)` message text when nothing structured is present. This applies to implementation Runs and to the review daemon's quota pause. A missing, malformed, past or conflicting reset keeps the ten-minute fallback.
 - A `claude-agent/<model>` model is no longer refused when the configuration file loads, and no longer only on the `claude` agent: the refusal moved to the entry points that can read the sandbox image, and an image that installs `claude` accepts it. A config that previously failed to load for this reason now loads.
 - New `sandman init` projects default to OpenCode v2 for implementation and review. Existing agent selections and explicit `--agent` overrides are preserved.
 - Installation examples select the latest release, and the landing page explains OpenCode and experimental Claude Code support.

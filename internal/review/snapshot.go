@@ -24,6 +24,12 @@ type reviewSnapshot struct {
 	Request     string `json:"request"`
 	Head        string `json:"head"`
 	Invalidated bool   `json:"invalidated,omitempty"`
+	// Reviewer provenance recorded for diagnostics (#3124); never used to
+	// decide staleness.
+	PriorReview    bool                  `json:"prior_review,omitempty"`
+	Agent          string                `json:"agent,omitempty"`
+	Model          string                `json:"model,omitempty"`
+	PromptTemplate *reviewPromptIdentity `json:"prompt_template,omitempty"`
 }
 
 func writeReviewSnapshot(dir string, snapshot reviewSnapshot) error {

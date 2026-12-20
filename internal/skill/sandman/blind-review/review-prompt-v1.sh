@@ -31,6 +31,23 @@ root=$(git rev-parse --show-toplevel) || fail REVIEW_PROMPT_WORKTREE_MISSING
 if [ -s "$root/.sandman/reviews/review-prompt.md" ] &&
   jq -Rse 'test("[^\\s]")' "$root/.sandman/reviews/review-prompt.md" >/dev/null; then
   template=$root/.sandman/reviews/review-prompt.md
+  # An unedited earlier default renders as the bundled one; a customization
+  # must carry the whole review contract, exactly as Sandman requires.
+  digest=$(sha256sum "$template" 2>/dev/null || shasum -a 256 "$template" 2>/dev/null) || digest=''
+  digest=${digest%% *}
+  if [ -n "$digest" ] && tail -n +2 "$helper_dir/review-templates.sha256" | grep -qx "$digest"; then
+    template=$helper_dir/review-prompt.md
+  else
+    missing=$(jq -Rsr '. as $t |
+      (["ACCEPTANCE_CRITERIA","PRIOR_REVIEW_EXISTS","PRIOR_REVIEW_CONTEXT","RUN_DIR"] |
+        map("{" + "{" + . + "}" + "}")) + ["sandman-code-review"] |
+      map(select(. as $m | $t | contains($m) | not)) | join(", ")' "$template") ||
+      fail REVIEW_PROMPT_RENDER_FAILED
+    if [ -n "$missing" ]; then
+      printf 'review prompt %s lacks %s\n' "$template" "$missing" >&2
+      fail REVIEW_PROMPT_TEMPLATE_INCOMPATIBLE
+    fi
+  fi
 fi
 # shellcheck source=github-v1.sh
 . "$helper_dir/github-v1.sh"
@@ -111,9 +128,22 @@ jq -jrns --rawfile template "$template" --arg run_dir "$run_dir" \
     sub("^[ \\t\\r\\n]+"; "") |
     test("^(?:@\\S+\\s+)?/sandman(?:\\s+|$)"; "i") or
     (test("^[/@]") and test("review"; "i"));
+  def report_line: test("^[ \\t]*<!-- sandman-publication:[0-9a-f]{64} -->[ \\t]*$");
+  def verdict_line: capture("^[ \\t]*<!-- sandman-verdict:(?<v>approved|changes_requested) -->[ \\t]*$").v;
   (
     ($comments | add | sort_by(.created_at | timestamp_key) |
-      map(select(.body | request | not) | .body)) +
+      map(select(.body | request | not)) |
+      reduce .[] as $c ({reports: 0, entries: []};
+        ($c.body | split("\n")) as $lines |
+        if any($lines[]; report_line) then
+          .reports += 1 |
+          ([$lines[] | verdict_line] | last // "") as $v |
+          .entries += ["### Sandman review report " + (.reports | tostring) + ": " +
+            (if $v == "approved" then "APPROVED" elif $v == "changes_requested" then "CHANGES_REQUESTED"
+             else "verdict unknown" end) + " (" + $c.created_at + ")\n\n" + $c.body]
+        else
+          .entries += ["### Comment (" + $c.created_at + ")\n\n" + $c.body]
+        end) | .entries) +
     ($reviews | add | map("### Formal review (" + .state + ")\n\n" + .body)) +
     ($inline | add | map("### Inline review (" + .path +
       (if (.line // 0) > 0 then ":" + (.line | tostring) else "" end) + ")\n\n" + .body))

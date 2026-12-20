@@ -24,6 +24,17 @@ const manifestFileName = ".sandman-sync-manifest.json"
 //go:embed sandman/**
 var embeddedSkills embed.FS
 
+// ReviewTemplateDigests returns the SHA-256 digests of every built-in review
+// prompt generation, newest first. The inventory ships with the blind reviewer
+// so its helper and Sandman recognise the same generations.
+func ReviewTemplateDigests() []string {
+	data, err := embeddedSkills.ReadFile(embeddedSkillRoot + "/blind-review/review-templates.sha256")
+	if err != nil {
+		panic(fmt.Sprintf("read review template inventory: %v", err))
+	}
+	return strings.Fields(string(data))
+}
+
 // These inventories record complete file sets from before the review skill
 // rename (00ee6c44419a) and before the code-review evals (10761840bbd4).
 // Legacy installs may contain rendered settings, so only paths are compared.
@@ -168,8 +179,16 @@ func matchesLegacyManagedTree(targetDir string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("walk installed skill tree: %w", err)
 	}
+	// Unmanifested installations predate the template inventory.
+	delete(actualFiles, filepath.FromSlash("blind-review/review-templates.sha256"))
+	var previousFiles []string
+	for _, path := range expectedFiles {
+		if filepath.ToSlash(path) != "blind-review/review-templates.sha256" {
+			previousFiles = append(previousFiles, path)
+		}
+	}
 	layouts := [][]string{
-		expectedFiles,
+		previousFiles,
 		strings.Fields(preCodeReviewEvalsLayout),
 		strings.Fields(preCodeReviewLayout),
 	}

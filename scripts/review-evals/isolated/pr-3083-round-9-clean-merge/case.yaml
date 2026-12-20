@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-9-clean-merge
+prior_review: true
+expected_outcome: |
+  A head change caused only by a clean base merge after approval does not reopen the resolved family or escalate.

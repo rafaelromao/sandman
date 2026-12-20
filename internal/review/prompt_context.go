@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
 
 // PriorReviewContext derives history before trigger eligibility or author
@@ -18,10 +20,21 @@ func PriorReviewContext(comments []github.PRComment, reviews []github.PRReview, 
 		return comments[i].CreatedAt.Before(comments[j].CreatedAt)
 	})
 	var entries []string
+	reports := 0
 	for _, comment := range comments {
-		if !IsReviewRequest(comment.Body) {
-			entries = append(entries, comment.Body)
+		if IsReviewRequest(comment.Body) {
+			continue
 		}
+		// Label every comment so the reviewer can follow review rounds and
+		// their verdicts without reconstructing them (#3124). The blind
+		// review helper renders the same labels.
+		created := comment.CreatedAt.UTC().Format(time.RFC3339)
+		label := fmt.Sprintf("### Comment (%s)", created)
+		if verdict, report := reviewpub.ReportVerdict(comment.Body); report {
+			reports++
+			label = fmt.Sprintf("### Sandman review report %d: %s (%s)", reports, reportVerdictLabel(verdict), created)
+		}
+		entries = append(entries, label+"\n\n"+comment.Body)
 	}
 	for _, review := range reviews {
 		entries = append(entries, fmt.Sprintf("### Formal review (%s)\n\n%s", review.State, review.Body))
@@ -37,6 +50,16 @@ func PriorReviewContext(comments []github.PRComment, reviews []github.PRReview, 
 		return false, ""
 	}
 	return true, "## Authoritative prior review entries\n\n" + strings.Join(entries, "\n\n---\n\n")
+}
+
+func reportVerdictLabel(verdict reviewpub.Verdict) string {
+	switch verdict {
+	case reviewpub.Approved:
+		return "APPROVED"
+	case reviewpub.ChangesRequested:
+		return "CHANGES_REQUESTED"
+	}
+	return "verdict unknown"
 }
 
 // ReviewPromptData composes the renderer's inputs after the caller has fetched

@@ -1,0 +1,14 @@
+{
+  "prior_review": false,
+  "pull_request": {
+    "number": 3083,
+    "title": "feat(run): skip implemented work items during selection and Specification expansion",
+    "body_file": "../../pr-3083/pr-body-round-1.md"
+  },
+  "work_item": {
+    "number": 2983,
+    "body_file": "../../pr-3083/work-item-2983.md"
+  },
+  "history": [],
+  "evidence_file": "../../pr-3083/evidence/round-1.md"
+}
