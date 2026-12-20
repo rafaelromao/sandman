@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -966,6 +968,43 @@ func TestDefaultPRReviewPrompt_DefinesReadOnlyReviewer(t *testing.T) {
 	for _, phrase := range required {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("default PR review prompt must define the daemon reviewer as read-only via %q", phrase)
+		}
+	}
+}
+
+// TestReviewTemplateInventoryRecordsEveryCommittedGeneration pins #3124: every
+// default review prompt that has shipped stays in review-templates.sha256, so a
+// repository holding any of them keeps upgrading. Replacing the newest digest
+// instead of adding one above it would silently drop a generation.
+func TestReviewTemplateInventoryRecordsEveryCommittedGeneration(t *testing.T) {
+	const template = "default_pr_review_prompt.md"
+	git := func(args ...string) (string, error) {
+		out, err := exec.Command("git", args...).Output()
+		return string(out), err
+	}
+	shallow, err := git("rev-parse", "--is-shallow-repository")
+	if err != nil {
+		t.Skipf("not a git checkout: %v", err)
+	}
+	if strings.TrimSpace(shallow) != "false" {
+		t.Skip("shallow checkout: earlier generations are unavailable")
+	}
+	// First parent: the versions this branch shipped, not the drafts of merged branches.
+	commits, err := git("log", "--first-parent", "--format=%H", "--", template)
+	if err != nil {
+		t.Fatalf("list committed generations: %v", err)
+	}
+	if len(strings.Fields(commits)) == 0 {
+		t.Fatalf("a full checkout has no committed version of %s", template)
+	}
+	for _, commit := range strings.Fields(commits) {
+		body, err := git("show", commit+":./"+template)
+		if err != nil {
+			t.Fatalf("read the generation committed in %s: %v", commit, err)
+		}
+		sum := sha256.Sum256([]byte(body))
+		if digest := hex.EncodeToString(sum[:]); !slices.Contains(reviewTemplates, digest) {
+			t.Errorf("the generation committed in %s is missing from review-templates.sha256: add %s", commit, digest)
 		}
 	}
 }
