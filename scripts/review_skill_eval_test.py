@@ -107,6 +107,8 @@ class HarnessContractTest(unittest.TestCase):
         self.fake = {"FAKE_LOG": str(self.log), "FAKE_DECISION": DECISION, "FAKE_PIDFILE": str(self.tmp / "pid")}
         self.configure()
         self.saved = dict(os.environ)
+        # These runs cost nothing and belong in the test's temporary directory.
+        self.volatile_roots, evals.VOLATILE_ROOTS = evals.VOLATILE_ROOTS, ()
         for key in ("CI", "GITHUB_ACTIONS"):
             os.environ.pop(key, None)
 
@@ -116,6 +118,7 @@ class HarnessContractTest(unittest.TestCase):
 
     def tearDown(self):
         evals.PRODUCTION_ROOT = PRODUCTION_ROOT
+        evals.VOLATILE_ROOTS = self.volatile_roots
         os.environ.clear()
         os.environ.update(self.saved)
 
@@ -229,6 +232,22 @@ class HarnessContractTest(unittest.TestCase):
         for extra in (["--case", "localized-defect"], ["--layer", "all"]):
             with self.assertRaises(SystemExit):
                 self.run_suite("--suite", "smoke", *extra)
+
+    def test_results_are_refused_in_temporary_directories(self):
+        evals.VOLATILE_ROOTS = self.volatile_roots
+        for output in ("/tmp/review-evals", "/var/tmp/review-evals", str(self.tmp / "out"), "/dev/shm"):
+            with self.assertRaisesRegex(SystemExit, "temporary directory"):
+                evals.main(["--output", output, "--case", "localized-defect",
+                            "--opencode", self.opencode, "--helper", self.helper])
+        self.assertFalse(self.log.exists(), "no model may be called for a refused output")
+
+    def test_results_default_to_a_new_durable_directory(self):
+        os.environ["XDG_DATA_HOME"] = str(self.tmp / "data")
+        code = evals.main(["--case", "localized-defect", "--opencode", self.opencode, "--helper", self.helper])
+        self.assertEqual(0, code)
+        reports = list((self.tmp / "data/sandman-review-evals").glob("*/results.json"))
+        self.assertEqual(1, len(reports))
+        self.assertTrue(list(reports[0].parent.glob("isolated/localized-defect/attempt-1/decision.md")))
 
     def test_repeat_counts_every_attempt(self):
         code, report = self.run_cases("--repeat", "2")

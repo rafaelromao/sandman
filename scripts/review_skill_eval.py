@@ -41,6 +41,9 @@ PASSTHROUGH_ENV = (
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
 )
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
+# Results cost provider quota, so they never go where a reboot or a cleanup can empty them.
+VOLATILE_ROOTS = tuple(sorted({Path(name).resolve() for name in
+                               ("/tmp", "/var/tmp", "/dev/shm", tempfile.gettempdir())}))
 CLAUDE_AGENT = "claude-agent"
 # The temporary copy of the Claude Code login must not need a refresh while it runs.
 CLAUDE_LOGIN_MIN_SECONDS = 2 * 3600
@@ -184,6 +187,18 @@ def read_claude_login(path=None):
         raise SystemExit(f"the Claude Code login expires in {max(int(remaining // 60), 0)} minutes; start `claude` "
                          "to renew it first, so the isolated copy never has to refresh the host login")
     return data
+
+
+def results_directory(requested):
+    """Where results go: the requested directory, or a new durable one. Temporary directories are refused."""
+    if requested is None:
+        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        requested = data / "sandman-review-evals" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{os.getpid()}"
+    output = Path(requested).resolve()
+    if any(output == root or root in output.parents for root in VOLATILE_ROOTS):
+        raise SystemExit(f"{output} is a temporary directory, which a reboot or cleanup empties; "
+                         "choose a durable --output or omit it")
+    return output
 
 
 class Runner:
@@ -505,7 +520,9 @@ def summarize(results):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--output", type=Path,
+                        help="results directory, never a temporary one; defaults to a new directory "
+                             "under $XDG_DATA_HOME/sandman-review-evals")
     parser.add_argument("--layer", choices=("isolated", "production", "all"), default="isolated")
     parser.add_argument("--case", action="append", default=[], help="run only this case (repeatable)")
     parser.add_argument("--suite", choices=("full", "smoke"), default="full",
@@ -531,6 +548,8 @@ def main(argv=None):
         parser.error("CI requires the OpenCode free tier")
     if args.suite == "smoke" and (args.case or args.layer != "isolated"):
         parser.error("--suite smoke selects its own isolated cases")
+    args.output = results_directory(args.output)
+    print(f"results: {args.output}", flush=True)
     cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))
     runner = Runner(args)
     jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]

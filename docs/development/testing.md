@@ -607,17 +607,24 @@ against the case rubric. `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and
 directories keep the prompt, the decision, the grade and a sanitized event
 trace without tool output.
 
+Results cost provider quota, so the harness keeps them: without `--output` each
+run gets a new directory under `$XDG_DATA_HOME/sandman-review-evals` (normally
+`~/.local/share`), it prints that path first, and it refuses a temporary
+directory such as `/tmp`, which a reboot empties. Every attempt is written as it
+finishes, so an interrupted run keeps what it paid for. Do not delete a run
+directory to restart: start a new run and select the missing cases with `--case`.
+
 ```bash
-python3 scripts/review_skill_eval.py --output /tmp/review-evals --layer all \
+python3 scripts/review_skill_eval.py --layer all \
   --source-repo . --repeat 3
 # Local only, with your OpenCode credentials and another model:
-python3 scripts/review_skill_eval.py --output /tmp/review-evals-sol \
+python3 scripts/review_skill_eval.py \
   --model 'openai/gpt-6.2-sol#high' --import-host-credentials --case pr-3083-round-2
 # Local only, through the Claude Code login (reviewer and grader):
-python3 scripts/review_skill_eval.py --output /tmp/review-evals-haiku --layer all \
+python3 scripts/review_skill_eval.py --layer all \
   --source-repo . --model claude-agent/haiku --import-host-credentials
 # Check that the stale customized template from #3083 is now refused:
-python3 scripts/review_skill_eval.py --output /tmp/review-evals-stale --layer production \
+python3 scripts/review_skill_eval.py --layer production \
   --source-repo . --template scripts/review-evals/templates/stale-customized-2026-07-22.md
 ```
 
@@ -645,7 +652,7 @@ frontier models. Run it before changing the code-review skill or the review
 prompt, and fix the instructions, not the rubric, when a case fails:
 
 ```bash
-python3 scripts/review_skill_eval.py --output /tmp/review-evals-opus --layer all \
+python3 scripts/review_skill_eval.py --layer all \
   --source-repo . --model 'claude-agent/opus#high' --import-host-credentials \
   --timeout 900 --production-timeout 2700 --workers 2
 ```
