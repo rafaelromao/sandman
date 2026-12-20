@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -175,5 +176,94 @@ func TestOpenCodeResetSchedulesTheNextQuotaWait(t *testing.T) {
 	exhausting := (usageLimitAllowance{waited: usageLimitRetryWindow - time.Hour}).startProbe(now).withProviderReset(got)
 	if wait := exhausting.nextWait(now); wait != time.Hour {
 		t.Fatalf("capped wait = %v, want the remaining one-hour allowance", wait)
+	}
+}
+
+// claudeAgentFixture returns a record OpenCode wrote when a claude-agent model
+// hit Claude's usage limit; internal/batch/testdata/opencode-claude-agent/README.md
+// says how each was captured.
+func claudeAgentFixture(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "opencode-claude-agent", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// claudeAgentResetAt is the instant of the captured records' reset: 3pm in
+// America/Sao_Paulo on 2026-09-26.
+var claudeAgentResetAt = time.Date(2026, time.September, 26, 18, 0, 0, 0, time.UTC)
+
+// claudeAgentRunClock is shortly after the captured records were written, four
+// hours before their reset.
+var claudeAgentRunClock = time.Date(2026, time.September, 26, 14, 0, 30, 0, time.UTC)
+
+func TestOpenCodeLaunchSchedulesAClaudeAgentUsageLimitAtClaudesReset(t *testing.T) {
+	root := t.TempDir()
+	agent := config.BuiltInAgentPresets["opencode"].Agent("opencode")
+	sb := &opencodeSequenceSandbox{fakeSandbox: fakeSandbox{workDir: filepath.Join(root, "worktree")}, results: []opencodeExecResult{{
+		stdout: claudeAgentFixture(t, "opencode-2.5.1-session-limit.jsonl"),
+		err:    errors.New("exit status 1"),
+	}}}
+	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Quota"}, "42-quota", sb, paths.NewLayout(&config.Config{}, root))
+	run.preset = agent.Preset
+	run.runFolder = filepath.Join(root, "run")
+	run.outputWriter = &bytes.Buffer{}
+	run.now = func() time.Time { return claudeAgentRunClock }
+
+	result := run.Run(context.Background(), &spyRenderer{result: "task"}, agent.Command, prompt.RenderConfig{})
+
+	if !result.UsageLimitReached || !result.UsageLimitResetAt.Equal(claudeAgentResetAt) {
+		t.Fatalf("usage limit = %t, reset = %v; want true, %v", result.UsageLimitReached, result.UsageLimitResetAt, claudeAgentResetAt)
+	}
+}
+
+func TestOpenCodeStrategyReadsClaudesClockFromTheCapturedRecords(t *testing.T) {
+	tests := []struct {
+		fixture string
+		want    time.Time
+	}{
+		{"opencode-2.5.1-session-limit.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-session-limit-clock-only.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-weekly-limit-no-reset.jsonl", time.Time{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, claudeAgentFixture(t, tt.fixture)); !got.Equal(tt.want) {
+				t.Fatalf("reset = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenCodeStrategyAppliesClaudesClockOnlyWhenItIsTrustworthy(t *testing.T) {
+	const session = "You've hit your session limit"
+	tests := []struct {
+		name    string
+		message string
+		want    time.Time
+	}{
+		{name: "clock with an explicit zone", message: session + " · resets 3pm (America/Sao_Paulo)", want: claudeAgentResetAt},
+		{name: "clock with minutes", message: session + " · resets 3:30pm (America/Sao_Paulo)", want: claudeAgentResetAt.Add(30 * time.Minute)},
+		{name: "clock in UTC", message: session + " · resets 3pm (UTC)", want: time.Date(2026, time.September, 26, 15, 0, 0, 0, time.UTC)},
+		{name: "OpenCode's trailing en-US sentence is not parsed", message: session + " · resets 3pm (America/Sao_Paulo) Resets at 9/26/2026, 6:00:00 PM UTC.", want: claudeAgentResetAt},
+		{name: "OpenCode's trailing non-US sentence is not parsed", message: session + " · resets 3pm (America/Sao_Paulo) Resets at 26.09.2026, 18:00:00 UTC.", want: claudeAgentResetAt},
+		{name: "clock already past in the provider zone is not rolled forward", message: session + " · resets 11am (America/Sao_Paulo)"},
+		{name: "unknown zone", message: session + " · resets 3pm (Mars/Olympus)"},
+		{name: "another reset mention next to the clock", message: session + " · resets 3pm (America/Sao_Paulo); the weekly limit resets Friday"},
+		{name: "weekday wording has no clock to read", message: "You've hit your weekly limit · resets Fri 3pm (America/Sao_Paulo)"},
+		{name: "no reset named", message: "You've hit your weekly limit"},
+		{name: "clock on an error without a quota phrase", message: "Internal server error · resets 3pm (America/Sao_Paulo)"},
+	}
+	for _, shape := range quotaRecordShapes {
+		for _, tt := range tests {
+			t.Run(shape+"/"+tt.name, func(t *testing.T) {
+				stream := openCodeQuotaRecord(t, shape, time.Time{}, tt.message, nil)
+				if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(tt.want) {
+					t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
+				}
+			})
+		}
 	}
 }

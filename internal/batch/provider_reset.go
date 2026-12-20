@@ -71,7 +71,17 @@ func openCodeProviderReset(record map[string]any, now time.Time) time.Time {
 	if evidence.malformed {
 		return time.Time{}
 	}
-	evidence.absolute = append(evidence.absolute, providerPipeEpochResets(messageValue(record["error"]))...)
+	message := messageValue(record["error"])
+	evidence.absolute = append(evidence.absolute, providerPipeEpochResets(message)...)
+	// OpenCode's claude-agent provider appends its own locale-formatted
+	// "Resets at <date>" sentence after Claude's text. It is never parsed, and
+	// would otherwise count as an unparsed reset mention.
+	claudeText, _, _ := strings.Cut(message, "Resets at ")
+	clocks, malformed := claudeTextResetCandidates(claudeText, now)
+	if malformed {
+		return time.Time{}
+	}
+	evidence.absolute = append(evidence.absolute, clocks...)
 	if len(evidence.absolute) > 0 {
 		return agreedProviderReset(evidence.absolute, now)
 	}

@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1790431200000,"sessionID":"ses_fixture","part":{"id":"prt_fixture","sessionID":"ses_fixture","messageID":"msg_fixture","type":"step-start","snapshot":"0000000000000000000000000000000000000000"}}
+{"type":"error","timestamp":1790431200025,"sessionID":"ses_fixture","error":{"type":"provider.quota","message":"You've hit your weekly limit"}}
