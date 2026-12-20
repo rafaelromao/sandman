@@ -90,7 +90,7 @@ case "$*" in
   *"issues/17/comments")
     [ "$HISTORY_ERROR" = false ] || exit 11
     if [ "$PRIOR" = true ]; then
-      jq -cn --arg report "$REPORT" '[{"body":"/sandman review","created_at":"2026-01-01T00:00:00Z"},{"body":"Human review","created_at":"2026-01-02T00:00:00Z"},{"body":$report,"created_at":"2026-01-03T00:00:00Z"},{"body":"Implementor evidence","created_at":"2026-01-04T00:00:00Z"}]'
+      jq -cn --arg report "$REPORT" --arg unknown "$UNKNOWN_REPORT" --arg approved "$APPROVED_REPORT" '[{"body":"/sandman review","created_at":"2026-01-01T00:00:00Z"},{"body":"Human review","created_at":"2026-01-02T00:00:00Z"},{"body":$report,"created_at":"2026-01-03T00:00:00Z"},{"body":"Implementor evidence","created_at":"2026-01-04T00:00:00Z"},{"body":$unknown,"created_at":"2026-01-05T00:00:00Z"},{"body":$approved,"created_at":"2026-01-06T00:00:00Z"}]'
     else printf '[]\n'; fi ;;
   *"pulls/17/reviews")
     if [ "$PRIOR" = true ]; then printf '%s\n' '[{"state":"COMMENTED","body":"Formal"}]'; else printf '[]\n'; fi ;;
@@ -141,7 +141,8 @@ esac
 			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"PRIOR="+boolString(tc.prior), "NO_ISSUE="+boolString(tc.noIssue), "HISTORY_ERROR="+boolString(tc.historyError),
 				fmt.Sprintf("BODY_LINK=%d", bodyLink), "GRAPHQL_ERROR="+boolString(tc.linkageError),
-				"GRAPHQL_RESPONSE="+graphqlResponse, "REPORT="+blindPromptReport)
+				"GRAPHQL_RESPONSE="+graphqlResponse, "REPORT="+blindPromptReport,
+				"UNKNOWN_REPORT="+blindPromptUnknownReport, "APPROVED_REPORT="+blindPromptApprovedReport)
 			got, err := cmd.CombinedOutput()
 			if tc.linkageError || tc.linkageBad || tc.linkagePartial {
 				want := "REVIEW_PROMPT_LINKAGE_INVALID"
@@ -183,6 +184,8 @@ esac
 					{Body: "Human review", CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
 					{Body: blindPromptReport, CreatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
 					{Body: "Implementor evidence", CreatedAt: time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)},
+					{Body: blindPromptUnknownReport, CreatedAt: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)},
+					{Body: blindPromptApprovedReport, CreatedAt: time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)},
 				}
 				reviews = []github.PRReview{{State: "COMMENTED", Body: "Formal"}}
 				inline = []github.PRReviewComment{{Path: "file.go", Line: 7, Body: "Inline"}}
@@ -205,9 +208,13 @@ esac
 	}
 }
 
-// blindPromptReport is a published Sandman review report: history labels it
-// as a numbered report with its verdict in both renderers.
-var blindPromptReport = reviewpub.Body("## Decision\n\n**CHANGES_REQUESTED**\n", "7@1", "abc")
+// Published Sandman review reports, one per verdict a history can carry: both
+// renderers number them in order and label each with its verdict.
+var (
+	blindPromptReport         = reviewpub.Body("## Decision\n\n**CHANGES_REQUESTED**\n", "7@1", "abc")
+	blindPromptUnknownReport  = reviewpub.Body("## Decision\n\nPending.\n", "8@1", "abc")
+	blindPromptApprovedReport = reviewpub.Body("## Decision\n\n**APPROVED**\n", "9@1", "abc")
+)
 
 // priorGeneration is an unedited earlier default review prompt, which both
 // renderers replace with the current default.
