@@ -3,7 +3,6 @@
 # locally with a frontier reviewer (see docs/development/testing.md).
 adjacent-consumer-ambiguous-history
 failed-architectural-remediation
-first-review-shared-invariant
 first-review-systemic-defect
 incomplete-history-unrelated-findings
 incomplete-specification
