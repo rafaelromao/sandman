@@ -73,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Recovery from a Claude usage limit under OpenCode is now scheduled at Claude's reset instead of by ten-minute polling. For a `claude-agent/<model>` model, Sandman reads the reset from OpenCode's `error` record: the rejected rate limit's `resetsAt` on OpenCode 2.6 and later, or Claude's `resets <clock> (<zone>)` message text when nothing structured is present. This applies to implementation Runs and to the review daemon's quota pause. A missing, malformed, past or conflicting reset keeps the ten-minute fallback.
+- Recovery from a Claude usage limit under OpenCode is now scheduled at Claude's reset instead of by ten-minute polling. For a `claude-agent/<model>` model, Sandman reads the reset from OpenCode's `error` record: the rejected rate limit's `resetsAt` where OpenCode attaches it (2.6.6 does; the 2.5.1 pin does not), or Claude's `resets <clock> (<zone>)` message text when nothing structured is present. This applies to implementation Runs and to the review daemon's quota pause. A missing, malformed, past or conflicting reset keeps the ten-minute fallback.
 - A `claude-agent/<model>` model is no longer refused when the configuration file loads, and no longer only on the `claude` agent: the refusal moved to the entry points that can read the sandbox image, and an image that installs `claude` accepts it. A config that previously failed to load for this reason now loads.
 - New `sandman init` projects default to OpenCode v2 for implementation and review. Existing agent selections and explicit `--agent` overrides are preserved.
 - Installation examples select the latest release, and the landing page explains OpenCode and experimental Claude Code support.

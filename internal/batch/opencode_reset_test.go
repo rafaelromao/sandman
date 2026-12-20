@@ -270,7 +270,7 @@ func TestOpenCodeStrategyAppliesClaudesClockOnlyWhenItIsTrustworthy(t *testing.T
 	}
 }
 
-// claudeRateLimitBody renders the JSON body OpenCode 2.6.x attaches to a
+// claudeRateLimitBody renders the JSON body OpenCode 2.6.6 attaches to a
 // claude-agent usage-limit record: Claude's rate-limit info, as a string.
 func claudeRateLimitBody(status string, resetsAt any) string {
 	data, err := json.Marshal(map[string]any{"status": status, "resetsAt": resetsAt, "rateLimitType": "five_hour"})
@@ -394,7 +394,8 @@ func TestOpenCodeStrategyKeepsOtherProvidersEvidenceNextToProse(t *testing.T) {
 		{name: "resets_at beside reset prose", message: prose, extra: map[string]any{"resets_at": reset.Unix()}, want: reset},
 		{name: "retry-after beside reset prose", message: prose, extra: map[string]any{"retry-after": 7200}, want: claudeAgentRunClock.Add(2 * time.Hour)},
 		{name: "reset prose alone", message: prose},
-		{name: "camelCase retryAfterMs zero is not evidence", message: "You've hit your weekly limit", extra: map[string]any{"retryAfterMs": 0}},
+		// A zero delay read as evidence would hide the clock behind a reset that is not after now.
+		{name: "camelCase retryAfterMs zero is not evidence", message: "You've hit your session limit · resets 3pm (America/Sao_Paulo)", extra: map[string]any{"retryAfterMs": 0}, want: claudeAgentResetAt},
 	}
 	for _, shape := range quotaRecordShapes {
 		for _, tt := range tests {

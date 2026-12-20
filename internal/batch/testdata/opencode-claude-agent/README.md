@@ -11,7 +11,7 @@ starts as a subprocess reports a usage limit.
 | `opencode-2.5.1-session-limit.jsonl` | 2.5.1 (the pin in `scripts/release_scenarios.json`) | rejected `rate_limit_event` and a session-limit result |
 | `opencode-2.6.6-session-limit.jsonl` | 2.6.6 | the same; the record also carries `error.response.body` |
 | `opencode-2.5.1-session-limit-clock-only.jsonl` | 2.5.1 | a session-limit result with no `rate_limit_event` |
-| `opencode-2.5.1-legacy-pipe-epoch.jsonl` | 2.5.1 | the earlier `Claude AI usage limit reached|<epoch>` wording |
+| `opencode-2.5.1-legacy-pipe-epoch.jsonl` | 2.5.1 | the earlier `Claude AI usage limit reached\|<epoch>` wording |
 | `opencode-2.5.1-weekly-limit-no-reset.jsonl` | 2.5.1 | a weekly-limit result that names no reset |
 
 ## Provenance
@@ -40,6 +40,6 @@ America/Sao_Paulo.
 
 The records held no credentials. The capture run's session, part and message
 identifiers and the workspace snapshot hash are replaced by fixed placeholders,
-and the timestamps by a fixed instant (2026-09-26T14:00:00Z, four hours before
-the reset) so the tests are deterministic. The `error` objects are otherwise
+and the timestamps by fixed instants at 2026-09-26T14:00:00Z (four hours before
+the reset, 25 ms apart) so the tests are deterministic. The `error` objects are otherwise
 unchanged.

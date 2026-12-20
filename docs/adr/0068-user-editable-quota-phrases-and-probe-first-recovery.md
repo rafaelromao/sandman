@@ -77,8 +77,8 @@ daemon still waited for the recorded time, up to the provider's next reset.
 
 > **Later change (annotated 2026-12-20, #3095):** An OpenCode launch of a
 > `claude-agent/<model>` model also reads Claude's reset from the last `error`
-> record. OpenCode 2.6 attaches Claude's rate-limit info to the record's
-> response body, and its `resetsAt` is an absolute candidate only on an object
+> record. OpenCode 2.6.6 attaches Claude's rate-limit info to the record's
+> response body (the 2.5.1 pin does not; versions between were not checked), and its `resetsAt` is an absolute candidate only on an object
 > whose `status` is exactly `rejected`, because Claude's other statuses carry
 > non-binding windows. OpenCode 2.5.1, the pin, carries the reset only in the
 > message, as Claude's `resets <clock> (<zone>)` text

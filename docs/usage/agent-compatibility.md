@@ -75,8 +75,8 @@ record as `resets_at` / `reset` (ISO-8601 or epoch seconds/milliseconds) or as
 `retry_after_ms` / `retry-after` (a delay counted from the record's timestamp,
 or an HTTP date), also inside a JSON response body, or as a `|<unix seconds>`
 suffix on the error message. A `claude-agent` model's record also counts: the
-`resetsAt` of a rejected rate limit that OpenCode 2.6 and later attach to the
-response body, or, when the record holds nothing else, the
+`resetsAt` of a rejected rate limit, where OpenCode attaches it to the
+response body (2.6.6 does, the 2.5.1 pin does not), or, when the record holds nothing else, the
 `resets <clock> (<zone>)` text of its message. Conflicting, malformed, past, or
 more-than-seven-days-out values are ignored.
 
@@ -544,8 +544,8 @@ A usage limit of the Claude account is recognised through the shared
 [Agent quota phrases](#usage-limit-phrases) on OpenCode's `Error:` line and the
 run waits like any recognised limit. When the record names the reset, recovery
 is scheduled at that instant, as it is for the `claude` preset; otherwise it
-polls every ten minutes. OpenCode 2.6 and later attach the rejected rate limit's
-`resetsAt`. Earlier versions carry only Claude's `resets <clock> (<zone>)` text,
+polls every ten minutes. OpenCode 2.6.6 attaches the rejected rate limit's
+`resetsAt`; the 2.5.1 pin carries only Claude's `resets <clock> (<zone>)` text,
 which resolves to the provider's current local date, so a reset after that
 zone's midnight is polled for.
 
