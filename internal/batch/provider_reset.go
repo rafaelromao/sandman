@@ -116,11 +116,19 @@ func (e *resetEvidence) walk(value any, depth int) {
 	}
 	switch typed := value.(type) {
 	case map[string]any:
+		// Claude's rate-limit info names the window's reset `resetsAt`, but only
+		// a rejected one is a usage limit: its other statuses are non-binding.
+		rejected := typed["status"] == "rejected"
 		for key, field := range typed {
 			switch strings.ToLower(key) {
-			case "resets_at", "reset", "resetsat":
+			case "resets_at", "reset":
 				at, ok := absoluteReset(field)
 				e.add(&e.absolute, at, ok)
+			case "resetsat":
+				if rejected {
+					at, ok := absoluteReset(field)
+					e.add(&e.absolute, at, ok)
+				}
 			case "retry_after_ms":
 				if delay, ok := nonNegativeNumber(field); ok {
 					e.relative = append(e.relative, e.base.Add(time.Duration(delay*float64(time.Millisecond))))
