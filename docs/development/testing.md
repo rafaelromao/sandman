@@ -286,7 +286,8 @@ configuration and verifies the real CLI's tool calls and results.
 Every Linux tier provisions Node 22, Chromium and validated rootless Podman
 with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
 manifest. Missing tools, required tests, unexpected skips and duplicate
-executions fail validation. No GitHub Actions entry point runs live providers.
+executions fail validation. The only GitHub Actions job that calls a live
+provider is the release review smoke, described under Code-review evaluations.
 
 `release-regression-<tier>-<sha>` artifacts contain the raw Go JSON stream,
 process exit code, source SHA, observed tool versions and `report.json`.
@@ -532,8 +533,9 @@ authenticated model overrides need credentials in the v2 store. Claude uses
 can consume quota and can use `SANDMAN_TEST_MODEL_OPENCODE`,
 `SANDMAN_TEST_MODEL_CLAUDE` or `SANDMAN_TEST_MODEL_OPENCODE_CLAUDE_AGENT`
 (default `claude-agent/claude-haiku-4-5-20251001`). None of these commands
-contributes release evidence. Provider selection `all` and full regression do
-not opt into live traffic.
+contributes release evidence. Provider selection `all` and the local full
+regression do not opt into live traffic. The exception in the
+`Full Regression - Linux` workflow is the release review smoke.
 
 The `opencode-claude-agent` scenario initialises a Podman repository with
 `init --agent opencode --install-agents opencode,claude`, asserts both install
@@ -610,9 +612,15 @@ trace without tool output.
 Results cost provider quota, so the harness keeps them: without `--output` each
 run gets a new directory under `$XDG_DATA_HOME/sandman-review-evals` (normally
 `~/.local/share`), it prints that path first, and it refuses a temporary
-directory such as `/tmp`, which a reboot empties. Every attempt is written as it
-finishes, so an interrupted run keeps what it paid for. Do not delete a run
-directory to restart: start a new run and select the missing cases with `--case`.
+directory such as `/tmp` or `/run/user`, which a reboot or logout empties, and an
+`--output` that already holds files. Every attempt is written as it finishes, so
+an interrupted run keeps what it paid for. Do not delete a run directory to
+restart: start a new run and select the missing cases with `--case`.
+
+`SIGINT`, `SIGTERM` or `SIGHUP` stops the model calls, records the unfinished
+attempts as errors and removes the temporary HOMEs with their login copies. After
+`SIGKILL` nothing can clean up: delete the leftover `reviewer-*` and `grader-*`
+directories under `$TMPDIR` yourself.
 
 ```bash
 python3 scripts/review_skill_eval.py --layer all \

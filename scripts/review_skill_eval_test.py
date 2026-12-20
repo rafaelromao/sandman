@@ -42,7 +42,7 @@ with log.open("a") as f:
         record["diff"] = pathlib.Path(".sandman/review.diff").read_text()
     f.write(json.dumps(record) + "\n")
 def text(t): print(json.dumps({"type": "text", "part": {"text": t}}))
-if mode == "hang" and not grading:
+if mode == "hang" and "run" in args and not grading:
     pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
     time.sleep(60)
 if mode == "limit":
@@ -235,7 +235,8 @@ class HarnessContractTest(unittest.TestCase):
 
     def test_results_are_refused_in_temporary_directories(self):
         evals.VOLATILE_ROOTS = self.volatile_roots
-        for output in ("/tmp/review-evals", "/var/tmp/review-evals", str(self.tmp / "out"), "/dev/shm"):
+        for output in ("/tmp/review-evals", "/var/tmp/review-evals", str(self.tmp / "out"), "/dev/shm",
+                       "/run/user/1000/review-evals"):
             with self.assertRaisesRegex(SystemExit, "temporary directory"):
                 evals.main(["--output", output, "--case", "localized-defect",
                             "--opencode", self.opencode, "--helper", self.helper])
@@ -293,6 +294,52 @@ class HarnessContractTest(unittest.TestCase):
         for call in runs:
             self.assertIsNone(call["claude_login"])
             self.assertNotIn("providers", json.loads(call["config"]))
+
+    def test_the_claude_login_reaches_only_the_claude_side_of_a_mixed_run(self):
+        self.host_login(5)
+        code, _ = self.run_cases("--model", "openai/gpt-6.2-sol", "--grader-model", "claude-agent/haiku",
+                                 "--import-host-credentials")
+        self.assertEqual(0, code)
+        runs = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
+        self.assertEqual({(False, None), (True, "0o600")},
+                         {(call["grading"], call["claude_login"]) for call in runs})
+
+    def test_an_earlier_run_is_never_overwritten(self):
+        self.run_cases()
+        earlier = (self.tmp / "out/results.json").read_text()
+        self.log.unlink()
+        with self.assertRaisesRegex(SystemExit, "already holds results"):
+            evals.main(["--output", str(self.tmp / "out"), "--case", "resolved-finding",
+                        "--opencode", self.opencode, "--helper", self.helper])
+        self.assertEqual(earlier, (self.tmp / "out/results.json").read_text())
+        self.assertFalse(self.log.exists(), "no model may be called for a refused output")
+
+    def test_a_stopped_run_removes_the_login_copies_and_keeps_its_results(self):
+        self.host_login(5)
+        self.configure(FAKE_MODE="hang")
+        output = self.tmp / "stopped"
+        # A real process, because only a real SIGTERM shows what survives it.
+        program = ("import importlib.util, sys\n"
+                   f"spec = importlib.util.spec_from_file_location('e', {str(HERE / 'review_skill_eval.py')!r})\n"
+                   "evals = importlib.util.module_from_spec(spec); spec.loader.exec_module(evals)\n"
+                   "evals.VOLATILE_ROOTS = ()\n"
+                   "sys.exit(evals.main(sys.argv[1:]))\n")
+        process = subprocess.Popen(
+            [sys.executable, "-c", program, "--output", str(output), "--case", "localized-defect",
+             "--repeat", "2", "--workers", "1", "--model", "claude-agent/haiku", "--import-host-credentials",
+             "--opencode", self.opencode, "--helper", self.helper],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=str(self.tmp)))
+        deadline = time.monotonic() + 30
+        while not (self.tmp / "pid").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.terminate()
+        self.assertEqual(1, process.wait(timeout=30))
+        calls = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
+        self.assertEqual(1, len(calls), "no further model call may start after the stop")
+        self.assertFalse(Path(calls[0]["home"]).exists(), "the login copy must not survive the run")
+        report = json.loads((output / "results.json").read_text())
+        self.assertEqual(["ERROR", "ERROR"], [result["status"] for result in report["results"]])
+        self.assertIn("run stopped", report["results"][1]["reason"])
 
     def test_claude_agent_needs_a_usable_login_and_the_local_flag(self):
         self.host_login(5)

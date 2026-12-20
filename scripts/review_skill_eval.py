@@ -43,7 +43,7 @@ PASSTHROUGH_ENV = (
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
 # Results cost provider quota, so they never go where a reboot or a cleanup can empty them.
 VOLATILE_ROOTS = tuple(sorted({Path(name).resolve() for name in
-                               ("/tmp", "/var/tmp", "/dev/shm", tempfile.gettempdir())}))
+                               ("/tmp", "/var/tmp", "/dev/shm", "/run/user", tempfile.gettempdir())}))
 CLAUDE_AGENT = "claude-agent"
 # The temporary copy of the Claude Code login must not need a refresh while it runs.
 CLAUDE_LOGIN_MIN_SECONDS = 2 * 3600
@@ -190,7 +190,11 @@ def read_claude_login(path=None):
 
 
 def results_directory(requested):
-    """Where results go: the requested directory, or a new durable one. Temporary directories are refused."""
+    """Where results go: the requested directory, or a new durable one.
+
+    Temporary directories are refused, and so is a directory that already holds anything: a second
+    run would replace the earlier results.json.
+    """
     if requested is None:
         data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
         requested = data / "sandman-review-evals" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{os.getpid()}"
@@ -198,6 +202,8 @@ def results_directory(requested):
     if any(output == root or root in output.parents for root in VOLATILE_ROOTS):
         raise SystemExit(f"{output} is a temporary directory, which a reboot or cleanup empties; "
                          "choose a durable --output or omit it")
+    if output.is_dir() and any(output.iterdir()):
+        raise SystemExit(f"{output} already holds results; choose a new --output or omit it")
     return output
 
 
@@ -210,6 +216,17 @@ class Runner:
         self.cache_lock = threading.Lock()
         self.helper = None
         self.cli_version = ""
+        self.stopping = False
+        self.running = set()  # process groups of the model calls in flight
+
+    def stop(self, *_):
+        """Kill the model calls and let every attempt end, so temporary HOMEs are removed."""
+        self.stopping = True
+        for group in list(self.running):
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     # -- setup -------------------------------------------------------------
 
@@ -227,7 +244,7 @@ class Runner:
                 raise SystemExit("--import-host-credentials is for local runs only; CI uses the free tier")
             # Never log the exported data: it contains secrets.
             with tempfile.TemporaryDirectory() as temp:
-                env = self.home(Path(temp), {})
+                env = self.home(Path(temp), {}, "")
                 env.update(HOME=str(Path.home()), XDG_DATA_HOME=str(Path.home()/".local/share"))
                 exported = subprocess.run(
                     [self.args.opencode, "auth", "export", "--standalone"], capture_output=True,
@@ -257,8 +274,8 @@ class Runner:
             raise Inference("ERROR", f"reviewevalhelper {args[0]}: {completed.stderr.strip()[-500:]}")
         return completed.stdout
 
-    def home(self, root, config):
-        """An isolated HOME with the shared skills installed and, locally, imported credentials."""
+    def home(self, root, config, model):
+        """An isolated HOME for one model, with the shared skills and, locally, imported credentials."""
         env = {name: os.environ[name] for name in PASSTHROUGH_ENV if name in os.environ}
         env["HOME"] = str(root)
         for kind in ("CONFIG", "DATA", "CACHE", "STATE"):
@@ -268,7 +285,7 @@ class Runner:
         if providers:
             config = {**config, "providers": {**config.get("providers", {}), **providers}}
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        if self.claude_login is not None:
+        if self.claude_login is not None and model.startswith(CLAUDE_AGENT + "/"):
             login = root / ".claude" / ".credentials.json"
             login.parent.mkdir(mode=0o700, exist_ok=True)
             descriptor = os.open(login, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -289,6 +306,9 @@ class Runner:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    start_new_session=True)
+        self.running.add(process.pid)
+        if self.stopping:  # stopped between the check and the launch
+            self.stop()
         started = time.monotonic()
         try:
             stdout, stderr = process.communicate(message, timeout=timeout)
@@ -299,6 +319,7 @@ class Runner:
         else:
             raise_after = None
         finally:
+            self.running.discard(process.pid)
             elapsed = round(time.monotonic() - started, 1)
         events = []
         for line in (stdout or "").splitlines():
@@ -323,6 +344,8 @@ class Runner:
             trace.append(entry)
         log.with_suffix(".json").write_text(json.dumps(dict(events=trace, seconds=elapsed,
             exit=process.returncode, stderr_bytes=len(stderr or "")), indent=2))
+        if self.stopping:
+            raise Inference("ERROR", "run stopped during this call")
         if raise_after:
             raise raise_after
         errors = [event.get("error") or {} for event in events if event.get("type") == "error"]
@@ -341,11 +364,12 @@ class Runner:
     def grade(self, scenario, rubric, decision, attempt_dir):
         with tempfile.TemporaryDirectory(prefix="grader-") as temp:
             root = Path(temp)
-            env = self.home(root, TEXT_ONLY_CONFIG)
+            model = self.args.grader_model or self.args.model
+            env = self.home(root, TEXT_ONLY_CONFIG, model)
             answer = self.opencode(
                 GRADER_SYSTEM + "\n\n" + json.dumps({"scenario": scenario, "rubric": rubric,
                                                      "candidate_decision": decision}),
-                cwd=root, env=env, model=self.args.grader_model or self.args.model, agent="eval",
+                cwd=root, env=env, model=model, agent="eval",
                 timeout=self.args.timeout, log=attempt_dir / "grader")
         match = re.search(r"\{.*\}", answer, re.S)
         if not match:
@@ -366,7 +390,7 @@ class Runner:
         (attempt_dir / "prompt.md").write_text(scenario, encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="reviewer-") as temp:
             root = Path(temp)
-            env = self.home(root, TEXT_ONLY_CONFIG)
+            env = self.home(root, TEXT_ONLY_CONFIG, self.args.model)
             decision = self.opencode(
                 markdown_body(SKILL_DIR / "SKILL.md") + "\n\nThis is a text-only evaluation. The fixture "
                 "supplies all review evidence. Your whole response is saved verbatim as decision.md: "
@@ -427,7 +451,8 @@ class Runner:
         for action, resource in [("read", "*"), ("skill", "sandman-code-review"),
                                  ("edit", str(worktree/"decision.md")), ("edit", "decision.md")]:
             permissions.append({"action": action, "resource": resource, "effect": "allow"})
-        env = self.home(root, {"permissions": permissions, "agents": {"review": {"mode": "primary"}}})
+        env = self.home(root, {"permissions": permissions, "agents": {"review": {"mode": "primary"}}},
+                        self.args.model)
         decision_path = worktree / "decision.md"
         events = self.opencode(rendered + "\n\nEvaluation sandbox: read the full comparison in "
             "`.sandman/review.diff` with read (use offsets). No shell, network tools or execution. "
@@ -449,6 +474,8 @@ class Runner:
         result = {"layer": kind, "case": case.name, "attempt": attempt}
         started = time.monotonic()
         try:
+            if self.stopping:
+                raise Inference("ERROR", "run stopped before this attempt")
             scenario, prior, decision, gaps = getattr(self, kind)(case, attempt_dir)
             if not decision.strip():
                 raise Inference("NO_DECISION", "the reviewer returned no decision")
@@ -555,8 +582,15 @@ def main(argv=None):
     jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
     with tempfile.TemporaryDirectory() as runtime, ThreadPoolExecutor(max_workers=args.workers) as executor:
         runner.runtime = Path(runtime)
-        runner.prepare()
-        results = list(executor.map(lambda job: runner.attempt(*job), jobs))
+        # Dying on a signal would leave the copied login behind and lose the report.
+        previous = {name: signal.signal(name, runner.stop)
+                    for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            runner.prepare()
+            results = list(executor.map(lambda job: runner.attempt(*job), jobs))
+        finally:
+            for name, handler in previous.items():
+                signal.signal(name, handler)
     report = {
         "model": args.model, "grader_model": args.grader_model or args.model, "opencode": runner.cli_version,
         "template": args.template, "layer": args.layer, "repeat": args.repeat,
