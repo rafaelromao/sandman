@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -175,5 +176,235 @@ func TestOpenCodeResetSchedulesTheNextQuotaWait(t *testing.T) {
 	exhausting := (usageLimitAllowance{waited: usageLimitRetryWindow - time.Hour}).startProbe(now).withProviderReset(got)
 	if wait := exhausting.nextWait(now); wait != time.Hour {
 		t.Fatalf("capped wait = %v, want the remaining one-hour allowance", wait)
+	}
+}
+
+// claudeAgentFixture returns a record OpenCode wrote when a claude-agent model
+// hit Claude's usage limit; internal/batch/testdata/opencode-claude-agent/README.md
+// says how each was captured.
+func claudeAgentFixture(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "opencode-claude-agent", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// claudeAgentResetAt is the instant of the captured records' reset: 3pm in
+// America/Sao_Paulo on 2026-09-26.
+var claudeAgentResetAt = time.Date(2026, time.September, 26, 18, 0, 0, 0, time.UTC)
+
+// claudeAgentRunClock is shortly after the captured records were written, four
+// hours before their reset.
+var claudeAgentRunClock = time.Date(2026, time.September, 26, 14, 0, 30, 0, time.UTC)
+
+func TestOpenCodeLaunchSchedulesAClaudeAgentUsageLimitAtClaudesReset(t *testing.T) {
+	root := t.TempDir()
+	agent := config.BuiltInAgentPresets["opencode"].Agent("opencode")
+	sb := &opencodeSequenceSandbox{fakeSandbox: fakeSandbox{workDir: filepath.Join(root, "worktree")}, results: []opencodeExecResult{{
+		stdout: claudeAgentFixture(t, "opencode-2.5.1-session-limit.jsonl"),
+		err:    errors.New("exit status 1"),
+	}}}
+	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Quota"}, "42-quota", sb, paths.NewLayout(&config.Config{}, root))
+	run.preset = agent.Preset
+	run.runFolder = filepath.Join(root, "run")
+	run.outputWriter = &bytes.Buffer{}
+	run.now = func() time.Time { return claudeAgentRunClock }
+
+	result := run.Run(context.Background(), &spyRenderer{result: "task"}, agent.Command, prompt.RenderConfig{})
+
+	if !result.UsageLimitReached || !result.UsageLimitResetAt.Equal(claudeAgentResetAt) {
+		t.Fatalf("usage limit = %t, reset = %v; want true, %v", result.UsageLimitReached, result.UsageLimitResetAt, claudeAgentResetAt)
+	}
+}
+
+func TestOpenCodeStrategyReadsClaudesResetFromTheCapturedRecords(t *testing.T) {
+	tests := []struct {
+		fixture string
+		want    time.Time
+	}{
+		{"opencode-2.5.1-session-limit.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-session-limit-clock-only.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-legacy-pipe-epoch.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-weekly-limit-no-reset.jsonl", time.Time{}},
+		{"opencode-2.6.6-session-limit.jsonl", claudeAgentResetAt},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, claudeAgentFixture(t, tt.fixture)); !got.Equal(tt.want) {
+				t.Fatalf("reset = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenCodeStrategyAppliesClaudesClockOnlyWhenItIsTrustworthy(t *testing.T) {
+	const session = "You've hit your session limit"
+	tests := []struct {
+		name    string
+		message string
+		want    time.Time
+	}{
+		{name: "clock with an explicit zone", message: session + " · resets 3pm (America/Sao_Paulo)", want: claudeAgentResetAt},
+		{name: "clock with minutes", message: session + " · resets 3:30pm (America/Sao_Paulo)", want: claudeAgentResetAt.Add(30 * time.Minute)},
+		{name: "clock in UTC", message: session + " · resets 3pm (UTC)", want: time.Date(2026, time.September, 26, 15, 0, 0, 0, time.UTC)},
+		{name: "OpenCode's trailing en-US sentence is not parsed", message: session + " · resets 3pm (America/Sao_Paulo) Resets at 9/26/2026, 6:00:00 PM UTC.", want: claudeAgentResetAt},
+		{name: "OpenCode's trailing non-US sentence is not parsed", message: session + " · resets 3pm (America/Sao_Paulo) Resets at 26.09.2026, 18:00:00 UTC.", want: claudeAgentResetAt},
+		{name: "clock already past in the provider zone is not rolled forward", message: session + " · resets 11am (America/Sao_Paulo)"},
+		{name: "unknown zone", message: session + " · resets 3pm (Mars/Olympus)"},
+		{name: "another reset mention next to the clock", message: session + " · resets 3pm (America/Sao_Paulo); the weekly limit resets Friday"},
+		{name: "weekday wording has no clock to read", message: "You've hit your weekly limit · resets Fri 3pm (America/Sao_Paulo)"},
+		{name: "no reset named", message: "You've hit your weekly limit"},
+		{name: "clock on an error without a quota phrase", message: "Internal server error · resets 3pm (America/Sao_Paulo)"},
+	}
+	for _, shape := range quotaRecordShapes {
+		for _, tt := range tests {
+			t.Run(shape+"/"+tt.name, func(t *testing.T) {
+				stream := openCodeQuotaRecord(t, shape, time.Time{}, tt.message, nil)
+				if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(tt.want) {
+					t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
+				}
+			})
+		}
+	}
+}
+
+// claudeRateLimitBody renders the JSON body OpenCode 2.6.6 attaches to a
+// claude-agent usage-limit record: Claude's rate-limit info, as a string.
+func claudeRateLimitBody(status string, resetsAt any) string {
+	data, err := json.Marshal(map[string]any{"status": status, "resetsAt": resetsAt, "rateLimitType": "five_hour"})
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
+
+func TestOpenCodeStrategyReadsClaudesStructuredReset(t *testing.T) {
+	const session = "You've hit your session limit"
+	body := claudeRateLimitBody("rejected", claudeAgentResetAt.Unix())
+	for _, shape := range quotaRecordShapes {
+		t.Run(shape, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, shape, time.Time{}, session, map[string]any{"response": map[string]any{"body": body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(claudeAgentResetAt) {
+				t.Fatalf("reset = %v, want %v\nstream: %s", got, claudeAgentResetAt, stream)
+			}
+		})
+	}
+}
+
+// Claude's clock is minute-granular and resolved to the provider-local current
+// date, so it is evidence only when nothing structured exists: a reset after
+// provider-local midnight must not discard a valid structured instant.
+func TestOpenCodeStrategyPrefersClaudesStructuredResetOverItsClock(t *testing.T) {
+	body := claudeRateLimitBody("rejected", claudeAgentResetAt.Unix())
+	for name, message := range map[string]string{
+		"clock resolving to the past":     "You've hit your session limit · resets 11am (America/Sao_Paulo)",
+		"clock resolving to another hour": "You've hit your session limit · resets 4pm (America/Sao_Paulo)",
+		"clock and OpenCode's sentence":   "You've hit your session limit · resets 3pm (America/Sao_Paulo) Resets at 9/26/2026, 6:00:00 PM UTC.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, quotaRecordProviderQuota, time.Time{}, message, map[string]any{"response": map[string]any{"body": body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(claudeAgentResetAt) {
+				t.Fatalf("reset = %v, want the structured %v\nstream: %s", got, claudeAgentResetAt, stream)
+			}
+		})
+	}
+}
+
+// Only a rejected rate limit is a usage limit: the other statuses Claude
+// reports carry non-binding windows, so their resetsAt is not a reset.
+func TestOpenCodeStrategyIgnoresResetsAtOfAnyRateLimitThatIsNotRejected(t *testing.T) {
+	const session = "You've hit your session limit"
+	later := claudeAgentResetAt.Add(time.Hour).Unix()
+	withoutStatus, err := json.Marshal(map[string]any{"resetsAt": later})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		body    string
+		message string
+		want    time.Time
+	}{
+		{name: "warning without a clock", body: claudeRateLimitBody("allowed_warning", later), message: session},
+		{name: "allowed without a clock", body: claudeRateLimitBody("allowed", later), message: session},
+		{name: "no status without a clock", body: string(withoutStatus), message: session},
+		{name: "warning leaves the clock to decide", body: claudeRateLimitBody("allowed_warning", later), message: session + " · resets 3pm (America/Sao_Paulo)", want: claudeAgentResetAt},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, quotaRecordProviderQuota, time.Time{}, tt.message, map[string]any{"response": map[string]any{"body": tt.body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(tt.want) {
+				t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
+			}
+		})
+	}
+}
+
+func TestOpenCodeStrategyFallsBackWhenClaudesStructuredResetIsUntrustworthy(t *testing.T) {
+	const (
+		session = "You've hit your session limit"
+		clock   = session + " · resets 3pm (America/Sao_Paulo)"
+	)
+	rejected := func(resetsAt any) string { return claudeRateLimitBody("rejected", resetsAt) }
+	pipe := func(at time.Time) string { return session + "|" + strconv.FormatInt(at.Unix(), 10) }
+	tests := []struct {
+		name    string
+		body    string
+		message string
+		want    time.Time
+	}{
+		{name: "rejected without a reset supplies nothing", body: `{"status":"rejected"}`, message: session},
+		{name: "rejected without a reset leaves the clock to decide", body: `{"status":"rejected"}`, message: clock, want: claudeAgentResetAt},
+		{name: "non-numeric reset", body: rejected("tomorrow"), message: session},
+		{name: "fractional reset", body: rejected(float64(claudeAgentResetAt.Unix()) + 0.5), message: session},
+		{name: "zero reset", body: rejected(0), message: session},
+		{name: "negative reset", body: rejected(-1), message: session},
+		{name: "past reset", body: rejected(claudeAgentRunClock.Add(-time.Minute).Unix()), message: session},
+		{name: "reset beyond seven days", body: rejected(claudeAgentRunClock.Add(7*24*time.Hour + time.Minute).Unix()), message: session},
+		{name: "reset conflicting with a pipe epoch", body: rejected(claudeAgentResetAt.Unix()), message: pipe(claudeAgentResetAt.Add(time.Hour))},
+		{name: "reset agreeing with a pipe epoch", body: rejected(claudeAgentResetAt.Unix()), message: pipe(claudeAgentResetAt), want: claudeAgentResetAt},
+		// An untrustworthy structured reset must not hand the decision to the clock.
+		{name: "past reset next to a valid clock", body: rejected(claudeAgentRunClock.Add(-time.Minute).Unix()), message: clock},
+		{name: "reset beyond seven days next to a valid clock", body: rejected(claudeAgentRunClock.Add(7*24*time.Hour + time.Minute).Unix()), message: clock},
+		{name: "malformed reset next to a valid clock", body: rejected("tomorrow"), message: clock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, quotaRecordProviderQuota, time.Time{}, tt.message, map[string]any{"response": map[string]any{"body": tt.body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(tt.want) {
+				t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
+			}
+		})
+	}
+}
+
+// Claude's clock is last-resort evidence, so another provider's own evidence is
+// unaffected by prose, and prose alone schedules nothing.
+func TestOpenCodeStrategyKeepsOtherProvidersEvidenceNextToProse(t *testing.T) {
+	reset := claudeAgentRunClock.Add(2 * time.Hour)
+	const prose = "The usage limit has been reached. Your limit resets in 3 hours"
+	tests := []struct {
+		name    string
+		message string
+		extra   map[string]any
+		want    time.Time
+	}{
+		{name: "resets_at beside reset prose", message: prose, extra: map[string]any{"resets_at": reset.Unix()}, want: reset},
+		{name: "retry-after beside reset prose", message: prose, extra: map[string]any{"retry-after": 7200}, want: claudeAgentRunClock.Add(2 * time.Hour)},
+		{name: "reset prose alone", message: prose},
+		// A zero delay read as evidence would hide the clock behind a reset that is not after now.
+		{name: "camelCase retryAfterMs zero is not evidence", message: "You've hit your session limit · resets 3pm (America/Sao_Paulo)", extra: map[string]any{"retryAfterMs": 0}, want: claudeAgentResetAt},
+	}
+	for _, shape := range quotaRecordShapes {
+		for _, tt := range tests {
+			t.Run(shape+"/"+tt.name, func(t *testing.T) {
+				stream := openCodeQuotaRecord(t, shape, time.Time{}, tt.message, tt.extra)
+				if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(tt.want) {
+					t.Fatalf("reset = %v, want %v\nstream: %s", got, tt.want, stream)
+				}
+			})
+		}
 	}
 }
