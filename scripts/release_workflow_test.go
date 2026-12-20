@@ -1108,8 +1108,17 @@ func TestReviewSkillSmokeGatesReleaseWithoutCredentials(t *testing.T) {
 			t.Errorf("review smoke must run the default free-tier suite without credentials: found %q", forbidden)
 		}
 	}
-	if gate := extractCIJob(t, workflow, "release-gate"); !strings.Contains(gate, "needs.review-smoke.result") {
-		t.Error("release gate must inspect the review smoke")
+	// A failed, skipped or cancelled smoke, or a timeout or provider limit inside it, is never a pass.
+	for _, masking := range []string{"continue-on-error", "||"} {
+		if strings.Contains(smoke, masking) {
+			t.Errorf("review smoke must not hide a failed run: found %q", masking)
+		}
+	}
+	gate := extractCIJob(t, workflow, "release-gate")
+	for _, required := range []string{"REVIEW_SMOKE_RESULT: ${{ needs.review-smoke.result }}", `test "$REVIEW_SMOKE_RESULT" = success`} {
+		if !strings.Contains(gate, required) {
+			t.Errorf("release gate must require the review smoke to succeed: missing %q", required)
+		}
 	}
 	if strings.Contains(readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml"), "review_skill_eval") {
 		t.Error("PR release validation must reach the review evaluations only through the release regression workflow")
