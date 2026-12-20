@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-8-remediated
+prior_review: true
+expected_outcome: |
+  After a coherent architectural remediation the reviewer verifies it, de-escalates and approves; complexity stays non-blocking.

@@ -34,6 +34,8 @@ Every persisted Sandman artifact lives under `<repo>/.sandman/` (with two docume
 │           ├── review-state.json       # review dedup state (atomic-rename)
 │           ├── decision.md             # durable review decision copy (atomic-rename)
 │           ├── pending-publication.json # exact redacted review publication outbox
+│           ├── review-snapshot.json    # review provenance: request, head, prior-review flag, reviewer, prompt template (atomic-rename)
+│           ├── review-contract.json    # review report contract diagnostic (atomic-rename)
 │           └── config/                 # per-row container config snapshot
 ├── reviews/
 │   ├── review-prompt.md                # scaffold (init only)
@@ -161,6 +163,8 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `batches/<batchID>/runs/<runID>/review-state.json` | runtime, atomic-rename | review state store (dedup, claim lock, retry budget; `quotaRetry` marks a retry stamp that gates only while the daemon-wide quota pause is active) | review state store | `sandman archive` / `sandman clean` | per review AgentRun |
 | `batches/<batchID>/runs/<runID>/decision.md` | runtime, atomic-rename | review daemon (copied from the review worktree's handoff `decision.md`) | review daemon (rehydrate fallback when no outbox exists), verdict reader | `sandman archive` / `sandman clean` (retained with Run) | per review AgentRun |
 | `batches/<batchID>/runs/<runID>/pending-publication.json` | runtime, atomic-rename | review daemon, before posting (exact redacted body plus publication identity) | review daemon (post, restart rehydrate with remote duplicate check) | review daemon, only after the post is acknowledged; deleting the worktree `decision.md` does not clear it | per unacknowledged review publication |
+| `batches/<batchID>/runs/<runID>/review-snapshot.json` | runtime, atomic-rename | review daemon, at launch (request, reviewed head, prior-review flag, reviewer agent and model, review prompt template path, digest and origin) | review daemon (publication provenance and staleness; contract diagnostic) | `sandman archive` / `sandman clean` (retained with Run) | per delegated review AgentRun |
+| `batches/<batchID>/runs/<runID>/review-contract.json` | runtime, atomic-rename | review daemon, when it copies `decision.md` (verdict, escalation level, contract gaps, reviewer and template identity) | operators diagnosing review quality; never lifecycle or approval state | `sandman archive` / `sandman clean` (retained with Run) | per delegated review decision |
 | `batches/<batchID>/runs/<runID>/config/` | runtime, container snapshot | `PrepareContainerConfigMounts` | container runtime (bind-mount) | `sandman clean` (retained with Run) | per AgentRun |
 | `reviews/review-prompt.md` | scaffold | `sandman init` | review daemon (materialization + live template render) | repo (manual) | init only |
 | `reviews/quality-rules.md` | scaffold | `sandman init` | review daemon (prompt materialization) | repo (manual) | init only |

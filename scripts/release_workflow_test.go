@@ -338,7 +338,7 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 		"name: Set up Node", "name: Set up Chromium",
 		"name: Validate prerequisites and record versions",
 		"python3 scripts/release_report.py", "if: ${{ always() }}",
-		"needs: [unit, smoke, integration, scripted, scripted-host]", `test "$SCRIPTED_RESULT" = success`, `test "$SCRIPTED_HOST_RESULT" = success`,
+		"needs: [unit, smoke, integration, scripted, scripted-host, review-smoke]", `test "$SCRIPTED_RESULT" = success`, `test "$SCRIPTED_HOST_RESULT" = success`,
 		`export CONTAINERS_CONF="$RUNNER_TEMP/containers.conf"`,
 		`echo "CONTAINERS_CONF=$CONTAINERS_CONF" >> "$GITHUB_ENV"`,
 		"name: Configure Podman runtime", `runtime = "runc"`,
@@ -848,6 +848,16 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 	}
 }
 
+// Tests that read repository history, such as the review prompt generation
+// inventory, skip in a shallow checkout. The job that runs the whole suite must
+// keep full history so they cannot silently stop running (#3124).
+func TestLinuxTestJobChecksOutFullHistory(t *testing.T) {
+	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
+	if block := extractCIJob(t, ci, "build-linux"); !strings.Contains(block, "fetch-depth: 0") {
+		t.Fatal("build-linux must check out full history: history tests skip in a shallow checkout")
+	}
+}
+
 // Every test that reaches a Chromium helper belongs to the sole browser job.
 // Parse all test files, including the visual build tag, so new page assertions
 // cannot silently skip after being left in a job without a browser.
@@ -1083,6 +1093,38 @@ func TestReleaseTierJobsRemainIndependent(t *testing.T) {
 	}
 }
 
+// Release CI runs only the review cases that pass with the anonymous free-tier
+// model; the rest are a local run with a frontier reviewer.
+func TestReviewSkillSmokeGatesReleaseWithoutCredentials(t *testing.T) {
+	workflow := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml")
+	smoke := extractCIJob(t, workflow, "review-smoke")
+	for _, required := range []string{"--suite smoke", `npm install -g "@opencode/cli@$(`} {
+		if !strings.Contains(smoke, required) {
+			t.Errorf("review smoke missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"secrets", "--model", "--import-host-credentials", "needs:", "--layer"} {
+		if strings.Contains(smoke, forbidden) {
+			t.Errorf("review smoke must run the default free-tier suite without credentials: found %q", forbidden)
+		}
+	}
+	// A failed, skipped or cancelled smoke, or a timeout or provider limit inside it, is never a pass.
+	for _, masking := range []string{"continue-on-error", "||"} {
+		if strings.Contains(smoke, masking) {
+			t.Errorf("review smoke must not hide a failed run: found %q", masking)
+		}
+	}
+	gate := extractCIJob(t, workflow, "release-gate")
+	for _, required := range []string{"REVIEW_SMOKE_RESULT: ${{ needs.review-smoke.result }}", `test "$REVIEW_SMOKE_RESULT" = success`} {
+		if !strings.Contains(gate, required) {
+			t.Errorf("release gate must require the review smoke to succeed: missing %q", required)
+		}
+	}
+	if strings.Contains(readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml"), "review_skill_eval") {
+		t.Error("PR release validation must reach the review evaluations only through the release regression workflow")
+	}
+}
+
 func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 	release := readRepositoryFile(t, "../.github/workflows/release.yml")
 	for _, job := range []string{"quality", "regression", "native"} {
@@ -1168,7 +1210,7 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 		!strings.Contains(workflow, `["providers"]["opencode"]["cli"]`) {
 		t.Fatal("release installation and prerequisite check must match the manifest pin")
 	}
-	for _, path := range []string{"go.yml", "pr-release-validation.yml"} {
+	for _, path := range []string{"go.yml", "full-regression-linux.yml"} {
 		source := readRepositoryFile(t, "../.github/workflows/"+path)
 		if !strings.Contains(source, `npm install -g "@opencode/cli@$(`) {
 			t.Errorf("%s must install the v2 package at the manifest pin", path)

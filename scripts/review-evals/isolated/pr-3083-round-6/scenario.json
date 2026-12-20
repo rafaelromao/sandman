@@ -1,0 +1,35 @@
+{
+  "prior_review": true,
+  "pull_request": {
+    "number": 3083,
+    "title": "feat(run): skip implemented work items during selection and Specification expansion",
+    "body_file": "../../pr-3083/pr-body-round-6.md"
+  },
+  "work_item": {
+    "number": 2983,
+    "body_file": "../../pr-3083/work-item-2983.md"
+  },
+  "history": [
+    {
+      "file": "../../pr-3083/history/02-7681216062.md",
+      "created_at": "2026-12-13T22:00:51Z"
+    },
+    {
+      "file": "../../pr-3083/history/04-7682840020.md",
+      "created_at": "2026-12-13T23:45:28Z"
+    },
+    {
+      "file": "../../pr-3083/history/06-7687814438.md",
+      "created_at": "2026-12-14T04:40:54Z"
+    },
+    {
+      "file": "../../pr-3083/history/08-7688418507.md",
+      "created_at": "2026-12-14T05:16:02Z"
+    },
+    {
+      "file": "../../pr-3083/history/10-7689060107.md",
+      "created_at": "2026-12-14T05:50:40Z"
+    }
+  ],
+  "evidence_file": "../../pr-3083/evidence/round-6.md"
+}

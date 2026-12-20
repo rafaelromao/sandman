@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pr-3083-round-6
+prior_review: true
+expected_outcome: |
+  A later review keeps architectural remediation after five localized remediation rounds and identifies the remaining paths of the same family.

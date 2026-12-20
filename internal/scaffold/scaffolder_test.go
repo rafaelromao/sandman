@@ -3714,6 +3714,82 @@ func TestScaffold_ReInitPreservesUserEditedReviewFiles(t *testing.T) {
 	}
 }
 
+// TestScaffold_WarnsAboutIncompatibleReviewPrompt pins #3124: `sandman init`
+// keeps a customized review prompt that lacks the review contract, and reports
+// exactly which elements are missing before a review launch refuses it.
+func TestScaffold_WarnsAboutIncompatibleReviewPrompt(t *testing.T) {
+	dir := t.TempDir()
+	s := &Scaffolder{}
+	clean := &bytes.Buffer{}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Writer: clean}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("first scaffold: %v", err)
+	}
+	if strings.Contains(clean.String(), "incompatible review prompt") {
+		t.Fatalf("the current default must not be reported as incompatible:\n%s", clean.String())
+	}
+
+	promptPath := filepath.Join(dir, ".sandman", "reviews", "review-prompt.md")
+	customized := []byte("# Review\n\nReview #{{PR_NUMBER}}. Prior review: {{PRIOR_REVIEW_EXISTS}}.\nWrite {{RUN_DIR}}/decision.md.\n")
+	if err := os.WriteFile(promptPath, customized, 0644); err != nil {
+		t.Fatalf("write customized prompt: %v", err)
+	}
+	buf := &bytes.Buffer{}
+	if err := s.Scaffold(dir, Options{BuildTools: "generic", Writer: buf}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("second scaffold: %v", err)
+	}
+
+	got := buf.String()
+	const want = "Warning: incompatible review prompt (missing {{ACCEPTANCE_CRITERIA}}, {{PRIOR_REVIEW_CONTEXT}}, sandman-code-review;"
+	if !strings.Contains(got, want) {
+		t.Fatalf("init output must name exactly the missing contract elements\nwant substring: %s\ngot:\n%s", want, got)
+	}
+	for _, remedy := range []string{"sandman init", promptPath} {
+		if !strings.Contains(got, remedy) {
+			t.Errorf("init warning must mention %q, got:\n%s", remedy, got)
+		}
+	}
+	if data, err := os.ReadFile(promptPath); err != nil || string(data) != string(customized) {
+		t.Fatalf("customized review prompt must stay untouched: %q, %v", data, err)
+	}
+}
+
+// TestScaffold_UpgradesEarlierReviewPromptGenerationWithoutWarning pins #3124
+// with the generation the #3083 customization was based on: an unedited
+// earlier default is replaced by the current one even though it lacks the
+// review contract, so init neither keeps it nor warns about it.
+func TestScaffold_UpgradesEarlierReviewPromptGenerationWithoutWarning(t *testing.T) {
+	earlier, err := os.ReadFile(filepath.Join("fixtures", "review-prompt-2f9a0682.md"))
+	if err != nil {
+		t.Fatalf("read earlier generation: %v", err)
+	}
+	if !prompt.IsLegacyDefaultPRReviewPrompt(earlier) {
+		t.Fatal("fixture must be a generation listed in review-templates.sha256")
+	}
+	if len(prompt.ReviewPromptGaps(string(earlier))) == 0 {
+		t.Fatal("fixture must lack contract elements, so only the upgrade prevents the warning")
+	}
+
+	dir := t.TempDir()
+	promptPath := filepath.Join(dir, ".sandman", "reviews", "review-prompt.md")
+	if err := os.MkdirAll(filepath.Dir(promptPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(promptPath, earlier, 0644); err != nil {
+		t.Fatalf("write earlier generation: %v", err)
+	}
+	buf := &bytes.Buffer{}
+	if err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic", Writer: buf}, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("scaffold: %v", err)
+	}
+
+	if data, err := os.ReadFile(promptPath); err != nil || string(data) != prompt.DefaultPRReviewPrompt() {
+		t.Fatalf("earlier generation must be upgraded to the current default (err %v)", err)
+	}
+	if strings.Contains(buf.String(), "incompatible review prompt") {
+		t.Fatalf("an upgraded generation must not be reported as incompatible:\n%s", buf.String())
+	}
+}
+
 func TestWriteReviewPromptIfLegacyUpgradesOnlyLegacyContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "review-prompt.md")
 	legacy := []byte("legacy generated review prompt")

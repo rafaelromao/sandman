@@ -717,9 +717,29 @@ names, line numbers):
 #### Step 7: Apply fixes
 
 Check findings against the live diff. Use `$cycle_addressed_file` to avoid
-duplicating a completed fix, never to dismiss a remaining blocker. Make the
-minimal repairs, run project tests and formatting, then commit and push the
-verified changes. Record addressed inline IDs and continue to Step 8.
+duplicating a completed fix, never to dismiss a remaining blocker. Repair each
+isolated finding locally and keep unrelated preferences advisory.
+
+For an escalated finding (an `Escalation: Level 2` or `Level 3` assessment, or
+a defect family with a remediation strategy), the reviewer owns the diagnosis;
+you validate and execute it:
+
+1. Check the root cause and violated invariant against the cited requirement
+   and the current code before changing anything.
+2. Make the smallest coherent change that enforces the invariant at one owning
+   boundary for every affected path, not only the cited lines. Preserve
+   required behavior. If the proposed design is unsuitable, keep the
+   invariant, explain why, and implement an equivalent correction.
+3. Turn the verification matrix into behavior-level tests and recheck earlier
+   manifestations and adjacent paths, even on a new head.
+4. Before re-requesting review, post one pull-request comment with the
+   completion evidence: the defect family, the audited paths, the design
+   chosen, the verification results and any remaining limitation. Start it
+   with plain text, never with `/` or `@`, so the next review receives it as
+   history rather than discarding it as a review request.
+
+Run project tests and formatting, then commit and push the verified changes.
+Record addressed inline IDs and continue to Step 8.
 
 #### Step 8: Repeat
 
@@ -746,7 +766,7 @@ same head. For every other response, handle the feedback first, then:
 
 ### State files
 
-- `$cycle_head_file` — rewritten on every new review request post. SHA change = all prior review state stale, fresh request always permitted.
+- `$cycle_head_file` — rewritten on every new review request post. A SHA change invalidates approval and permits a fresh request. Prior diagnosis and verification obligations remain historical evidence.
 - `$cycle_addressed_file` — cleared when head SHA changes (new commit invalidates old inline comment IDs). One inline comment ID per line.
 
 ## Tips

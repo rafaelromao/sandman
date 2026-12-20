@@ -1,6 +1,7 @@
 package review
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
 
 func TestBlindPromptTemplateMatchesDaemon(t *testing.T) {
@@ -47,6 +49,7 @@ func TestBlindPromptHelperMatchesDaemon(t *testing.T) {
 		override       string
 		emptyOverride  bool
 		historyError   bool
+		incompatible   bool
 	}{
 		{name: "first"},
 		{name: "prior", prior: true},
@@ -56,7 +59,10 @@ func TestBlindPromptHelperMatchesDaemon(t *testing.T) {
 		{name: "linkage-lookup-failure-does-not-fall-back", bodyLink: 99, linkageError: true},
 		{name: "linkage-invalid-response-does-not-fall-back", bodyLink: 99, linkageBad: true},
 		{name: "linkage-incomplete-pagination-does-not-fall-back", bodyLink: 99, linkagePartial: true},
-		{name: "override", override: "Custom: {{PR_TITLE}}\n{{ACCEPTANCE_CRITERIA}}\n{{PRIOR_REVIEW_CONTEXT}}\n"},
+		{name: "override", override: "Custom: {{PR_TITLE}}\nLoad sandman-code-review.\n{{ACCEPTANCE_CRITERIA}}\n{{PRIOR_REVIEW_EXISTS}}\n{{PRIOR_REVIEW_CONTEXT}}\n{{RUN_DIR}}\n"},
+		{name: "override-with-history", prior: true, override: "Custom: {{PR_TITLE}}\nLoad sandman-code-review.\n{{ACCEPTANCE_CRITERIA}}\n{{PRIOR_REVIEW_EXISTS}}\n{{PRIOR_REVIEW_CONTEXT}}\n{{RUN_DIR}}\n"},
+		{name: "incompatible-override", override: "Custom: {{PR_TITLE}}\n{{ACCEPTANCE_CRITERIA}}\n{{PRIOR_REVIEW_CONTEXT}}\n", incompatible: true},
+		{name: "earlier-generation", prior: true, override: priorGeneration(t)},
 		{name: "empty-override", emptyOverride: true},
 		{name: "whitespace-override", override: " \t\r\n"},
 		{name: "unicode-whitespace-override", override: "\u0085\u00a0\u1680\u2000\u2028\u2029\u202f\u205f\u3000"},
@@ -84,7 +90,7 @@ case "$*" in
   *"issues/17/comments")
     [ "$HISTORY_ERROR" = false ] || exit 11
     if [ "$PRIOR" = true ]; then
-      printf '%s\n' '[{"body":"/sandman review","created_at":"2026-01-01T00:00:00Z"},{"body":"Human review","created_at":"2026-01-02T00:00:00Z"},{"body":"Blind publication","created_at":"2026-01-03T00:00:00Z"}]'
+      jq -cn --arg report "$REPORT" --arg unknown "$UNKNOWN_REPORT" --arg approved "$APPROVED_REPORT" '[{"body":"/sandman review","created_at":"2026-01-01T00:00:00Z"},{"body":"Human review","created_at":"2026-01-02T00:00:00Z"},{"body":$report,"created_at":"2026-01-03T00:00:00Z"},{"body":"Implementor evidence","created_at":"2026-01-04T00:00:00Z"},{"body":$unknown,"created_at":"2026-01-05T00:00:00Z"},{"body":$approved,"created_at":"2026-01-06T00:00:00Z"}]'
     else printf '[]\n'; fi ;;
   *"pulls/17/reviews")
     if [ "$PRIOR" = true ]; then printf '%s\n' '[{"state":"COMMENTED","body":"Formal"}]'; else printf '[]\n'; fi ;;
@@ -135,7 +141,8 @@ esac
 			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"PRIOR="+boolString(tc.prior), "NO_ISSUE="+boolString(tc.noIssue), "HISTORY_ERROR="+boolString(tc.historyError),
 				fmt.Sprintf("BODY_LINK=%d", bodyLink), "GRAPHQL_ERROR="+boolString(tc.linkageError),
-				"GRAPHQL_RESPONSE="+graphqlResponse)
+				"GRAPHQL_RESPONSE="+graphqlResponse, "REPORT="+blindPromptReport,
+				"UNKNOWN_REPORT="+blindPromptUnknownReport, "APPROVED_REPORT="+blindPromptApprovedReport)
 			got, err := cmd.CombinedOutput()
 			if tc.linkageError || tc.linkageBad || tc.linkagePartial {
 				want := "REVIEW_PROMPT_LINKAGE_INVALID"
@@ -144,6 +151,18 @@ esac
 				}
 				if err == nil || !strings.Contains(string(got), want) {
 					t.Fatalf("linkage failure must preserve %s diagnostic: err=%v\n%s", want, err, got)
+				}
+				return
+			}
+			if tc.incompatible {
+				if err == nil || !strings.Contains(string(got), "REVIEW_PROMPT_TEMPLATE_INCOMPATIBLE") ||
+					!strings.Contains(string(got), "sandman-code-review") {
+					t.Fatalf("helper must refuse an incompatible template and name what it lacks: err=%v\n%s", err, got)
+				}
+				_, renderErr := (&prompt.Engine{}).RenderReview(cfg, prompt.PRData{})
+				var incompatible *prompt.IncompatibleReviewPromptError
+				if !errors.As(renderErr, &incompatible) {
+					t.Fatalf("daemon render error = %v, want IncompatibleReviewPromptError", renderErr)
 				}
 				return
 			}
@@ -163,7 +182,10 @@ esac
 				comments = []github.PRComment{
 					{Body: "/sandman review", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 					{Body: "Human review", CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
-					{Body: "Blind publication", CreatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
+					{Body: blindPromptReport, CreatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
+					{Body: "Implementor evidence", CreatedAt: time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)},
+					{Body: blindPromptUnknownReport, CreatedAt: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)},
+					{Body: blindPromptApprovedReport, CreatedAt: time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)},
 				}
 				reviews = []github.PRReview{{State: "COMMENTED", Body: "Formal"}}
 				inline = []github.PRReviewComment{{Path: "file.go", Line: 7, Body: "Inline"}}
@@ -184,6 +206,25 @@ esac
 			}
 		})
 	}
+}
+
+// Published Sandman review reports, one per verdict a history can carry: both
+// renderers number them in order and label each with its verdict.
+var (
+	blindPromptReport         = reviewpub.Body("## Decision\n\n**CHANGES_REQUESTED**\n", "7@1", "abc")
+	blindPromptUnknownReport  = reviewpub.Body("## Decision\n\nPending.\n", "8@1", "abc")
+	blindPromptApprovedReport = reviewpub.Body("## Decision\n\n**APPROVED**\n", "9@1", "abc")
+)
+
+// priorGeneration is an unedited earlier default review prompt, which both
+// renderers replace with the current default.
+func priorGeneration(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile("../prompt/fixtures/prior_default_pr_review_prompt.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }
 
 func firstPromptDifference(got, want string) string {
