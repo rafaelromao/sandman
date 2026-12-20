@@ -80,6 +80,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PR publication guidance appends and verifies a linked Built with Sandman logo at the end of implementation and badge-proposal descriptions, preserving closing references and existing body content.
 - Build and scan with Go 1.26.11 to address the standard-library vulnerability GO-2026-6859.
 
+## [1.0.0-rc.4](https://github.com/rafaelromao/sandman/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agents:** remove custom agent providers and custom agent commands ([#3111](https://github.com/rafaelromao/sandman/issues/3111))
+* **agents:** remove OpenCode v1 and rename the opencode-v2 preset to opencode ([#3108](https://github.com/rafaelromao/sandman/issues/3108))
+
+### Features
+
+* **agents:** remove custom agent providers and custom agent commands ([#3111](https://github.com/rafaelromao/sandman/issues/3111)) ([251fa1f](https://github.com/rafaelromao/sandman/commit/251fa1f1b115414ed6b047d4fbb9e6abc943553f))
+* **agents:** remove OpenCode v1 and rename the opencode-v2 preset to opencode ([#3108](https://github.com/rafaelromao/sandman/issues/3108)) ([3b0689c](https://github.com/rafaelromao/sandman/commit/3b0689caffba9d224db077be777d5a16c873c23b))
+* **run:** skip implemented work items during selection and Specification expansion ([#3083](https://github.com/rafaelromao/sandman/issues/3083)) ([ce45a52](https://github.com/rafaelromao/sandman/commit/ce45a520d6afe284140246c554750717bdb428f4))
+* **scaffold:** install a repository-chosen set of agents and run Claude models through OpenCode ([c2e1f6f](https://github.com/rafaelromao/sandman/commit/c2e1f6f5b8d0caa807d2b0d8100c47e1ae85b564))
+
+
+### Bug Fixes
+
+* **batch:** publish continuation task snapshots atomically ([#3114](https://github.com/rafaelromao/sandman/issues/3114)) ([d8cb235](https://github.com/rafaelromao/sandman/commit/d8cb235caa91257f74bcd8627d2fa5b9cd33c3ed))
+* **review:** back-merge a behind pull request before requesting review ([#3107](https://github.com/rafaelromao/sandman/issues/3107)) ([c507b89](https://github.com/rafaelromao/sandman/commit/c507b8988f43a4a7c5b754a01f911719286fa8bf))
+* **review:** deliver and verify the architectural escalation contract ([#3125](https://github.com/rafaelromao/sandman/issues/3125)) ([0c94b2d](https://github.com/rafaelromao/sandman/commit/0c94b2db113a51370509cc0664d1afd5fb54e32b))
+* **review:** fail closed when the daemon login is unknown ([#3123](https://github.com/rafaelromao/sandman/issues/3123)) ([68bb49b](https://github.com/rafaelromao/sandman/commit/68bb49b8cddc32d411e23d0954d28442b421ca65))
+* **review:** handle requested changes before enforcing the pass limit ([#3116](https://github.com/rafaelromao/sandman/issues/3116)) ([a4371d8](https://github.com/rafaelromao/sandman/commit/a4371d89c078006f7afe396f1f0514fa8ae7acf4))
+* **run:** resolve worktree paths through checkout symlinks ([#3120](https://github.com/rafaelromao/sandman/issues/3120)) ([5856327](https://github.com/rafaelromao/sandman/commit/5856327fcdb8c7754d2c5f6f9c2c6e97482cc473))
+* **test:** support macOS Bash in local provider diagnostics ([#3117](https://github.com/rafaelromao/sandman/issues/3117)) ([293dad6](https://github.com/rafaelromao/sandman/commit/293dad6bc4b0a48c1406772060b9bcd12237c5e9))
+
+
+### Performance Improvements
+
+* **quota:** schedule claude-agent recovery under OpenCode at Claude's reset ([#3130](https://github.com/rafaelromao/sandman/issues/3130)) ([e36a4f6](https://github.com/rafaelromao/sandman/commit/e36a4f663b33f3d56aa7b88f43032e1c0253b9c9))
+
 ## [1.0.0-rc.3](https://github.com/rafaelromao/sandman/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-13)
 
 
