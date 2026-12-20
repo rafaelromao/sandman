@@ -75,6 +75,24 @@ daemon still waited for the recorded time, up to the provider's next reset.
   ten minutes out. The `reviewquota.Clock` suspension and the daemon-wide
   pause are unchanged.
 
+> **Later change (annotated 2026-12-20, #3095):** An OpenCode launch of a
+> `claude-agent/<model>` model also reads Claude's reset from the last `error`
+> record. OpenCode 2.6 attaches Claude's rate-limit info to the record's
+> response body, and its `resetsAt` is an absolute candidate only on an object
+> whose `status` is exactly `rejected`, because Claude's other statuses carry
+> non-binding windows. OpenCode 2.5.1, the pin, carries the reset only in the
+> message, as Claude's `resets <clock> (<zone>)` text
+> ([ADR-0062](0062-provider-reset-aware-quota-recovery.md)). That clock is
+> last-resort evidence, used only when the record holds no absolute or relative
+> evidence: it is minute-granular and resolves to the provider-local current
+> date, so a reset after provider-local midnight is not read from it.
+> OpenCode's own appended `Resets at <date>` sentence is locale text and is
+> never parsed. Unlike the `claude` preset, structured evidence is not
+> cross-checked against the clock, so a reset after local midnight does not
+> discard a valid `resetsAt`; a `rejected` object without `resetsAt` is not
+> malformed; and untrustworthy structured evidence yields no reset instead of
+> falling back to the clock.
+
 ## Consequences
 
 ### Positive

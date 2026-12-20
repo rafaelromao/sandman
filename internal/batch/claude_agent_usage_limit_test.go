@@ -8,8 +8,9 @@ import (
 
 // A claude-agent model under OpenCode runs through the OpenCode strategy, so
 // its usage limit is recognised by the OpenCode rule over the shared Agent
-// quota phrases: nothing in the Claude strategy applies. Reset-instant parsing
-// is out of scope; the run waits and polls like any recognised limit.
+// quota phrases: nothing in the Claude strategy applies. Claude's reset
+// instant is read from the same record (see opencode_reset_test.go); without
+// one the run polls like any recognised limit.
 func TestOpenCodeStrategy_RecognisesAClaudeAgentUsageLimitThroughTheSharedQuotaPhrases(t *testing.T) {
 	if !AwaitsUsageLimit("opencode") {
 		t.Fatal("an OpenCode run must wait for a recognised usage limit, claude-agent models included")
