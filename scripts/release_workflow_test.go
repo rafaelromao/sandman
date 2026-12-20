@@ -848,6 +848,16 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 	}
 }
 
+// Tests that read repository history, such as the review prompt generation
+// inventory, skip in a shallow checkout. The job that runs the whole suite must
+// keep full history so they cannot silently stop running (#3124).
+func TestLinuxTestJobChecksOutFullHistory(t *testing.T) {
+	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
+	if block := extractCIJob(t, ci, "build-linux"); !strings.Contains(block, "fetch-depth: 0") {
+		t.Fatal("build-linux must check out full history: history tests skip in a shallow checkout")
+	}
+}
+
 // Every test that reaches a Chromium helper belongs to the sole browser job.
 // Parse all test files, including the visual build tag, so new page assertions
 // cannot silently skip after being left in a job without a browser.
