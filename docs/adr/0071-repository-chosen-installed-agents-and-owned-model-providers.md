@@ -67,6 +67,13 @@ recognised by the OpenCode strategy through the shared Agent quota phrases and
 waits like any recognised limit, with ten-minute polling. Parsing the reset
 instant out of such a limit is out of scope (#3095).
 
+> **Later change (annotated 2026-12-20, #3095):** The OpenCode strategy now
+> reads Claude's reset out of such a limit's `error` record, so recovery is
+> scheduled at that instant instead of by ten-minute polling, for implementation
+> Runs and the review daemon's quota pause alike.
+> [ADR-0068](0068-user-editable-quota-phrases-and-probe-first-recovery.md)
+> records the evidence it accepts.
+
 **A local live scenario covers the combination.** `make test-local-e2e` runs every
 `local-live` provider scenario in turn (`PROVIDER=` narrows it to one); the
 `opencode-claude-agent` scenario initialises Podman with `--install-agents
