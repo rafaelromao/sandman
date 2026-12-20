@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -563,11 +562,7 @@ func parseAgents(nodes map[string]yaml.Node) (map[string]Agent, error) {
 	if len(nodes) == 0 {
 		return nil, nil
 	}
-	names := make([]string, 0, len(nodes))
-	for name := range nodes {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(nodes))
 	agents := make(map[string]Agent, len(nodes))
 	for _, name := range names {
 		if _, ok := BuiltInAgentPresets[CanonicalAgentName(name)]; !ok {
@@ -602,11 +597,7 @@ var removedAgentKeys = map[string]string{
 }
 
 func rejectRemovedAgentKeys(agent string, keys map[string]yaml.Node) error {
-	names := make([]string, 0, len(keys))
-	for key := range keys {
-		names = append(names, key)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(keys))
 	for _, key := range names {
 		if why, removed := removedAgentKeys[key]; removed {
 			return fmt.Errorf("%w: agents.%s.%s was removed: %s; remove agents.%s.%s",
@@ -628,11 +619,7 @@ func requireBuiltInAgent(key, name string) error {
 
 // builtInAgentList names the built-in presets for an error message.
 func builtInAgentList() string {
-	names := make([]string, 0, len(BuiltInAgentPresets))
-	for name := range BuiltInAgentPresets {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(BuiltInAgentPresets))
 	return strings.Join(names, " or ")
 }
 
@@ -641,11 +628,7 @@ func builtInAgentList() string {
 // unknown mode, or a read-only one. Load has already restricted the agents map
 // to built-in presets.
 func validatePermissionModes(agents map[string]Agent) error {
-	names := make([]string, 0, len(agents))
-	for name := range agents {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(agents))
 	for _, name := range names {
 		mode := agents[name].PermissionMode
 		if mode == "" {

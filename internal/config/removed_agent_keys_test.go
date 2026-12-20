@@ -70,6 +70,12 @@ func TestLoad_RemovedAgentKeysFailWithTheContractError(t *testing.T) {
 			wantFix: "remove agents.opencode.name",
 		},
 		{
+			name:    "first invalid field in lexical order for the first invalid agent",
+			yaml:    "agents:\n  opencode:\n    name: second agent\n  claude:\n    preset: claude\n    name: old name\n    command: claude -p\n",
+			wantKey: "agents.claude.command",
+			wantFix: "remove agents.claude.command",
+		},
+		{
 			name:    "non-preset agent",
 			yaml:    "agent: fake\n",
 			wantKey: "agent",
