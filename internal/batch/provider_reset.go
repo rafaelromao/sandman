@@ -58,9 +58,11 @@ const openCodeResetSearchDepth = 8
 // epoch seconds/milliseconds, an HTTP-date `retry-after`, or a pipe epoch in
 // the error message) wins over relative evidence (`retry_after_ms` and
 // numeric `retry-after`), which counts from the record's timestamp, else now.
-// Nested objects and JSON-encoded string bodies are searched. A malformed
-// value, disagreeing candidates of the chosen kind, or a reset that is past or
-// beyond the provider reset horizon yields the zero time.
+// Nested objects and JSON-encoded string bodies are searched. Only when the
+// record holds neither does Claude's own clock in the message count (see
+// openCodeClaudeClockReset). A malformed value, disagreeing candidates of the
+// chosen kind, or a reset that is past or beyond the provider reset horizon
+// yields the zero time.
 func openCodeProviderReset(record map[string]any, now time.Time) time.Time {
 	base := now
 	if millis, ok := record["timestamp"].(float64); ok && millis > 0 {
@@ -73,19 +75,32 @@ func openCodeProviderReset(record map[string]any, now time.Time) time.Time {
 	}
 	message := messageValue(record["error"])
 	evidence.absolute = append(evidence.absolute, providerPipeEpochResets(message)...)
-	// OpenCode's claude-agent provider appends its own locale-formatted
-	// "Resets at <date>" sentence after Claude's text. It is never parsed, and
-	// would otherwise count as an unparsed reset mention.
+	if len(evidence.absolute) > 0 {
+		return agreedProviderReset(evidence.absolute, now)
+	}
+	if len(evidence.relative) > 0 {
+		return agreedProviderReset(evidence.relative, now)
+	}
+	return openCodeClaudeClockReset(message, now)
+}
+
+// openCodeClaudeClockReset resolves the `resets <clock> (<zone>)` text Claude
+// Code writes into its usage-limit message, which OpenCode's claude-agent
+// provider forwards as the record's message. The clock is minute-granular and
+// resolved to the provider-local current date, so a reset after provider-local
+// midnight is not trusted; that is why it is last-resort evidence, used only
+// when the record carries nothing structured.
+//
+// OpenCode appends its own locale-formatted "Resets at <date>" sentence after
+// Claude's text. It is never parsed, and would otherwise count as an unparsed
+// reset mention, which makes the message untrustworthy.
+func openCodeClaudeClockReset(message string, now time.Time) time.Time {
 	claudeText, _, _ := strings.Cut(message, "Resets at ")
 	clocks, malformed := claudeTextResetCandidates(claudeText, now)
 	if malformed {
 		return time.Time{}
 	}
-	evidence.absolute = append(evidence.absolute, clocks...)
-	if len(evidence.absolute) > 0 {
-		return agreedProviderReset(evidence.absolute, now)
-	}
-	return agreedProviderReset(evidence.relative, now)
+	return agreedProviderReset(clocks, now)
 }
 
 type resetEvidence struct {
@@ -103,7 +118,7 @@ func (e *resetEvidence) walk(value any, depth int) {
 	case map[string]any:
 		for key, field := range typed {
 			switch strings.ToLower(key) {
-			case "resets_at", "reset":
+			case "resets_at", "reset", "resetsat":
 				at, ok := absoluteReset(field)
 				e.add(&e.absolute, at, ok)
 			case "retry_after_ms":

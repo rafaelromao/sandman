@@ -219,14 +219,16 @@ func TestOpenCodeLaunchSchedulesAClaudeAgentUsageLimitAtClaudesReset(t *testing.
 	}
 }
 
-func TestOpenCodeStrategyReadsClaudesClockFromTheCapturedRecords(t *testing.T) {
+func TestOpenCodeStrategyReadsClaudesResetFromTheCapturedRecords(t *testing.T) {
 	tests := []struct {
 		fixture string
 		want    time.Time
 	}{
 		{"opencode-2.5.1-session-limit.jsonl", claudeAgentResetAt},
 		{"opencode-2.5.1-session-limit-clock-only.jsonl", claudeAgentResetAt},
+		{"opencode-2.5.1-legacy-pipe-epoch.jsonl", claudeAgentResetAt},
 		{"opencode-2.5.1-weekly-limit-no-reset.jsonl", time.Time{}},
+		{"opencode-2.6.6-session-limit.jsonl", claudeAgentResetAt},
 	}
 	for _, tt := range tests {
 		t.Run(tt.fixture, func(t *testing.T) {
@@ -265,5 +267,47 @@ func TestOpenCodeStrategyAppliesClaudesClockOnlyWhenItIsTrustworthy(t *testing.T
 				}
 			})
 		}
+	}
+}
+
+// claudeRateLimitBody renders the JSON body OpenCode 2.6.x attaches to a
+// claude-agent usage-limit record: Claude's rate-limit info, as a string.
+func claudeRateLimitBody(status string, resetsAt any) string {
+	data, err := json.Marshal(map[string]any{"status": status, "resetsAt": resetsAt, "rateLimitType": "five_hour"})
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
+
+func TestOpenCodeStrategyReadsClaudesStructuredReset(t *testing.T) {
+	const session = "You've hit your session limit"
+	body := claudeRateLimitBody("rejected", claudeAgentResetAt.Unix())
+	for _, shape := range quotaRecordShapes {
+		t.Run(shape, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, shape, time.Time{}, session, map[string]any{"response": map[string]any{"body": body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(claudeAgentResetAt) {
+				t.Fatalf("reset = %v, want %v\nstream: %s", got, claudeAgentResetAt, stream)
+			}
+		})
+	}
+}
+
+// Claude's clock is minute-granular and resolved to the provider-local current
+// date, so it is evidence only when nothing structured exists: a reset after
+// provider-local midnight must not discard a valid structured instant.
+func TestOpenCodeStrategyPrefersClaudesStructuredResetOverItsClock(t *testing.T) {
+	body := claudeRateLimitBody("rejected", claudeAgentResetAt.Unix())
+	for name, message := range map[string]string{
+		"clock resolving to the past":     "You've hit your session limit · resets 11am (America/Sao_Paulo)",
+		"clock resolving to another hour": "You've hit your session limit · resets 4pm (America/Sao_Paulo)",
+		"clock and OpenCode's sentence":   "You've hit your session limit · resets 3pm (America/Sao_Paulo) Resets at 9/26/2026, 6:00:00 PM UTC.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stream := openCodeQuotaRecord(t, quotaRecordProviderQuota, time.Time{}, message, map[string]any{"response": map[string]any{"body": body}})
+			if got := openCodeResetAt(t, "opencode", claudeAgentRunClock, stream); !got.Equal(claudeAgentResetAt) {
+				t.Fatalf("reset = %v, want the structured %v\nstream: %s", got, claudeAgentResetAt, stream)
+			}
+		})
 	}
 }
