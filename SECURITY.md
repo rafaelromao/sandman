@@ -51,6 +51,20 @@ Sandman executes arbitrary commands configured via YAML and shells out to extern
 - Supporting optional Docker/Podman sandboxing for additional isolation
 - Never executing agent commands without explicit user invocation
 
+## Container Trust Boundary
+
+In container mode the repository root is mounted at `/workspace` and is writable, with these exceptions:
+
+- `.git/hooks/` is read-only, so an agent cannot plant a hook in Git's default hook location.
+- `.sandman/` is read-only. Only Sandman on the host writes its configuration, Dockerfile, agent shims, event log and batch state.
+- The worktree directory (`worktree_dir`, by default `.sandman/worktrees/`) is mounted writable over `.sandman/`, so agents can edit their worktrees and Tasks.
+
+Everything else stays writable from the container, because agents commit, fetch and push. That includes `.git/config`, the rest of `.git/` (objects, refs, and each worktree's `config.worktree`) and the main checkout's working tree. A container agent can therefore still change the repository's Git configuration.
+
+Sandman's own Git commands on the host run with hooks and fsmonitor disabled (`core.hooksPath=/dev/null`, `core.fsmonitor=`) and never let `git gc` prune worktree registrations (`gc.worktreePruneExpire=never`). They still honor the rest of the repository configuration, such as external diff and filter drivers, credential helpers, `core.sshCommand` and remote URLs. Git commands you run yourself honor all of it, including a `core.hooksPath` or `core.fsmonitor` an agent set. Before you run Git in a repository that an untrusted container agent used, check `.git/config` and each `.git/worktrees/*/config.worktree`.
+
+The Git guard that Sandman puts first on the agent's `PATH` prevents accidental worktree pruning. It is not a security boundary: an agent can run another Git executable.
+
 ## Attribution
 
 We will publicly credit reporters who responsibly disclose vulnerabilities, unless they prefer to remain anonymous.

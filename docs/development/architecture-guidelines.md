@@ -109,6 +109,14 @@ absolute Git executable. It sets `gc.worktreePruneExpire=never` on every command
 because `git gc`, including automatic GC, can prune outside `PATH`. Each guard
 removes its own directory from `PATH` before invoking Git, so guards nest.
 
+`ContainerRuntime.Start` mounts the repository read-write at `/workspace`, then
+mounts `.git/hooks` and `.sandman` read-only over it and the worktree directory
+(`StartOptions.WorktreeDir`) writable over `.sandman`. Container agents can
+still write `.git/config` and each worktree's `config.worktree`, so every Git
+command Sandman runs on the host is built by `internal/hostgit`, which disables
+hooks and fsmonitor and sets `gc.worktreePruneExpire=never`. A guard test fails
+on any other `exec.Command("git", ...)` in production code.
+
 The already-resolved Decision oracle (`internal/batch/oracles.go`) runs a work
 item's `go test -run` acceptance-criteria bullets only through
 `sandbox.ArgvExecutor`, the optional capability a sandbox offers when it can
