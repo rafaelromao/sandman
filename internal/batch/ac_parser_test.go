@@ -108,6 +108,8 @@ var acceptedGoTestLines = []struct {
 	{"unquoted plain regex characters", "go test -run TestA.+/sub_case:1,2 ./...", []string{"go", "test", "-run", "TestA.+/sub_case:1,2", "./..."}},
 	{"boolean flags", "go test -run TestA -v -race -short -failfast -cover ./...", []string{"go", "test", "-run", "TestA", "-v", "-race", "-short", "-failfast", "-cover", "./..."}},
 	{"value flags as separate words", "go test -run TestA -count 1 -timeout 2m30s -tags e2e,smoke -p 1 -parallel 4 -skip 'TestB|TestC' -shuffle on ./...", []string{"go", "test", "-run", "TestA", "-count", "1", "-timeout", "2m30s", "-tags", "e2e,smoke", "-p", "1", "-parallel", "4", "-skip", "TestB|TestC", "-shuffle", "on", "./..."}},
+	{"flags before the package list", "go test -run TestA -v -count=1 ./internal/a ./internal/b", []string{"go", "test", "-run", "TestA", "-v", "-count=1", "./internal/a", "./internal/b"}},
+	{"non-ASCII inside quotes", "go test -run 'Tést' ./...", []string{"go", "test", "-run", "Tést", "./..."}},
 	{"value flags with equals after packages", "go test -run TestA ./... -count=1 -timeout=90s -tags=e2e -p=2 -parallel=8 -skip=TestB -shuffle=12345", []string{"go", "test", "-run", "TestA", "./...", "-count=1", "-timeout=90s", "-tags=e2e", "-p=2", "-parallel=8", "-skip=TestB", "-shuffle=12345"}},
 }
 
@@ -133,11 +135,11 @@ func TestParseGoTestLine_Accepts(t *testing.T) {
 // grammar exists for: an accepted bullet needs no shell, because a real shell
 // splits it into the very same words. A bullet for which that is not true
 // must be refused, never accepted with another meaning.
+//
+// It runs /bin/sh, so it does not run in parallel.
 func TestParseGoTestLine_AcceptedLinesMeanTheSameToAShell(t *testing.T) {
-	t.Parallel()
 	for _, tc := range acceptedGoTestLines {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			got := shellWords(t, tc.line)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("sh reads %q as %q, the grammar as %q", tc.line, got, tc.want)
@@ -186,6 +188,13 @@ func TestParseGoTestLine_Refuses(t *testing.T) {
 		{"unterminated single quote", "go test -run 'TestA ./...", "unterminated single quote"},
 		{"unterminated double quote", `go test -run "TestA ./...`, "unterminated double quote"},
 		{"non-ASCII outside quotes", "go test -run Tést ./...", "is not plain text"},
+		{"NUL in single quotes", "go test -run 'Test\x00A' ./...", "control character"},
+		{"control character in single quotes", "go test -run 'Test\x01A' ./...", "control character"},
+		{"DEL in single quotes", "go test -run 'Test\x7fA' ./...", "control character"},
+		{"newline in single quotes", "go test -run 'Test\nA' ./...", "control character"},
+		{"tab in single quotes", "go test -run 'Test\tA' ./...", "control character"},
+		{"NUL in double quotes", "go test -run \"Test\x00A\" ./...", "control character"},
+		{"carriage return in double quotes", "go test -run \"Test\rA\" ./...", "control character"},
 		{"environment assignment first", "FOO=1 go test -run TestA ./...", "`go test -run`"},
 		{"another program", "gofmt test -run TestA ./...", "`go test -run`"},
 		{"uppercase program", "Go Test -run TestA ./...", "`go test -run`"},
@@ -243,6 +252,13 @@ func TestParseGoTestLine_Refuses(t *testing.T) {
 		{"package with a space", "go test -run TestA 'sh -c id'", `package "sh -c id"`},
 		{"package with a version", "go test -run TestA 'example.com/mod@v1.2.3'", `package "example.com/mod@v1.2.3"`},
 		{"package with shell text", "go test -run TestA './...;id'", `package "./...;id"`},
+		{"all packages and their dependencies", "go test -run TestA all", `package "all"`},
+		{"standard library", "go test -run TestA std", `package "std"`},
+		{"Go commands", "go test -run TestA cmd", `package "cmd"`},
+		{"pattern matching everywhere", "go test -run TestA ...", `package "..."`},
+		{"pattern starting with dots", "go test -run TestA .../batch", `package ".../batch"`},
+		{"package after the package list ended", "go test -run TestA ./a -count=1 ./b", `package "./b" after`},
+		{"package after a boolean flag that ended the list", "go test -run TestA ./a -v ./b", `package "./b" after`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

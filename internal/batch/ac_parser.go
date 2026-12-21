@@ -81,10 +81,14 @@ func ParseAcceptanceCriteria(body string) []string {
 //	        | "-tags"                         (value: tags joined by ",")
 //	        | "-shuffle"                      (value: "on", "off" or a number)
 //	        | "-skip"                         (value: pattern)
-//	package = a package pattern inside the worktree's module or an import
-//	          path, made of letters, digits and "_", ".", "/", "-":
-//	          "./...", "./internal/foo", "example.com/mod/pkg". Never
-//	          absolute and never with a ".." element.
+//	package = a relative package pattern or an import path, made of
+//	          letters, digits and "_", ".", "/", "-": "./...",
+//	          "./internal/foo", "example.com/mod/pkg". Never absolute,
+//	          never with a ".." element, never the "all", "std" or "cmd"
+//	          pattern, and never starting with "...".
+//
+// The packages form one list: a package after a flag that follows the list
+// is refused, because `go test` would hand it to the test binary instead.
 //
 // Words are separated by spaces or tabs and written in one of three ways,
 // which may be joined in one word:
@@ -95,6 +99,9 @@ func ParseAcceptanceCriteria(body string) []string {
 //     ('TestA|TestB', 'Test[AB].*').
 //   - Double-quoted: any text without a double quote, a backquote or a
 //     backslash; "$" only right before the closing quote ("^(TestA|TestB)$").
+//
+// Quoted text never holds a control character (a byte below 0x20, or 0x7f):
+// an argument cannot carry a NUL, and a line break is not one bullet.
 //
 // A pattern or a value never starts with "-". What a word is (flag, value or
 // package) is decided after its quotes are removed, so quoting cannot pass a
@@ -128,12 +135,20 @@ func ParseGoTestLine(line string) ([]string, error) {
 	if pattern == "" || strings.HasPrefix(pattern, "-") {
 		return nil, fmt.Errorf("-run pattern %q is empty or starts with a dash", pattern)
 	}
+	inPackages, packagesEnded := false, false
 	for i := 0; i < len(rest); i++ {
 		if !strings.HasPrefix(rest[i], "-") {
-			if !isACPackage(rest[i]) {
-				return nil, fmt.Errorf("package %q is not a package pattern inside the worktree", rest[i])
+			switch {
+			case !isACPackage(rest[i]):
+				return nil, fmt.Errorf("package %q is absolute, leaves the worktree or names packages outside it", rest[i])
+			case packagesEnded:
+				return nil, fmt.Errorf("package %q after the package list ended", rest[i])
 			}
+			inPackages = true
 			continue
+		}
+		if inPackages {
+			inPackages, packagesEnded = false, true
 		}
 		name, value, hasValue := strings.Cut(rest[i], "=")
 		accepts, known := acFlagValues[name]
@@ -178,13 +193,23 @@ var acFlagValues = map[string]func(string) bool{
 }
 
 // acPackageRe matches the characters of a relative or import-path package
-// pattern. It leaves out a leading slash; isACPackage refuses `..` elements.
+// pattern. It leaves out a leading slash; isACPackage refuses the rest.
 var acPackageRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_./-]*$`)
 
-// isACPackage reports whether word names packages without leaving the
-// worktree's module: not absolute, and with no parent-directory element.
+// acMetaPackages are the `go` package patterns that name packages beyond the
+// worktree's module: its dependencies, the standard library, Go's commands.
+var acMetaPackages = []string{"all", "std", "cmd"}
+
+// isACPackage reports whether word is a package pattern a bullet may use: a
+// relative pattern or an import path that is not absolute, has no
+// parent-directory element, is not a meta-pattern and does not start with a
+// wildcard. An import path may still name a package outside the worktree,
+// such as a standard library one; `go test` then tests Go's own copy.
 func isACPackage(word string) bool {
-	return acPackageRe.MatchString(word) && !slices.Contains(strings.Split(word, "/"), "..")
+	return acPackageRe.MatchString(word) &&
+		!slices.Contains(strings.Split(word, "/"), "..") &&
+		!slices.Contains(acMetaPackages, word) &&
+		!strings.HasPrefix(word, "...")
 }
 
 // acTagsRe matches a comma-separated list of build tags.
@@ -210,6 +235,9 @@ func splitACWords(line string) ([]string, error) {
 			if end < 0 {
 				return nil, errors.New("unterminated single quote")
 			}
+			if err := refuseControlBytes(line[i+1 : i+1+end]); err != nil {
+				return nil, err
+			}
 			word.WriteString(line[i+1 : i+1+end])
 			inWord = true
 			i += end + 1
@@ -219,6 +247,9 @@ func splitACWords(line string) ([]string, error) {
 				return nil, errors.New("unterminated double quote")
 			}
 			quoted := line[i+1 : i+1+end]
+			if err := refuseControlBytes(quoted); err != nil {
+				return nil, err
+			}
 			for j := 0; j < len(quoted); j++ {
 				switch q := quoted[j]; {
 				case q == '`' || q == '\\', q == '$' && j != len(quoted)-1:
@@ -239,6 +270,16 @@ func splitACWords(line string) ([]string, error) {
 		words = append(words, word.String())
 	}
 	return words, nil
+}
+
+// refuseControlBytes refuses quoted text that holds a control character.
+func refuseControlBytes(quoted string) error {
+	for i := 0; i < len(quoted); i++ {
+		if c := quoted[i]; c < 0x20 || c == 0x7f {
+			return fmt.Errorf("control character %q inside quotes is not accepted", string(c))
+		}
+	}
+	return nil
 }
 
 // isPlainWordByte reports whether a shell reads c as itself wherever it
