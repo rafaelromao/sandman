@@ -1,7 +1,6 @@
 package batch
 
 import (
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -139,13 +138,7 @@ func TestParseGoTestLine_AcceptedLinesMeanTheSameToAShell(t *testing.T) {
 	for _, tc := range acceptedGoTestLines {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command("/bin/sh", "-c", "set -- "+tc.line+"\nprintf '%s\\037' \"$@\"")
-			cmd.Dir = t.TempDir()
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("sh could not read %q: %v", tc.line, err)
-			}
-			got := strings.Split(strings.TrimSuffix(string(out), "\x1f"), "\x1f")
+			got := shellWords(t, tc.line)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("sh reads %q as %q, the grammar as %q", tc.line, got, tc.want)
 			}

@@ -3,11 +3,13 @@ package batch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/shellenv"
 )
 
 // PreFilterOracle is the L1 + DiffSubset pre-filter. It runs the cheap
@@ -216,10 +218,33 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 // decisionRunnerFor returns the runner that executes acceptance-criteria
 // commands where sb's agent ran.
 func decisionRunnerFor(sb sandbox.Sandbox) func(context.Context, []string) (string, error) {
-	worktree := sb.(*sandbox.WorktreeSandbox)
-	return func(ctx context.Context, argv []string) (string, error) {
-		return runGoInWorktree(ctx, worktree.WorkDir(), argv)
+	switch sb := sb.(type) {
+	case *sandbox.ContainerSandbox:
+		return func(ctx context.Context, argv []string) (string, error) {
+			return runInContainer(ctx, sb, argv)
+		}
+	default:
+		worktree := sb.(*sandbox.WorktreeSandbox)
+		return func(ctx context.Context, argv []string) (string, error) {
+			return runGoInWorktree(ctx, worktree.WorkDir(), argv)
+		}
 	}
+}
+
+// runInContainer runs argv inside sb's container through the sandbox's exec
+// seam, so neither the work item's text nor the agent's test code runs on the
+// host. That seam takes a shell command, which a shell inside the container
+// reads; every argument is single-quoted, so that shell can only start the
+// program argv names. Exec leaves the worktree's .git pointer addressed
+// inside the container, so the host paths are restored afterwards.
+func runInContainer(ctx context.Context, sb *sandbox.ContainerSandbox, argv []string) (string, error) {
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		quoted[i] = shellenv.Quote(arg)
+	}
+	var buf bytes.Buffer
+	execErr := sb.Exec(ctx, strings.Join(quoted, " "), &buf, &buf)
+	return buf.String(), errors.Join(execErr, sb.RestoreHostPaths())
 }
 
 // runGoInWorktree starts the `go` program itself, never a shell, in dir.
