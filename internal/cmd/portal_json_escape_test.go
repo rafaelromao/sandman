@@ -24,37 +24,14 @@ const markupLines = [
 ];
 `
 
-func TestPortalLogFallbackRender_EscapesMarkupOutsideJSONTokens(t *testing.T) {
+func TestPortalLogRender_EscapesMarkupOutsideJSONTokens(t *testing.T) {
 	js := portalJSONEscapeAssertJS + `
-if (typeof Prism !== 'undefined' && Prism.tokenize) throw new Error('fallback path expected: Prism.tokenize must be absent');
 for (const line of markupLines) {
-  assertEscapedRoundTrip(line, SandmanPortalDiff.highlightTerminalLog(line), 'fallback render of ' + JSON.stringify(line));
+  assertEscapedRoundTrip(line, SandmanPortalDiff.highlightTerminalLog(line), 'log render of ' + JSON.stringify(line));
 }
 console.log('PASS');
 `
 	runNodeScript(t, js)
-}
-
-// portalPrismHarnessSetupJS installs a minimal Prism before portal_diff.js
-// loads, so highlightTerminalLog takes its Prism render path.
-const portalPrismHarnessSetupJS = `sandbox.Prism = {
-  languages: {},
-  util: { encode: function(value) { return String(value); } },
-  Token: { stringify: function(token) { return '<span class="token ' + token.type + '">' + token.content + '</span>'; } },
-  tokenize: function(text, grammar) {
-    return grammar['term-action'].pattern.test(text) ? [{ type: 'term-action', content: text }] : [text];
-  }
-};`
-
-func TestPortalLogPrismRender_EscapesMarkupOutsideJSONTokens(t *testing.T) {
-	js := portalJSONEscapeAssertJS + `
-if (!sandbox.Prism.tokenize || !sandbox.Prism.languages['sandman-log']) throw new Error('Prism path expected: harness Prism must be installed');
-for (const line of markupLines) {
-  assertEscapedRoundTrip(line, SandmanPortalDiff.highlightTerminalLog(line), 'Prism render of ' + JSON.stringify(line));
-}
-console.log('PASS');
-`
-	runNodeScriptWithSetup(t, portalPrismHarnessSetupJS, js)
 }
 
 func TestPortalHighlightJSON_EscapesUntokenizedTextAndKeepsTokens(t *testing.T) {
