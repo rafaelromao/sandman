@@ -1077,9 +1077,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 	emptyLateClock := filepath.Join(t.TempDir(), "empty-late-clock.sh")
 	if err := os.WriteFile(emptyLateClock, []byte("#!/bin/sh\nprintf '%s\\n' "+strconv.FormatInt(deadline.Add(30*time.Second).Unix(), 10)+"\n"), 0o700); err != nil {
 		t.Fatalf("write empty late clock: %v", err)
@@ -1156,9 +1154,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 	lateClock := filepath.Join(t.TempDir(), "late-clock.sh")
 	if err := os.WriteFile(lateClock, []byte("#!/bin/sh\nprintf '%s\\n' "+strconv.FormatInt(deadline.Add(time.Minute).Unix(), 10)+"\n"), 0o700); err != nil {
 		t.Fatalf("write late clock: %v", err)
@@ -1254,9 +1250,7 @@ func TestReviewWaitV1LateDaemonApprovalMustMatchConfirmedRequestAndHead(t *testi
 			bin := t.TempDir()
 			gh := filepath.Join(bin, "gh")
 			ghScript := "#!/bin/sh\nif [ \"$1\" = \"pr\" ] && [ \"$2\" = \"view\" ]; then\n  printf '%s\\n' '" + string(view) + "'\n  exit 0\nfi\nif [ \"$1\" = \"api\" ] && [ \"$2\" = \"repos/owner/repo/issues/42/comments\" ]; then\n  printf '%s\\n' '" + string(issueComments) + "'\n  exit 0\nfi\nif [ \"$1\" = \"api\" ]; then\n  printf '%s\\n' '[]'\n  exit 0\nfi\nexit 2\n"
-			if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-				t.Fatalf("write gh shim: %v", err)
-			}
+			writeAttributedGH(t, gh, ghScript)
 			lateClock := filepath.Join(t.TempDir(), "late-clock.sh")
 			if err := os.WriteFile(lateClock, []byte("#!/bin/sh\nprintf '%s\\n' "+strconv.FormatInt(lateAt.Unix(), 10)+"\n"), 0o700); err != nil {
 				t.Fatalf("write late clock: %v", err)
@@ -1690,9 +1684,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
 	})
@@ -1735,9 +1727,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -1785,9 +1775,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -1849,9 +1837,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	first := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -1903,9 +1889,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -1946,9 +1930,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -1992,9 +1974,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -2035,9 +2015,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -2075,9 +2053,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -2114,9 +2090,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -2163,9 +2137,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
@@ -2284,9 +2256,7 @@ if [ "$1" = "api" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(gh, []byte(ghScript), 0o700); err != nil {
-		t.Fatalf("write gh shim: %v", err)
-	}
+	writeAttributedGH(t, gh, ghScript)
 
 	result := runReviewWaitWithEnv(t, helper, requestFile, observer, true, map[string]string{
 		"PATH": bin + ":" + os.Getenv("PATH"),
