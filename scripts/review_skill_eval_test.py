@@ -34,7 +34,8 @@ with log.open("a") as f:
     login = pathlib.Path(os.environ["HOME"], ".claude", ".credentials.json")
     record = {"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args,
               "message": message[:200], "config": os.environ.get("OPENCODE_CONFIG_CONTENT", ""),
-              "claude_login": oct(login.stat().st_mode & 0o777) if login.exists() else None}
+              "claude_login": oct(login.stat().st_mode & 0o777) if login.exists() else None,
+              "opencode_key_present": bool(os.environ.get("OPENCODE_API_KEY"))}
     if mode == "production" and not grading:
         import subprocess
         record["skill"] = pathlib.Path(".agents/skills/sandman/code-review/SKILL.md").read_text()
@@ -47,6 +48,10 @@ if mode == "hang" and "run" in args and not grading:
     time.sleep(60)
 if mode == "limit":
     print(json.dumps({"type": "error", "error": {"type": "provider.free-limit", "message": "Free usage limit reached.", "status": 429}}))
+    sys.exit(1)
+if mode == "auth":
+    print(json.dumps({"type": "error", "error": {"type": "provider.auth",
+        "message": "rejected " + os.environ.get("OPENCODE_API_KEY", ""), "status": 401}}))
     sys.exit(1)
 if mode == "quota":
     print(json.dumps({"type": "error", "error": {"type": "provider.quota", "message": "Quota exceeded."}}))
@@ -357,6 +362,44 @@ class HarnessContractTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             self.run_cases("--import-host-credentials")
         self.assertIn("local runs only", str(raised.exception))
+
+    def test_opencode_key_is_opt_in_for_ci_smoke(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        os.environ["OPENCODE_API_KEY"] = "sentinel-fake-opencode-key"
+        code, _ = self.run_cases()
+        self.assertEqual(0, code)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertFalse(any(call["opencode_key_present"] for call in calls))
+        self.log.unlink()
+        code, _ = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        self.assertEqual(0, code)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual({False, True}, {call["grading"] for call in calls})
+        self.assertTrue(all(call["opencode_key_present"] for call in calls))
+
+    def test_authenticated_smoke_refuses_missing_key_or_other_suite(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        os.environ.pop("OPENCODE_API_KEY", None)
+        with self.assertRaises(SystemExit):
+            self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        os.environ["OPENCODE_API_KEY"] = "sentinel-fake-opencode-key"
+        with self.assertRaises(SystemExit):
+            self.run_cases("--use-opencode-api-key")
+        self.assertFalse(self.log.exists())
+
+    def test_authenticated_smoke_does_not_store_provider_error_messages(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        os.environ["OPENCODE_API_KEY"] = "sentinel-fake-opencode-key"
+        self.configure(FAKE_MODE="auth")
+        code, report = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        self.assertEqual(1, code)
+        self.assertTrue(all(result["status"] == "ERROR" for result in report["results"]))
+        traces = list((self.tmp / "suite-1").rglob("reviewer.json"))
+        self.assertTrue(traces)
+        for trace in traces:
+            data = trace.read_text()
+            self.assertIn("provider.auth", data)
+            self.assertNotIn("sentinel-fake-opencode-key", data)
 
     def make_source_repo(self):
         source = self.tmp / "source"

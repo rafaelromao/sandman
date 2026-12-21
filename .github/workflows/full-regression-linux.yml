@@ -3,6 +3,9 @@ name: Full Regression - Linux
 # Expensive release validation never runs on ordinary PRs.
 on:
   workflow_call:
+    secrets:
+      OPENCODE_API_KEY:
+        required: false
   workflow_dispatch:
   push:
     branches: [release-please--branches--main]
@@ -39,8 +42,8 @@ jobs:
   review-smoke:
     name: Release regression (review smoke)
     runs-on: ubuntu-latest
-    # Isolated code-review cases on the anonymous OpenCode free tier. A provider
-    # limit or a missing decision fails the job; rerun it when the limit resets.
+    # Use the repository key only on trusted release refs. PR validation remains anonymous.
+    # Authentication, provider limits and missing decisions still fail the release gate.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +54,16 @@ jobs:
           go-version-file: .go-version
       - name: Install the pinned OpenCode CLI
         run: npm install -g "@opencode/cli@$(jq -r '.providers.opencode.cli' scripts/release_scenarios.json)"
-      - name: Run reviewer and grader
+      - name: Run authenticated reviewer and grader
+        id: authenticated-review
+        if: >-
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release-please--branches--main')
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --use-opencode-api-key --timeout 600
+      - name: Run anonymous reviewer and grader
+        if: steps.authenticated-review.outcome == 'skipped'
         run: python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --timeout 600
       - name: Upload decisions and grades
         if: always()

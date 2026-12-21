@@ -212,6 +212,7 @@ class Runner:
         self.args = args
         self.output = args.output.resolve()
         self.credentials = None
+        self.opencode_api_key = os.environ.get("OPENCODE_API_KEY") if args.use_opencode_api_key else None
         self.claude_login = None
         self.cache_lock = threading.Lock()
         self.helper = None
@@ -277,6 +278,8 @@ class Runner:
     def home(self, root, config, model):
         """An isolated HOME for one model, with the shared skills and, locally, imported credentials."""
         env = {name: os.environ[name] for name in PASSTHROUGH_ENV if name in os.environ}
+        if self.opencode_api_key:
+            env["OPENCODE_API_KEY"] = self.opencode_api_key
         env["HOME"] = str(root)
         for kind in ("CONFIG", "DATA", "CACHE", "STATE"):
             env[f"XDG_{kind}_HOME"] = str(root / kind.lower())
@@ -338,7 +341,8 @@ class Runner:
             entry = dict(event=event.get("type"), tool=part.get("tool"), status=state.get("status"),
                          error=error.get("type"), http=error.get("status"),
                          retry_ms=error.get("retryAfterMs"))
-            if event.get("type") == "error":
+            if event.get("type") == "error" and not self.opencode_api_key:
+                # Provider messages may echo credentials, so omit them in authenticated runs.
                 # An opaque error type such as provider.unknown is undiagnosable without its message.
                 entry["message"] = str(error.get("message") or "")[:300]
             trace.append(entry)
@@ -565,6 +569,8 @@ def main(argv=None):
     parser.add_argument("--source-repo", default="", help="local clone used to seed the production repository cache")
     parser.add_argument("--opencode", default="opencode")
     parser.add_argument("--helper", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--use-opencode-api-key", action="store_true",
+                        help="authenticate the pinned CI smoke using OPENCODE_API_KEY")
     parser.add_argument("--import-host-credentials", action="store_true",
                         help="local only: import the host's OpenCode credentials for authenticated models")
     args = parser.parse_args(argv)
@@ -575,6 +581,13 @@ def main(argv=None):
         parser.error("CI requires the OpenCode free tier")
     if args.suite == "smoke" and (args.case or args.layer != "isolated"):
         parser.error("--suite smoke selects its own isolated cases")
+    if args.use_opencode_api_key:
+        if not (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")) or args.suite != "smoke":
+            parser.error("--use-opencode-api-key is only supported for the CI smoke suite")
+        if args.import_host_credentials:
+            parser.error("--use-opencode-api-key cannot be combined with --import-host-credentials")
+        if not os.environ.get("OPENCODE_API_KEY"):
+            parser.error("OPENCODE_API_KEY is required for authenticated Review Smoke")
     args.output = results_directory(args.output)
     print(f"results: {args.output}", flush=True)
     cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))

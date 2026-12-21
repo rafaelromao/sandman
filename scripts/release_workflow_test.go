@@ -1093,26 +1093,38 @@ func TestReleaseTierJobsRemainIndependent(t *testing.T) {
 	}
 }
 
-// Release CI runs only the review cases that pass with the anonymous free-tier
-// model; the rest are a local run with a frontier reviewer.
-func TestReviewSkillSmokeGatesReleaseWithoutCredentials(t *testing.T) {
+// Only the trusted release step may send the repository key to the pinned smoke.
+func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 	workflow := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml")
 	smoke := extractCIJob(t, workflow, "review-smoke")
-	for _, required := range []string{"--suite smoke", `npm install -g "@opencode/cli@$(`} {
-		if !strings.Contains(smoke, required) {
-			t.Errorf("review smoke missing %q", required)
+	before, anonymous, found := strings.Cut(smoke, "      - name: Run anonymous reviewer and grader\n")
+	if !found {
+		t.Fatal("review smoke must keep a separate anonymous step for PR validation")
+	}
+	for _, required := range []string{
+		"id: authenticated-review",
+		"(github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&",
+		"(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release-please--branches--main')",
+		"OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}",
+		"--suite smoke --use-opencode-api-key",
+		`npm install -g "@opencode/cli@$(`,
+	} {
+		if !strings.Contains(before, required) {
+			t.Errorf("authenticated review smoke missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"secrets", "--model", "--import-host-credentials", "needs:", "--layer"} {
+	if !strings.Contains(anonymous, "if: steps.authenticated-review.outcome == 'skipped'") ||
+		!strings.Contains(anonymous, "--suite smoke") || strings.Contains(anonymous, "OPENCODE_API_KEY") ||
+		strings.Contains(anonymous, "--use-opencode-api-key") {
+		t.Error("anonymous review smoke must run without the key and only when authenticated smoke was skipped")
+	}
+	for _, forbidden := range []string{"--model", "--import-host-credentials", "needs:", "--layer", "continue-on-error", "|| true"} {
 		if strings.Contains(smoke, forbidden) {
-			t.Errorf("review smoke must run the default free-tier suite without credentials: found %q", forbidden)
+			t.Errorf("review smoke must keep the pinned model and fail closed: found %q", forbidden)
 		}
 	}
-	// A failed, skipped or cancelled smoke, or a timeout or provider limit inside it, is never a pass.
-	for _, masking := range []string{"continue-on-error", "||"} {
-		if strings.Contains(smoke, masking) {
-			t.Errorf("review smoke must not hide a failed run: found %q", masking)
-		}
+	if strings.Count(workflow, "secrets.OPENCODE_API_KEY") != 1 {
+		t.Error("only the authenticated review step may receive the key")
 	}
 	gate := extractCIJob(t, workflow, "release-gate")
 	for _, required := range []string{"REVIEW_SMOKE_RESULT: ${{ needs.review-smoke.result }}", `test "$REVIEW_SMOKE_RESULT" = success`} {
@@ -1120,8 +1132,14 @@ func TestReviewSkillSmokeGatesReleaseWithoutCredentials(t *testing.T) {
 			t.Errorf("release gate must require the review smoke to succeed: missing %q", required)
 		}
 	}
-	if strings.Contains(readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml"), "review_skill_eval") {
-		t.Error("PR release validation must reach the review evaluations only through the release regression workflow")
+	validation := readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml")
+	if strings.Contains(validation, "review_skill_eval") || strings.Contains(validation, "secrets:") {
+		t.Error("PR release validation must use the reusable workflow without forwarding provider secrets")
+	}
+	release := readRepositoryFile(t, "../.github/workflows/release.yml")
+	if !strings.Contains(extractCIJob(t, release, "regression"), "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}") ||
+		strings.Count(release, "secrets.OPENCODE_API_KEY") != 1 {
+		t.Error("publication must forward only the OpenCode secret to its regression job")
 	}
 }
 
@@ -1173,7 +1191,11 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 func TestHostedProviderValidationIsLocalOnly(t *testing.T) {
 	for _, path := range []string{"go.yml", "full-regression-linux.yml", "release-regression-tier.yml", "release.yml", "pr-release-validation.yml"} {
 		source := readRepositoryFile(t, "../.github/workflows/"+path)
-		for _, forbidden := range []string{"secrets.OPENCODE_API_KEY", "secrets.CLAUDE_CODE_OAUTH_TOKEN", "run_claude:", "tier: local-live", "tier: live", "tier: claude"} {
+		forbiddenValues := []string{"secrets.CLAUDE_CODE_OAUTH_TOKEN", "run_claude:", "tier: local-live", "tier: live", "tier: claude"}
+		if path != "full-regression-linux.yml" && path != "release.yml" {
+			forbiddenValues = append(forbiddenValues, "secrets.OPENCODE_API_KEY")
+		}
+		for _, forbidden := range forbiddenValues {
 			if strings.Contains(source, forbidden) {
 				t.Errorf("%s must not select or authenticate a live provider: %s", path, forbidden)
 			}
