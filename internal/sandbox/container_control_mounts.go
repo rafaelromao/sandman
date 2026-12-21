@@ -66,6 +66,10 @@ func controlPathMounts(absRepo, worktreeDir string) ([]string, error) {
 		// repository.
 		return mounts, nil
 	}
+	// The nested mount lasts as long as the container because Sandman never
+	// removes the worktree base, only the worktrees inside it. A base removed
+	// and recreated while the container runs would show through the read-only
+	// .sandman mount instead.
 	if err := os.MkdirAll(worktrees, 0o755); err != nil {
 		return nil, fmt.Errorf("create worktree directory %s: %w", worktrees, err)
 	}

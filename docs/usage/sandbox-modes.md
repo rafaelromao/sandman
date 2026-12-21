@@ -25,7 +25,7 @@ sandman run --sandbox podman 42 43   # default
 sandman run --sandbox docker 42 43
 ```
 
-In container mode, each `AgentRun` executes inside a Docker or Podman container. Sandman manages a pool of containers per batch, each hosting one or more worktrees. The repository root is bind-mounted at `/workspace` inside every container (`<repo>:/workspace` in `internal/sandbox/container.go`), so container isolation does not hide sibling worktrees or repo-local `.sandman/` state from other runs. The mount is writable except for `.git/hooks/` and `.sandman/`, which are read-only. The worktree directory (`worktree_dir`, by default `.sandman/worktrees/`) is mounted writable over `.sandman/`. See the [container trust boundary](../../SECURITY.md#container-trust-boundary) for what stays writable and why.
+In container mode, each `AgentRun` executes inside a Docker or Podman container. Sandman manages a pool of containers per batch, each hosting one or more worktrees. The repository root is bind-mounted at `/workspace` inside every container (`<repo>:/workspace` in `internal/sandbox/container.go`), so container isolation does not hide sibling worktrees or repo-local `.sandman/` state from other runs. The mount is writable except for `.git/hooks/` and `.sandman/`, which are mounted read-only when they are real directories. The worktree directory (`worktree_dir`, by default `.sandman/worktrees/`) is mounted writable over `.sandman/`. See the [container trust boundary](../../SECURITY.md#container-trust-boundary) for what stays writable and why.
 
 ### Container scheduling
 

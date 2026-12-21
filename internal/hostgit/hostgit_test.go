@@ -54,9 +54,47 @@ func TestCommandContextPrefixesHardeningOptionsAndHonorsCancellation(t *testing.
 	}
 }
 
-// A repository the agent could write to names hooks in both places Git looks:
-// the default hooks directory and core.hooksPath. Neither may run, and neither
-// may an fsmonitor command from the repository's configuration.
+func TestCommandDisablesEachHookDefinedInConfiguration(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "hook.Agent=odd name.command", "true")
+	git(t, repo, "config", "hook.second.event", "post-checkout")
+	want := []string{
+		"--config-env=hook.Agent=odd name.enabled=SANDMAN_HOSTGIT_HOOK_ENABLED",
+		"--config-env=hook.second.enabled=SANDMAN_HOSTGIT_HOOK_ENABLED",
+	}
+
+	for name, cmd := range map[string]*exec.Cmd{
+		"dir":       Command(repo, "status"),
+		"-C option": Command("", "-C", repo, "status"),
+		"context":   CommandContext(t.Context(), repo, "status"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := cmd.Args[1+len(wantHardening) : 1+len(wantHardening)+len(want)]
+			if !slices.Equal(got, want) {
+				t.Fatalf("options between the hardening and the subcommand = %q, want %q", got, want)
+			}
+			if !slices.Contains(cmd.Env, "SANDMAN_HOSTGIT_HOOK_ENABLED=false") {
+				t.Fatal("environment lacks SANDMAN_HOSTGIT_HOOK_ENABLED=false")
+			}
+		})
+	}
+
+	for name, cmd := range map[string]*exec.Cmd{
+		"outside a repository": Command(t.TempDir(), "status"),
+		"read-only subcommand": Command(repo, "rev-parse", "HEAD"),
+	} {
+		if got := cmd.Args[1+len(wantHardening)]; got == want[0] || cmd.Env != nil {
+			t.Errorf("%s: option %q, environment set %v; want neither", name, got, cmd.Env != nil)
+		}
+	}
+}
+
+// A repository the agent could write to names hooks in every place Git looks:
+// the default hooks directory, core.hooksPath and, from Git 2.54, hooks
+// defined in configuration. None may run, and neither may an fsmonitor command
+// from the repository's configuration. Plain git runs them first, to show
+// that each one would run.
 func TestCommandRunsNoRepositoryHookOrFsmonitor(t *testing.T) {
 	repo := t.TempDir()
 	markers := t.TempDir()
@@ -72,26 +110,67 @@ func TestCommandRunsNoRepositoryHookOrFsmonitor(t *testing.T) {
 	fsmonitor := filepath.Join(t.TempDir(), "fsmonitor")
 	writeMarkerScript(t, fsmonitor, filepath.Join(markers, "fsmonitor"), 1)
 	git(t, repo, "config", "core.fsmonitor", fsmonitor)
+	// The name holds the characters a -c option cannot express.
+	configHook := filepath.Join(t.TempDir(), "config-hook")
+	writeMarkerScript(t, configHook, filepath.Join(markers, "config-hook"), 0)
+	git(t, repo, "config", "hook.Agent=odd name.command", configHook)
+	for _, event := range []string{"post-checkout", "reference-transaction"} {
+		git(t, repo, "config", "--add", "hook.Agent=odd name.event", event)
+	}
 
+	plain := func(args ...string) *exec.Cmd {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		return cmd
+	}
+	ran := runRepositoryCommands(t, repo, planted, markers, "plain", plain)
+	for _, want := range []string{"default-post-checkout", "configured-post-checkout", "fsmonitor"} {
+		if !slices.Contains(ran, want) {
+			t.Fatalf("plain git ran %q, want %s too: the test cannot show it is disabled", ran, want)
+		}
+	}
+	if !slices.Contains(ran, "config-hook") {
+		t.Logf("this Git does not run hooks defined in configuration")
+	}
+
+	hardened := func(args ...string) *exec.Cmd { return Command(repo, args...) }
+	for _, name := range runRepositoryCommands(t, repo, planted, markers, "hardened", hardened) {
+		t.Errorf("repository command ran: %s", name)
+	}
+}
+
+// runRepositoryCommands checks out a branch and reads the status, first with
+// the default hooks directory and then with core.hooksPath set to planted, and
+// returns the markers the repository's commands left, clearing them.
+func runRepositoryCommands(t *testing.T, repo, planted, markers, prefix string, command func(args ...string) *exec.Cmd) []string {
+	t.Helper()
 	run := func(args ...string) {
 		t.Helper()
-		if out, err := Command(repo, args...).CombinedOutput(); err != nil {
+		if out, err := command(args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %q: %v\n%s", args, err, out)
 		}
 	}
-	run("checkout", "-q", "-b", "default-hooks")
+	unset := exec.Command("git", "config", "--unset-all", "core.hooksPath")
+	unset.Dir = repo
+	_ = unset.Run() // exits 5 when it is not set
+	run("checkout", "-q", "-b", prefix+"-default-hooks")
 	run("status", "--porcelain")
 	git(t, repo, "config", "core.hooksPath", planted)
-	run("checkout", "-q", "-b", "configured-hooks")
+	run("checkout", "-q", "-b", prefix+"-configured-hooks")
 	run("status", "--porcelain")
 
 	entries, err := os.ReadDir(markers)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var ran []string
 	for _, entry := range entries {
-		t.Errorf("repository command ran: %s", entry.Name())
+		ran = append(ran, entry.Name())
+		if err := os.Remove(filepath.Join(markers, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return ran
 }
 
 func git(t *testing.T, dir string, args ...string) {

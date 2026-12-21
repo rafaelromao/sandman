@@ -16,8 +16,10 @@ import (
 var repositoryHooks = []string{"post-checkout", "post-merge", "reference-transaction"}
 
 // plantRepositoryCommands installs marker-writing hooks in the repository's
-// default hooks directory, or in a directory core.hooksPath names, plus a
-// core.fsmonitor command. It returns the directory the markers appear in.
+// default hooks directory, or in a directory core.hooksPath names, plus a hook
+// defined in configuration (Git 2.54) and a core.fsmonitor command. Plain git
+// runs them first, so a missing marker later means Sandman disabled them. It
+// returns the directory the markers appear in, empty.
 func plantRepositoryCommands(t *testing.T, repo string, viaHooksPath bool) string {
 	t.Helper()
 	markers := t.TempDir()
@@ -35,6 +37,30 @@ func plantRepositoryCommands(t *testing.T, repo string, viaHooksPath bool) strin
 	fsmonitor := filepath.Join(t.TempDir(), "fsmonitor")
 	writeMarkerScript(t, fsmonitor, filepath.Join(markers, "fsmonitor"), 1)
 	runGit(t, repo, "config", "core.fsmonitor", fsmonitor)
+	configHook := filepath.Join(t.TempDir(), "config-hook")
+	writeMarkerScript(t, configHook, filepath.Join(markers, "config-hook"), 0)
+	runGit(t, repo, "config", "hook.agent.command", configHook)
+	for _, hook := range repositoryHooks {
+		runGit(t, repo, "config", "--add", "hook.agent.event", hook)
+	}
+
+	runGit(t, repo, "update-ref", "refs/sandman-control", "HEAD")
+	runGit(t, repo, "status", "--porcelain")
+	runGit(t, repo, "update-ref", "-d", "refs/sandman-control")
+	for _, want := range []string{"reference-transaction", "fsmonitor"} {
+		if _, err := os.Stat(filepath.Join(markers, want)); err != nil {
+			t.Fatalf("plain git did not run the planted %s, so the test cannot show it is disabled: %v", want, err)
+		}
+	}
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(markers, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return markers
 }
 

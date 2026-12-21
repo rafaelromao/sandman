@@ -112,12 +112,12 @@ func TestContainerRuntimeStartCreatesMissingHooksAndWorktreeDirectories(t *testi
 func TestContainerRuntimeStartMountsConfiguredWorktreeDirectoryAtItsResolvedPath(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		worktreeDir func(repo string) string
+		worktreeDir func(t *testing.T, repo string) string
 		wantRel     string
 	}{
-		{"relative", func(string) string { return ".sandman/runs" }, ".sandman/runs"},
-		{"absolute", func(repo string) string { return filepath.Join(repo, ".sandman", "runs") }, ".sandman/runs"},
-		{"symlink into .sandman", func(repo string) string {
+		{"relative", func(*testing.T, string) string { return ".sandman/runs" }, ".sandman/runs"},
+		{"absolute", func(_ *testing.T, repo string) string { return filepath.Join(repo, ".sandman", "runs") }, ".sandman/runs"},
+		{"symlink into .sandman", func(t *testing.T, repo string) string {
 			if err := os.MkdirAll(filepath.Join(repo, ".sandman", "real"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestContainerRuntimeStartMountsConfiguredWorktreeDirectoryAtItsResolvedPath
 		t.Run(tc.name, func(t *testing.T) {
 			repo := controlRepo(t)
 
-			mounts := volumeMounts(mustStartRunArgs(t, repo, StartOptions{WorktreeDir: tc.worktreeDir(repo)}))
+			mounts := volumeMounts(mustStartRunArgs(t, repo, StartOptions{WorktreeDir: tc.worktreeDir(t, repo)}))
 
 			want := resolvedPath(t, repo) + "/" + tc.wantRel + ":/workspace/" + tc.wantRel
 			if !slices.Contains(mounts, want) || !slices.Contains(mounts, repo+"/.sandman:/workspace/.sandman:ro") {
@@ -158,11 +158,11 @@ func TestContainerRuntimeStartMountsWorktreesWritableForRepositoryReachedThrough
 func TestContainerRuntimeStartAddsNoWorktreeMountOutsideSandmanDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		worktreeDir func(repo string) string
+		worktreeDir func(t *testing.T, repo string) string
 	}{
-		{"inside the repository", func(string) string { return "worktrees" }},
-		{"outside the repository", func(string) string { return filepath.Join(t.TempDir(), "worktrees") }},
-		{"symlink out of .sandman", func(repo string) string {
+		{"inside the repository", func(*testing.T, string) string { return "worktrees" }},
+		{"outside the repository", func(t *testing.T, _ string) string { return filepath.Join(t.TempDir(), "worktrees") }},
+		{"symlink out of .sandman", func(t *testing.T, repo string) string {
 			if err := os.Mkdir(filepath.Join(repo, "elsewhere"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestContainerRuntimeStartAddsNoWorktreeMountOutsideSandmanDirectory(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := controlRepo(t)
-			worktreeDir := tc.worktreeDir(repo)
+			worktreeDir := tc.worktreeDir(t, repo)
 
 			mounts := volumeMounts(mustStartRunArgs(t, repo, StartOptions{WorktreeDir: worktreeDir}))
 
@@ -206,14 +206,14 @@ func TestContainerRuntimeStartLeavesSandmanWritableWhenItIsTheWorktreeDirectory(
 func TestContainerRuntimeStartSkipsHooksMountUnlessHooksIsARealDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		plant func(hooks string) error
+		plant func(t *testing.T, hooks string) error
 	}{
-		{"file", func(hooks string) error { return os.WriteFile(hooks, nil, 0o644) }},
-		{"symlink", func(hooks string) error { return os.Symlink(t.TempDir(), hooks) }},
+		{"file", func(_ *testing.T, hooks string) error { return os.WriteFile(hooks, nil, 0o644) }},
+		{"symlink", func(t *testing.T, hooks string) error { return os.Symlink(t.TempDir(), hooks) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := controlRepo(t)
-			if err := tc.plant(filepath.Join(repo, ".git", "hooks")); err != nil {
+			if err := tc.plant(t, filepath.Join(repo, ".git", "hooks")); err != nil {
 				t.Fatal(err)
 			}
 
@@ -231,16 +231,18 @@ func TestContainerRuntimeStartSkipsHooksMountUnlessHooksIsARealDirectory(t *test
 func TestContainerRuntimeStartProtectsOnlyRealControlDirectories(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		plant func(path string) error
+		plant func(t *testing.T, path string) error
 	}{
-		{"missing", func(string) error { return nil }},
-		{"file", func(path string) error { return os.WriteFile(path, []byte("gitdir: /elsewhere\n"), 0o644) }},
-		{"symlink", func(path string) error { return os.Symlink(t.TempDir(), path) }},
+		{"missing", func(*testing.T, string) error { return nil }},
+		{"file", func(_ *testing.T, path string) error {
+			return os.WriteFile(path, []byte("gitdir: /elsewhere\n"), 0o644)
+		}},
+		{"symlink", func(t *testing.T, path string) error { return os.Symlink(t.TempDir(), path) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
 			for _, dir := range []string{".git", ".sandman"} {
-				if err := tc.plant(filepath.Join(repo, dir)); err != nil {
+				if err := tc.plant(t, filepath.Join(repo, dir)); err != nil {
 					t.Fatal(err)
 				}
 			}
