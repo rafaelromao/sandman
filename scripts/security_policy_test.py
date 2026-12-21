@@ -1,8 +1,8 @@
 import datetime
 import json
 import unittest
-from security_policy import PolicyError, expiry_warning, validate
-from security_testkit import Workspace
+from security_policy import GUIDE, PolicyError, expiry_warning, validate
+from security_testkit import ROOT, Workspace
 
 TODAY = datetime.date(2026, 1, 1)
 FINGERPRINT = "a" * 40 + ":fixture.txt:generic-api-key:1"
@@ -103,6 +103,14 @@ class ExpiryWarningTest(unittest.TestCase):
         warning = expiry_warning([quiet, soon], TODAY).splitlines()
         self.assertTrue(warning[0].startswith("::warning::1 security exception(s)"), warning)
         self.assertEqual(warning[1:], ["  exception 2 (" + soon["fingerprint"] + ") expires on 2026-01-02, in 1 day(s)"])
+
+
+class GuideTest(unittest.TestCase):
+    def test_every_message_points_at_an_existing_heading(self):
+        path, anchor = GUIDE.split("#")
+        self.assertEqual((path, anchor), ("docs/development/testing.md", "secret-scan-exceptions"))
+        lines = (ROOT / path).read_text().splitlines()
+        self.assertTrue("### Secret scan exceptions" in lines, f"{path} has no '### Secret scan exceptions' heading for #{anchor}")
 
 
 class GatePolicyTest(unittest.TestCase):
