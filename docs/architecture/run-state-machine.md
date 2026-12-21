@@ -759,7 +759,10 @@ reference (the work item is Implemented). A Run that reports its work item
 already resolved also finishes `success` without a merge of its own: when the
 verification oracle confirms the work against the Base branch, or when the
 oracle abstains and no open pull request exists for the branch, in which case
-the agent's report stands. Sandman does not read the work item's
+the agent's report stands. The oracle runs the work item's `go test -run`
+acceptance-criteria bullets where the Run's agent ran, inside the container in
+container sandbox modes, and never through a shell on the host; it abstains
+when one of those bullets is more than that one plain command. Sandman does not read the work item's
 GitHub state at that decision, so a prerequisite kept open by the team's
 delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.

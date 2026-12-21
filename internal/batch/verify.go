@@ -72,8 +72,9 @@ type Oracle interface {
 }
 
 // VerifyInput is the per-run context every oracle reads. WorkDir is
-// the working tree to use for shell-out oracles (Decision); the rest
-// is metadata fetched by the orchestrator before the chain runs.
+// the working tree PreFilter reads git refs from, Sandbox is where the
+// Decision oracle may run commands; the rest is metadata fetched by the
+// orchestrator before the chain runs.
 // PreFilter / CheapGate / Decision are the three oracles; eliding a
 // slot requires passing `&fakeOracle{outcome: OracleAbstain}` rather
 // than nil, since the RunVerifyPath chain slice hard-codes every
@@ -106,9 +107,10 @@ type VerifyPathFunc func(VerifyInput) (VerifyOutcome, []OracleCheck)
 
 // DefaultVerifyPath returns a VerifyPathFunc that wires the three
 // oracles with their default constructors in chain order (PreFilter →
-// CheapGate → Decision). Decision needs a working tree; the default
-// runner uses the default Decision shell runner. Tests that want to
-// drive the chain in isolation build their own VerifyPathFunc instead.
+// CheapGate → Decision). The default Decision oracle runs commands only
+// through VerifyInput.Sandbox, and never through a shell on the host.
+// Tests that want to drive the chain in isolation build their own
+// VerifyPathFunc instead.
 func DefaultVerifyPath() VerifyPathFunc {
 	return func(in VerifyInput) (VerifyOutcome, []OracleCheck) {
 		if in.PreFilter == nil {

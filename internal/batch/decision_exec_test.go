@@ -458,3 +458,77 @@ func TestDecisionOracle_ContainerModeHasNoHostFallback(t *testing.T) {
 		t.Errorf(".git pointer after the failed exec = %q, want host paths restored (%q)", got, hostPointer)
 	}
 }
+
+// unknownSandbox is a sandbox kind the Decision oracle has no rule for.
+type unknownSandbox struct{ sandbox.Sandbox }
+
+// The oracle runs a bullet only where it knows the Run's agent ran. With no
+// sandbox, or one it cannot place, nothing runs anywhere.
+func TestDecisionOracle_UnknownExecutionPlaceRunsNothing(t *testing.T) {
+	var nilWorktree *sandbox.WorktreeSandbox
+	var nilContainer *sandbox.ContainerSandbox
+	for _, tc := range []struct {
+		name string
+		sb   sandbox.Sandbox
+	}{
+		{"no sandbox", nil},
+		{"nil worktree sandbox", nilWorktree},
+		{"nil container sandbox", nilContainer},
+		{"unknown sandbox kind", unknownSandbox{}},
+		{"sandbox wrapped by another type", unknownSandbox{Sandbox: sandbox.NewWorktreeSandbox(t.TempDir(), t.TempDir(), "42-fix-bug", "main")}},
+		{"worktree sandbox without a worktree directory", sandbox.NewWorktreeSandbox(t.TempDir(), "", "", "main")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakes := newACProcessFakes(t)
+
+			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
+				Context: t.Context(),
+				Issue:   acIssue("go test -run TestA ./internal/a/..."),
+				Sandbox: tc.sb,
+				WorkDir: t.TempDir(),
+			})
+
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if out != OracleNoSignal || check.Details["reason"] != "no-execution-place" {
+				t.Errorf("outcome = %v, details = %+v, want OracleNoSignal with reason no-execution-place", out, check.Details)
+			}
+			if got := fakes.goCalls(); len(got) != 0 {
+				t.Errorf("go invocations = %+v, want none", got)
+			}
+			if got := fakes.runtimeCalls(); len(got) != 0 {
+				t.Errorf("container runtime invocations = %q, want none", got)
+			}
+			if fakes.shellStarted() {
+				t.Error("a shell was started without a known execution place")
+			}
+		})
+	}
+}
+
+// A VerifyInput without a Context still runs: the oracle falls back to a
+// background context, as the runner it replaces did.
+func TestDecisionOracle_NilContextRuns(t *testing.T) {
+	t.Run("worktree mode", func(t *testing.T) {
+		fakes := newACProcessFakes(t)
+		out, _, err := (&DecisionOracle{}).Run(VerifyInput{Issue: acIssue("go test -run TestA ./..."), Sandbox: worktreeSandboxAt(t)})
+		if err != nil || out != OracleVerified {
+			t.Fatalf("outcome = %v, err = %v, want OracleVerified", out, err)
+		}
+		if got := len(fakes.goCalls()); got != 1 {
+			t.Errorf("go invocations = %d, want 1", got)
+		}
+	})
+	t.Run("container mode", func(t *testing.T) {
+		fakes := newACProcessFakes(t)
+		sb, _, _ := containerSandboxAt(t, fakeRuntimeBinary)
+		out, _, err := (&DecisionOracle{}).Run(VerifyInput{Issue: acIssue("go test -run TestA ./..."), Sandbox: sb})
+		if err != nil || out != OracleVerified {
+			t.Fatalf("outcome = %v, err = %v, want OracleVerified", out, err)
+		}
+		if got := len(fakes.runtimeCalls()); got != 1 {
+			t.Errorf("container runtime invocations = %d, want 1", got)
+		}
+	})
+}

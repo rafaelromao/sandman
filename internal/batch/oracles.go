@@ -180,8 +180,15 @@ type DecisionOracle struct {
 //
 //   - No `## Acceptance criteria` section → OracleNoSignal.
 //   - AC section present but no parseable `go test -run` lines → OracleNoSignal.
+//   - Any `go test -run` line outside the accepted grammar (see
+//     ParseGoTestLine) → OracleNoSignal, and no line runs.
+//   - No place where the lines may run (see decisionRunnerFor) →
+//     OracleNoSignal.
 //   - All lines pass (exit 0) → OracleVerified.
 //   - Any line fails (exit non-zero) → OracleFailed.
+//
+// A line is never handed to a shell on the host: it runs as the argument
+// vector ParseGoTestLine returns.
 func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) {
 	if in.Issue == nil {
 		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-issue"}}, nil
@@ -204,10 +211,17 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	if runner == nil {
 		runner = decisionRunnerFor(in.Sandbox)
 	}
+	if runner == nil {
+		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-execution-place"}}, nil
+	}
+	ctx := in.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ran := 0
 	for i, line := range lines {
 		ran++
-		out, err := runner(in.Context, commands[i])
+		out, err := runner(ctx, commands[i])
 		if err != nil {
 			return OracleFailed, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines), "failed": line, "output": truncate(out, 512)}}, fmt.Errorf("decision line %q: %w", line, err)
 		}
@@ -216,18 +230,29 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 }
 
 // decisionRunnerFor returns the runner that executes acceptance-criteria
-// commands where sb's agent ran.
+// commands where sb's agent ran: on the host, in the worktree, for a
+// WorktreeSandbox, and inside the container for a ContainerSandbox. It
+// returns nil for anything else (no sandbox, a nil one, a kind it has no rule
+// for, a worktree sandbox without a directory): the oracle then runs nothing,
+// so an unrecognised sandbox can never mean "run it on the host".
 func decisionRunnerFor(sb sandbox.Sandbox) func(context.Context, []string) (string, error) {
 	switch sb := sb.(type) {
+	case *sandbox.WorktreeSandbox:
+		if sb == nil || sb.WorkDir() == "" {
+			return nil
+		}
+		return func(ctx context.Context, argv []string) (string, error) {
+			return runGoInWorktree(ctx, sb.WorkDir(), argv)
+		}
 	case *sandbox.ContainerSandbox:
+		if sb == nil {
+			return nil
+		}
 		return func(ctx context.Context, argv []string) (string, error) {
 			return runInContainer(ctx, sb, argv)
 		}
 	default:
-		worktree := sb.(*sandbox.WorktreeSandbox)
-		return func(ctx context.Context, argv []string) (string, error) {
-			return runGoInWorktree(ctx, worktree.WorkDir(), argv)
-		}
+		return nil
 	}
 }
 
@@ -247,7 +272,9 @@ func runInContainer(ctx context.Context, sb *sandbox.ContainerSandbox, argv []st
 	return buf.String(), errors.Join(execErr, sb.RestoreHostPaths())
 }
 
-// runGoInWorktree starts the `go` program itself, never a shell, in dir.
+// runGoInWorktree starts the `go` program itself, never a shell, in dir, with
+// the arguments of argv. argv[0] is always "go": ParseGoTestLine accepts no
+// other program.
 func runGoInWorktree(ctx context.Context, dir string, argv []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", argv[1:]...)
 	cmd.Dir = dir
