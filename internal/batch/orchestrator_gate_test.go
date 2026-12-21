@@ -214,7 +214,7 @@ func writeInformalRespondedClassification(t *testing.T, workDir, body string) {
 		t.Fatalf("encode informal feedback body: %v", err)
 	}
 	topLevel := `[{"id":"issuecomment-2001","source":"top_level","response_timestamp":"1970-01-01T00:20:00Z","head_status":"current","url":"https://github.com/owner/repo/pull/17#issuecomment-2001","body":` + string(rawBody) + `}]`
-	classification := `{"protocol":"review-classification/v1","request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"observed_head_sha":"current-sha","request_state":"active","decision":"responded","window":{"start":"1970-01-01T00:16:40Z","end":null,"deadline_at":"unix:2800","deadline_unix_seconds":2800,"next_trigger":null},"response_counts":{"top_level":1,"formal_reviews":0,"inline_comments":0},"sources":{"top_level":` + topLevel + `,"formal_reviews":[],"inline_comments":[]},"formal":{"decision":"none","approval_evidence":[],"ambiguous_approval_evidence":[],"requested_changes":[]},"boundary_evidence":{"request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"sources":{"top_level":` + topLevel + `,"formal_reviews":[],"inline_comments":[]}}}`
+	classification := `{"protocol":"review-classification/v1","request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"observed_head_sha":"current-sha","request_state":"active","author_access":"write","decision":"responded","window":{"start":"1970-01-01T00:16:40Z","end":null,"deadline_at":"unix:2800","deadline_unix_seconds":2800,"next_trigger":null},"response_counts":{"top_level":1,"formal_reviews":0,"inline_comments":0},"sources":{"top_level":` + topLevel + `,"formal_reviews":[],"inline_comments":[]},"formal":{"decision":"none","approval_evidence":[],"ambiguous_approval_evidence":[],"requested_changes":[]},"boundary_evidence":{"request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"sources":{"top_level":` + topLevel + `,"formal_reviews":[],"inline_comments":[]}}}`
 	state, err := os.ReadFile(statePath)
 	if err != nil {
 		t.Fatalf("read review state: %v", err)
@@ -244,7 +244,7 @@ func writeFormalChangesRequestedClassification(t *testing.T, workDir, headStatus
 	if err := os.WriteFile(requestPath, []byte(requestText), 0o600); err != nil {
 		t.Fatalf("write classified review request: %v", err)
 	}
-	classification := strings.ReplaceAll(`{"protocol":"review-classification/v1","request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"observed_head_sha":"current-sha","request_state":"active","decision":"changes_requested","window":{"start":"1970-01-01T00:16:40Z","end":null,"deadline_at":"unix:2800","deadline_unix_seconds":2800,"next_trigger":null},"response_counts":{"top_level":0,"formal_reviews":1,"inline_comments":0},"sources":{"top_level":[],"formal_reviews":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}],"inline_comments":[]},"formal":{"decision":"changes_requested","approval_evidence":[],"ambiguous_approval_evidence":[],"requested_changes":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}]},"boundary_evidence":{"request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"sources":{"top_level":[],"formal_reviews":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}],"inline_comments":[]}}}`, "HEAD_STATUS", headStatus)
+	classification := strings.ReplaceAll(`{"protocol":"review-classification/v1","request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"observed_head_sha":"current-sha","request_state":"active","author_access":"write","decision":"changes_requested","window":{"start":"1970-01-01T00:16:40Z","end":null,"deadline_at":"unix:2800","deadline_unix_seconds":2800,"next_trigger":null},"response_counts":{"top_level":0,"formal_reviews":1,"inline_comments":0},"sources":{"top_level":[],"formal_reviews":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}],"inline_comments":[]},"formal":{"decision":"changes_requested","approval_evidence":[],"ambiguous_approval_evidence":[],"requested_changes":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}]},"boundary_evidence":{"request":{"repository":"owner/repo","pull_request":17,"head_sha":"current-sha","trigger_id":"https://github.com/owner/repo/pull/17#issuecomment-1001","trigger_prefix":"/sandman review","trigger_created_at":"1970-01-01T00:16:40Z","deadline_at":"unix:2800","deadline_unix_seconds":2800},"sources":{"top_level":[],"formal_reviews":[{"id":"review-2001","source":"formal_review","state":"CHANGES_REQUESTED","response_timestamp":"1970-01-01T00:20:00Z","head_status":"HEAD_STATUS","commit_id":"HEAD_COMMIT"}],"inline_comments":[]}}}`, "HEAD_STATUS", headStatus)
 	classification = strings.ReplaceAll(classification, "HEAD_COMMIT", map[string]string{"current": "current-sha", "stale": "stale-sha"}[headStatus])
 	state, err := os.ReadFile(statePath)
 	if err != nil {
@@ -348,6 +348,7 @@ func writeRespondedApprovalForCanonicalRequest(t *testing.T, workDir string, prN
 	classification["request"] = requestPayload
 	classification["observed_head_sha"] = request.HeadSHA
 	classification["request_state"] = "active"
+	classification[reviewAuthorAccessKey] = reviewAuthorAccessMarker
 	classification["decision"] = "approved"
 	window, ok := classification["window"].(map[string]any)
 	if !ok {
@@ -1628,6 +1629,7 @@ func TestRetainedReviewClassificationOutcomeRequiresCurrentFormalApproval(t *tes
 				Decision:       "approved",
 				FormalDecision: "approved",
 				Raw: map[string]any{
+					reviewAuthorAccessKey: reviewAuthorAccessMarker,
 					"formal": map[string]any{
 						"approval_evidence": []any{map[string]any{
 							"state":       "APPROVED",
@@ -3028,6 +3030,7 @@ func writeRetainedCurrentHeadApproval(t *testing.T, workDir string) {
       },
       "observed_head_sha": "current-sha",
       "request_state": "active",
+      "author_access": "write",
       "decision": "approved",
       "window": {
         "start": "2026-08-13T10:00:00Z",

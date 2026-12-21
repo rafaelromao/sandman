@@ -1,7 +1,10 @@
 #!/bin/sh
 
 # review-observe-v1 gathers the response surfaces without deciding whether a
-# response is approval, requested changes, or actionable feedback.
+# response is approval, requested changes, or actionable feedback. A response
+# enters the classification only when its author has write access to the
+# repository; every other response is listed, without its body, in
+# classification.ignored_responses.
 
 set -u
 
@@ -118,6 +121,9 @@ view_file=$tmp_dir/view.json
 publication_comments_file=$tmp_dir/publication-comments.json
 reviews_file=$tmp_dir/reviews.json
 inline_file=$tmp_dir/inline.json
+authors_file=$tmp_dir/authors.json
+permission_file=$tmp_dir/permission.json
+permission_error_file=$tmp_dir/permission.err
 
 check_deadline_or_exit
 if ! gh pr view "$pull_request" --repo "$repository" --json headRefOid,comments,reviewDecision,mergeStateStatus >"$view_file" 2>/dev/null; then
@@ -258,23 +264,33 @@ case "$late_observation_now" in
 	;;
 esac
 
-classification_json=$(jq -cn \
-	--arg repository "$repository" \
-	--argjson pull_request "$pull_request" \
-	--arg head_sha "$head_sha" \
-	--arg observed_head_sha "$observed_head" \
-	--arg trigger_id "$trigger_id" \
-	--arg trigger_prefix "$trigger_prefix" \
-	--arg trigger_created_at "$trigger_created_at" \
-	--arg publication_identity "$publication_identity" \
-	--arg deadline_at "$(printf '%s\n' "$request_json" | jq -r '.deadline_at // ""')" \
-	--argjson deadline_unix_seconds "$(printf '%s\n' "$request_json" | jq -r '.deadline_unix_seconds // 0')" \
-	--argjson late_approval_only "$late_approval_only" \
-	--argjson late_observation_now "$late_observation_now" \
-	--argjson reviews "$reviews_json" \
-	--argjson inline "$inline_json" \
-	--slurpfile view "$view_file" \
-'
+request_deadline_at=$(printf '%s\n' "$request_json" | jq -r '.deadline_at // ""')
+request_deadline_unix=$(printf '%s\n' "$request_json" | jq -r '.deadline_unix_seconds // 0')
+
+# The classification runs twice. The candidates phase lists the in-window
+# responses and the authors whose repository permission must be read; the
+# classify phase keeps a response only when its author has write access.
+classification_program='
+	def numeric_comment_id:
+		if ((.url? // "") | type) == "string" and ((.url? // "") | test("#issuecomment-[0-9]+$")) then (.url | capture("#issuecomment-(?<id>[0-9]+)$").id)
+		elif (.id? | type) == "number" then (.id | tostring)
+		elif (.id? | type) == "string" and (.id | test("^[0-9]+$")) then .id
+		else "" end;
+	def response_author($source):
+		if $source == "top_level" then ($authors[numeric_comment_id] // null)
+		elif (.user? | type) == "object" then {login: (.user.login // ""), type: (.user.type // "")}
+		else null end;
+	def author_permission($author):
+		if $author == null or (($author.login // "") | type) != "string" or ($author.login | length) == 0 then "unknown"
+		elif ($author.type // "") == "Bot" then "none"
+		else ($permissions[$author.login | ascii_downcase] // "unknown") end;
+	def writer: . == "admin" or . == "maintain" or . == "write";
+	def judge($source):
+		(response_author($source)) as $author |
+		(($author.login? // "") | if type == "string" then . else "" end) as $login |
+		{record: (.author = $login), author: $login, permission: author_permission($author)};
+	def ignored_response:
+		{source: .record.source, id: .record.id, author: .author, permission: .permission, response_timestamp: .record.response_timestamp};
 	def event_timestamp($source):
 		if $source == "top_level" then (.createdAt // .created_at // "")
 		elif $source == "formal_review" then (.submitted_at // .submittedAt // .created_at // .createdAt // "")
@@ -384,18 +400,32 @@ classification_json=$(jq -cn \
 			| select((body | startswith($trigger_prefix)) | not)
 			| with_metadata("top_level"; $head_sha)
 			| select(($late_approval_only | not) or .publication_status != "mismatched")
-		] as $top_level |
+		] as $top_level_candidates |
 		[
 			$reviews[]
 			| select(review_state == "COMMENTED" or review_state == "APPROVED" or review_state == "CHANGES_REQUESTED")
 			| select(in_window($trigger_time; $next_trigger_time; $deadline_key; "formal_review"))
 			| with_metadata("formal_review"; $head_sha)
-		] as $formal_reviews |
+		] as $formal_candidates |
 		[
 			$inline[]
 			| select(in_window($trigger_time; $next_trigger_time; $deadline_key; "inline_comment"))
 			| with_metadata("inline_comment"; $head_sha)
-		] as $inline_comments |
+		] as $inline_candidates |
+		if $phase == "candidates" then
+			{
+				top_level_ids: ([$top_level_candidates[] | numeric_comment_id | select(length > 0)] | unique),
+				logins: ([($formal_candidates[] | response_author("formal_review")), ($inline_candidates[] | response_author("inline_comment"))]
+					| map(select(. != null and .type != "Bot") | .login | select(type == "string" and length > 0) | ascii_downcase) | unique)
+			}
+		else
+		[$top_level_candidates[] | judge("top_level")] as $top_level_judged |
+		[$formal_candidates[] | judge("formal_review")] as $formal_judged |
+		[$inline_candidates[] | judge("inline_comment")] as $inline_judged |
+		([$top_level_judged[], $formal_judged[], $inline_judged[]] | map(select(.permission | writer | not) | ignored_response) | sort_by(.response_timestamp)) as $ignored_responses |
+		[$top_level_judged[] | select(.permission | writer) | .record] as $top_level |
+		[$formal_judged[] | select(.permission | writer) | .record] as $formal_reviews |
+		[$inline_judged[] | select(.permission | writer) | .record] as $inline_comments |
 		({top_level: ($top_level | length), formal_reviews: ($formal_reviews | length), inline_comments: ($inline_comments | length)}) as $response_counts |
 		[
 			$formal_reviews[]
@@ -448,6 +478,8 @@ classification_json=$(jq -cn \
 				formal_reviews: $formal_reviews,
 				inline_comments: $inline_comments
 			},
+			ignored_responses: $ignored_responses,
+			author_access: "write",
 			formal: {
 				decision: $formal_decision,
 				approval_evidence: $approval_evidence,
@@ -468,12 +500,90 @@ classification_json=$(jq -cn \
 				sources: {top_level: $top_level, formal_reviews: $formal_reviews, inline_comments: $inline_comments}
 			}
 		}
+		end
 	end
-') || {
+'
+
+classify() {
+	jq -cn \
+		--arg repository "$repository" \
+		--argjson pull_request "$pull_request" \
+		--arg head_sha "$head_sha" \
+		--arg observed_head_sha "$observed_head" \
+		--arg trigger_id "$trigger_id" \
+		--arg trigger_prefix "$trigger_prefix" \
+		--arg trigger_created_at "$trigger_created_at" \
+		--arg publication_identity "$publication_identity" \
+		--arg deadline_at "$request_deadline_at" \
+		--argjson deadline_unix_seconds "$request_deadline_unix" \
+		--argjson late_approval_only "$late_approval_only" \
+		--argjson late_observation_now "$late_observation_now" \
+		--argjson reviews "$reviews_json" \
+		--argjson inline "$inline_json" \
+		--slurpfile view "$view_file" \
+		--arg phase "$1" \
+		--argjson authors "$authors_json" \
+		--argjson permissions "$permissions_json" \
+		"$classification_program"
+}
+
+classification_failed() {
 	jq -cn --arg observed_head_sha "$observed_head" \
 		'{state:"unavailable",observed_head_sha:$observed_head_sha,reason:"classification-failed",snapshot:null}'
 	exit 0
 }
+
+author_unavailable() {
+	jq -cn --arg observed_head_sha "$observed_head" \
+		'{state:"unavailable",observed_head_sha:$observed_head_sha,reason:"author-permission-unavailable",snapshot:null}'
+	exit 0
+}
+
+authors_json='{}'
+permissions_json='{}'
+candidates_json=$(classify candidates) || classification_failed
+
+# Top-level comment authors come from the REST issue-comment list, which
+# reports an app's login with its [bot] suffix and its account type.
+top_level_ids=$(printf '%s' "$candidates_json" | jq -c '.top_level_ids') || classification_failed
+if [ "$(printf '%s' "$top_level_ids" | jq 'length')" -gt 0 ]; then
+	check_deadline_or_exit "$observed_head"
+	gh api "repos/$repository/issues/$pull_request/comments" --paginate >"$authors_file" 2>/dev/null || author_unavailable
+	authors_json=$(jq -sc --argjson ids "$top_level_ids" '
+		if length > 0 and all(.[]; type == "array" and all(.[]; type == "object")) then add
+		else error("issue comments must be arrays of objects") end
+		| map(select((.id | type) == "number" and ((.id | tostring) as $id | $ids | index($id)) != null)
+			| {key: (.id | tostring), value: {login: (.user.login // ""), type: (.user.type // "")}})
+		| from_entries
+	' "$authors_file" 2>/dev/null) || author_unavailable
+fi
+
+# Each distinct author is looked up once. An app has no collaborator
+# permission, and a login GitHub does not know as a user answers HTTP 404.
+logins=$(jq -rn --argjson candidates "$candidates_json" --argjson authors "$authors_json" '
+	[$candidates.logins[], ($authors[] | select(.type != "Bot") | .login)]
+	| map(select(type == "string" and length > 0) | ascii_downcase) | unique | .[]
+') || author_unavailable
+for login in $logins; do
+	case "$login" in
+		*[!a-z0-9-]*)
+			permission=none
+			;;
+		*)
+			check_deadline_or_exit "$observed_head"
+			if gh api "repos/$repository/collaborators/$login/permission" >"$permission_file" 2>"$permission_error_file"; then
+				permission=$(jq -er '.permission | select(type == "string" and length > 0) | ascii_downcase' "$permission_file" 2>/dev/null) || author_unavailable
+			elif grep -q 'HTTP 404' "$permission_error_file" 2>/dev/null; then
+				permission=none
+			else
+				author_unavailable
+			fi
+			;;
+	esac
+	permissions_json=$(printf '%s' "$permissions_json" | jq -c --arg login "$login" --arg permission "$permission" '. + {($login): $permission}') || author_unavailable
+done
+
+classification_json=$(classify classify) || classification_failed
 
 response_counts=$(printf '%s' "$classification_json" | jq -c '.response_counts')
 has_response=$(printf '%s' "$classification_json" | jq -r 'if .request_state == "superseded" or (.response_counts.top_level + .response_counts.formal_reviews + .response_counts.inline_comments) > 0 then "responded" else "pending" end')

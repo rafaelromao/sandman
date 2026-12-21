@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -1214,6 +1215,40 @@ func (c *CLIClient) ListPRReviews(ctx context.Context, number int) ([]PRReview, 
 	return result, nil
 }
 
+// CollaboratorPermission returns login's permission on the repository as
+// GitHub reports it: admin, write, read or none (GitHub reports maintain as
+// write and triage as read). A login GitHub does not know as a user answers
+// HTTP 404 and has no permission. An empty login is refused without a call.
+func (c *CLIClient) CollaboratorPermission(ctx context.Context, login string) (string, error) {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return "", fmt.Errorf("gh api collaborator permission: login must not be empty")
+	}
+	owner, repo, err := c.resolveRepo(ctx)
+	if err != nil {
+		return "", err
+	}
+	path := fmt.Sprintf("repos/%s/%s/collaborators/%s/permission", owner, repo, url.PathEscape(login))
+	out, err := c.readCommand(ctx, "gh api collaborator permission", "api", path)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "http 404") {
+			return "none", nil
+		}
+		return "", fmt.Errorf("gh api collaborator permission: %w", err)
+	}
+	var payload struct {
+		Permission string `json:"permission"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		return "", fmt.Errorf("parse collaborator permission: %w", err)
+	}
+	permission := strings.ToLower(strings.TrimSpace(payload.Permission))
+	if permission == "" {
+		return "", fmt.Errorf("parse collaborator permission: empty permission")
+	}
+	return permission, nil
+}
+
 // ListPRReviewComments fetches inline pull-request review comments.
 func (c *CLIClient) ListPRReviewComments(ctx context.Context, number int) ([]PRReviewComment, error) {
 	owner, repo, err := c.resolveRepo(ctx)
@@ -1960,6 +1995,10 @@ func (c *CLIClient) ClosePR(ctx context.Context, prNumber int) error {
 
 // Ensure CLIClient implements Client.
 var _ Client = (*CLIClient)(nil)
+
+// The managed review reads response authors' permissions through this
+// capability; without it no response would count.
+var _ CollaboratorPermissionReader = (*CLIClient)(nil)
 
 // Ensure CLIClient keeps the optional Specification discovery capabilities
 // the resolver type-asserts against (ADR-0044).

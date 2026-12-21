@@ -141,7 +141,7 @@ func TestInformalApprovalLifecycle_LateCurrentHeadApprovalResumesWithoutNewReque
 		t.Fatalf("late approval request evidence = %v, want approval for the original trigger", extras["review_request"])
 	}
 	if len(client.comments) != 2 || client.comments[0].Body != "/sandman review" {
-		t.Fatalf("late approval caused a replacement review request: comments=%+v", client.comments)
+		t.Fatalf("late approval caused a replacement review request: comments=%+v", attributedComments(client.comments))
 	}
 }
 
@@ -271,7 +271,7 @@ func TestInformalApprovalLifecycle_LateRequestedChangesRemainBlocking(t *testing
 	if err != nil {
 		t.Fatalf("read timed-out registration: %v", err)
 	}
-	handoff, err := s.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, client.comments)
+	handoff, err := s.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, attributedComments(client.comments))
 	if err != nil || handoff == nil {
 		t.Fatalf("observe late requested changes: handoff=%+v err=%v", handoff, err)
 	}
@@ -318,7 +318,7 @@ func TestInformalApprovalLifecycle_LateCurrentHeadApprovalWaitsForCI(t *testing.
 		t.Fatalf("pending-CI evidence = %v, want the original approved request resolved", extras["review_request"])
 	}
 	if s.resumeCount != 0 || len(client.comments) != 2 {
-		t.Fatalf("pending CI spent a relaunch or requested review again: resumes=%d comments=%+v", s.resumeCount, client.comments)
+		t.Fatalf("pending CI spent a relaunch or requested review again: resumes=%d comments=%+v", s.resumeCount, attributedComments(client.comments))
 	}
 }
 
@@ -381,7 +381,7 @@ func TestInformalApprovalLifecycle_LateFeedbackIsActionableButNotApproval(t *tes
 		t.Fatalf("read confirmed request: %v", err)
 	}
 
-	handoff, err := s.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, client.comments)
+	handoff, err := s.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, attributedComments(client.comments))
 	if err != nil || handoff == nil || handoff.Classification == nil {
 		t.Fatalf("observe late feedback = (%+v, %v), want a valid request-scoped observation", handoff, err)
 	}

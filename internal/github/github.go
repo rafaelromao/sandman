@@ -233,6 +233,25 @@ type PRReviewCommentLister interface {
 	ListPRReviewComments(ctx context.Context, number int) ([]PRReviewComment, error)
 }
 
+// CollaboratorPermissionReader is an optional capability for clients that can
+// report a login's permission on the repository: admin, maintain, write,
+// triage, read or none. Review evidence counts only from authors whose
+// permission includes write access.
+type CollaboratorPermissionReader interface {
+	CollaboratorPermission(ctx context.Context, login string) (string, error)
+}
+
+// PermissionAllowsWrite reports whether a repository permission includes write
+// access: admin, maintain or write.
+func PermissionAllowsWrite(permission string) bool {
+	switch strings.ToLower(strings.TrimSpace(permission)) {
+	case "admin", "maintain", "write":
+		return true
+	default:
+		return false
+	}
+}
+
 // CIWorkflowJob is a job in the latest attempt of a GitHub Actions workflow
 // run. Database IDs are used by the rerun endpoint; browser URLs are not.
 type CIWorkflowJob struct {
