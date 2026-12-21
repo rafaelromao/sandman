@@ -164,7 +164,7 @@ func runPortalServer(ctx context.Context, repoRoot string, port int, host string
 		return fmt.Errorf("write portal address: %w", err)
 	}
 
-	server := newPortalHTTPServer(repoRoot)
+	server := newPortalHTTPServer(repoRoot, bindHost)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- server.Serve(listener)
@@ -192,10 +192,11 @@ func runPortalServer(ctx context.Context, repoRoot string, port int, host string
 }
 
 // newPortalHTTPServer constructs the hardened HTTP server that backs the
-// portal command. The exported factory is the testable seam: tests assert that
-// the timeouts are configured without having to drive a real connection.
-func newPortalHTTPServer(repoRoot string) *http.Server {
-	handler := newPortalHandler(repoRoot)
+// portal command for a listener bound to bindHost (the --host value). The
+// exported factory is the testable seam: tests assert that the timeouts and
+// request checks are configured without having to drive a real connection.
+func newPortalHTTPServer(repoRoot, bindHost string) *http.Server {
+	handler := newPortalHandlerForHost(repoRoot, bindHost)
 	server := &http.Server{
 		Handler:           handler,
 		ReadTimeout:       portalReadHeaderTimeout,

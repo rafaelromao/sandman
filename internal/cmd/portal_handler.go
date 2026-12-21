@@ -16,31 +16,48 @@ import (
 var permittedLogPath = regexp.MustCompile(`^batches/[^/]+/runs/[^/]+/run\.log$|^archive/[^/]+/runs/[^/]+/run\.log$`)
 
 type portalHandler struct {
-	repoRoot     string
+	repoRoot string
+	// bindHost is the host the Portal listens on (--host). Requests must
+	// name it or a loopback host; the zero value means the loopback default.
+	bindHost     string
 	runsIndex    *portalRunsIndex
 	staleCleaner func(string) error
 	handler      http.Handler
 	staleDone    chan struct{}
 }
 
+// newPortalHandler returns the Portal handler for the default loopback bind.
 func newPortalHandler(repoRoot string) http.Handler {
+	return newPortalHandlerForHost(repoRoot, portalDefaultHost)
+}
+
+// newPortalHandlerForHost returns the Portal handler for a server bound to
+// bindHost (the --host value), which requests may name besides loopback.
+func newPortalHandlerForHost(repoRoot, bindHost string) http.Handler {
 	h := &portalHandler{
 		repoRoot:     repoRoot,
+		bindHost:     bindHost,
 		runsIndex:    getPortalRunsIndex(repoRoot),
 		staleCleaner: portalStaleCleaner,
 	}
+	h.handler = h.routes()
+	h.startStaleCleaner()
+	return h
+}
 
+// routes returns the Portal's endpoint mux. ServeHTTP checks the Host header
+// before it reaches this mux; the endpoints that change run state also pass
+// through portalMutationGuard.
+func (h *portalHandler) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/instances", h.handleInstances)
 	mux.HandleFunc("/api/runs", h.handleRuns)
 	mux.HandleFunc("/api/runs/stream", h.handleRunStream)
-	mux.HandleFunc("/api/runs/abort", h.handleRunAbort)
-	mux.HandleFunc("/api/runs/archive", h.handleRunArchive)
+	mux.HandleFunc("/api/runs/abort", portalMutationGuard(h.handleRunAbort))
+	mux.HandleFunc("/api/runs/archive", portalMutationGuard(h.handleRunArchive))
 	mux.HandleFunc("/api/logs", h.handleLogs)
 	mux.HandleFunc("/", h.handlePage)
-	h.handler = mux
-	h.startStaleCleaner()
-	return h
+	return mux
 }
 
 func (h *portalHandler) startStaleCleaner() {
@@ -60,6 +77,10 @@ func (h *portalHandler) startStaleCleaner() {
 }
 
 func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !portalHostAllowed(r.Host, h.bindHost) {
+		http.Error(w, "invalid Host header", http.StatusForbidden)
+		return
+	}
 	h.handler.ServeHTTP(w, r)
 }
 

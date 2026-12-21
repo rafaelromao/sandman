@@ -328,7 +328,7 @@ func TestPortalLogContinuityBrowser_WaitingDuration(t *testing.T) {
 	}
 
 	pageResponse := httptest.NewRecorder()
-	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
 	page := pageResponse.Body.String()
 	mainScript := "<script>\n    const apiPath = \"\\/api\\/runs\";"
 	if !strings.Contains(page, mainScript) {
@@ -584,7 +584,7 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 	}
 
 	pageResponse := httptest.NewRecorder()
-	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
 	page := pageResponse.Body.String()
 	mainScript := "<script>\n    const apiPath = \"\\/api\\/runs\";"
 	if !strings.Contains(page, mainScript) {
