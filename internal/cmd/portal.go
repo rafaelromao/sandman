@@ -192,9 +192,9 @@ func runPortalServer(ctx context.Context, repoRoot string, port int, host string
 }
 
 // newPortalHTTPServer constructs the hardened HTTP server that backs the
-// portal command for a listener bound to bindHost (the --host value). The
-// exported factory is the testable seam: tests assert that the timeouts and
-// request checks are configured without having to drive a real connection.
+// portal command for a listener bound to bindHost (the --host value). This
+// factory is the testable seam: tests assert that the timeouts and request
+// checks are configured without having to drive a real connection.
 func newPortalHTTPServer(repoRoot, bindHost string) *http.Server {
 	handler := newPortalHandlerForHost(repoRoot, bindHost)
 	server := &http.Server{

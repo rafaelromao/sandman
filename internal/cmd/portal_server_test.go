@@ -2068,9 +2068,7 @@ func TestPortal_HTTPServerHasReadWriteIdleTimeouts(t *testing.T) {
 	}
 
 	server := newPortalHTTPServer(repoRoot, portalDefaultHost)
-	if waiter, ok := server.Handler.(interface{ waitForStaleCleanup() }); ok {
-		t.Cleanup(waiter.waitForStaleCleanup)
-	}
+	waitForPortalHandler(t, server.Handler)
 	if server.ReadTimeout == 0 {
 		t.Fatal("expected ReadTimeout to be set on portal http.Server, got zero")
 	}

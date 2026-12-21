@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/batchindex"
-	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -96,7 +95,7 @@ func TestPortalHandler_RejectsForeignHostBeforeAnyEndpoint(t *testing.T) {
 		if target == "/api/runs/abort" {
 			method = http.MethodPost
 		}
-		resp := servePortalRequest(handler, method, "evil.example:5000", target, http.Header{"Content-Type": {"application/json"}}, `{"runKey":"k","issue":1}`)
+		resp := servePortalRequest(handler, method, "evil.example:5000", target, http.Header{"Content-Type": {"application/json"}}, guardAbortBody())
 		if resp.Code != http.StatusForbidden {
 			t.Fatalf("%s %s with a foreign Host: status %d, want 403; body %q", method, target, resp.Code, resp.Body.String())
 		}
@@ -190,8 +189,8 @@ func TestPortalMutations_RejectCrossOriginPOST(t *testing.T) {
 	aborts, archives := fakePortalMutations(t)
 	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
 	requests := []struct{ target, body string }{
-		{"/api/runs/abort", `{"runKey":"run-42-1","issue":42}`},
-		{"/api/runs/archive", `{"runId":"run-42-1"}`},
+		{"/api/runs/abort", guardAbortBody()},
+		{"/api/runs/archive", guardArchiveBody()},
 	}
 	for _, req := range requests {
 		for _, origin := range []string{"http://evil.example", "null", "http://127.0.0.1:5001"} {
@@ -216,8 +215,8 @@ func TestPortalMutations_RejectWrongContentType(t *testing.T) {
 	aborts, archives := fakePortalMutations(t)
 	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
 	requests := []struct{ target, body string }{
-		{"/api/runs/abort", `{"runKey":"run-42-1","issue":42}`},
-		{"/api/runs/archive", `{"runId":"run-42-1"}`},
+		{"/api/runs/abort", guardAbortBody()},
+		{"/api/runs/archive", guardArchiveBody()},
 	}
 	for _, req := range requests {
 		for _, origin := range []string{"", "http://127.0.0.1:5000"} {
@@ -244,6 +243,17 @@ func TestPortalMutations_RejectWrongContentType(t *testing.T) {
 	}
 }
 
+// guardAbortBody and guardArchiveBody are request bodies for tests that fake
+// the abort and archive seams or stop the request before them, so only a
+// synthetic run label is needed.
+func guardAbortBody() string {
+	return `{"runKey":"` + fixtureLabel("run", "42", "1") + `","issue":42}`
+}
+
+func guardArchiveBody() string {
+	return `{"runId":"` + fixtureLabel("run", "42", "1") + `"}`
+}
+
 // portalLegitimateMutationHeaders are the two legitimate callers: the
 // Portal page in the browser, and a command-line client that sends no Origin.
 var portalLegitimateMutationHeaders = map[string]http.Header{
@@ -256,7 +266,7 @@ func TestPortalMutations_AcceptSameOriginAndCommandLineAbort(t *testing.T) {
 	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
 	for name, header := range portalLegitimateMutationHeaders {
 		before := *aborts
-		resp := servePortalRequest(handler, http.MethodPost, "127.0.0.1:5000", "/api/runs/abort", header, `{"runKey":"run-42-1","issue":42}`)
+		resp := servePortalRequest(handler, http.MethodPost, "127.0.0.1:5000", "/api/runs/abort", header, guardAbortBody())
 		if resp.Code != http.StatusOK {
 			t.Fatalf("%s abort: status %d, want 200; body %q", name, resp.Code, resp.Body.String())
 		}
@@ -282,8 +292,8 @@ func writeArchivableIssueRun(t *testing.T) (string, string) {
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	batchID := runid.NewBatchID(runid.KindIssue, 1, "42", "260618113825", "abcd")
-	runID := runid.NewRunID(runid.KindIssue, "42", "260618113825", "abcd")
+	batchID := fixtureBatchID("42")
+	runID := fixtureRunID("42")
 	recordTerminalLifecycle(t, repoRoot, runID)
 	batchDir := filepath.Join(repoRoot, ".sandman", "batches", batchID)
 	if err := os.MkdirAll(filepath.Join(batchDir, "runs", runID), 0o755); err != nil {

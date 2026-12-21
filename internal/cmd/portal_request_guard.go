@@ -59,8 +59,8 @@ func portalSameOrigin(origin, requestHost string) bool {
 // whose Origin names another site is rejected, and so is one that is not
 // JSON: a page open in the operator's browser can send a simple form or
 // text POST without the browser asking the Portal first, but not a JSON
-// one. Other methods go straight to the endpoint, which answers them as
-// before.
+// one. Other methods go straight to the endpoint, which answers them with
+// 405 Method Not Allowed.
 func portalMutationGuard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
