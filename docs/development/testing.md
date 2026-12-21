@@ -811,7 +811,7 @@ never the matched text, secret, author or commit message; reproduce locally with
 ([Secret scan fixtures and diagnostics](#secret-scan-fixtures-and-diagnostics)).
 No scanner artifacts are uploaded. The reviewed baseline contains 28 exact historical false positives in Portal
 run/batch identifier fixtures (`.github/security-exceptions.json`), owned by
-rafaelromao and expiring 2027-01-16. No actual secrets are accepted. Never regenerate a baseline
+rafaelromao and expiring 2027-03-21. No actual secrets are accepted. Never regenerate a baseline
 to accept new findings. Secret exceptions require an exact Gitleaks fingerprint,
 owner, rationale and ISO expiry date; the gate warns 30 days before an exception
 expires and fails on an expired or invalid one, naming it
