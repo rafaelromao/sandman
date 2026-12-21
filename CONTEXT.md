@@ -303,11 +303,11 @@ CI and advances merge work once checks are green. Scope paths, metrics, and
 resolved history in a no-findings approval do not turn it into requested repairs;
 eligible approval is evaluated before informal feedback from that request.
 Formal requested changes, current-head CI failures and merge conflicts remain
-blocking.
-_See_: Managed review lifecycle, Informal feedback, Review decision.
+blocking. Only a response from an author with **review author access** counts.
+_See_: Managed review lifecycle, Informal feedback, Review decision, Review author access.
 
 **Informal feedback**:
-A retained top-level or inline review response with concrete code feedback that is classified mechanically (code anchor: backtick span, file path, file+line, line reference, or diff hunk line, after boilerplate-only phrasing is excluded) as request-scoped lifecycle evidence. Informal feedback is request-scoped: only current-head responses inside the active request window, without the trigger prefix, produce it; stale, unknown, superseded, trigger, and formal-precedence-bearing responses do not. A daemon approval contradicted by its own verdict sections is also retained as informal feedback, with `approval_override`, instead of being classified by code anchor. It is handed to a resumed run as `informal_feedback` inside the retained `review_request` and can only turn a recoverable pending lifecycle into the shared `actionable-feedback` await (bounded by the per-session resume cap; an approval override is bounded per head instead, see Publication verdict) — it never authorizes a merge, approves a request, overrides formal review decisions, or consumes retry budget. A feedback relaunch that leaves the head, the review request and its responses unchanged found nothing the implementor could do: the Run ends with `REVIEW_FEEDBACK_STALLED` instead of waiting. Its evidence names the feedback (source, locator, body) and the stalled resume signature (`stalled_resume`), and its next action tells the operator to inspect the feedback, address or answer it, and continue with `sandman run --continue`. A Run an earlier binary parked on a stalled-feedback hold ends the same way on its next observation, because its recorded stalled signatures prove the stall. Informal feedback that uses up its per-head relaunch allowance ends the Run with `REMEDIATION_BUDGET_EXHAUSTED` naming the `actionable-feedback` gate and carrying the retained feedback. Genuine requested changes (formal, a daemon `changes_requested` verdict, an approval override) are not stalled feedback and keep their per-head allowance. References ADR-0052, ADR-0063.
+A retained top-level or inline review response with concrete code feedback that is classified mechanically (code anchor: backtick span, file path, file+line, line reference, or diff hunk line, after boilerplate-only phrasing is excluded) as request-scoped lifecycle evidence. Informal feedback is request-scoped: only current-head responses inside the active request window, without the trigger prefix, from an author with review author access, produce it; stale, unknown, superseded, trigger, and formal-precedence-bearing responses, and responses from other authors, do not. A daemon approval contradicted by its own verdict sections is also retained as informal feedback, with `approval_override`, instead of being classified by code anchor. It is handed to a resumed run as `informal_feedback` inside the retained `review_request` and can only turn a recoverable pending lifecycle into the shared `actionable-feedback` await (bounded by the per-session resume cap; an approval override is bounded per head instead, see Publication verdict) — it never authorizes a merge, approves a request, overrides formal review decisions, or consumes retry budget. A feedback relaunch that leaves the head, the review request and its responses unchanged found nothing the implementor could do: the Run ends with `REVIEW_FEEDBACK_STALLED` instead of waiting. Its evidence names the feedback (source, locator, body) and the stalled resume signature (`stalled_resume`), and its next action tells the operator to inspect the feedback, address or answer it, and continue with `sandman run --continue`. A Run an earlier binary parked on a stalled-feedback hold ends the same way on its next observation, because its recorded stalled signatures prove the stall. Informal feedback that uses up its per-head relaunch allowance ends the Run with `REMEDIATION_BUDGET_EXHAUSTED` naming the `actionable-feedback` gate and carrying the retained feedback. Genuine requested changes (formal, a daemon `changes_requested` verdict, an approval override) are not stalled feedback and keep their per-head allowance. References ADR-0052, ADR-0063.
 _Avoid_: informal approval, comment classification.
 _See_: Implementation pull-request lifecycle, Review decision.
 
@@ -355,9 +355,10 @@ The newest current-head publication from a blind review round, bound by its
 publication identity and verdict trailer. An `approved` verdict is current-head
 approval that authorizes merge only with green CI and a mergeable head;
 `changes_requested` is actionable feedback that resumes the same RunID. Blind
-publications are ignored when a review command is configured. The author is not
-filtered, and the identity binds the reviewed head but is not authentication;
-the implementor publishes with the operator's account. A green current-head pull
+publications are ignored when a review command is configured. Only a publication
+whose author has review author access is evidence: a newer publication from
+another author neither approves nor overrides the newest qualifying one. The
+implementor publishes with the operator's account, which has write access. A green current-head pull
 request with no blind approval resumes the same RunID with
 `BLIND_REVIEW_REQUIRED`, which is recoverable implementor-owned work; an
 unchanged round or an exhausted allowance ends the Run with
@@ -370,6 +371,20 @@ unavailable, the blind round's prompt, publication and confirmation use REST
 equivalents, selected by probing the capability, never by host or product name.
 _Avoid_: blind approval as a standing approval, self-approval.
 _See_: Blind review, Publication verdict, Current-head approval.
+
+**Review author access**:
+Write access to the repository (permission `admin`, `maintain` or `write`), which
+a review response's author needs for the response to be review evidence. It
+applies to every response surface: top-level comments, formal reviews, inline
+comments, review daemon publications and blind publications. The runtime reads
+each author's permission from GitHub once per Run. App and bot accounts have no
+collaborator permission and never qualify. A response from another author is an
+ignored response: listed in the classification without its body, it never
+approves, requests changes, relays feedback or settles a request. A failed
+permission lookup waits under GitHub recovery and never approves. References
+ADR-0072.
+_Avoid_: trusted reviewer, reviewer allowlist.
+_See_: Informal approval, Informal feedback, Blind review evidence.
 
 **Review run**:
 A review run is an ordinary AgentRun that the review daemon launches in response to a `/sandman` comment on an open PR. It is **not** a special kind of run: it carries an ordinary per-row **RunID** minted per [ADR-0030](docs/adr/0030-standardize-run-id-and-run-dir.md) §Per-row RunID templates and lives at `.sandman/batches/<batch-id>/runs/<runID>/` like every other run kind. The two canonical review per-row RunID templates are:
