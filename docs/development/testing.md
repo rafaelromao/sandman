@@ -811,9 +811,11 @@ never the matched text, secret, author or commit message; reproduce locally with
 ([Secret scan fixtures and diagnostics](#secret-scan-fixtures-and-diagnostics)).
 No scanner artifacts are uploaded. The reviewed baseline contains 28 exact historical false positives in Portal
 run/batch identifier fixtures (`.github/security-exceptions.json`), owned by
-rafaelromao and expiring 2027-01-16. No actual secrets are accepted. Never regenerate a baseline
+rafaelromao and expiring 2027-03-21. No actual secrets are accepted. Never regenerate a baseline
 to accept new findings. Secret exceptions require an exact Gitleaks fingerprint,
-owner, rationale and ISO expiry date; expired entries fail validation. Reachable
+owner, rationale and ISO expiry date; the gate warns 30 days before an exception
+expires and fails on an expired or invalid one, naming it
+([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
 Dependabot opens weekly Go module and Actions updates; review those updates and
 retain full action commit pins with readable version comments. Release automation
@@ -883,8 +885,9 @@ Both the gate and the unscoped diagnostic refuse a shallow clone, because a
 shallow boundary attributes the whole tree to one commit and cannot match the
 history fingerprints; fetch full history (`git fetch --unshallow`) or use a scope.
 
-**Tests.** `make contracts` runs `scripts/security_policy_test.py`,
-`scripts/security_report_test.py` (the sanitizer),
+**Tests.** `make contracts` runs `scripts/security_policy_test.py` (exception
+validation, the 30-day warning and the named errors, also through the gate with
+stub scanners), `scripts/security_report_test.py` (the sanitizer),
 `scripts/security_check_test.py` (the gate and diagnostic with stub scanners:
 exit-code verdicts, fail-closed behavior, scope and environment handling, output
 sanitization) and `scripts/security_scan_live_test.py`. The live suite drives
@@ -916,7 +919,8 @@ The invariant is that the raw `--all` scan reports exactly the fingerprints in
 0. A raw finding that is not an exception is a new credential-shaped value:
 rebuild that fixture from components. Never add an exception for it; exceptions
 exist only for reviewed historical commits that cannot be rewritten, keep their
-owner, rationale and expiry, and are not extended silently.
+owner, rationale and expiry, and are not extended silently: renew them with the
+procedure in [Secret scan exceptions](#secret-scan-exceptions).
 
 The fixture convention removes the literal because matching a value's shape
 predicts detection poorly. `generic-api-key` only reaches a value within five
@@ -925,6 +929,74 @@ or out of that window, so two identical-looking fixtures can scan differently.
 `WorkingTreeRatchetTest` guards the checked-out tree; the other literals of that
 shape that happen to escape detection are deliberately left alone, since the
 ratchet fails the moment one starts matching.
+
+### Secret scan exceptions
+
+`.github/security-exceptions.json` lists the reviewed historical false positives
+that the gate ignores. Each entry has exactly four nonempty string fields:
+`fingerprint`, the exact Gitleaks `commit:path:rule:line`; `owner`; `rationale`;
+and `expires`, an ISO date (`YYYY-MM-DD`). The gate rejects an entry from its `expires`
+date (UTC) onwards.
+
+The policy runs before the vulnerability scan and the secret scan. Its messages
+name an entry by its 1-based position in the file and add its fingerprint only
+when that passes the same whitelist as reported findings; they never print the
+owner, the rationale or any other raw field text.
+
+- When an exception expires within 30 days, the gate prints one `::warning::`
+  line followed by one indented line per exception (position, fingerprint,
+  expiry date and days left), and still passes.
+- An expired or invalid exception fails the gate with
+  `::error::Invalid or expired security policy: …` before either scan runs.
+  From that date every pull request, main push, weekly scan and release
+  publication fails until the exception is renewed or removed.
+
+**Renew an exception.** The owner of the exceptions (rafaelromao, the
+maintainer) decides every renewal: anyone may prepare the pull request, but the
+owner reviews and merges it. Renew during the 30-day warning, not after the gate
+has failed.
+
+1. In a fresh full-history clone with the pinned Gitleaks on PATH, run the four
+   scans under **Reconcile after touching fixtures or exceptions** in
+   [Secret scan fixtures and diagnostics](#secret-scan-fixtures-and-diagnostics).
+   The raw `--all` and `origin/main` scans must report exactly the listed
+   fingerprints, and the scans with the exceptions must exit 0. Use a fresh
+   clone: `--all` also scans a working clone's local branches and stash.
+   Once an exception has expired, the scans with the exceptions stop at the
+   policy and exit 1 before scanning. In that case run the two raw scans and
+   steps 2 and 3, change `expires` (step 4), then run the two scans with the
+   exceptions.
+2. Inspect each fingerprint's line locally, and confirm that it is still a
+   synthetic run or batch identifier or label in a test file, not a credential.
+   Never paste the line into a pull request, issue or log; it is the text the
+   gate redacts. This loop prints each fingerprint followed by its line:
+
+   ```bash
+   python3 -c 'import json; [print(e["fingerprint"]) for e in json.load(open(".github/security-exceptions.json"))]' |
+     while IFS=: read -r commit file rule line; do
+       echo "== $commit:$file:$rule:$line"
+       git show "$commit:$file" | sed -n "${line}p"
+       git merge-base --is-ancestor "$commit" origin/main || echo "   NOT REACHABLE FROM origin/main"
+     done
+   ```
+
+3. Confirm that history keeps every commit: the loop must print no
+   `NOT REACHABLE FROM origin/main` line.
+4. Change only `expires`, to at most 90 days after the date of this
+   re-verification, and update the expiry stated in
+   [Separate CI validation and reports](#separate-ci-validation-and-reports).
+   Keep every fingerprint, owner and rationale, the order and the number of
+   entries.
+5. In the pull request, record the re-verification date, the scanner version,
+   the finding counts and that the raw scans match the list exactly, never the
+   matched text.
+
+Otherwise, stop the renewal when a step fails. Remove a fingerprint that the raw
+scan no longer reports, and rebuild the fixture behind a new finding instead of
+adding an exception, each in its own reviewed change. The 90-day horizon matches
+the original review window. The exceptions cover history that cannot change, so
+their expiry exists only to repeat this review, and the warning covers the last
+third of each cycle. A longer horizon is the owner's decision.
 
 ### Go coverage rollout
 

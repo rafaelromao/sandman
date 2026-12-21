@@ -31,6 +31,8 @@ sandman portal
 
 `SANDMAN_PORTAL_HOST` only changes the default; an explicit `--host` flag always wins. The address printed at startup reflects the host the server is actually bound on.
 
+The portal answers only requests whose `Host` header names it: `localhost`, a loopback address, or the `--host` value. When `--host` is a wildcard address such as `0.0.0.0`, any IP address is accepted too, so another device can open `http://<machine-ip>:5000`. Any other host name gets `403 Forbidden`; otherwise a site you visit could point a name it controls at the portal (DNS rebinding) and read its API. To open the portal by a name, such as a LAN, mDNS or VPN host name, pass that name with `--host`; the portal then binds the address the name resolves to.
+
 When the server starts, it prints the URL to open in your browser.
 
 ## What it shows
@@ -99,6 +101,8 @@ The endpoint signals the command server and waits for the AgentRun to abort, ret
 
 Abort is available on Linux and macOS; other platforms return `501 Not Implemented`.
 
+The request must be sent with `Content-Type: application/json`, otherwise it gets `415 Unsupported Media Type`, and a request whose `Origin` is not the portal's own gets `403 Forbidden`. See [Request checks](#request-checks).
+
 ## Log streaming
 
 The live log view streams the row's Saved Log, `<batch folder>/runs/<RunID>/run.log`, over [`GET /api/runs/stream`](#get-apirunsstream). The saved log file is the source of truth: the stream never reads the run's control socket, and it keeps following the file when archiving moves it. The stream ends only when `.sandman/events.jsonl` shows the run's lifecycle as terminal; neither the portal's status label, end of file, nor socket state ends it. To download the whole log, use [`GET /api/logs`](#get-apilogs). There is no per-run log route under `/api/runs/<key>/`.
@@ -118,12 +122,33 @@ The endpoint is strictly per-row: it accepts only the row RunID, validates the A
 - `409` with `{"error": "...", "archivePath": "..."}` when the row is already archived; the body echoes the existing archive path so the operator can inspect it
 - `409` with a non-terminal message when the event lifecycle is active or unknown, including capacity-queued continuations
 - `404` when the row id does not resolve on disk or in the index
+- `403` when the request carries an `Origin` other than the portal's own, and `415` when it is not sent with `Content-Type: application/json`; see [Request checks](#request-checks)
 
 The portal does not dispatch per-row vs whole-batch — the HTTP surface only exposes per-row archive. Whole-batch archive (`sandman archive batch <batchId>`) is a CLI-only subcommand.
 
 ## HTTP API
 
 The portal serves six HTTP endpoints under `/api/`. Two are documented in dedicated sections above; all six are summarised here for reference.
+
+### Request checks
+
+Every request must name the portal in its `Host` header, as described in [Expose the portal on another interface](#expose-the-portal-on-another-interface); any other host gets `403 Forbidden` with the body `invalid Host header`.
+
+The two endpoints that change run state, `POST /api/runs/abort` and `POST /api/runs/archive`, also require:
+
+- `Content-Type: application/json`; anything else gets `415 Unsupported Media Type`.
+- An `Origin` header, when the request carries one, equal to the portal's own origin: `http://` followed by the address in the `Host` header. Browsers send `Origin`, so a page on another site gets `403 Forbidden`. Command-line clients that send no `Origin` are accepted:
+
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"runId": "<per-row RunID>"}' http://127.0.0.1:5000/api/runs/archive
+```
+
+Both rejections return a JSON body such as `{"error": "cross-origin request rejected"}`, and the endpoint does not run.
+
+Every response carries `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`. The page allows only its own inline scripts and stylesheet, which carry a fresh nonce on each load, and requests to the portal's own origin; every other response allows nothing.
+
+These checks compare what the browser sent, so they hold when the browser reaches the portal directly or through a port forward such as `ssh -L`, which passes the `Host` header through. A reverse proxy that terminates TLS or rewrites `Host` is not supported.
 
 ### `GET /api/instances`
 
@@ -254,11 +279,11 @@ The log file is served as an attachment with `Content-Disposition: attachment; f
 
 ### `POST /api/runs/abort`
 
-Signals a running issue to abort. See [Abort](#abort) above.
+Signals a running issue to abort. See [Abort](#abort) above. Send it with `Content-Type: application/json`; see [Request checks](#request-checks).
 
 ### `POST /api/runs/archive`
 
-Archives a single completed row. See [## Archive](#archive) above.
+Archives a single completed row. See [## Archive](#archive) above. Send it with `Content-Type: application/json`; see [Request checks](#request-checks).
 
 ## Notes
 

@@ -303,16 +303,10 @@ func TestPortalLogContinuityBrowser_WaitingDuration(t *testing.T) {
 		Payload: map[string]any{"branch": "2805-duration", "batch_id": "batch-2805"},
 	}})
 
+	// No stale cleaner: the fixture owns the event log. The production routes
+	// keep the request checks in the path the browser exercises.
 	handler := &portalHandler{repoRoot: repoRoot, runsIndex: getPortalRunsIndex(repoRoot)}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/instances", handler.handleInstances)
-	mux.HandleFunc("/api/runs", handler.handleRuns)
-	mux.HandleFunc("/api/runs/stream", handler.handleRunStream)
-	mux.HandleFunc("/api/runs/abort", handler.handleRunAbort)
-	mux.HandleFunc("/api/runs/archive", handler.handleRunArchive)
-	mux.HandleFunc("/api/logs", handler.handleLogs)
-	mux.HandleFunc("/", handler.handlePage)
-	handler.handler = mux
+	handler.handler = handler.routes()
 	index := handler.runsIndex
 	var clockMu sync.Mutex
 	portalNow := awaitAt
@@ -328,9 +322,11 @@ func TestPortalLogContinuityBrowser_WaitingDuration(t *testing.T) {
 	}
 
 	pageResponse := httptest.NewRecorder()
-	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
 	page := pageResponse.Body.String()
-	mainScript := "<script>\n    const apiPath = \"\\/api\\/runs\";"
+	pagePolicy := pageResponse.Header().Get("Content-Security-Policy")
+	pageNonce := portalPageNonce(t, pagePolicy)
+	mainScript := "<script nonce=\"" + pageNonce + "\">\n    const apiPath = \"\\/api\\/runs\";"
 	if !strings.Contains(page, mainScript) {
 		t.Fatal("embedded Portal page is missing its production application script marker")
 	}
@@ -556,16 +552,10 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 		{Type: "run.await", Timestamp: awaitAt, RunID: runID, Issue: issueNumber},
 	})
 
+	// No stale cleaner: the fixture owns the event log. The production routes
+	// keep the request checks in the path the browser exercises.
 	handler := &portalHandler{repoRoot: repoRoot, runsIndex: getPortalRunsIndex(repoRoot)}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/instances", handler.handleInstances)
-	mux.HandleFunc("/api/runs", handler.handleRuns)
-	mux.HandleFunc("/api/runs/stream", handler.handleRunStream)
-	mux.HandleFunc("/api/runs/abort", handler.handleRunAbort)
-	mux.HandleFunc("/api/runs/archive", handler.handleRunArchive)
-	mux.HandleFunc("/api/logs", handler.handleLogs)
-	mux.HandleFunc("/", handler.handlePage)
-	handler.handler = mux
+	handler.handler = handler.routes()
 
 	previousAborter := portalRunAborter
 	t.Cleanup(func() { portalRunAborter = previousAborter })
@@ -584,13 +574,15 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 	}
 
 	pageResponse := httptest.NewRecorder()
-	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
 	page := pageResponse.Body.String()
-	mainScript := "<script>\n    const apiPath = \"\\/api\\/runs\";"
+	pagePolicy := pageResponse.Header().Get("Content-Security-Policy")
+	pageNonce := portalPageNonce(t, pagePolicy)
+	mainScript := "<script nonce=\"" + pageNonce + "\">\n    const apiPath = \"\\/api\\/runs\";"
 	if !strings.Contains(page, mainScript) {
 		t.Fatal("embedded Portal page is missing its production application script marker")
 	}
-	prelude := `<script>
+	prelude := `<script nonce="` + pageNonce + `">
   window.confirm = function () { return true; };
   window.__portalAbortSummaryRuns = [];
   window.__portalAbortResponseStatus = 0;
@@ -608,7 +600,7 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 </script>
 ` + mainScript
 	page = strings.Replace(page, mainScript, prelude, 1)
-	driver := fmt.Sprintf(`<script>
+	driver := fmt.Sprintf(`<script nonce="%s">
 (async function () {
   const runID = %q;
   const wait = async function (predicate, label) {
@@ -651,7 +643,7 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
   });
 })();
 </script>
-`, runID)
+`, pageNonce, runID)
 	page = strings.Replace(page, "</body>", driver+"</body>", 1)
 
 	results := make(chan portalWaitingAbortBrowserResult, 1)
@@ -669,6 +661,9 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", pageResponse.Header().Get("Content-Type"))
 			w.Header().Set("Cache-Control", "no-store")
+			// Serve the page under its own policy, so the Abort flow runs
+			// with the production nonces, Host check and Origin check.
+			w.Header().Set("Content-Security-Policy", pagePolicy)
 			_, _ = io.WriteString(w, page)
 			return
 		}
@@ -988,8 +983,9 @@ func (f *portalLogContinuityFixture) handler(stream http.Handler) http.Handler {
 			w.Header()[key] = values
 		}
 		w.WriteHeader(recorder.Code)
-		// Only add a test driver; production scripts and handlers are intact.
-		_, _ = io.WriteString(w, strings.Replace(recorder.Body.String(), "</body>", `<script src="/__test/driver.js"></script></body>`, 1))
+		// Only add a test driver, allowed by the page's own policy nonce;
+		// production scripts, handlers and headers are intact.
+		_, _ = io.WriteString(w, strings.Replace(recorder.Body.String(), "</body>", portalContinuityDriverTag(recorder.Header())+"</body>", 1))
 	})
 	mux.HandleFunc("/api/runs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1144,13 +1140,25 @@ func (f *portalLogContinuityFixture) binaryHandler(upstream string) http.Handler
 			}
 		}
 		w.WriteHeader(response.StatusCode)
-		page := strings.Replace(string(body), "</body>", `<script src="/__test/driver.js"></script></body>`, 1)
+		page := strings.Replace(string(body), "</body>", portalContinuityDriverTag(response.Header)+"</body>", 1)
 		_, _ = io.WriteString(w, page)
 	})
 	mux.Handle("/api/runs/stream", f.trackStream(proxy))
 	mux.Handle("/api/", f.trackNotModified(proxy))
 	f.addTestRoutes(mux)
 	return mux
+}
+
+// portalContinuityDriverTag returns the test driver's script tag with the
+// nonce from the page response's Content-Security-Policy, so the driver runs
+// under the production policy that the fixture forwards. Every page load has
+// its own nonce.
+func portalContinuityDriverTag(header http.Header) string {
+	match := portalPageNoncePattern.FindStringSubmatch(header.Get("Content-Security-Policy"))
+	if match == nil {
+		return `<script src="/__test/driver.js"></script>`
+	}
+	return `<script nonce="` + match[1] + `" src="/__test/driver.js"></script>`
 }
 
 func (f *portalLogContinuityFixture) trackNotModified(next http.Handler) http.Handler {
