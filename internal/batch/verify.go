@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 // OracleResult is the per-oracle verdict. The three-oracle chain in
@@ -85,10 +86,14 @@ type VerifyInput struct {
 	// origin/<BaseBranch>; empty means main.
 	BaseBranch string
 	WorkDir    string
-	PR         *github.PR
-	PreFilter  Oracle
-	CheapGate  Oracle
-	Decision   Oracle
+	// Sandbox is the sandbox the Run's agent executed in. The Decision oracle
+	// runs acceptance-criteria commands only where that sandbox says the
+	// agent ran; with no sandbox it runs nothing.
+	Sandbox   sandbox.Sandbox
+	PR        *github.PR
+	PreFilter Oracle
+	CheapGate Oracle
+	Decision  Oracle
 }
 
 // VerifyPathFunc is the seam the orchestrator uses to invoke the

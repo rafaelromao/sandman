@@ -164,14 +164,14 @@ func (c *CheapGateOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error)
 }
 
 // DecisionOracle runs the structured `## Acceptance criteria` test plan
-// inside a worktree pinned to `origin/main` HEAD. It is the only oracle
-// that can produce `Verified`; see the issue body for the full
-// architecture summary.
+// where the Run's agent executed. It is the only oracle that can produce
+// `Verified`; see the issue body for the full architecture summary.
 type DecisionOracle struct {
-	// Runner is the function that executes one AC line. Production
-	// wires it to sandbox.NewWorktreeSandbox(...).Exec; tests inject
-	// a fake that records the calls and returns a canned output.
-	Runner func(ctx context.Context, dir, line string) (string, error)
+	// Runner executes one acceptance-criteria command, given as an argument
+	// vector, and returns its combined output. Nil selects the runner for
+	// VerifyInput.Sandbox; tests inject a fake that records the calls and
+	// returns a canned output.
+	Runner func(ctx context.Context, argv []string) (string, error)
 }
 
 // Run executes the Decision oracle. The contract is:
@@ -190,12 +190,12 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	}
 	runner := d.Runner
 	if runner == nil {
-		runner = defaultDecisionRunner
+		runner = decisionRunnerFor(in.Sandbox)
 	}
 	ran := 0
 	for _, line := range lines {
 		ran++
-		out, err := runner(in.Context, in.WorkDir, line)
+		out, err := runner(in.Context, strings.Fields(line))
 		if err != nil {
 			return OracleFailed, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines), "failed": line, "output": truncate(out, 512)}}, fmt.Errorf("decision line %q: %w", line, err)
 		}
@@ -203,19 +203,24 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	return OracleVerified, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines)}}, nil
 }
 
-func defaultDecisionRunner(ctx context.Context, dir, line string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
+// decisionRunnerFor returns the runner that executes acceptance-criteria
+// commands where sb's agent ran.
+func decisionRunnerFor(sb sandbox.Sandbox) func(context.Context, []string) (string, error) {
+	worktree := sb.(*sandbox.WorktreeSandbox)
+	return func(ctx context.Context, argv []string) (string, error) {
+		return runGoInWorktree(ctx, worktree.WorkDir(), argv)
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", line)
+}
+
+// runGoInWorktree starts the `go` program itself, never a shell, in dir.
+func runGoInWorktree(ctx context.Context, dir string, argv []string) (string, error) {
+	cmd := exec.CommandContext(ctx, "go", argv[1:]...)
 	cmd.Dir = dir
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return buf.String(), err
-	}
-	return buf.String(), nil
+	err := cmd.Run()
+	return buf.String(), err
 }
 
 func truncate(s string, max int) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,7 +191,7 @@ func TestCheapGateOracle_NilPRAbstains(t *testing.T) {
 
 func TestDecisionOracle_NoACReturnsNoSignal(t *testing.T) {
 	t.Parallel()
-	oracle := &DecisionOracle{Runner: func(_ context.Context, _, _ string) (string, error) {
+	oracle := &DecisionOracle{Runner: func(context.Context, []string) (string, error) {
 		t.Errorf("Runner should not be called when there are no ACs")
 		return "", nil
 	}}
@@ -209,7 +210,7 @@ func TestDecisionOracle_NoACReturnsNoSignal(t *testing.T) {
 func TestDecisionOracle_AllGreenReturnsVerified(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	oracle := &DecisionOracle{Runner: func(_ context.Context, dir, line string) (string, error) {
+	oracle := &DecisionOracle{Runner: func(context.Context, []string) (string, error) {
 		calls++
 		return "ok", nil
 	}}
@@ -230,8 +231,8 @@ func TestDecisionOracle_AllGreenReturnsVerified(t *testing.T) {
 
 func TestDecisionOracle_OneFailingReturnsFailed(t *testing.T) {
 	t.Parallel()
-	oracle := &DecisionOracle{Runner: func(_ context.Context, _, line string) (string, error) {
-		if strings.Contains(line, "TestB") {
+	oracle := &DecisionOracle{Runner: func(_ context.Context, argv []string) (string, error) {
+		if slices.Contains(argv, "TestB") {
 			return "FAIL", errors.New("exit 1")
 		}
 		return "ok", nil
@@ -254,19 +255,5 @@ func TestDecisionOracle_NilIssueReturnsNoSignal(t *testing.T) {
 	}
 	if out != OracleNoSignal {
 		t.Errorf("outcome = %v, want OracleNoSignal", out)
-	}
-}
-
-// Sanity check: the default Decision runner is the shell exec runner.
-
-func TestDefaultDecisionRunner_RunsShellCommand(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	out, err := defaultDecisionRunner(context.Background(), dir, "echo hello")
-	if err != nil {
-		t.Fatalf("defaultDecisionRunner: %v", err)
-	}
-	if !strings.Contains(out, "hello") {
-		t.Errorf("output = %q, want contains hello", out)
 	}
 }
