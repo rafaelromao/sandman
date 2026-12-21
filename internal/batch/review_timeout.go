@@ -367,7 +367,8 @@ func reviewClassificationResponseCounts(raw map[string]any) (reviewResponseCount
 }
 
 func retainedReviewClassificationOutcome(classification *reviewClassification, request reviewRequestEnvelope) retainedReviewOutcome {
-	if classification == nil {
+	if !classification.authorsChecked() {
+		// Responses observed before the author check are never evidence.
 		return retainedReviewPending
 	}
 	if classification != nil &&
@@ -1097,7 +1098,7 @@ func valueOrZero(value *int) int {
 }
 
 func (h *reviewTimeoutHandoff) hasActionableFeedback() bool {
-	if h == nil || h.Classification == nil || h.Classification.RequestState != "active" || h.Classification.Decision != "changes_requested" || h.Classification.FormalDecision != "changes_requested" || len(h.Classification.RequestedChanges) == 0 {
+	if h == nil || !h.Classification.authorsChecked() || h.Classification.RequestState != "active" || h.Classification.Decision != "changes_requested" || h.Classification.FormalDecision != "changes_requested" || len(h.Classification.RequestedChanges) == 0 {
 		return false
 	}
 	currentEvidence := false

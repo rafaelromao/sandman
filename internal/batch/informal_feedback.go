@@ -44,7 +44,7 @@ type informalFeedbackEvidence struct {
 // stale or unknown at the head, outside the request window, trigger-prefixed,
 // or not mechanically concrete produce no evidence.
 func (c *reviewClassification) informalFeedbackEvidenceFor(request reviewRequestEnvelope, windowEnd string) []informalFeedbackEvidence {
-	if c == nil || c.RequestState != "active" || c.Decision != "responded" || c.FormalDecision != "none" {
+	if !c.authorsChecked() || c.RequestState != "active" || c.Decision != "responded" || c.FormalDecision != "none" {
 		return nil
 	}
 	// Approval settles the request before heuristics inspect feedback surfaces.

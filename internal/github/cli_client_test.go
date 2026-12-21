@@ -32,6 +32,8 @@ type fakeCall struct {
 type fakeResponse struct {
 	output string
 	err    error
+	// failure is gh's error output for a command that exits 1.
+	failure string
 }
 
 type rateLimitRunner struct {
@@ -51,6 +53,9 @@ func (f *fakeRunner) Run(ctx context.Context, name string, arg ...string) *exec.
 	idx := len(f.calls) - 1
 	if idx < len(f.responses) && f.responses[idx].err != nil {
 		return exec.Command("sh", "-c", "echo error >&2; exit 1")
+	}
+	if idx < len(f.responses) && f.responses[idx].failure != "" {
+		return exec.Command("sh", "-c", `printf '%s\n' "$1" >&2; exit 1`, "sh", f.responses[idx].failure)
 	}
 	if idx < len(f.responses) {
 		return exec.CommandContext(ctx, "echo", f.responses[idx].output)
@@ -2052,6 +2057,70 @@ func TestCLIClient_AuthenticatedLogin(t *testing.T) {
 				t.Fatalf("gh args = %#v, want [api user]", runner.calls)
 			}
 		})
+	}
+}
+
+func TestCLIClient_CollaboratorPermission(t *testing.T) {
+	repoView := fakeResponse{output: `{"name":"sandman","owner":{"login":"owner"}}`}
+	tests := []struct {
+		name     string
+		login    string
+		response fakeResponse
+		want     string
+		wantPath string
+		wantErr  string
+	}{
+		{name: "write", login: "alice", response: fakeResponse{output: `{"permission":"write","role_name":"maintain"}`}, want: "write", wantPath: "repos/owner/sandman/collaborators/alice/permission"},
+		{name: "admin", login: " alice ", response: fakeResponse{output: `{"permission":"ADMIN"}`}, want: "admin", wantPath: "repos/owner/sandman/collaborators/alice/permission"},
+		{name: "app bot", login: "review-app[bot]", response: fakeResponse{output: `{"permission":"none"}`}, want: "none", wantPath: "repos/owner/sandman/collaborators/review-app%5Bbot%5D/permission"},
+		{name: "not a user", login: "ghost-account", response: fakeResponse{failure: "gh: ghost-account is not a user (HTTP 404)"}, want: "none", wantPath: "repos/owner/sandman/collaborators/ghost-account/permission"},
+		{name: "forbidden", login: "alice", response: fakeResponse{failure: "gh: Must have push access to view collaborator permission. (HTTP 403)"}, wantErr: "gh api collaborator permission"},
+		{name: "malformed", login: "alice", response: fakeResponse{output: `{`}, wantErr: "parse collaborator permission"},
+		{name: "no permission", login: "alice", response: fakeResponse{output: `{"user":{"login":"alice"}}`}, wantErr: "empty permission"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{responses: []fakeResponse{repoView, tt.response}}
+			client := &CLIClient{runner: runner}
+			got, err := client.CollaboratorPermission(context.Background(), tt.login)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("CollaboratorPermission error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CollaboratorPermission: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("CollaboratorPermission = %q, want %q", got, tt.want)
+			}
+			if len(runner.calls) != 2 || !reflect.DeepEqual(runner.calls[1].args, []string{"api", tt.wantPath}) {
+				t.Fatalf("gh calls = %+v, want one permission read of %s", runner.calls, tt.wantPath)
+			}
+		})
+	}
+
+	t.Run("empty login", func(t *testing.T) {
+		runner := &fakeRunner{}
+		client := &CLIClient{runner: runner}
+		if _, err := client.CollaboratorPermission(context.Background(), "  "); err == nil {
+			t.Fatal("CollaboratorPermission accepted an empty login")
+		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("gh calls = %+v, want none for an empty login", runner.calls)
+		}
+	})
+}
+
+func TestPermissionAllowsWrite(t *testing.T) {
+	for permission, want := range map[string]bool{
+		"admin": true, "maintain": true, "write": true, " Write ": true,
+		"triage": false, "read": false, "none": false, "": false, "unsupported": false,
+	} {
+		if got := PermissionAllowsWrite(permission); got != want {
+			t.Errorf("PermissionAllowsWrite(%q) = %v, want %v", permission, got, want)
+		}
 	}
 }
 

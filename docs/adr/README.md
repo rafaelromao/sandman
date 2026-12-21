@@ -110,3 +110,4 @@ ADRs are numbered sequentially starting from `0001`. The template ADR (`0000`) i
 | 0069 | Release dependents when their blockers are implemented, not closed | accepted |
 | 0070 | Single OpenCode preset and no custom agent providers | accepted |
 | 0071 | Repository-chosen installed agents and owned model providers | accepted |
+| 0072 | Review evidence only from authors with write access | accepted |

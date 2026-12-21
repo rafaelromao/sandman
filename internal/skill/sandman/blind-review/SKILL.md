@@ -123,7 +123,10 @@ requires.
   the verdict trailer, the identity line and the block, and a second block,
   added text, an altered identity or verdict, an unknown footer or another head
   keep the publication unconfirmed. The identity still binds the head only; it
-  is not authentication.
+  is not authentication. A publication counts as review evidence only when its
+  author has write access to the repository. The implementor publishes with
+  the operator's account, which has it; a copy posted by another account is
+  ignored.
 
 Every round is published, including requested changes. The next round reads
 the prior reports from the pull request just like a daemon reviewer.

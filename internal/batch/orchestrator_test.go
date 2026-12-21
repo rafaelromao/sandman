@@ -182,6 +182,12 @@ type fakeGitHubClient struct {
 	findPRSeqIdx           map[string]int
 	findPRVerifyErr        error
 	verifyAfterClose       bool
+	// permissions is each review author's repository permission. An author
+	// it does not name has write access, like the reviewer accounts the
+	// fixtures post as.
+	permissions map[string]string
+	// permissionErr fails every permission lookup, like a GitHub outage.
+	permissionErr error
 }
 
 func (f *fakeGitHubClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
@@ -291,6 +297,16 @@ func (f *fakeGitHubClient) ListOpenPRs(ctx context.Context) ([]github.PR, error)
 
 func (f *fakeGitHubClient) ListPRComments(ctx context.Context, number int) ([]github.PRComment, error) {
 	return nil, nil
+}
+
+func (f *fakeGitHubClient) CollaboratorPermission(_ context.Context, login string) (string, error) {
+	if f.permissionErr != nil {
+		return "", f.permissionErr
+	}
+	if permission, ok := f.permissions[login]; ok {
+		return permission, nil
+	}
+	return "write", nil
 }
 
 func (f *fakeGitHubClient) AuthenticatedLogin(ctx context.Context) (string, error) {

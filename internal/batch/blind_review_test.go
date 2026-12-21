@@ -23,7 +23,7 @@ func TestConfiguredReviewIgnoresBlindPublicationWithoutTriggerComment(t *testing
 	for _, verdict := range []string{"APPROVED", "CHANGES_REQUESTED"} {
 		handoff, err := s.observeCurrentReviewEvidence(context.Background(), request,
 			&github.PR{Number: 17, HeadRefOid: "head"}, []github.PRComment{
-				{ID: "blind", Body: reviewpub.BlindBody("## Decision\n"+verdict, "head"), CreatedAt: now},
+				{ID: "blind", Body: reviewpub.BlindBody("## Decision\n"+verdict, "head"), CreatedAt: now, AuthorLogin: fixtureReviewer},
 			})
 		if err != nil {
 			t.Fatal(err)

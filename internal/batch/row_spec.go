@@ -232,6 +232,9 @@ type runDeps struct {
 	quotaProgress            func(int)
 	quotaLimit               func(int)
 	githubStatus             github.StatusChecker // gates GitHub recovery attempts; nil attempts
+	// reviewAuthors remembers each Run's review-author permissions across the
+	// sessions of this executor.
+	reviewAuthors *reviewAuthorAccess
 }
 
 // runCoordination is the narrow interface the elevated executor uses for the
@@ -299,6 +302,7 @@ func (o *Orchestrator) newRunExecutorWith(parentCtx context.Context, bc BatchCon
 			runSessionOpts:           o.runSessionOpts,
 			verifyPath:               o.verifyPath,
 			githubStatus:             o.githubStatus,
+			reviewAuthors:            newReviewAuthorAccess(),
 		},
 		coord:          coord,
 		commander:      commander,

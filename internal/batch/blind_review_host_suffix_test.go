@@ -142,7 +142,7 @@ func TestConfiguredReviewIgnoresHostSuffixedBlindPublication(t *testing.T) {
 	observe := func(body string) *reviewTimeoutHandoff {
 		t.Helper()
 		handoff, err := s.observeCurrentReviewEvidence(context.Background(), request,
-			&github.PR{Number: 17, HeadRefOid: "head"}, []github.PRComment{{ID: "c1", Body: body, CreatedAt: now}})
+			&github.PR{Number: 17, HeadRefOid: "head"}, []github.PRComment{{ID: "c1", Body: body, CreatedAt: now, AuthorLogin: fixtureReviewer}})
 		if err != nil {
 			t.Fatal(err)
 		}
