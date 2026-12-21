@@ -54,8 +54,10 @@ approval, requested changes or feedback until a live observation replaces it.
 **Blind review selects the newest writer's publication.** The newest
 current-head blind publication whose author has write access decides. A newer
 publication from another author neither approves nor overrides it. The Run's own
-publication qualifies: the implementor publishes with the operator's account,
-which pushes and merges and so has write access.
+publication qualifies when `gh` signs in as the operator's user account, which
+pushes and merges and so has write access. An app or bot token publishes as an
+app, which has no collaborator permission, so its blind publications never
+count.
 
 **The standalone review skills follow the same rule.** The standalone observer
 looks up each in-window author and drops other authors' responses from its

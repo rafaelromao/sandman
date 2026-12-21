@@ -94,7 +94,10 @@ func (s *runSession) blindReviewEvidence(ctx context.Context, pr *github.PR, cur
 	}
 	evidence := blindReviewEvidenceFromComments(chosen, pr.Number, head)
 	if len(ignored) > 0 {
-		evidence.diagnostics = map[string]any{blindReviewIgnoredKey: ignored}
+		if evidence.diagnostics == nil {
+			evidence.diagnostics = map[string]any{}
+		}
+		evidence.diagnostics[blindReviewIgnoredKey] = ignored
 	}
 	return evidence, nil
 }

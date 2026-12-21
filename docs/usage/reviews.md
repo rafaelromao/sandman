@@ -82,8 +82,11 @@ evidence, without its body. If the permission lookup fails, the Run waits for
 GitHub to recover (`lookup_error` `review-author-lookup-failed` or
 `blind-review-lookup-failed`) and never approves.
 
-Blind review needs nothing extra: the implementor publishes with your own
-account, which pushes and merges and so has write access. For delegated review,
+Blind review needs nothing extra when `gh` signs in as your own user account:
+the implementor publishes with it, and it pushes and merges, so it has write
+access. If `gh` uses an app or bot token instead, the blind publications come
+from that app, which has no collaborator permission, so the Run can never see
+its own blind approval. Sign `gh` in as a user with write access. For delegated review,
 the reviewer's account needs write access. A reviewer account with only read or
 triage access, or an app or bot account (GitHub reports no collaborator
 permission for those), is ignored, and the request waits until its deadline. Give

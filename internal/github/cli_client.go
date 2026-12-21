@@ -1996,6 +1996,10 @@ func (c *CLIClient) ClosePR(ctx context.Context, prNumber int) error {
 // Ensure CLIClient implements Client.
 var _ Client = (*CLIClient)(nil)
 
+// The managed review reads response authors' permissions through this
+// capability; without it no response would count.
+var _ CollaboratorPermissionReader = (*CLIClient)(nil)
+
 // Ensure CLIClient keeps the optional Specification discovery capabilities
 // the resolver type-asserts against (ADR-0044).
 var (

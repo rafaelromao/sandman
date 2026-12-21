@@ -826,7 +826,11 @@ func (s *runSession) ensureReviewRegistrationForPR(ctx context.Context, workDir 
 		return nil
 	}
 	s.reviewRegistrationAttempted = true
-	if err := s.registerReviewRequest(ctx, workDir, pr, currentHead); err != nil {
+	err := s.registerReviewRequest(ctx, workDir, pr, currentHead)
+	if err == nil && !s.reviewRegistrationObserved {
+		err = s.probeRetainedReviewAuthors(ctx, workDir, pr, currentHead)
+	}
+	if err != nil {
 		if errors.Is(err, errReviewAuthorLookup) {
 			// The observation persisted nothing, so there is no newer live
 			// snapshot to refresh.
@@ -837,6 +841,31 @@ func (s *runSession) ensureReviewRegistrationForPR(ctx context.Context, workDir 
 			line := fmt.Sprintf("%s run=%s %s\n", s.reviewNow().Format(time.RFC3339Nano), runID, warning)
 			_, _ = log.WriteEntry(warning, []byte(line))
 		}
+		return err
+	}
+	return nil
+}
+
+// probeRetainedReviewAuthors observes the persisted request for the current
+// head when registration did not, as when its trigger predates the current
+// agent attempt. Judging the responses needs each author's permission, so a
+// failed lookup is returned: the lifecycle then waits for GitHub instead of
+// deciding on the request's last observation. Any other failure is left to
+// the gate, which observes the same request again.
+func (s *runSession) probeRetainedReviewAuthors(ctx context.Context, workDir string, pr *github.PR, currentHead string) error {
+	if strings.TrimSpace(s.renderCfg.ReviewCommand) == "" {
+		return nil
+	}
+	repository, err := s.deps.githubClient.RepoName(ctx)
+	if err != nil || strings.TrimSpace(repository) == "" {
+		return nil
+	}
+	path := paths.NewLayout(nil, workDir).PRReviewRegistrationPath(pr.Number)
+	registration, err := readReviewRegistrationWithStore(s.reviewRegistrationStoreForRead(), path, repository, pr, currentHead)
+	if err != nil {
+		return nil
+	}
+	if err := s.importLegacyReviewEvidence(ctx, workDir, repository, pr, currentHead, path, registration); errors.Is(err, errReviewAuthorLookup) {
 		return err
 	}
 	return nil

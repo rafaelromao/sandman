@@ -1912,6 +1912,25 @@ func TestAFKContinuityContract_FailedAuthorLookupWaitsForGitHub(t *testing.T) {
 	}
 }
 
+// A restarted Sandman process starts with no remembered permissions. While
+// the lookup still fails, its fresh executor keeps waiting under GitHub
+// recovery instead of judging the writer's approval without it.
+func TestAFKContinuityContract_FailedAuthorLookupSurvivesRestart(t *testing.T) {
+	outcome := runContinuityScenario(t, continuityScenario{
+		pr: github.PR{StatusCheckRollup: "success", MergeStateStatus: "CLEAN"}, retries: 3,
+		setup:    func(g *continuityGitHub) { g.permissionErr = errors.New("gh api: HTTP 502") },
+		launches: []func(*continuityGitHub) string{requestReview},
+		polls:    []func(*continuityGitHub){func(g *continuityGitHub) { g.postAs("maintainer", "LGTM, approved.") }},
+	})
+	if got := outcome.verdict(); got != "waiting" || outcome.launches != 1 {
+		t.Fatalf("outcome = %s after %d launches, want waiting after 1\nevents: %s", got, outcome.launches, continuityEventSummary(outcome.events))
+	}
+	verdict := outcome.observeAfterRestart()
+	if verdict.Action != lifecycleAwait || verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["lookup_error"] != reviewAuthorLookupError {
+		t.Fatalf("restarted observation = %v/%v/%v, want the GitHub recovery wait with %q", verdict.Action, verdict.Kind, verdict.Evidence, reviewAuthorLookupError)
+	}
+}
+
 func TestAFKContinuityContract_FailedAttemptOutageRecoveryRetriesBoundedly(t *testing.T) {
 	retriedAfterRecovery := false
 	outcome := runContinuityScenario(t, continuityScenario{
