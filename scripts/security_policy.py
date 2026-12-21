@@ -45,7 +45,7 @@ def expiry(position, entry):
         return datetime.date.fromisoformat(entry["expires"])
     except ValueError:
         # The parser's own message repeats the raw value.
-        raise PolicyError(f"{name(position, entry)} expires is not a YYYY-MM-DD date") from None
+        raise PolicyError(f"{name(position, entry)} expires is not an ISO date (YYYY-MM-DD)") from None
 
 
 def validate(entries, today):
@@ -95,7 +95,7 @@ def main(argv):
         return 1
     except (ValueError, TypeError, KeyError, OSError, IndexError):
         # Parser and system messages may quote the file, so they are never printed.
-        print(f"::error::Invalid or expired security policy: .github/security-exceptions.json could not be read as a JSON list. See {GUIDE}.")
+        print(f"::error::Invalid or expired security policy: .github/security-exceptions.json could not be loaded or applied. See {GUIDE}.")
         return 1
     warning = expiry_warning(entries, today)
     if warning:

@@ -935,7 +935,7 @@ ratchet fails the moment one starts matching.
 `.github/security-exceptions.json` lists the reviewed historical false positives
 that the gate ignores. Each entry has exactly four nonempty string fields:
 `fingerprint`, the exact Gitleaks `commit:path:rule:line`; `owner`; `rationale`;
-and `expires`, a `YYYY-MM-DD` date. The gate rejects an entry from its `expires`
+and `expires`, an ISO date (`YYYY-MM-DD`). The gate rejects an entry from its `expires`
 date (UTC) onwards.
 
 The policy runs before the vulnerability scan and the secret scan. Its messages
@@ -956,7 +956,7 @@ maintainer) decides every renewal: anyone may prepare the pull request, but the
 owner reviews and merges it. Renew during the 30-day warning, not after the gate
 has failed.
 
-1. In a fresh full-history clone with Gitleaks v8.24.3 on PATH, run the four
+1. In a fresh full-history clone with the pinned Gitleaks on PATH, run the four
    scans under **Reconcile after touching fixtures or exceptions** in
    [Secret scan fixtures and diagnostics](#secret-scan-fixtures-and-diagnostics).
    The raw `--all` and `origin/main` scans must report exactly the listed
@@ -965,14 +965,19 @@ has failed.
 2. Inspect each fingerprint's line locally, and confirm that it is still a
    synthetic run or batch identifier or label in a test file, not a credential.
    Never paste the line into a pull request, issue or log; it is the text the
-   gate redacts.
+   gate redacts. This loop prints each fingerprint followed by its line:
 
    ```bash
-   git show <commit>:<path> | sed -n '<line>p'
+   python3 -c 'import json; [print(e["fingerprint"]) for e in json.load(open(".github/security-exceptions.json"))]' |
+     while IFS=: read -r commit file rule line; do
+       echo "== $commit:$file:$rule:$line"
+       git show "$commit:$file" | sed -n "${line}p"
+       git merge-base --is-ancestor "$commit" origin/main || echo "   NOT REACHABLE FROM origin/main"
+     done
    ```
 
-3. Confirm that history keeps the commit:
-   `git merge-base --is-ancestor <commit> origin/main` must succeed.
+3. Confirm that history keeps every commit: the loop must print no
+   `NOT REACHABLE FROM origin/main` line.
 4. Change only `expires`, to at most 90 days after the date of this
    re-verification, and update the expiry stated in
    [Separate CI validation and reports](#separate-ci-validation-and-reports).
@@ -984,11 +989,10 @@ has failed.
 
 Stop the renewal when a step fails. Remove a fingerprint that the raw scan no
 longer reports, and rebuild the fixture behind a new finding instead of adding
-an exception, each in its own reviewed change. The 90-day horizon continues the
-original review window (2026-10-16 to 2027-01-16). The exceptions cover history
-that cannot change, so their expiry exists only to repeat this review, and the
-warning covers the last third of each cycle. A longer horizon is the owner's
-decision.
+an exception, each in its own reviewed change. The 90-day horizon matches the
+original review window. The exceptions cover history that cannot change, so
+their expiry exists only to repeat this review, and the warning covers the last
+third of each cycle. A longer horizon is the owner's decision.
 
 ### Go coverage rollout
 

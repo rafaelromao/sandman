@@ -48,8 +48,8 @@ class NamedErrorTest(unittest.TestCase):
             "empty field": (valid | {"owner": " "}, f"exception 1 ({FINGERPRINT}) fields must be nonempty strings"),
             "non-string field": (valid | {"fingerprint": 7}, "exception 1 fields must be nonempty strings"),
             "malformed fingerprint": (valid | {"fingerprint": "*"}, "exception 1 must match one exact Gitleaks fingerprint"),
-            "unparseable date": (valid | {"expires": "invalid"}, f"exception 1 ({FINGERPRINT}) expires is not a YYYY-MM-DD date"),
-            "impossible date": (valid | {"expires": "2027-02-30"}, f"exception 1 ({FINGERPRINT}) expires is not a YYYY-MM-DD date"),
+            "unparseable date": (valid | {"expires": "invalid"}, f"exception 1 ({FINGERPRINT}) expires is not an ISO date (YYYY-MM-DD)"),
+            "impossible date": (valid | {"expires": "2027-02-30"}, f"exception 1 ({FINGERPRINT}) expires is not an ISO date (YYYY-MM-DD)"),
         }
         for name, (entry, message) in cases.items():
             with self.subTest(name):
@@ -152,7 +152,13 @@ class GatePolicyTest(unittest.TestCase):
 
     def test_the_gate_never_echoes_an_invalid_exception(self):
         hostile = "x::error::injected%0A\n::stop-commands::y"
-        for exceptions in ([exception(hostile, "a" * 40 + ":" + hostile + ":generic-api-key:1")], "::error::injected\nnot json"):
+        cases = (
+            [exception(hostile, "a" * 40 + ":" + hostile + ":generic-api-key:1")],
+            [exception(hostile)],
+            [exception("2999-01-01") | {"owner": hostile, "extra": hostile}],
+            "::error::injected\nnot json",
+        )
+        for exceptions in cases:
             with self.subTest(exceptions=exceptions):
                 workspace = Workspace(exceptions if isinstance(exceptions, str) else json.dumps(exceptions))
                 self.addCleanup(workspace.close)
