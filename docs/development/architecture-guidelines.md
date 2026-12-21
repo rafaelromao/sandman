@@ -110,15 +110,17 @@ because `git gc`, including automatic GC, can prune outside `PATH`. Each guard
 removes its own directory from `PATH` before invoking Git, so guards nest.
 
 The already-resolved Decision oracle (`internal/batch/oracles.go`) runs a work
-item's `go test -run` acceptance-criteria bullets only where the Run's agent
-ran, which `VerifyInput.Sandbox` tells it. For a `WorktreeSandbox` it starts
-`go` directly in the worktree. For a `ContainerSandbox` it calls `Sandbox.Exec`,
-so the command runs inside the container, and then restores host paths. Any
-other sandbox, or none, runs nothing: there is no host fallback. A bullet never
-reaches a shell on the host. `ParseGoTestLine` (`internal/batch/ac_parser.go`)
-turns it into an argument vector or refuses it, and its comment is the accepted
-line grammar, including the flag allowlist. Keep both rules when adding a
-sandbox kind or widening the grammar.
+item's `go test -run` acceptance-criteria bullets only through
+`sandbox.ArgvExecutor`, the optional capability a sandbox offers when it can
+run an argument vector where its agent runs. `WorktreeSandbox` starts the
+program directly in the worktree, behind the Git guard. `ContainerSandbox`
+sends it through `Exec` with every argument quoted, so it runs inside the
+container, and then restores host paths. A sandbox without the capability, or
+no sandbox, runs nothing: there is no host fallback. A bullet never reaches a
+shell on the host. `ParseGoTestLine` (`internal/batch/ac_parser.go`) turns it
+into an argument vector or refuses it, and its comment is the accepted line
+grammar, including the flag allowlist. Keep both rules when adding a sandbox
+kind or widening the grammar.
 
 ## Preserve atomic filesystem writes
 

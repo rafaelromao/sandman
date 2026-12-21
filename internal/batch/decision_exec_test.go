@@ -1,7 +1,10 @@
 package batch
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,13 +42,9 @@ printf 'ok from fake go\n'
 : > "$SANDMAN_AC_FAKE_LOG/sh.started"
 `
 	// fakeRuntimeScript stands in for the container runtime (docker or
-	// podman). It records its arguments and what the worktree's .git pointer
-	// held while the command "ran in the container".
+	// podman): whatever reaches it "ran in the container", not on the host.
 	fakeRuntimeScript = `#!/bin/sh
-{ for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } >> "$SANDMAN_AC_FAKE_LOG/runtime.calls"
-if [ -n "$SANDMAN_AC_FAKE_GITFILE" ]; then
-  while IFS= read -r line; do printf '%s\n' "$line"; done < "$SANDMAN_AC_FAKE_GITFILE" > "$SANDMAN_AC_FAKE_LOG/runtime.gitfile"
-fi
+printf 'exec\n' >> "$SANDMAN_AC_FAKE_LOG/runtime.calls"
 if [ -n "$SANDMAN_AC_FAKE_RUNTIME_FAIL" ]; then
   printf 'FAIL from the container\n'
   exit 1
@@ -95,33 +94,17 @@ func (f *acProcessFakes) goCalls() []acGoCall {
 	return calls
 }
 
-// runtimeCalls returns the argument list of every container runtime
-// invocation.
-func (f *acProcessFakes) runtimeCalls() [][]string {
+// runtimeCalls returns how many times the container runtime was started.
+func (f *acProcessFakes) runtimeCalls() int {
 	f.t.Helper()
 	data, err := os.ReadFile(filepath.Join(f.logDir, "runtime.calls"))
 	if os.IsNotExist(err) {
-		return nil
+		return 0
 	}
 	if err != nil {
 		f.t.Fatalf("read fake runtime calls: %v", err)
 	}
-	var calls [][]string
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		calls = append(calls, strings.Split(strings.TrimSuffix(line, "\x1f"), "\x1f"))
-	}
-	return calls
-}
-
-// gitPointerInContainer returns what the worktree's .git pointer held while
-// the container runtime ran.
-func (f *acProcessFakes) gitPointerInContainer() string {
-	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.logDir, "runtime.gitfile"))
-	if err != nil {
-		f.t.Fatalf("read the .git pointer seen by the fake runtime: %v", err)
-	}
-	return string(data)
+	return strings.Count(string(data), "\n")
 }
 
 func (f *acProcessFakes) shellStarted() bool {
@@ -130,17 +113,61 @@ func (f *acProcessFakes) shellStarted() bool {
 	return err == nil
 }
 
-// worktreeSandboxAt returns a WorktreeSandbox whose worktree directory exists
-// on disk. It is never started: the Decision oracle only needs to know where
-// the Run's agent executed.
-func worktreeSandboxAt(t *testing.T) *sandbox.WorktreeSandbox {
+// runSandboxFrom builds a Run's sandbox the way the orchestrator does, from
+// one of the production sandbox factories, over a worktree directory that
+// exists on disk. It is never started: the Decision oracle only needs to know
+// where the Run's agent executed.
+func runSandboxFrom(t *testing.T, factory func(repo string) SandboxFactory) sandbox.Sandbox {
 	t.Helper()
-	repo := t.TempDir()
-	sb := sandbox.NewWorktreeSandbox(repo, filepath.Join(repo, ".sandman", "worktrees"), "42-fix-bug", "main")
+	// A container sandbox rewrites the worktree's .git pointer by comparing
+	// absolute paths, so the repository path must not go through a symlink.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve repository path: %v", err)
+	}
+	sb := factory(repo).NewSandbox(repo, filepath.Join(repo, ".sandman", "worktrees"), "42-fix-bug", "main", &fakeContainerForOrchestrator{id: "ctr-42"})
 	if err := os.MkdirAll(sb.WorkDir(), 0o755); err != nil {
 		t.Fatalf("create worktree dir: %v", err)
 	}
+	pointer := "gitdir: " + filepath.Join(repo, ".git", "worktrees", "42-fix-bug") + "\n"
+	if err := os.WriteFile(filepath.Join(sb.WorkDir(), ".git"), []byte(pointer), 0o644); err != nil {
+		t.Fatalf("write .git pointer: %v", err)
+	}
 	return sb
+}
+
+// The production sandbox factories, by sandbox mode.
+func worktreeModeFactory(string) SandboxFactory { return defaultSandboxFactory{} }
+
+func isolatedContainerFactory(runtime string) func(string) SandboxFactory {
+	return func(repo string) SandboxFactory { return ContainerSandboxFactory{Binary: runtime, RepoPath: repo} }
+}
+
+func sharedContainerFactory(runtime string) func(string) SandboxFactory {
+	return func(repo string) SandboxFactory {
+		return SharedContainerSandboxFactory{Binary: runtime, RepoPath: repo}
+	}
+}
+
+// argvSandbox is a Sandbox double that offers sandbox.ArgvExecutor. It
+// records the argument vectors it is asked to run and fails the one that
+// holds failArg.
+type argvSandbox struct {
+	sandbox.Sandbox
+	failArg string
+	calls   [][]string
+	ctxs    []context.Context
+}
+
+func (s *argvSandbox) ExecArgv(ctx context.Context, argv []string, stdout, _ io.Writer) error {
+	s.calls = append(s.calls, slices.Clone(argv))
+	s.ctxs = append(s.ctxs, ctx)
+	if s.failArg != "" && slices.Contains(argv, s.failArg) {
+		fmt.Fprintln(stdout, "FAIL from the sandbox")
+		return errors.New("exit status 1")
+	}
+	fmt.Fprintln(stdout, "ok from the sandbox")
+	return nil
 }
 
 func acIssue(bullets ...string) *github.Issue {
@@ -151,16 +178,26 @@ func acIssue(bullets ...string) *github.Issue {
 	return &github.Issue{Number: 42, Body: body}
 }
 
-// A plain `go test -run` bullet in worktree mode starts the `go` program
-// itself, with the bullet's words as its arguments, in the Run's worktree.
-// No shell is involved.
-func TestDecisionOracle_WorktreeModeRunsGoDirectly(t *testing.T) {
-	fakes := newACProcessFakes(t)
-	sb := worktreeSandboxAt(t)
+// shellWords returns the words a real shell reads command as.
+func shellWords(t *testing.T, command string) []string {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", "set -- "+command+"\nprintf '%s\\037' \"$@\"")
+	cmd.Dir = t.TempDir()
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("sh could not read %q: %v", command, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x1f"), "\x1f")
+}
+
+// The oracle hands each bullet to the Run's sandbox as an argument vector,
+// in order, and verifies the work item when all of them pass.
+func TestDecisionOracle_RunsEachBulletThroughTheSandbox(t *testing.T) {
+	sb := &argvSandbox{}
 
 	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
 		Context: t.Context(),
-		Issue:   acIssue("go test -run TestX ./internal/x/..."),
+		Issue:   acIssue("go test -run TestX ./internal/x/...", `go test -run 'TestA|TestB' -count=1 ./...`),
 		Sandbox: sb,
 	})
 
@@ -170,24 +207,22 @@ func TestDecisionOracle_WorktreeModeRunsGoDirectly(t *testing.T) {
 	if out != OracleVerified {
 		t.Fatalf("outcome = %v, want OracleVerified (check %+v)", out, check)
 	}
-	if check.Details["ran"] != 1 || check.Details["total"] != 1 {
-		t.Errorf("details = %+v, want ran=1 total=1", check.Details)
+	if check.Details["ran"] != 2 || check.Details["total"] != 2 {
+		t.Errorf("details = %+v, want ran=2 total=2", check.Details)
 	}
-	want := []acGoCall{{Dir: sb.WorkDir(), Args: []string{"test", "-run", "TestX", "./internal/x/..."}}}
-	if got := fakes.goCalls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("go invocations = %+v, want %+v", got, want)
+	want := [][]string{
+		{"go", "test", "-run", "TestX", "./internal/x/..."},
+		{"go", "test", "-run", "TestA|TestB", "-count=1", "./..."},
 	}
-	if fakes.shellStarted() {
-		t.Error("a shell was started to run the acceptance-criteria bullet")
+	if !reflect.DeepEqual(sb.calls, want) {
+		t.Errorf("argument vectors sent to the sandbox = %q, want %q", sb.calls, want)
 	}
 }
 
-// A bullet whose `go test` exits non-zero fails the oracle as before: the
+// A bullet whose command fails in the sandbox fails the oracle as before: the
 // failing bullet and its output are reported, and later bullets do not run.
-func TestDecisionOracle_WorktreeModeFailingBulletFails(t *testing.T) {
-	fakes := newACProcessFakes(t)
-	t.Setenv("SANDMAN_AC_FAKE_GO_FAIL", "TestB")
-	sb := worktreeSandboxAt(t)
+func TestDecisionOracle_FailingBulletFails(t *testing.T) {
+	sb := &argvSandbox{failArg: "TestB"}
 
 	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
 		Context: t.Context(),
@@ -208,23 +243,122 @@ func TestDecisionOracle_WorktreeModeFailingBulletFails(t *testing.T) {
 	if check.Details["ran"] != 2 || check.Details["total"] != 3 || check.Details["failed"] != "go test -run TestB ./internal/b/..." {
 		t.Errorf("details = %+v, want ran=2 total=3 and the failing bullet", check.Details)
 	}
-	if output, _ := check.Details["output"].(string); !strings.Contains(output, "FAIL from fake go") {
+	if output, _ := check.Details["output"].(string); !strings.Contains(output, "FAIL from the sandbox") {
 		t.Errorf("output = %q, want the failing command's output", check.Details["output"])
 	}
-	want := []acGoCall{
-		{Dir: sb.WorkDir(), Args: []string{"test", "-run", "TestA", "./internal/a/..."}},
-		{Dir: sb.WorkDir(), Args: []string{"test", "-run", "TestB", "./internal/b/..."}},
-	}
-	if got := fakes.goCalls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("go invocations = %+v, want %+v", got, want)
-	}
-	if fakes.shellStarted() {
-		t.Error("a shell was started to run the acceptance-criteria bullets")
+	if len(sb.calls) != 2 {
+		t.Errorf("argument vectors sent to the sandbox = %q, want the first two bullets only", sb.calls)
 	}
 }
 
-// A bullet that needs a shell to mean what it says is never executed: no
-// `go`, no shell, and the oracle reports that it has no signal.
+// A VerifyInput without a Context still runs: the oracle falls back to a
+// background context, as the runner it replaces did.
+func TestDecisionOracle_NilContextRuns(t *testing.T) {
+	sb := &argvSandbox{}
+
+	out, _, err := (&DecisionOracle{}).Run(VerifyInput{Issue: acIssue("go test -run TestA ./..."), Sandbox: sb})
+
+	if err != nil || out != OracleVerified {
+		t.Fatalf("outcome = %v, err = %v, want OracleVerified", out, err)
+	}
+	if len(sb.ctxs) != 1 || sb.ctxs[0] == nil {
+		t.Errorf("contexts given to the sandbox = %v, want one usable context", sb.ctxs)
+	}
+}
+
+// A plain `go test -run` bullet runs where the Run's agent ran, for each
+// sandbox the orchestrator can build. In worktree mode the `go` program itself
+// is started in the Run's worktree, with the bullet's words as its arguments.
+// In the container modes the command goes to the container runtime, and
+// neither the work item's words nor the agent's test code run on the host. No
+// mode starts a shell on the host.
+func TestDecisionOracle_RunsWhereTheRunSandboxPutsItsAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		factory     func(repo string) SandboxFactory
+		inContainer bool
+	}{
+		{"worktree mode", worktreeModeFactory, false},
+		{"isolated container mode", isolatedContainerFactory(fakeRuntimeBinary), true},
+		{"shared container mode", sharedContainerFactory(fakeRuntimeBinary), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakes := newACProcessFakes(t)
+			sb := runSandboxFrom(t, tc.factory)
+
+			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
+				Context: t.Context(),
+				Issue:   acIssue(`go test -run "Test'A b" ./internal/x/...`),
+				Sandbox: sb,
+			})
+
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if out != OracleVerified {
+				t.Fatalf("outcome = %v, want OracleVerified (check %+v)", out, check)
+			}
+			if check.Details["ran"] != 1 || check.Details["total"] != 1 {
+				t.Errorf("details = %+v, want ran=1 total=1", check.Details)
+			}
+			if fakes.shellStarted() {
+				t.Error("a shell was started on the host to run the acceptance-criteria bullet")
+			}
+			wantGo, wantRuntime := []acGoCall{{Dir: sb.WorkDir(), Args: []string{"test", "-run", "Test'A b", "./internal/x/..."}}}, 0
+			if tc.inContainer {
+				wantGo, wantRuntime = nil, 1
+			}
+			if got := fakes.goCalls(); !reflect.DeepEqual(got, wantGo) {
+				t.Errorf("go invocations on the host = %+v, want %+v", got, wantGo)
+			}
+			if got := fakes.runtimeCalls(); got != wantRuntime {
+				t.Errorf("container runtime invocations = %d, want %d", got, wantRuntime)
+			}
+		})
+	}
+}
+
+// A failing `go test` gives the same outcome in every sandbox mode: the
+// oracle fails with the command's output, and later bullets do not run.
+func TestDecisionOracle_FailingGoTestFailsInEverySandboxMode(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		factory    func(repo string) SandboxFactory
+		wantOutput string
+	}{
+		{"worktree mode", worktreeModeFactory, "FAIL from fake go"},
+		{"shared container mode", sharedContainerFactory(fakeRuntimeBinary), "FAIL from the container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakes := newACProcessFakes(t)
+			t.Setenv("SANDMAN_AC_FAKE_GO_FAIL", "TestA")
+			t.Setenv("SANDMAN_AC_FAKE_RUNTIME_FAIL", "1")
+
+			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
+				Context: t.Context(),
+				Issue:   acIssue("go test -run TestA ./internal/a/...", "go test -run TestB ./internal/b/..."),
+				Sandbox: runSandboxFrom(t, tc.factory),
+			})
+
+			if out != OracleFailed || err == nil {
+				t.Fatalf("outcome = %v, err = %v, want OracleFailed with an error (check %+v)", out, err, check)
+			}
+			if check.Details["ran"] != 1 || check.Details["total"] != 2 || check.Details["failed"] != "go test -run TestA ./internal/a/..." {
+				t.Errorf("details = %+v, want ran=1 total=2 and the failing bullet", check.Details)
+			}
+			if output, _ := check.Details["output"].(string); !strings.Contains(output, tc.wantOutput) {
+				t.Errorf("output = %q, want %q", check.Details["output"], tc.wantOutput)
+			}
+			if got := len(fakes.goCalls()) + fakes.runtimeCalls(); got != 1 {
+				t.Errorf("commands started = %d, want 1 (later bullets do not run)", got)
+			}
+		})
+	}
+}
+
+// A bullet that needs a shell to mean what it says is never executed, in any
+// sandbox mode: no `go`, no shell, nothing sent to the container, and the
+// oracle reports that it has no signal.
 func TestDecisionOracle_ShellSyntaxNeverExecutes(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -243,193 +377,42 @@ func TestDecisionOracle_ShellSyntaxNeverExecutes(t *testing.T) {
 			"go test -run TestB ./... | tee out.log",
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fakes := newACProcessFakes(t)
+		for mode, factory := range map[string]func(string) SandboxFactory{
+			"worktree mode":         worktreeModeFactory,
+			"shared container mode": sharedContainerFactory(fakeRuntimeBinary),
+		} {
+			t.Run(tc.name+" in "+mode, func(t *testing.T) {
+				fakes := newACProcessFakes(t)
 
-			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
-				Context: t.Context(),
-				Issue:   acIssue(tc.bullets...),
-				Sandbox: worktreeSandboxAt(t),
+				out, check, err := (&DecisionOracle{}).Run(VerifyInput{
+					Context: t.Context(),
+					Issue:   acIssue(tc.bullets...),
+					Sandbox: runSandboxFrom(t, factory),
+				})
+
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				if out != OracleNoSignal {
+					t.Errorf("outcome = %v, want OracleNoSignal", out)
+				}
+				if check.Details["reason"] != "unsupported-ac-line" || check.Details["line"] != tc.refused {
+					t.Errorf("details = %+v, want reason unsupported-ac-line for %q", check.Details, tc.refused)
+				}
+				if refusal, _ := check.Details["error"].(string); refusal == "" {
+					t.Errorf("details = %+v, want the refusal in error", check.Details)
+				}
+				if got := fakes.goCalls(); len(got) != 0 {
+					t.Errorf("go invocations = %+v, want none", got)
+				}
+				if got := fakes.runtimeCalls(); got != 0 {
+					t.Errorf("container runtime invocations = %d, want none", got)
+				}
+				if fakes.shellStarted() {
+					t.Error("a shell was started for a refused bullet")
+				}
 			})
-
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			if out != OracleNoSignal {
-				t.Errorf("outcome = %v, want OracleNoSignal", out)
-			}
-			if check.Details["reason"] != "unsupported-ac-line" || check.Details["line"] != tc.refused {
-				t.Errorf("details = %+v, want reason unsupported-ac-line for %q", check.Details, tc.refused)
-			}
-			if refusal, _ := check.Details["error"].(string); refusal == "" {
-				t.Errorf("details = %+v, want the refusal in error", check.Details)
-			}
-			if got := fakes.goCalls(); len(got) != 0 {
-				t.Errorf("go invocations = %+v, want none", got)
-			}
-			if fakes.shellStarted() {
-				t.Error("a shell was started for a refused bullet")
-			}
-		})
-	}
-}
-
-// containerSandboxAt returns a ContainerSandbox over a worktree that exists on
-// disk, with a host-addressed .git pointer, and the pointer's path and content.
-// The sandbox borrows its container, as in shared container mode, and reaches
-// it through runtime.
-func containerSandboxAt(t *testing.T, runtime string) (sb *sandbox.ContainerSandbox, gitFile, hostPointer string) {
-	t.Helper()
-	// The .git pointer is rewritten and restored by comparing absolute paths,
-	// so the repository path must not go through a symlink.
-	repo, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve repository path: %v", err)
-	}
-	wt := sandbox.NewWorktreeSandbox(repo, filepath.Join(repo, ".sandman", "worktrees"), "42-fix-bug", "main")
-	if err := os.MkdirAll(wt.WorkDir(), 0o755); err != nil {
-		t.Fatalf("create worktree dir: %v", err)
-	}
-	gitFile = filepath.Join(wt.WorkDir(), ".git")
-	hostPointer = "gitdir: " + filepath.Join(repo, ".git", "worktrees", "42-fix-bug") + "\n"
-	if err := os.WriteFile(gitFile, []byte(hostPointer), 0o644); err != nil {
-		t.Fatalf("write .git pointer: %v", err)
-	}
-	t.Setenv("SANDMAN_AC_FAKE_GITFILE", gitFile)
-	return sandbox.NewSharedContainerSandbox(wt, &fakeContainerForOrchestrator{id: "ctr-42"}, runtime, repo), gitFile, hostPointer
-}
-
-func readFileString(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	return string(data)
-}
-
-// shellWords returns the words a real shell reads command as.
-func shellWords(t *testing.T, command string) []string {
-	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", "set -- "+command+"\nprintf '%s\\037' \"$@\"")
-	cmd.Dir = t.TempDir()
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("sh could not read %q: %v", command, err)
-	}
-	return strings.Split(strings.TrimSuffix(string(out), "\x1f"), "\x1f")
-}
-
-// In container mode an accepted bullet runs inside the Run's container,
-// through the sandbox's exec seam. Nothing from the work item, and no test
-// code written by the agent, runs on the host.
-func TestDecisionOracle_ContainerModeRunsInTheContainer(t *testing.T) {
-	fakes := newACProcessFakes(t)
-	sb, gitFile, hostPointer := containerSandboxAt(t, fakeRuntimeBinary)
-
-	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
-		Context: t.Context(),
-		Issue:   acIssue(`go test -run "Test'A b" ./internal/x/...`),
-		Sandbox: sb,
-	})
-
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if out != OracleVerified {
-		t.Fatalf("outcome = %v, want OracleVerified (check %+v)", out, check)
-	}
-	if got := fakes.goCalls(); len(got) != 0 {
-		t.Errorf("host go invocations = %+v, want none in container mode", got)
-	}
-	if fakes.shellStarted() {
-		t.Error("a host shell was started in container mode")
-	}
-
-	calls := fakes.runtimeCalls()
-	if len(calls) != 1 {
-		t.Fatalf("container runtime invocations = %q, want exactly one", calls)
-	}
-	args := calls[0]
-	if args[0] != "exec" || !slices.Contains(args, "ctr-42") {
-		t.Errorf("runtime arguments = %q, want an exec into container ctr-42", args)
-	}
-	if i := slices.Index(args, "-w"); i < 0 || args[i+1] != "/workspace/.sandman/worktrees/42-fix-bug" {
-		t.Errorf("runtime arguments = %q, want the container's worktree path as working directory", args)
-	}
-	const wantCommand = `'go' 'test' '-run' 'Test'"'"'A b' './internal/x/...'`
-	command := args[len(args)-1]
-	if command != wantCommand {
-		t.Errorf("command sent to the container = %s, want %s", command, wantCommand)
-	}
-	wantWords := []string{"go", "test", "-run", "Test'A b", "./internal/x/..."}
-	if got := shellWords(t, command); !reflect.DeepEqual(got, wantWords) {
-		t.Errorf("the container's shell reads the command as %q, want %q", got, wantWords)
-	}
-
-	if got := fakes.gitPointerInContainer(); !strings.HasPrefix(got, "gitdir: /workspace/") {
-		t.Errorf(".git pointer during the command = %q, want it addressed inside the container", got)
-	}
-	if got := readFileString(t, gitFile); got != hostPointer {
-		t.Errorf(".git pointer after the command = %q, want host paths restored (%q)", got, hostPointer)
-	}
-}
-
-// A bullet that fails inside the container fails the oracle, with the
-// container's output, and the worktree is left on host paths.
-func TestDecisionOracle_ContainerModeFailingBulletFails(t *testing.T) {
-	fakes := newACProcessFakes(t)
-	t.Setenv("SANDMAN_AC_FAKE_RUNTIME_FAIL", "1")
-	sb, gitFile, hostPointer := containerSandboxAt(t, fakeRuntimeBinary)
-
-	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
-		Context: t.Context(),
-		Issue:   acIssue("go test -run TestA ./internal/a/...", "go test -run TestB ./internal/b/..."),
-		Sandbox: sb,
-	})
-
-	if out != OracleFailed || err == nil {
-		t.Fatalf("outcome = %v, err = %v, want OracleFailed with an error (check %+v)", out, err, check)
-	}
-	if check.Details["ran"] != 1 || check.Details["total"] != 2 || check.Details["failed"] != "go test -run TestA ./internal/a/..." {
-		t.Errorf("details = %+v, want ran=1 total=2 and the failing bullet", check.Details)
-	}
-	if output, _ := check.Details["output"].(string); !strings.Contains(output, "FAIL from the container") {
-		t.Errorf("output = %q, want the container's output", check.Details["output"])
-	}
-	if got := len(fakes.runtimeCalls()); got != 1 {
-		t.Errorf("container runtime invocations = %d, want 1 (later bullets do not run)", got)
-	}
-	if got := fakes.goCalls(); len(got) != 0 {
-		t.Errorf("host go invocations = %+v, want none in container mode", got)
-	}
-	if got := readFileString(t, gitFile); got != hostPointer {
-		t.Errorf(".git pointer after the command = %q, want host paths restored (%q)", got, hostPointer)
-	}
-}
-
-// A refused bullet does not reach the container either.
-func TestDecisionOracle_ContainerModeRefusedBulletNeverReachesTheContainer(t *testing.T) {
-	fakes := newACProcessFakes(t)
-	sb, _, _ := containerSandboxAt(t, fakeRuntimeBinary)
-
-	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
-		Context: t.Context(),
-		Issue:   acIssue("go test -run TestA ./internal/a/...", "go test -run TestB ./... && touch pwned"),
-		Sandbox: sb,
-	})
-
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if out != OracleNoSignal || check.Details["reason"] != "unsupported-ac-line" {
-		t.Errorf("outcome = %v, details = %+v, want OracleNoSignal for an unsupported line", out, check.Details)
-	}
-	if got := fakes.runtimeCalls(); len(got) != 0 {
-		t.Errorf("container runtime invocations = %q, want none", got)
-	}
-	if got := fakes.goCalls(); len(got) != 0 {
-		t.Errorf("host go invocations = %+v, want none", got)
+		}
 	}
 }
 
@@ -437,12 +420,11 @@ func TestDecisionOracle_ContainerModeRefusedBulletNeverReachesTheContainer(t *te
 // falls back to running it on the host.
 func TestDecisionOracle_ContainerModeHasNoHostFallback(t *testing.T) {
 	fakes := newACProcessFakes(t)
-	sb, gitFile, hostPointer := containerSandboxAt(t, "no-such-container-runtime")
 
 	out, check, err := (&DecisionOracle{}).Run(VerifyInput{
 		Context: t.Context(),
 		Issue:   acIssue("go test -run TestA ./internal/a/..."),
-		Sandbox: sb,
+		Sandbox: runSandboxFrom(t, sharedContainerFactory("no-such-container-runtime")),
 	})
 
 	if out != OracleFailed || !errors.Is(err, sandbox.ErrExecNotStarted) {
@@ -454,29 +436,25 @@ func TestDecisionOracle_ContainerModeHasNoHostFallback(t *testing.T) {
 	if fakes.shellStarted() {
 		t.Error("a host shell was started in container mode")
 	}
-	if got := readFileString(t, gitFile); got != hostPointer {
-		t.Errorf(".git pointer after the failed exec = %q, want host paths restored (%q)", got, hostPointer)
-	}
 }
 
-// unknownSandbox is a sandbox kind the Decision oracle has no rule for.
-type unknownSandbox struct{ sandbox.Sandbox }
+// plainSandbox is a Sandbox that does not offer sandbox.ArgvExecutor, even
+// when it wraps one that does.
+type plainSandbox struct{ sandbox.Sandbox }
 
-// The oracle runs a bullet only where it knows the Run's agent ran. With no
-// sandbox, or one it cannot place, nothing runs anywhere.
-func TestDecisionOracle_UnknownExecutionPlaceRunsNothing(t *testing.T) {
-	var nilWorktree *sandbox.WorktreeSandbox
-	var nilContainer *sandbox.ContainerSandbox
+// The oracle runs a bullet only through a sandbox that can run it where the
+// Run's agent ran. With no sandbox, or one without that capability, nothing
+// runs anywhere: the worktree path alone is never a place to execute.
+func TestDecisionOracle_WithoutAnExecutionPlaceRunsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		sb   sandbox.Sandbox
+		sb   func(*testing.T) sandbox.Sandbox
 	}{
-		{"no sandbox", nil},
-		{"nil worktree sandbox", nilWorktree},
-		{"nil container sandbox", nilContainer},
-		{"unknown sandbox kind", unknownSandbox{}},
-		{"sandbox wrapped by another type", unknownSandbox{Sandbox: sandbox.NewWorktreeSandbox(t.TempDir(), t.TempDir(), "42-fix-bug", "main")}},
-		{"worktree sandbox without a worktree directory", sandbox.NewWorktreeSandbox(t.TempDir(), "", "", "main")},
+		{"no sandbox", func(*testing.T) sandbox.Sandbox { return nil }},
+		{"sandbox without the capability", func(*testing.T) sandbox.Sandbox { return plainSandbox{} }},
+		{"capable sandbox behind a wrapper", func(t *testing.T) sandbox.Sandbox {
+			return plainSandbox{Sandbox: runSandboxFrom(t, worktreeModeFactory)}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakes := newACProcessFakes(t)
@@ -484,7 +462,7 @@ func TestDecisionOracle_UnknownExecutionPlaceRunsNothing(t *testing.T) {
 			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
 				Context: t.Context(),
 				Issue:   acIssue("go test -run TestA ./internal/a/..."),
-				Sandbox: tc.sb,
+				Sandbox: tc.sb(t),
 				WorkDir: t.TempDir(),
 			})
 
@@ -497,38 +475,12 @@ func TestDecisionOracle_UnknownExecutionPlaceRunsNothing(t *testing.T) {
 			if got := fakes.goCalls(); len(got) != 0 {
 				t.Errorf("go invocations = %+v, want none", got)
 			}
-			if got := fakes.runtimeCalls(); len(got) != 0 {
-				t.Errorf("container runtime invocations = %q, want none", got)
+			if got := fakes.runtimeCalls(); got != 0 {
+				t.Errorf("container runtime invocations = %d, want none", got)
 			}
 			if fakes.shellStarted() {
 				t.Error("a shell was started without a known execution place")
 			}
 		})
 	}
-}
-
-// A VerifyInput without a Context still runs: the oracle falls back to a
-// background context, as the runner it replaces did.
-func TestDecisionOracle_NilContextRuns(t *testing.T) {
-	t.Run("worktree mode", func(t *testing.T) {
-		fakes := newACProcessFakes(t)
-		out, _, err := (&DecisionOracle{}).Run(VerifyInput{Issue: acIssue("go test -run TestA ./..."), Sandbox: worktreeSandboxAt(t)})
-		if err != nil || out != OracleVerified {
-			t.Fatalf("outcome = %v, err = %v, want OracleVerified", out, err)
-		}
-		if got := len(fakes.goCalls()); got != 1 {
-			t.Errorf("go invocations = %d, want 1", got)
-		}
-	})
-	t.Run("container mode", func(t *testing.T) {
-		fakes := newACProcessFakes(t)
-		sb, _, _ := containerSandboxAt(t, fakeRuntimeBinary)
-		out, _, err := (&DecisionOracle{}).Run(VerifyInput{Issue: acIssue("go test -run TestA ./..."), Sandbox: sb})
-		if err != nil || out != OracleVerified {
-			t.Fatalf("outcome = %v, err = %v, want OracleVerified", out, err)
-		}
-		if got := len(fakes.runtimeCalls()); got != 1 {
-			t.Errorf("container runtime invocations = %d, want 1", got)
-		}
-	})
 }

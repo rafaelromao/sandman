@@ -3,13 +3,10 @@ package batch
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/sandbox"
-	"github.com/rafaelromao/sandman/internal/shellenv"
 )
 
 // PreFilterOracle is the L1 + DiffSubset pre-filter. It runs the cheap
@@ -187,8 +184,8 @@ type DecisionOracle struct {
 //   - All lines pass (exit 0) → OracleVerified.
 //   - Any line fails (exit non-zero) → OracleFailed.
 //
-// A line is never handed to a shell on the host: it runs as the argument
-// vector ParseGoTestLine returns.
+// A line is never handed to a shell on the host: the sandbox runs the
+// argument vector ParseGoTestLine returns.
 func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) {
 	if in.Issue == nil {
 		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-issue"}}, nil
@@ -230,59 +227,20 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 }
 
 // decisionRunnerFor returns the runner that executes acceptance-criteria
-// commands where sb's agent ran: on the host, in the worktree, for a
-// WorktreeSandbox, and inside the container for a ContainerSandbox. It
-// returns nil for anything else (no sandbox, a nil one, a kind it has no rule
-// for, a worktree sandbox without a directory): the oracle then runs nothing,
-// so an unrecognised sandbox can never mean "run it on the host".
+// commands where sb's agent ran, which only sb knows: a sandbox says so by
+// offering sandbox.ArgvExecutor. It returns nil for anything else (no
+// sandbox, or one without that capability): the oracle then runs nothing, so
+// a sandbox it cannot place never means "run it on the host".
 func decisionRunnerFor(sb sandbox.Sandbox) func(context.Context, []string) (string, error) {
-	switch sb := sb.(type) {
-	case *sandbox.WorktreeSandbox:
-		if sb == nil || sb.WorkDir() == "" {
-			return nil
-		}
-		return func(ctx context.Context, argv []string) (string, error) {
-			return runGoInWorktree(ctx, sb.WorkDir(), argv)
-		}
-	case *sandbox.ContainerSandbox:
-		if sb == nil {
-			return nil
-		}
-		return func(ctx context.Context, argv []string) (string, error) {
-			return runInContainer(ctx, sb, argv)
-		}
-	default:
+	executor, ok := sb.(sandbox.ArgvExecutor)
+	if !ok {
 		return nil
 	}
-}
-
-// runInContainer runs argv inside sb's container through the sandbox's exec
-// seam, so neither the work item's text nor the agent's test code runs on the
-// host. That seam takes a shell command, which a shell inside the container
-// reads; every argument is single-quoted, so that shell can only start the
-// program argv names. Exec leaves the worktree's .git pointer addressed
-// inside the container, so the host paths are restored afterwards.
-func runInContainer(ctx context.Context, sb *sandbox.ContainerSandbox, argv []string) (string, error) {
-	quoted := make([]string, len(argv))
-	for i, arg := range argv {
-		quoted[i] = shellenv.Quote(arg)
+	return func(ctx context.Context, argv []string) (string, error) {
+		var buf bytes.Buffer
+		err := executor.ExecArgv(ctx, argv, &buf, &buf)
+		return buf.String(), err
 	}
-	var buf bytes.Buffer
-	execErr := sb.Exec(ctx, strings.Join(quoted, " "), &buf, &buf)
-	return buf.String(), errors.Join(execErr, sb.RestoreHostPaths())
-}
-
-// runGoInWorktree starts the `go` program itself, never a shell, in dir, with
-// the arguments of argv. argv[0] is always "go": ParseGoTestLine accepts no
-// other program.
-func runGoInWorktree(ctx context.Context, dir string, argv []string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", argv[1:]...)
-	cmd.Dir = dir
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	err := cmd.Run()
-	return buf.String(), err
 }
 
 func truncate(s string, max int) string {
