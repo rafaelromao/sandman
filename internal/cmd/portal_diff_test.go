@@ -3987,7 +3987,7 @@ func runPortalHTMLScript(t *testing.T, js string) {
 	if err != nil {
 		t.Fatalf("read %s: %v", htmlPath, err)
 	}
-	src := string(data)
+	src := portalTemplateWithoutNonces(string(data))
 	const startMarker = "<script>\n    const apiPath"
 	const endMarker = "</script>"
 	start := strings.Index(src, startMarker)

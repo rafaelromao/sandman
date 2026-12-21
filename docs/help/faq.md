@@ -18,7 +18,7 @@ Yes. As long as the host `gh` CLI is authenticated and has the `repo` scope on t
 
 ## Why is the portal loopback by default?
 
-The default bind host is `127.0.0.1` so the portal is not reachable from other machines. If you want to expose it (for example, on a Mac Mini or a remote VM), pass `sandman portal --host 0.0.0.0` or set `SANDMAN_PORTAL_HOST=0.0.0.0` before launching. See [Portal > Expose the portal on another interface](../usage/portal.md#expose-the-portal-on-another-interface).
+The default bind host is `127.0.0.1` so the portal is not reachable from other machines. If you want to expose it (for example, on a Mac Mini or a remote VM), pass `sandman portal --host 0.0.0.0` or set `SANDMAN_PORTAL_HOST=0.0.0.0` before launching, then open it by the machine's IP address. To open it by a host name instead, pass that name with `--host`: the portal answers only loopback names, IP addresses under a wildcard bind, and the `--host` value, and returns `403` for any other host name. See [Portal > Expose the portal on another interface](../usage/portal.md#expose-the-portal-on-another-interface).
 
 ## Does Sandman work in monorepos?
 

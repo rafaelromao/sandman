@@ -690,7 +690,8 @@
 
   // highlightJSON returns HTML for a JSON-looking line or document. Every
   // caller assigns the result to innerHTML, and log lines that merely start
-  // like JSON reach it, so the text between tokens is escaped as well.
+  // like JSON reach it, so the text between tokens is escaped as well. The
+  // whitespace before a key's colon matches \s only and is copied as is.
   function highlightJSON(text) {
     if (!text) return '';
     const value = String(text);
@@ -699,17 +700,23 @@
     let last = 0;
     let match;
     while ((match = token.exec(value)) !== null) {
-      out += escapeHTML(value.slice(last, match.index));
-      const [, keyStr, ws, strVal, boolVal, nullVal, numVal, punct] = match;
-      if (keyStr) out += '<span class="json-key">' + escapeHTML(keyStr) + '</span>' + escapeHTML(ws) + '<span class="json-punctuation">:</span>';
-      else if (strVal) out += '<span class="json-string">' + escapeHTML(strVal) + '</span>';
-      else if (boolVal) out += '<span class="json-boolean">' + boolVal + '</span>';
-      else if (nullVal) out += '<span class="json-null">' + nullVal + '</span>';
-      else if (numVal) out += '<span class="json-number">' + numVal + '</span>';
-      else out += '<span class="json-punctuation">' + punct + '</span>';
+      if (match.index > last) out += escapeHTMLGap(value.slice(last, match.index));
+      if (match[1]) out += '<span class="json-key">' + escapeHTML(match[1]) + '</span>' + match[2] + '<span class="json-punctuation">:</span>';
+      else if (match[3]) out += '<span class="json-string">' + escapeHTML(match[3]) + '</span>';
+      else if (match[4]) out += '<span class="json-boolean">' + match[4] + '</span>';
+      else if (match[5]) out += '<span class="json-null">' + match[5] + '</span>';
+      else if (match[6]) out += '<span class="json-number">' + match[6] + '</span>';
+      else out += '<span class="json-punctuation">' + match[7] + '</span>';
       last = token.lastIndex;
     }
-    return out + escapeHTML(value.slice(last));
+    return last < value.length ? out + escapeHTMLGap(value.slice(last)) : out;
+  }
+
+  // escapeHTMLGap escapes the text between JSON tokens. Those gaps are mostly
+  // single spaces, so the common case skips the five replacements.
+  const htmlSpecialChar = /[&<>"']/;
+  function escapeHTMLGap(value) {
+    return htmlSpecialChar.test(value) ? escapeHTML(value) : value;
   }
 
   function escapeHTML(value) {

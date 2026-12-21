@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,17 @@ import (
 	"regexp"
 	"strings"
 )
+
+// portalAPIContentSecurityPolicy is sent with every response except the
+// page: an API response, error or download never needs to load anything.
+const portalAPIContentSecurityPolicy = "default-src 'none'"
+
+// portalPageContentSecurityPolicy allows only the page's own inline scripts
+// and stylesheet, which carry nonce, and same-origin API requests (fetch and
+// the log EventSource).
+func portalPageContentSecurityPolicy(nonce string) string {
+	return fmt.Sprintf("default-src 'none'; script-src 'nonce-%[1]s'; style-src 'nonce-%[1]s'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'", nonce)
+}
 
 var permittedLogPath = regexp.MustCompile(`^batches/[^/]+/runs/[^/]+/run\.log$|^archive/[^/]+/runs/[^/]+/run\.log$`)
 
@@ -77,6 +89,8 @@ func (h *portalHandler) startStaleCleaner() {
 }
 
 func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", portalAPIContentSecurityPolicy)
 	if !portalHostAllowed(r.Host, h.bindHost) {
 		http.Error(w, "invalid Host header", http.StatusForbidden)
 		return
@@ -285,6 +299,8 @@ func (h *portalHandler) handlePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	data.CSPNonce = rand.Text()
+	w.Header().Set("Content-Security-Policy", portalPageContentSecurityPolicy(data.CSPNonce))
 	if err := portalPageTemplate.Execute(w, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
