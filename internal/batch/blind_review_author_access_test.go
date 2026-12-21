@@ -78,7 +78,7 @@ func TestBlindReviewAuthorLookupFailureUsesGitHubRecovery(t *testing.T) {
 		opts:      runSessionOptions{currentHead: func(string) (string, error) { return g.head(), nil }},
 	}
 	for _, status := range []string{"success", "failure"} {
-		got := newLifecycleObserver(s).decideLifecycleForAttempt(context.Background(), "", continuityBranch, "run", true, status, false, true, nil)
+		got := newLifecycleObserver(s).observeLifecycleForAttempt(context.Background(), lifecycleObservationRequest{Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: status, AfterAgentAttempt: true})
 		if got.Action != lifecycleAwait || got.Kind != lifecycleVerdictGitHubUnavailable || got.Evidence["lookup_error"] != blindReviewLookupError {
 			t.Fatalf("%s: failed blind author lookup = %+v, want GitHub recovery with %q", status, got, blindReviewLookupError)
 		}

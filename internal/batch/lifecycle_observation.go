@@ -1396,17 +1396,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	if !recovering && !recoveryUnknown && !request.UsageLimitReached {
 		o.initialRecovery = &recovery
 	}
-	verdict := o.decideLifecycleForAttempt(
-		ctx,
-		request.WorkDir,
-		request.Branch,
-		request.RunID,
-		request.HostPathsReady,
-		request.AttemptStatus,
-		request.UsageLimitReached,
-		request.AfterAgentAttempt,
-		request.CIRerunAction,
-	)
+	verdict := o.observeLifecycleForAttempt(ctx, request)
 	o.initialRecovery = nil
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil

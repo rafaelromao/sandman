@@ -335,10 +335,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 	table[continuityRow{gate: gateReviewTimeout, reason: reviewTimeoutReason, cause: causeExpired}] = outcomeTerminal
 	observer := &lifecycleObserver{runSession: session, outcomes: table}
 
-	verdict := observer.decideLifecycleForAttempt(
-		context.Background(), workDir, continuityBranch, "run-expired-review",
-		true, "success", false, true, nil,
-	)
+	verdict := observer.observeLifecycleForAttempt(context.Background(), lifecycleObservationRequest{WorkDir: workDir, Branch: continuityBranch, RunID: "run-expired-review", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 
 	if verdict.Action != lifecycleFailure {
 		t.Fatalf("expired canonical registration with terminal table row = %+v, want failure", verdict)

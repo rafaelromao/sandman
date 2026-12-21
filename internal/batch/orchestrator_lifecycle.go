@@ -1131,6 +1131,12 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 	return cloneLifecycleExtras(d.failureExtras)
 }
 
+// observeLifecycleForAttempt observes the implementation pull request once
+// for the attempt the request describes.
+func (s *lifecycleObserver) observeLifecycleForAttempt(ctx context.Context, request lifecycleObservationRequest) lifecycleVerdict {
+	return s.decideLifecycleForAttempt(ctx, request.WorkDir, request.Branch, request.RunID, request.HostPathsReady, request.AttemptStatus, request.UsageLimitReached, request.AfterAgentAttempt, request.CIRerunAction)
+}
+
 func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
 	s.decisionPRHead = ""
 	s.managedCIShortage = nil
