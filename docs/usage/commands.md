@@ -251,7 +251,7 @@ sandman portal [flags]
 
 The portal is repo-scoped: it scans the current repository's `.sandman/batches/` tree on each poll and shows every live Sandman instance it finds there, plus run status and logs from the event and log files.
 
-By default the server binds to `127.0.0.1` so it is not reachable from other machines. Pass `--host` (or set `SANDMAN_PORTAL_HOST`) to bind on a different interface, for example `0.0.0.0` to expose the portal on all interfaces.
+By default the server binds to `127.0.0.1` so it is not reachable from other machines. Pass `--host` (or set `SANDMAN_PORTAL_HOST`) to bind on a different interface, for example `0.0.0.0` to expose the portal on all interfaces. The portal answers only requests whose `Host` header is a loopback name, the `--host` value or, under a wildcard bind, an IP address; see [Portal](portal.md#expose-the-portal-on-another-interface).
 
 Use it when you want a browser view of multiple runs in the same repo.
 

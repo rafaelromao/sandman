@@ -38,6 +38,9 @@ type portalPageData struct {
 	PortalLogJS           template.JS
 	PortalAbortSupported  bool
 	QueuedMarker          template.JS
+	// CSPNonce is the per-response nonce the page's Content-Security-Policy
+	// allows; every inline <script> and <style> carries it.
+	CSPNonce string
 }
 
 func buildPortalPageData(repoRoot string) (*portalPageData, error) {
