@@ -1,7 +1,7 @@
 import datetime
 import json
 import unittest
-from security_policy import expiry_warning, validate
+from security_policy import PolicyError, expiry_warning, validate
 from security_testkit import Workspace
 
 TODAY = datetime.date(2026, 1, 1)
@@ -28,6 +28,15 @@ class SecurityPolicyTest(unittest.TestCase):
                 validate([entry | change], datetime.date(2026, 1, 1))
         with self.assertRaises(ValueError):
             validate([entry, entry], datetime.date(2026, 1, 1))
+
+
+class NamedErrorTest(unittest.TestCase):
+    def test_an_expired_exception_is_rejected_and_named(self):
+        for expires in ("2026-01-01", "2025-12-31"):
+            with self.subTest(expires=expires):
+                with self.assertRaises(PolicyError) as raised:
+                    validate([exception("2026-06-01", "b" * 40 + ":other.txt:generic-api-key:9"), exception(expires)], TODAY)
+                self.assertEqual(str(raised.exception), f"exception 2 ({FINGERPRINT}) expired on {expires}")
 
 
 class ExpiryWarningTest(unittest.TestCase):
@@ -73,6 +82,18 @@ class GatePolicyTest(unittest.TestCase):
         self.assertIn(f"  exception 1 ({FINGERPRINT}) expires on ", result.stdout)
         (call,) = workspace.scanner_calls()
         self.assertEqual(call["ignore"], FINGERPRINT + "\n")
+
+    def test_the_gate_names_an_expired_exception_and_scans_nothing(self):
+        today = self.today()
+        workspace, result = self.gate([exception(today.isoformat())])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        expected = f"::error::Invalid or expired security policy: exception 1 ({FINGERPRINT}) expired on "
+        (error,) = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+        self.assertTrue(error.startswith(expected), result.stdout)
+        self.assertTrue(error.endswith(". See docs/development/testing.md#secret-scan-exceptions."), error)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(workspace.scanner_calls(), [])
+        self.assertEqual(workspace.govulncheck_calls(), [], "the policy runs before any scan")
 
     def test_the_gate_is_quiet_when_no_exception_expires_soon(self):
         workspace, result = self.gate([exception(days_from(self.today(), 60))])
