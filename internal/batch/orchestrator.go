@@ -2497,6 +2497,7 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		startOpts.SSH = true
 	}
 	startOpts.RemoteScheme = rm
+	startOpts.WorktreeDir = paths.NewLayout(cfg, repoRoot).WorktreeDir
 	if sandboxMode == "podman" {
 		startOpts.HostPorts = slices.Clone(cfg.SandboxHostPorts)
 	}
