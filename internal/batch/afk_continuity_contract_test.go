@@ -85,6 +85,8 @@ type continuityGitHub struct {
 	permissions map[string]string
 	// permissionLookups counts the permission lookups of each author.
 	permissionLookups map[string]int
+	// permissionErr fails every permission lookup while it is set.
+	permissionErr error
 }
 
 func newContinuityGitHub(pr github.PR) *continuityGitHub {
@@ -287,6 +289,16 @@ func (g *continuityGitHub) ListPRReviewComments(context.Context, int) ([]github.
 	return nil, nil
 }
 
+func (g *continuityGitHub) lookupCounts() map[string]int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	counts := make(map[string]int, len(g.permissionLookups))
+	for login, count := range g.permissionLookups {
+		counts[login] = count
+	}
+	return counts
+}
+
 func (g *continuityGitHub) CollaboratorPermission(_ context.Context, login string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -294,6 +306,9 @@ func (g *continuityGitHub) CollaboratorPermission(_ context.Context, login strin
 		g.permissionLookups = map[string]int{}
 	}
 	g.permissionLookups[login]++
+	if g.permissionErr != nil {
+		return "", g.permissionErr
+	}
 	if permission, ok := g.permissions[login]; ok {
 		return permission, nil
 	}
@@ -422,6 +437,8 @@ type continuityOutcome struct {
 	triggers        int
 	// worktree is the Run's worktree, which holds its review registration.
 	worktree string
+	// permissionLookups counts the permission lookups of each review author.
+	permissionLookups map[string]int
 	// observeAfterRestart observes the Run from a fresh executor over the
 	// same event log and worktree, as a restarted Sandman process would.
 	observeAfterRestart func() lifecycleVerdict
@@ -723,7 +740,7 @@ func runContinuityScenario(t *testing.T, sc continuityScenario) continuityOutcom
 			RenderCfg: req.PromptConfig,
 		})
 	}
-	return continuityOutcome{events: history, launches: launches, prematureLaunch: prematureLaunch, status: result.Runs[0].Status, triggers: g.triggerCount(), worktree: worktree, observeAfterRestart: restart}
+	return continuityOutcome{events: history, launches: launches, prematureLaunch: prematureLaunch, status: result.Runs[0].Status, triggers: g.triggerCount(), worktree: worktree, permissionLookups: g.lookupCounts(), observeAfterRestart: restart}
 }
 
 func seedExpiredContinuityReviewRequest(t *testing.T, g *continuityGitHub, worktree string) {
@@ -1829,6 +1846,11 @@ func TestAFKContinuityContract_CommentApprovalCountsOnlyFromWriters(t *testing.T
 			if got := outcome.verdict(); got != tc.want || outcome.launches != tc.launches {
 				t.Fatalf("outcome = %s after %d launches, want %s after %d\nevents: %s", got, outcome.launches, tc.want, tc.launches, continuityEventSummary(outcome.events))
 			}
+			// Every poll of a released-capacity wait builds a new session; the
+			// Run still asks GitHub about each author once.
+			if lookups := outcome.permissionLookups["outsider"]; lookups != 1 {
+				t.Fatalf("outsider permission lookups = %d across the Run's polls, want 1", lookups)
+			}
 			if tc.permission == "write" {
 				return
 			}
@@ -1855,6 +1877,38 @@ func TestAFKContinuityContract_CommentApprovalCountsOnlyFromWriters(t *testing.T
 				t.Fatalf("ignored responses = %v, want %v", classification.IgnoredResponses, want)
 			}
 		})
+	}
+}
+
+// A reviewer's approval whose author permission cannot be read neither
+// approves nor ends the Run: the Run waits under GitHub recovery, naming the
+// failed lookup, and merges once the permission can be read.
+func TestAFKContinuityContract_FailedAuthorLookupWaitsForGitHub(t *testing.T) {
+	outcome := runContinuityScenario(t, continuityScenario{
+		pr: github.PR{StatusCheckRollup: "success", MergeStateStatus: "CLEAN"}, retries: 3,
+		setup:    func(g *continuityGitHub) { g.permissionErr = errors.New("gh api: HTTP 502") },
+		launches: []func(*continuityGitHub) string{requestReview},
+		polls: []func(*continuityGitHub){
+			func(g *continuityGitHub) { g.postAs("maintainer", "LGTM, approved.") },
+			func(g *continuityGitHub) {
+				g.mu.Lock()
+				g.permissionErr = nil
+				g.runtimeOffset += githubRecoveryInterval
+				g.mu.Unlock()
+			},
+		},
+	})
+	if got := outcome.verdict(); got != "merged" || outcome.launches != 2 {
+		t.Fatalf("outcome = %s after %d launches, want merged after 2\nevents: %s", got, outcome.launches, continuityEventSummary(outcome.events))
+	}
+	waited := false
+	for _, event := range outcome.current() {
+		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable && event.Payload["lookup_error"] == reviewAuthorLookupError {
+			waited = true
+		}
+	}
+	if !waited {
+		t.Fatalf("the failed author lookup did not wait under GitHub recovery\nevents: %s", continuityEventSummary(outcome.events))
 	}
 }
 

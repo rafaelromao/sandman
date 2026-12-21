@@ -186,6 +186,8 @@ type fakeGitHubClient struct {
 	// it does not name has write access, like the reviewer accounts the
 	// fixtures post as.
 	permissions map[string]string
+	// permissionErr fails every permission lookup, like a GitHub outage.
+	permissionErr error
 }
 
 func (f *fakeGitHubClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
@@ -298,6 +300,9 @@ func (f *fakeGitHubClient) ListPRComments(ctx context.Context, number int) ([]gi
 }
 
 func (f *fakeGitHubClient) CollaboratorPermission(_ context.Context, login string) (string, error) {
+	if f.permissionErr != nil {
+		return "", f.permissionErr
+	}
 	if permission, ok := f.permissions[login]; ok {
 		return permission, nil
 	}

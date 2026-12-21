@@ -498,7 +498,14 @@ func (s *runSession) importLegacyReviewEvidence(ctx context.Context, workDir, re
 		}
 	}
 	if comments, listErr := s.deps.githubClient.ListPRComments(ctx, pr.Number); listErr == nil {
-		if handoff, observeErr := s.observeCurrentReviewEvidence(ctx, existing.Request, pr, comments); observeErr == nil && handoff != nil {
+		handoff, observeErr := s.observeCurrentReviewEvidence(ctx, existing.Request, pr, comments)
+		if errors.Is(observeErr, errReviewAuthorLookup) {
+			// The responses cannot be judged without their authors'
+			// permissions. Persist nothing and never fall back to sidecars:
+			// the caller waits for GitHub.
+			return observeErr
+		}
+		if observeErr == nil && handoff != nil {
 			if preserveUnansweredReviewTimeout(existing, handoff) {
 				// An empty re-observation does not turn an expired, delivered
 				// request back into an unanswered request that was never sent.
@@ -820,6 +827,11 @@ func (s *runSession) ensureReviewRegistrationForPR(ctx context.Context, workDir 
 	}
 	s.reviewRegistrationAttempted = true
 	if err := s.registerReviewRequest(ctx, workDir, pr, currentHead); err != nil {
+		if errors.Is(err, errReviewAuthorLookup) {
+			// The observation persisted nothing, so there is no newer live
+			// snapshot to refresh.
+			s.reviewRegistrationObserved = false
+		}
 		if log := s.runLogWriter(); log != nil {
 			warning := fmt.Sprintf("warning: implementation review registration for PR #%d: %v", pr.Number, err)
 			line := fmt.Sprintf("%s run=%s %s\n", s.reviewNow().Format(time.RFC3339Nano), runID, warning)

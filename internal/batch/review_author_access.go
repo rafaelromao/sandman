@@ -26,6 +26,13 @@ const (
 	reviewAuthorAccessMarker = "write"
 )
 
+// authorsChecked reports whether every response in the classification passed
+// the author check. Only such a classification approves, requests changes or
+// relays feedback.
+func (c *reviewClassification) authorsChecked() bool {
+	return c != nil && c.Raw[reviewAuthorAccessKey] == reviewAuthorAccessMarker
+}
+
 // reviewAuthorAccess remembers, for each Run, the repository permission of
 // every review author it looked up, so a Run asks GitHub once per author. It
 // is shared by every session of an executor: a released-capacity wait builds a

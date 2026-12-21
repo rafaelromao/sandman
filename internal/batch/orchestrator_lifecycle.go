@@ -1183,6 +1183,14 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		// a trigger posted during an attempt that then exited non-success is
 		// still a confirmed external operation of this Run (issue #2915).
 		registrationErr := s.ensureReviewRegistrationForPR(ctx, workDir, pr, headSHA, runID)
+		if errors.Is(registrationErr, errReviewAuthorLookup) {
+			// A response author's permission could not be read: wait for
+			// GitHub rather than judge the request without it.
+			if err == nil {
+				err, errLookup = registrationErr, reviewAuthorLookupError
+			}
+			registrationErr = nil
+		}
 		if attemptNeedsRetry(attemptStatus) && err == nil {
 			// Avoid side effects for an attempt that has no lifecycle evidence
 			// worth evaluating. This is admission filtering only: it does not
