@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
@@ -579,12 +580,10 @@ func copyResolvedFile(src, dst string) error {
 
 // DetectRemoteScheme returns "ssh" or "https" for the origin remote.
 func DetectRemoteScheme(repoPath string) string {
-	cmd := exec.Command("git", "config", "--get", "remote.origin.url")
-	cmd.Dir = repoPath
+	cmd := hostgit.Command(repoPath, "config", "--get", "remote.origin.url")
 	out, err := cmd.Output()
 	if err != nil {
-		cmd = exec.Command("git", "remote", "get-url", "origin")
-		cmd.Dir = repoPath
+		cmd = hostgit.Command(repoPath, "remote", "get-url", "origin")
 		out, err = cmd.Output()
 	}
 	if err != nil {

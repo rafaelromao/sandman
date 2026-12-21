@@ -2,8 +2,9 @@ package scaffold
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
+
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 // GitOps abstracts the small slice of git functionality Scaffolder needs
@@ -27,7 +28,7 @@ func NewDefaultGitOps() GitOps {
 type defaultGitOps struct{}
 
 func (g *defaultGitOps) IsRepo(repoRoot string) bool {
-	cmd := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-dir")
+	cmd := hostgit.Command("", "-C", repoRoot, "rev-parse", "--git-dir")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
@@ -36,7 +37,7 @@ func (g *defaultGitOps) IsRepo(repoRoot string) bool {
 }
 
 func (g *defaultGitOps) DefaultBranch(repoRoot string) string {
-	out, err := exec.Command("git", "-C", repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output()
+	out, err := hostgit.Command("", "-C", repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output()
 	if err != nil {
 		return ""
 	}
@@ -44,7 +45,7 @@ func (g *defaultGitOps) DefaultBranch(repoRoot string) string {
 }
 
 func (g *defaultGitOps) Untrack(repoRoot, path string) error {
-	cmd := exec.Command("git", "-C", repoRoot, "rm", "--cached", "-r", "--ignore-unmatch", path)
+	cmd := hostgit.Command("", "-C", repoRoot, "rm", "--cached", "-r", "--ignore-unmatch", path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git rm --cached %s: %s: %w", path, strings.TrimSpace(string(out)), err)

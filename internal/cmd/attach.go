@@ -5,11 +5,11 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/daemon"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/spf13/cobra"
 )
@@ -45,7 +45,7 @@ func NewAttachCmd() *cobra.Command {
 }
 
 func resolveRepoRoot() (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	cmd := hostgit.Command("", "rev-parse", "--show-toplevel")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return strings.TrimSpace(string(out)), nil

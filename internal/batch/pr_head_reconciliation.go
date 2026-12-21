@@ -3,11 +3,11 @@ package batch
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 const gatePRHeadChanged = "pull-request-head-changed"
@@ -135,7 +135,7 @@ func isGitObjectID(value string) bool {
 
 func runGitAt(ctx context.Context, workDir string, args ...string) (string, error) {
 	cmdArgs := append([]string{"-C", workDir}, args...)
-	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+	cmd := hostgit.CommandContext(ctx, "", cmdArgs...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
