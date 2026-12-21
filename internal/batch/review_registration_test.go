@@ -50,7 +50,7 @@ func (c *registrationGateSnapshotClient) FindPRByBranch(context.Context, string)
 }
 
 func (c *registrationGateSnapshotClient) ListPRComments(context.Context, int) ([]github.PRComment, error) {
-	return c.comments, nil
+	return attributedComments(c.comments), nil
 }
 
 type registrationStoreStub struct {
@@ -86,15 +86,15 @@ func (s *registrationStoreStub) Read(path string) (reviewRequestRegistration, er
 }
 
 func (c *registrationGitHubClient) ListPRComments(context.Context, int) ([]github.PRComment, error) {
-	return c.comments, nil
+	return attributedComments(c.comments), nil
 }
 
 func (c *registrationGitHubClient) ListPRReviews(context.Context, int) ([]github.PRReview, error) {
-	return c.reviews, nil
+	return attributedReviews(c.reviews), nil
 }
 
 func (c *registrationGitHubClient) ListPRReviewComments(context.Context, int) ([]github.PRReviewComment, error) {
-	return c.inline, nil
+	return attributedReviewComments(c.inline), nil
 }
 
 func migratePendingReviewGeneration(t *testing.T, workDir string, prNumber int) reviewRequestRegistration {

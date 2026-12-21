@@ -241,6 +241,10 @@ func (g *composedGitHub) ListPRReviewComments(context.Context, int) ([]github.PR
 	return []github.PRReviewComment{}, nil
 }
 
+func (g *composedGitHub) CollaboratorPermission(context.Context, string) (string, error) {
+	return "write", nil
+}
+
 func (g *composedGitHub) AuthenticatedLogin(context.Context) (string, error) {
 	return composedDaemonLogin, nil
 }

@@ -79,6 +79,12 @@ type continuityGitHub struct {
 	// managedCI is the managed CI evidence of a failed current-head
 	// workflow. Scenarios without one have no failed workflow to observe.
 	managedCI *github.ManagedCIObservation
+	// permissions is each author's repository permission. An author it does
+	// not name has write access, like the reviewer and the operator account
+	// the scenarios post as.
+	permissions map[string]string
+	// permissionLookups counts the permission lookups of each author.
+	permissionLookups map[string]int
 }
 
 func newContinuityGitHub(pr github.PR) *continuityGitHub {
@@ -99,6 +105,11 @@ func newContinuityGitHub(pr github.PR) *continuityGitHub {
 }
 
 func (g *continuityGitHub) post(body string) github.PRComment {
+	return g.postAs("sandman-bot", body)
+}
+
+// postAs posts a conversation comment written by author.
+func (g *continuityGitHub) postAs(author, body string) github.PRComment {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nextID++
@@ -107,7 +118,7 @@ func (g *continuityGitHub) post(body string) github.PRComment {
 		stamp = g.stamp.Add(time.Millisecond)
 	}
 	g.stamp = stamp
-	comment := github.PRComment{ID: fmt.Sprint(g.nextID), Body: body, AuthorLogin: "sandman-bot", CreatedAt: stamp, UpdatedAt: stamp}
+	comment := github.PRComment{ID: fmt.Sprint(g.nextID), Body: body, AuthorLogin: author, CreatedAt: stamp, UpdatedAt: stamp}
 	g.comments = append(g.comments, comment)
 	return comment
 }
@@ -181,7 +192,7 @@ func (g *continuityGitHub) formalReview(state string) {
 		stamp = g.stamp.Add(time.Millisecond)
 	}
 	g.stamp = stamp
-	g.reviews = append(g.reviews, github.PRReview{ID: fmt.Sprint(g.nextID), State: state, Body: "Fix `worker.go:12`.", CommitID: g.pr.HeadRefOid, CreatedAt: stamp})
+	g.reviews = append(g.reviews, github.PRReview{ID: fmt.Sprint(g.nextID), State: state, Body: "Fix `worker.go:12`.", AuthorLogin: "reviewer", CommitID: g.pr.HeadRefOid, CreatedAt: stamp})
 	g.pr.ReviewDecision = state
 	if state == "APPROVED" {
 		g.pr.MergeStateStatus = "CLEAN"
@@ -274,6 +285,19 @@ func (g *continuityGitHub) ListPRReviews(context.Context, int) ([]github.PRRevie
 
 func (g *continuityGitHub) ListPRReviewComments(context.Context, int) ([]github.PRReviewComment, error) {
 	return nil, nil
+}
+
+func (g *continuityGitHub) CollaboratorPermission(_ context.Context, login string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.permissionLookups == nil {
+		g.permissionLookups = map[string]int{}
+	}
+	g.permissionLookups[login]++
+	if permission, ok := g.permissions[login]; ok {
+		return permission, nil
+	}
+	return "write", nil
 }
 
 // continuityScenario scripts one Run: what each agent launch does and what
@@ -396,6 +420,8 @@ type continuityOutcome struct {
 	prematureLaunch bool
 	status          string
 	triggers        int
+	// worktree is the Run's worktree, which holds its review registration.
+	worktree string
 	// observeAfterRestart observes the Run from a fresh executor over the
 	// same event log and worktree, as a restarted Sandman process would.
 	observeAfterRestart func() lifecycleVerdict
@@ -697,7 +723,7 @@ func runContinuityScenario(t *testing.T, sc continuityScenario) continuityOutcom
 			RenderCfg: req.PromptConfig,
 		})
 	}
-	return continuityOutcome{events: history, launches: launches, prematureLaunch: prematureLaunch, status: result.Runs[0].Status, triggers: g.triggerCount(), observeAfterRestart: restart}
+	return continuityOutcome{events: history, launches: launches, prematureLaunch: prematureLaunch, status: result.Runs[0].Status, triggers: g.triggerCount(), worktree: worktree, observeAfterRestart: restart}
 }
 
 func seedExpiredContinuityReviewRequest(t *testing.T, g *continuityGitHub, worktree string) {
@@ -1137,7 +1163,7 @@ func continuityScenarios(t *testing.T) []continuityScenario {
 			launches: []func(*continuityGitHub) string{func(g *continuityGitHub) string {
 				g.trigger()
 				g.mu.Lock()
-				g.reviews = append(g.reviews, github.PRReview{ID: "formal", State: "CHANGES_REQUESTED", Body: "Fix `worker.go:12`.", CommitID: g.pr.HeadRefOid, CreatedAt: time.Now().Add(time.Second)})
+				g.reviews = append(g.reviews, github.PRReview{ID: "formal", State: "CHANGES_REQUESTED", Body: "Fix `worker.go:12`.", AuthorLogin: "reviewer", CommitID: g.pr.HeadRefOid, CreatedAt: time.Now().Add(time.Second)})
 				g.mu.Unlock()
 				return "success"
 			}},
@@ -1770,6 +1796,63 @@ func TestAFKContinuityContract_RealIncidentsMergeOrWait(t *testing.T) {
 				if reason == "agent-failed" && !strings.HasPrefix(sc.want, "failed:") && !strings.Contains(sc.name, "agent crash") {
 					t.Fatalf("lifecycle work recorded as an agent failure\nevents: %s", continuityEventSummary(outcome.events))
 				}
+			}
+		})
+	}
+}
+
+// A comment approval counts only when its author has write access (#3173).
+// An approving comment from an account with read access neither relaunches
+// the implementor nor merges: the Run keeps waiting on its request, and the
+// retained classification lists the comment as ignored, without its body.
+// The same comment from an account with write access merges as before.
+func TestAFKContinuityContract_CommentApprovalCountsOnlyFromWriters(t *testing.T) {
+	for _, tc := range []struct {
+		permission string
+		want       string
+		launches   int
+	}{
+		{permission: "read", want: "waiting", launches: 1},
+		{permission: "write", want: "merged", launches: 2},
+	} {
+		t.Run(tc.permission, func(t *testing.T) {
+			var approval github.PRComment
+			outcome := runContinuityScenario(t, continuityScenario{
+				pr: github.PR{StatusCheckRollup: "pending", MergeStateStatus: "CLEAN"}, retries: 3,
+				setup:    func(g *continuityGitHub) { g.permissions = map[string]string{"outsider": tc.permission} },
+				launches: []func(*continuityGitHub) string{requestReview},
+				polls: []func(*continuityGitHub){
+					func(g *continuityGitHub) { approval = g.postAs("outsider", "LGTM, approved.") },
+					func(g *continuityGitHub) { g.update(func(pr *github.PR) { pr.StatusCheckRollup = "success" }) },
+				},
+			})
+			if got := outcome.verdict(); got != tc.want || outcome.launches != tc.launches {
+				t.Fatalf("outcome = %s after %d launches, want %s after %d\nevents: %s", got, outcome.launches, tc.want, tc.launches, continuityEventSummary(outcome.events))
+			}
+			if tc.permission == "write" {
+				return
+			}
+			registration, err := readFileReviewRegistration(paths.NewLayout(nil, outcome.worktree).PRReviewRegistrationPath(continuityPR))
+			if err != nil {
+				t.Fatalf("read review registration: %v", err)
+			}
+			if registration.State.Evidence == nil {
+				t.Fatalf("registration retained no observation: %+v", registration.State)
+			}
+			var classification struct {
+				AuthorAccess     string           `json:"author_access"`
+				Sources          map[string][]any `json:"sources"`
+				IgnoredResponses []map[string]any `json:"ignored_responses"`
+			}
+			if err := json.Unmarshal(registration.State.Evidence.Classification, &classification); err != nil {
+				t.Fatalf("decode classification: %v", err)
+			}
+			if classification.AuthorAccess != "write" || len(classification.Sources["top_level"]) != 0 {
+				t.Fatalf("classification = %s, want the author check marker and no top-level source", registration.State.Evidence.Classification)
+			}
+			want := map[string]any{"source": "top_level", "id": approval.ID, "author": "outsider", "permission": "read", "response_timestamp": approval.CreatedAt.UTC().Format(time.RFC3339Nano)}
+			if len(classification.IgnoredResponses) != 1 || fmt.Sprint(classification.IgnoredResponses[0]) != fmt.Sprint(want) {
+				t.Fatalf("ignored responses = %v, want %v", classification.IgnoredResponses, want)
 			}
 		})
 	}

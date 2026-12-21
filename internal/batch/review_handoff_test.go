@@ -57,7 +57,7 @@ func (c *sequencedReviewCommentsClient) ListPRComments(context.Context, int) ([]
 	if c.commentsFor == nil {
 		return nil, nil
 	}
-	return c.commentsFor(c.calls), nil
+	return attributedComments(c.commentsFor(c.calls)), nil
 }
 
 func (c *sequencedReviewCommentsClient) ListPRReviews(context.Context, int) ([]github.PRReview, error) {
@@ -143,7 +143,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	if err != nil {
 		t.Fatalf("read canonical request: %v", err)
 	}
-	handoff, err := session.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, []github.PRComment{trigger})
+	handoff, err := session.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, attributedComments([]github.PRComment{trigger}))
 	if err != nil || handoff == nil || handoff.Outcome != retainedReviewTimeout {
 		t.Fatalf("observe expired canonical request = (%+v, %v), want retained timeout", handoff, err)
 	}

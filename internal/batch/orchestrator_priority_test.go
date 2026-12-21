@@ -62,7 +62,7 @@ func (c *reviewWaitSchedulerGitHubClient) ListPRComments(context.Context, int) (
 			CreatedAt: time.Now().UTC(),
 		}}, nil
 	}
-	return append([]github.PRComment(nil), c.comments...), nil
+	return attributedComments(append([]github.PRComment(nil), c.comments...)), nil
 }
 
 func (c *reviewWaitSchedulerGitHubClient) observationCount() int {
