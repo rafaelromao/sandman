@@ -38,6 +38,53 @@ class NamedErrorTest(unittest.TestCase):
                     validate([exception("2026-06-01", "b" * 40 + ":other.txt:generic-api-key:9"), exception(expires)], TODAY)
                 self.assertEqual(str(raised.exception), f"exception 2 ({FINGERPRINT}) expired on {expires}")
 
+    def test_every_invalid_exception_is_rejected_and_named_by_position(self):
+        valid = exception("2026-06-01")
+        other = "b" * 40 + ":other.txt:generic-api-key:9"
+        cases = {
+            "not an object": (list(valid), "exception 1 must be an object with fingerprint, owner, rationale and expires"),
+            "missing field": ({k: v for k, v in valid.items() if k != "owner"}, f"exception 1 ({FINGERPRINT}) must have exactly fingerprint, owner, rationale and expires"),
+            "extra field": (valid | {"scope": "all"}, f"exception 1 ({FINGERPRINT}) must have exactly fingerprint, owner, rationale and expires"),
+            "empty field": (valid | {"owner": " "}, f"exception 1 ({FINGERPRINT}) fields must be nonempty strings"),
+            "non-string field": (valid | {"fingerprint": 7}, "exception 1 fields must be nonempty strings"),
+            "malformed fingerprint": (valid | {"fingerprint": "*"}, "exception 1 must match one exact Gitleaks fingerprint"),
+            "unparseable date": (valid | {"expires": "invalid"}, f"exception 1 ({FINGERPRINT}) expires is not a YYYY-MM-DD date"),
+            "impossible date": (valid | {"expires": "2027-02-30"}, f"exception 1 ({FINGERPRINT}) expires is not a YYYY-MM-DD date"),
+        }
+        for name, (entry, message) in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(PolicyError) as raised:
+                    validate([entry], TODAY)
+                self.assertEqual(str(raised.exception), message)
+        with self.assertRaises(PolicyError) as raised:
+            validate([valid, exception("2026-06-01", other), valid], TODAY)
+        self.assertEqual(str(raised.exception), f"exception 3 ({FINGERPRINT}) duplicates an earlier exception")
+        with self.assertRaises(PolicyError) as raised:
+            validate({"exceptions": []}, TODAY)
+        self.assertEqual(str(raised.exception), "exceptions must be a list")
+
+    def test_only_text_the_policy_composes_reaches_a_message(self):
+        hostile = "x::error::injected%0A\n::stop-commands::y"
+        # Valid for the policy, yet outside the strict whitelist public output uses.
+        unprintable = "a" * 40 + ":x%0Ay.txt:generic-api-key:1"
+        cases = [
+            exception("2026-06-01", "a" * 40 + ":" + hostile + ":generic-api-key:1"),
+            exception("2026-06-01") | {"owner": hostile, "rationale": hostile, "extra": hostile},
+            exception(hostile),
+            exception("2025-12-31", unprintable),
+        ]
+        for entry in cases:
+            with self.subTest(entry=entry):
+                with self.assertRaises(PolicyError) as raised:
+                    validate([entry], TODAY)
+                message = str(raised.exception)
+                self.assertTrue(message.startswith("exception 1 "), message)
+                for fragment in ("::", "%0A", "\n", "injected", "stop-commands"):
+                    self.assertNotIn(fragment, message)
+        warning = expiry_warning([exception("2026-01-10", unprintable)], TODAY)
+        self.assertIn("  exception 1 expires on 2026-01-10, in 9 day(s)", warning)
+        self.assertNotIn("%0A", warning)
+
 
 class ExpiryWarningTest(unittest.TestCase):
     def test_an_exception_expiring_within_30_days_warns_without_failing(self):
@@ -94,6 +141,24 @@ class GatePolicyTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(workspace.scanner_calls(), [])
         self.assertEqual(workspace.govulncheck_calls(), [], "the policy runs before any scan")
+
+    def test_the_gate_never_echoes_an_invalid_exception(self):
+        hostile = "x::error::injected%0A\n::stop-commands::y"
+        for exceptions in ([exception(hostile, "a" * 40 + ":" + hostile + ":generic-api-key:1")], "::error::injected\nnot json"):
+            with self.subTest(exceptions=exceptions):
+                workspace = Workspace(exceptions if isinstance(exceptions, str) else json.dumps(exceptions))
+                self.addCleanup(workspace.close)
+                workspace.commit("README.md", "fixture\n")
+                result = workspace.run()
+                public = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, public)
+                prefix = "::error::Invalid or expired security policy: "
+                (error,) = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+                self.assertTrue(error.startswith(prefix), error)
+                self.assertNotIn("::", public.replace(prefix, "", 1), "only the annotation itself may hold a workflow command")
+                for fragment in ("injected", "stop-commands", "%0A", "Traceback"):
+                    self.assertNotIn(fragment, public)
+                self.assertEqual(workspace.scanner_calls(), [])
 
     def test_the_gate_is_quiet_when_no_exception_expires_soon(self):
         workspace, result = self.gate([exception(days_from(self.today(), 60))])
