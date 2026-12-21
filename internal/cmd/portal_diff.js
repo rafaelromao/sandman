@@ -688,26 +688,28 @@
     return true;
   }
 
+  // highlightJSON returns HTML for a JSON-looking line or document. Every
+  // caller assigns the result to innerHTML, and log lines that merely start
+  // like JSON reach it, so the text between tokens is escaped as well.
   function highlightJSON(text) {
     if (!text) return '';
-    // local escapeHTML — the helpers bag isn't always in scope
-    const _e = function(v) {
-      return String(v == null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    };
-    return text.replace(
-      /("(?:[^"\\]|\\.)*")(\s*):|("(?:[^"\\]|\\.)*")|(\b(?:true|false)\b)|(\bnull\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}[\]:,])/g,
-      function(match, keyStr, ws, strVal, boolVal, nullVal, numVal, punct) {
-        if (keyStr) return '<span class="json-key">' + _e(keyStr) + '</span>' + (ws || '') + '<span class="json-punctuation">:</span>';
-        if (strVal) return '<span class="json-string">' + _e(strVal) + '</span>';
-        if (boolVal) return '<span class="json-boolean">' + boolVal + '</span>';
-        if (nullVal) return '<span class="json-null">' + nullVal + '</span>';
-        if (numVal) return '<span class="json-number">' + numVal + '</span>';
-        if (punct) return '<span class="json-punctuation">' + punct + '</span>';
-        return match;
-      }
-    );
+    const value = String(text);
+    const token = /("(?:[^"\\]|\\.)*")(\s*):|("(?:[^"\\]|\\.)*")|(\b(?:true|false)\b)|(\bnull\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}[\]:,])/g;
+    let out = '';
+    let last = 0;
+    let match;
+    while ((match = token.exec(value)) !== null) {
+      out += escapeHTML(value.slice(last, match.index));
+      const [, keyStr, ws, strVal, boolVal, nullVal, numVal, punct] = match;
+      if (keyStr) out += '<span class="json-key">' + escapeHTML(keyStr) + '</span>' + escapeHTML(ws) + '<span class="json-punctuation">:</span>';
+      else if (strVal) out += '<span class="json-string">' + escapeHTML(strVal) + '</span>';
+      else if (boolVal) out += '<span class="json-boolean">' + boolVal + '</span>';
+      else if (nullVal) out += '<span class="json-null">' + nullVal + '</span>';
+      else if (numVal) out += '<span class="json-number">' + numVal + '</span>';
+      else out += '<span class="json-punctuation">' + punct + '</span>';
+      last = token.lastIndex;
+    }
+    return out + escapeHTML(value.slice(last));
   }
 
   function escapeHTML(value) {
