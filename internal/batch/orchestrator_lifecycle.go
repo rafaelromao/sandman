@@ -1284,7 +1284,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
 			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
 			if foldErr != nil {
-				return s.ciShortageUnavailable(branch, foldErr)
+				return ciShortageUnavailable(s.continuityTable(), branch, foldErr)
 			}
 			s.shortageAnchor = fold.predecessor
 			if fold.open {
@@ -1325,7 +1325,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
 			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
-				return s.ciShortageUnavailable(branch, logErr)
+				return ciShortageUnavailable(s.continuityTable(), branch, logErr)
 			}
 			s.shortageCheckpoint = &state
 		}
@@ -1361,7 +1361,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if baseChanged || s.managedCIIdentityChanged {
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
 			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
-				return s.ciShortageUnavailable(branch, logErr)
+				return ciShortageUnavailable(s.continuityTable(), branch, logErr)
 			}
 		}
 		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
@@ -1734,7 +1734,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// request for it cannot replace the work that starts with it.
 			delete(deadlines, "review_request")
 		}
-		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !s.deadlineObservationTime(gate, evidence.clock).Before(deadline) {
+		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !deadlineObservationTime(gate, evidence.clock, s.runtimeNow()).Before(deadline) {
 			expiredGate := gate
 			deferExpiredOperation := false
 			switch gate {
@@ -1804,7 +1804,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 					// Only the terminal outcome is decided here; on a hold,
 					// Observe applies continuity once to the returned resume.
 					if reviewResolution.expired {
-						if terminal, ended := s.expiredReviewTerminal(deadlineVerdict); ended {
+						if terminal, ended := expiredReviewTerminal(s.continuityTable(), deadlineVerdict); ended {
 							return terminal
 						}
 					}
@@ -1841,7 +1841,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			if decision.cause == causeExpired && decision.gate == lifecycleGate(gateReviewTimeout) {
 				if reviewResolution.expired {
 					failureExtras["review_run_observed"] = reviewResolution.reviewRunObserved
-					if terminal, ended := s.expiredReviewTerminal(lifecycleVerdict{
+					if terminal, ended := expiredReviewTerminal(s.continuityTable(), lifecycleVerdict{
 						Action: lifecycleResume, Evidence: failureExtras,
 					}); ended {
 						return terminal
