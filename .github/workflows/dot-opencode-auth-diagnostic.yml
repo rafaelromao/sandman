@@ -1,0 +1,54 @@
+name: One-off authenticated OpenCode review diagnostic
+on:
+  push:
+    branches: [dot/diagnostics/opencode-auth-3109-20261221]
+    paths: [.github/workflows/dot-opencode-auth-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 24f79889b2d4df9febeb418eb1d47c33e1b2e6b8
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: .go-version
+      - name: Install the same OpenCode CLI as the release job
+        run: npm install -g "@opencode/cli@$(jq -er '.providers.opencode.cli' scripts/release_scenarios.json)"
+      - name: Evaluate only the case previously blocked by HTTP 429
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -z "$OPENCODE_API_KEY" ]; then
+            echo "::error::OPENCODE_API_KEY is not available to this job"
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/review_skill_eval.py")
+          old = p.read_text()
+          marker = "PASSTHROUGH_ENV = (\n"
+          assert old.count(marker) == 1
+          p.write_text(old.replace(marker, marker + '    "OPENCODE_API_KEY",\n', 1))
+          PY
+          rc=0
+          python3 scripts/review_skill_eval.py --output "$GITHUB_WORKSPACE/diagnostic-results" --layer isolated --case successful-architectural-remediation --workers 1 --timeout 300 || rc=$?
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for p in sorted(Path("diagnostic-results").glob("isolated/*/attempt-*/*.json")):
+              d = json.loads(p.read_text())
+              for e in d.get("events", []):
+                  if e.get("event") == "error":
+                      kind = e.get("error")
+                      if kind not in ("provider.free-limit", "provider.quota", "provider.rate-limit", "provider.auth", "provider.go-access"):
+                          kind = "other"
+                      status = e.get("http")
+                      retry = e.get("retry_ms")
+                      print(p.stem, kind, "HTTP", status if isinstance(status, int) else None, "retry_ms", retry if isinstance(retry, int) else None)
+          PY
+          exit "$rc"
