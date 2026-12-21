@@ -962,6 +962,10 @@ has failed.
    The raw `--all` and `origin/main` scans must report exactly the listed
    fingerprints, and the scans with the exceptions must exit 0. Use a fresh
    clone: `--all` also scans a working clone's local branches and stash.
+   Once an exception has expired, the scans with the exceptions stop at the
+   policy and exit 1 before scanning. In that case run the two raw scans and
+   steps 2 and 3, change `expires` (step 4), then run the two scans with the
+   exceptions.
 2. Inspect each fingerprint's line locally, and confirm that it is still a
    synthetic run or batch identifier or label in a test file, not a credential.
    Never paste the line into a pull request, issue or log; it is the text the
@@ -987,10 +991,10 @@ has failed.
    the finding counts and that the raw scans match the list exactly, never the
    matched text.
 
-Stop the renewal when a step fails. Remove a fingerprint that the raw scan no
-longer reports, and rebuild the fixture behind a new finding instead of adding
-an exception, each in its own reviewed change. The 90-day horizon matches the
-original review window. The exceptions cover history that cannot change, so
+Otherwise, stop the renewal when a step fails. Remove a fingerprint that the raw
+scan no longer reports, and rebuild the fixture behind a new finding instead of
+adding an exception, each in its own reviewed change. The 90-day horizon matches
+the original review window. The exceptions cover history that cannot change, so
 their expiry exists only to repeat this review, and the warning covers the last
 third of each cycle. A longer horizon is the owner's decision.
 
