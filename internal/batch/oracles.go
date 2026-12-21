@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/sandbox"
@@ -164,22 +163,29 @@ func (c *CheapGateOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error)
 }
 
 // DecisionOracle runs the structured `## Acceptance criteria` test plan
-// inside a worktree pinned to `origin/main` HEAD. It is the only oracle
-// that can produce `Verified`; see the issue body for the full
-// architecture summary.
+// where the Run's agent executed. It is the only oracle that can produce
+// `Verified`; see the issue body for the full architecture summary.
 type DecisionOracle struct {
-	// Runner is the function that executes one AC line. Production
-	// wires it to sandbox.NewWorktreeSandbox(...).Exec; tests inject
-	// a fake that records the calls and returns a canned output.
-	Runner func(ctx context.Context, dir, line string) (string, error)
+	// Runner executes one acceptance-criteria command, given as an argument
+	// vector, and returns its combined output. Nil selects the runner for
+	// VerifyInput.Sandbox; tests inject a fake that records the calls and
+	// returns a canned output.
+	Runner func(ctx context.Context, argv []string) (string, error)
 }
 
 // Run executes the Decision oracle. The contract is:
 //
 //   - No `## Acceptance criteria` section → OracleNoSignal.
 //   - AC section present but no parseable `go test -run` lines → OracleNoSignal.
+//   - Any `go test -run` line outside the accepted grammar (see
+//     ParseGoTestLine) → OracleNoSignal, and no line runs.
+//   - No place where the lines may run (see decisionRunnerFor) →
+//     OracleNoSignal.
 //   - All lines pass (exit 0) → OracleVerified.
 //   - Any line fails (exit non-zero) → OracleFailed.
+//
+// A line is never handed to a shell on the host: the sandbox runs the
+// argument vector ParseGoTestLine returns.
 func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) {
 	if in.Issue == nil {
 		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-issue"}}, nil
@@ -188,14 +194,31 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	if len(lines) == 0 {
 		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-ac"}}, nil
 	}
+	// Every bullet is checked before the first one runs: a section the
+	// oracle can only partly execute proves nothing.
+	commands := make([][]string, 0, len(lines))
+	for _, line := range lines {
+		argv, err := ParseGoTestLine(line)
+		if err != nil {
+			return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "unsupported-ac-line", "line": truncate(line, 512), "error": err.Error()}}, nil
+		}
+		commands = append(commands, argv)
+	}
 	runner := d.Runner
 	if runner == nil {
-		runner = defaultDecisionRunner
+		runner = decisionRunnerFor(in.Sandbox)
+	}
+	if runner == nil {
+		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-execution-place"}}, nil
+	}
+	ctx := in.Context
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	ran := 0
-	for _, line := range lines {
+	for i, line := range lines {
 		ran++
-		out, err := runner(in.Context, in.WorkDir, line)
+		out, err := runner(ctx, commands[i])
 		if err != nil {
 			return OracleFailed, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines), "failed": line, "output": truncate(out, 512)}}, fmt.Errorf("decision line %q: %w", line, err)
 		}
@@ -203,19 +226,21 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	return OracleVerified, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines)}}, nil
 }
 
-func defaultDecisionRunner(ctx context.Context, dir, line string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
+// decisionRunnerFor returns the runner that executes acceptance-criteria
+// commands where sb's agent ran, which only sb knows: a sandbox says so by
+// offering sandbox.ArgvExecutor. It returns nil for anything else (no
+// sandbox, or one without that capability): the oracle then runs nothing, so
+// a sandbox it cannot place never means "run it on the host".
+func decisionRunnerFor(sb sandbox.Sandbox) func(context.Context, []string) (string, error) {
+	executor, ok := sb.(sandbox.ArgvExecutor)
+	if !ok {
+		return nil
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", line)
-	cmd.Dir = dir
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
+	return func(ctx context.Context, argv []string) (string, error) {
+		var buf bytes.Buffer
+		err := executor.ExecArgv(ctx, argv, &buf, &buf)
 		return buf.String(), err
 	}
-	return buf.String(), nil
 }
 
 func truncate(s string, max int) string {

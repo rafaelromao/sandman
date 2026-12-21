@@ -8,6 +8,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 // alreadyResolvedRun drives one issue-driven Run whose Task carries
@@ -16,6 +17,18 @@ import (
 // many times the verify path ran, so a test can assert the Run's outcome, that
 // the already-resolved branch was really reached, and the work item's state.
 func alreadyResolvedRun(t *testing.T, mode IssueMode, openPR bool, outcome VerifyOutcome, checks []OracleCheck) (AgentRunResult, map[string]any, *fakeGitHubClient, int) {
+	t.Helper()
+	verifyCalls := 0
+	result, payload, client, _ := alreadyResolvedRunVerifying(t, mode, openPR, func(VerifyInput) (VerifyOutcome, []OracleCheck) {
+		verifyCalls++
+		return outcome, checks
+	})
+	return result, payload, client, verifyCalls
+}
+
+// alreadyResolvedRunVerifying is alreadyResolvedRun with the verify path
+// supplied by the test. It also returns the sandbox the Run executed in.
+func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, verify VerifyPathFunc) (AgentRunResult, map[string]any, *fakeGitHubClient, *retrySandbox) {
 	t.Helper()
 	workDir := t.TempDir()
 	t.Chdir(workDir)
@@ -48,7 +61,6 @@ func alreadyResolvedRun(t *testing.T, mode IssueMode, openPR bool, outcome Verif
 		prs:    map[string]*github.PR{branch: pr},
 	}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
-	verifyCalls := 0
 	o := NewOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
@@ -61,10 +73,7 @@ func alreadyResolvedRun(t *testing.T, mode IssueMode, openPR bool, outcome Verif
 			result:      AgentRunResult{IssueNumber: 42, Status: "failure", Branch: branch},
 			taskContent: "## Status: already resolved",
 		}),
-		WithVerifyPath(VerifyPathFunc(func(in VerifyInput) (VerifyOutcome, []OracleCheck) {
-			verifyCalls++
-			return outcome, checks
-		})),
+		WithVerifyPath(verify),
 	)
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
@@ -101,7 +110,35 @@ func alreadyResolvedRun(t *testing.T, mode IssueMode, openPR bool, outcome Verif
 	if payload == nil {
 		t.Fatalf("run.finished event not found")
 	}
-	return result, payload, client, verifyCalls
+	return result, payload, client, rtSandbox
+}
+
+// The verify path receives the sandbox the Run executed in, on both
+// already-resolved paths (a fresh Run and a continuation). The Decision
+// oracle runs acceptance-criteria commands only where that sandbox says the
+// agent ran, so a call site that drops it would silently disable the oracle.
+func TestRunSingle_VerifyPathReceivesTheRunSandbox(t *testing.T) {
+	for _, m := range []struct {
+		name string
+		mode IssueMode
+	}{{"fresh", ModeFresh}, {"continue", ModeContinue}} {
+		t.Run(m.name, func(t *testing.T) {
+			var seen []VerifyInput
+			_, _, _, runSandbox := alreadyResolvedRunVerifying(t, m.mode, false, func(in VerifyInput) (VerifyOutcome, []OracleCheck) {
+				seen = append(seen, in)
+				return VerifyVerified, []OracleCheck{{Name: "decision"}}
+			})
+			if len(seen) != 1 {
+				t.Fatalf("verify path ran %d times, want 1", len(seen))
+			}
+			if seen[0].Sandbox != sandbox.Sandbox(runSandbox) {
+				t.Errorf("VerifyInput.Sandbox = %#v, want the Run's sandbox", seen[0].Sandbox)
+			}
+			if seen[0].WorkDir != runSandbox.WorkDir() {
+				t.Errorf("VerifyInput.WorkDir = %q, want the sandbox's worktree %q", seen[0].WorkDir, runSandbox.WorkDir())
+			}
+		})
+	}
 }
 
 // assertWorkItemStillOpen is a regression pin: the tracker still reports the

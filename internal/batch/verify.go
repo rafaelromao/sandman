@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 // OracleResult is the per-oracle verdict. The three-oracle chain in
@@ -71,8 +72,9 @@ type Oracle interface {
 }
 
 // VerifyInput is the per-run context every oracle reads. WorkDir is
-// the working tree to use for shell-out oracles (Decision); the rest
-// is metadata fetched by the orchestrator before the chain runs.
+// the working tree PreFilter reads git refs from, Sandbox is where the
+// Decision oracle may run commands; the rest is metadata fetched by the
+// orchestrator before the chain runs.
 // PreFilter / CheapGate / Decision are the three oracles; eliding a
 // slot requires passing `&fakeOracle{outcome: OracleAbstain}` rather
 // than nil, since the RunVerifyPath chain slice hard-codes every
@@ -85,10 +87,14 @@ type VerifyInput struct {
 	// origin/<BaseBranch>; empty means main.
 	BaseBranch string
 	WorkDir    string
-	PR         *github.PR
-	PreFilter  Oracle
-	CheapGate  Oracle
-	Decision   Oracle
+	// Sandbox is the sandbox the Run's agent executed in. The Decision oracle
+	// runs acceptance-criteria commands only where that sandbox says the
+	// agent ran; with no sandbox it runs nothing.
+	Sandbox   sandbox.Sandbox
+	PR        *github.PR
+	PreFilter Oracle
+	CheapGate Oracle
+	Decision  Oracle
 }
 
 // VerifyPathFunc is the seam the orchestrator uses to invoke the
@@ -101,9 +107,10 @@ type VerifyPathFunc func(VerifyInput) (VerifyOutcome, []OracleCheck)
 
 // DefaultVerifyPath returns a VerifyPathFunc that wires the three
 // oracles with their default constructors in chain order (PreFilter →
-// CheapGate → Decision). Decision needs a working tree; the default
-// runner uses the default Decision shell runner. Tests that want to
-// drive the chain in isolation build their own VerifyPathFunc instead.
+// CheapGate → Decision). The default Decision oracle runs commands only
+// through VerifyInput.Sandbox, and never through a shell on the host.
+// Tests that want to drive the chain in isolation build their own
+// VerifyPathFunc instead.
 func DefaultVerifyPath() VerifyPathFunc {
 	return func(in VerifyInput) (VerifyOutcome, []OracleCheck) {
 		if in.PreFilter == nil {
