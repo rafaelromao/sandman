@@ -367,7 +367,7 @@ Prompt-only runs show the same summary with `prompt-only` in the issue column.
 | `sandman archive older-than <days>` | Walk every `runs/<runID>/run.json` across batches whose daemon is gone and archive each terminal row created before the cutoff (manifest creation time, or manifest mtime). Already-archived rows are skipped via the per-row `Runs[]` record. |
 | `sandman archive stale` | Run the same stale-recovery pass as `clean --stale` (emit `run.aborted` for unterminated runs in dead batches), then walk every `runs/<runID>/run.json` and archive each terminal row. |
 
-Per-row archive does not edit `events.jsonl` and does not touch `.sandman/worktrees/`. The HTTP `POST /api/runs/archive` endpoint shares the `archive run` contract: per-row, empty `200` on success, structured `409` (with `archivePath`) on collision or non-terminal, `404` when the row id is unknown.
+Per-row archive does not edit `events.jsonl` and does not touch `.sandman/worktrees/`. The HTTP `POST /api/runs/archive` endpoint shares the `archive run` contract: per-row, empty `200` on success, structured `409` (with `archivePath`) on collision or non-terminal, `404` when the row id is unknown. Like every Portal mutation, it answers `403` when the request carries an `Origin` other than the portal's own and `415` when it is not sent with `Content-Type: application/json`; see [Request checks](portal.md#request-checks).
 
 Bulk commands process each row individually; a batch with multiple terminal rows archives them one at a time and leaves any still-active row live. Whole-batch archive is the only path that moves the batch root.
 
