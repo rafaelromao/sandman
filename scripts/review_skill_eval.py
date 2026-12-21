@@ -346,8 +346,12 @@ class Runner:
                 # An opaque error type such as provider.unknown is undiagnosable without its message.
                 entry["message"] = str(error.get("message") or "")[:300]
             trace.append(entry)
-        log.with_suffix(".json").write_text(json.dumps(dict(events=trace, seconds=elapsed,
-            exit=process.returncode, stderr_bytes=len(stderr or "")), indent=2))
+        report = json.dumps(dict(events=trace, seconds=elapsed, exit=process.returncode,
+                                 stderr_bytes=len(stderr or "")), indent=2)
+        if self.opencode_api_key:
+            # Redact at the artifact boundary, including JSON-escaped values.
+            report = report.replace(json.dumps(self.opencode_api_key)[1:-1], "[redacted]")
+        log.with_suffix(".json").write_text(report)
         if self.stopping:
             raise Inference("ERROR", "run stopped during this call")
         if raise_after:
@@ -359,11 +363,18 @@ class Runner:
                 raise Inference("PROVIDER_LIMIT", f"provider quota or rate limit ({kind or 'HTTP 429'})")
         if process.returncode != 0 or errors:
             names = ", ".join(error.get("type") or error.get("name") or "unknown" for error in errors)
+            if self.opencode_api_key:
+                names = names.replace(self.opencode_api_key, "[redacted]")
             raise Inference("ERROR", f"OpenCode exited {process.returncode} ({names or 'no error event'}) after {elapsed}s")
         if agent == "review":
             return events
-        return "\n".join(event["part"]["text"] for event in events
-                         if event.get("type") == "text" and isinstance(event.get("part"), dict)).strip()
+        answer = "\n".join(event["part"]["text"] for event in events
+                           if event.get("type") == "text" and isinstance(event.get("part"), dict)).strip()
+        if self.opencode_api_key:
+            # Reviewer text is plain; the grader may encode it inside JSON.
+            answer = answer.replace(self.opencode_api_key, "[redacted]").replace(
+                json.dumps(self.opencode_api_key)[1:-1], "[redacted]")
+        return answer
 
     def grade(self, scenario, rubric, decision, attempt_dir):
         with tempfile.TemporaryDirectory(prefix="grader-") as temp:

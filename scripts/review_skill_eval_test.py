@@ -56,7 +56,14 @@ if mode == "auth":
 if mode == "quota":
     print(json.dumps({"type": "error", "error": {"type": "provider.quota", "message": "Quota exceeded."}}))
     sys.exit(1)
-if grading:
+if mode == "echo-key":
+    key = os.environ["OPENCODE_API_KEY"]
+    print(json.dumps({"type": "tool", "part": {"tool": key}}))
+    if grading:
+        text(json.dumps({"passed": True, "reason": "fake grade " + key}))
+    else:
+        text(cfg["FAKE_DECISION"] + "\n" + key)
+elif grading:
     text(json.dumps({"passed": cfg.get("FAKE_GRADE", "pass") == "pass", "reason": "fake grade"}))
 elif mode == "silent":
     pass
@@ -400,6 +407,22 @@ class HarnessContractTest(unittest.TestCase):
             data = trace.read_text()
             self.assertIn("provider.auth", data)
             self.assertNotIn("sentinel-fake-opencode-key", data)
+
+    def test_authenticated_smoke_redacts_echoes_from_artifacts(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        key = 'sentinel-fake-key-"with-escape'
+        os.environ["OPENCODE_API_KEY"] = key
+        self.configure(FAKE_MODE="echo-key")
+        code, report = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        self.assertEqual(0, code, report["results"])
+        output = self.tmp / "suite-1"
+        for filename in ("decision.md", "reviewer.json", "grader.json", "results.json"):
+            files = list(output.rglob(filename))
+            self.assertTrue(files, filename)
+            for artifact in files:
+                data = artifact.read_text()
+                self.assertNotIn("sentinel-fake-key-", data)
+                self.assertIn("[redacted]", data)
 
     def make_source_repo(self):
         source = self.tmp / "source"

@@ -64,7 +64,9 @@ jobs:
         run: python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --use-opencode-api-key --timeout 600
       - name: Run anonymous reviewer and grader
         if: steps.authenticated-review.outcome == 'skipped'
-        run: python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --timeout 600
+        run: |
+          echo "Review Smoke is running without repository credentials for this event/ref."
+          python3 scripts/review_skill_eval.py --output review-eval-results --suite smoke --timeout 600
       - name: Upload decisions and grades
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
