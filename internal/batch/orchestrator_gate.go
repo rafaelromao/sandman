@@ -237,7 +237,9 @@ func (s *runSession) loadCanonicalReviewRegistration(ctx context.Context, workDi
 	store := s.reviewRegistrationStoreForRead()
 	registration, err := readReviewRegistrationWithStore(store, path, repository, pr, currentHead)
 	if err == nil {
-		if importErr := s.importLegacyReviewEvidence(ctx, workDir, repository, pr, currentHead, path, registration); importErr != nil {
+		// A failed author permission lookup keeps the persisted observation:
+		// the lifecycle routes that failure to GitHub recovery.
+		if importErr := s.importLegacyReviewEvidence(ctx, workDir, repository, pr, currentHead, path, registration); importErr != nil && !errors.Is(importErr, errReviewAuthorLookup) {
 			return nil, importErr
 		}
 		if refreshed, refreshErr := readReviewRegistrationWithStore(store, path, repository, pr, currentHead); refreshErr == nil {

@@ -14,6 +14,11 @@ import (
 // observeCurrentReviewEvidence reads the current pull-request response
 // surfaces directly. Legacy request/state/head files are only a migration
 // fallback; a response observed here is persisted by the registration owner.
+//
+// A response is evidence only when its author has write access to the
+// repository. Responses from other authors are listed in ignored_responses,
+// without their bodies, and never reach the sources a decision reads. A
+// failed permission lookup returns an error wrapping errReviewAuthorLookup.
 func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request reviewRequestEnvelope, pr *github.PR, comments []github.PRComment) (*reviewTimeoutHandoff, error) {
 	start, err := time.Parse(time.RFC3339Nano, request.TriggerCreatedAt)
 	if err != nil || pr == nil {
@@ -41,6 +46,21 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 	}
 
 	triggerKey, triggerKnown := reviewRequestTriggerKey(comments, request)
+	ignored := make([]map[string]any, 0)
+	// admit keeps a response whose author has write access and records any
+	// other response as ignored.
+	admit := func(source map[string]any, author string) (bool, error) {
+		allowed, permission, err := s.reviewAuthorCanWrite(ctx, author)
+		if err != nil {
+			return false, err
+		}
+		if !allowed {
+			ignored = append(ignored, ignoredReviewResponse(stringValue(source, "source"), stringValue(source, "id"), author, permission, stringValue(source, "response_timestamp")))
+			return false, nil
+		}
+		source["author"] = strings.TrimSpace(author)
+		return true, nil
+	}
 	topLevel := make([]map[string]any, 0)
 	for _, comment := range comments {
 		if strings.TrimSpace(comment.ID) == "" || strings.HasPrefix(comment.Body, request.TriggerPrefix) {
@@ -69,6 +89,11 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 				continue
 			}
 		}
+		if admitted, err := admit(source, comment.AuthorLogin); err != nil {
+			return nil, err
+		} else if !admitted {
+			continue
+		}
 		topLevel = append(topLevel, source)
 	}
 
@@ -91,6 +116,11 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 			source := reviewObservationSource(review.ID, "formal_review", strings.ToUpper(review.State), review.Body, review.CreatedAt, review.CommitID, request.HeadSHA)
 			if lateReview {
 				source["late_request_evidence"] = true
+			}
+			if admitted, err := admit(source, review.AuthorLogin); err != nil {
+				return nil, err
+			} else if !admitted {
+				continue
 			}
 			formalReviews = append(formalReviews, source)
 		}
@@ -115,6 +145,11 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 				if lateComment {
 					source["late_request_evidence"] = true
 				}
+				if admitted, err := admit(source, comment.AuthorLogin); err != nil {
+					return nil, err
+				} else if !admitted {
+					continue
+				}
 				inlineComments = append(inlineComments, source)
 			}
 		}
@@ -123,6 +158,7 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 	sortReviewObservationSources(topLevel)
 	sortReviewObservationSources(formalReviews)
 	sortReviewObservationSources(inlineComments)
+	sortReviewObservationSources(ignored)
 	if len(topLevel)+len(formalReviews)+len(inlineComments) == 0 && (!formalReviewsObserved || !inlineCommentsObserved) {
 		return nil, nil
 	}
@@ -185,8 +221,10 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 			"deadline_unix_seconds": request.DeadlineUnixSeconds,
 			"next_trigger":          nextTriggerData(nextTrigger),
 		},
-		"response_counts": counts,
-		"sources":         sources,
+		"response_counts":     counts,
+		"sources":             sources,
+		"ignored_responses":   ignored,
+		reviewAuthorAccessKey: reviewAuthorAccessMarker,
 		"formal": map[string]any{
 			"decision":                    formalDecision,
 			"approval_evidence":           approvalEvidence,

@@ -54,7 +54,7 @@ func TestObserveCurrentReviewEvidence_IgnoresMismatchedDaemonPublication(t *test
 		PollPlan:            []int{120, 60, 60, 30},
 	}
 
-	handoff, err := session.observeCurrentReviewEvidence(context.Background(), request, &github.PR{Number: 17, HeadRefOid: "head-1"}, client.comments)
+	handoff, err := session.observeCurrentReviewEvidence(context.Background(), request, &github.PR{Number: 17, HeadRefOid: "head-1"}, attributedComments(client.comments))
 	if err != nil {
 		t.Fatalf("observe review evidence: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestObserveCurrentReviewEvidence_RetainsLateActionableFeedback(t *testing.T
 		DeadlineUnixSeconds: int(deadline.Unix()),
 	}
 
-	handoff, err := session.observeCurrentReviewEvidence(context.Background(), request, &github.PR{Number: 17, HeadRefOid: "head-1"}, client.comments)
+	handoff, err := session.observeCurrentReviewEvidence(context.Background(), request, &github.PR{Number: 17, HeadRefOid: "head-1"}, attributedComments(client.comments))
 	if err != nil {
 		t.Fatalf("observe late feedback: %v", err)
 	}

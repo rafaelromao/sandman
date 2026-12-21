@@ -57,7 +57,7 @@ func (c *sequencedReviewCommentsClient) ListPRComments(context.Context, int) ([]
 	if c.commentsFor == nil {
 		return nil, nil
 	}
-	return c.commentsFor(c.calls), nil
+	return attributedComments(c.commentsFor(c.calls)), nil
 }
 
 func (c *sequencedReviewCommentsClient) ListPRReviews(context.Context, int) ([]github.PRReview, error) {
@@ -143,7 +143,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	if err != nil {
 		t.Fatalf("read canonical request: %v", err)
 	}
-	handoff, err := session.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, []github.PRComment{trigger})
+	handoff, err := session.observeCurrentReviewEvidence(t.Context(), registration.Request, pr, attributedComments([]github.PRComment{trigger}))
 	if err != nil || handoff == nil || handoff.Outcome != retainedReviewTimeout {
 		t.Fatalf("observe expired canonical request = (%+v, %v), want retained timeout", handoff, err)
 	}
@@ -309,7 +309,9 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 // may neither drop review-owned evidence nor leave the earlier unanswered
 // snapshot's fields beside the resolved verdict.
 func TestDecideLifecycleForAttempt_FinalRefreshMatchesEarlyObservation(t *testing.T) {
-	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review"}
+	// The fixture's delivered trigger, timestamp included, so registration
+	// observes the request the same way in both scenarios.
+	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review", CreatedAt: time.Date(2026, time.November, 25, 12, 20, 0, 0, time.UTC)}
 	cases := []struct {
 		name     string
 		body     string
@@ -337,9 +339,12 @@ func TestDecideLifecycleForAttempt_FinalRefreshMatchesEarlyObservation(t *testin
 			late := newLateReviewHandoffFixtureForPR(t, publication, tc.mutatePR)
 			got := late.decide(t)
 
-			if early.client.calls > lateHandoffInitialReads || late.client.calls <= lateHandoffInitialReads {
-				t.Fatalf("scenarios do not differ in when the response is first visible: early calls=%d, late calls=%d, initial reads=%d",
-					early.client.calls, late.client.calls, lateHandoffInitialReads)
+			// The early client returns the response on every read; the late
+			// one only from the final refresh, which this decision must reach.
+			// A non-resolving response takes the final refresh in both.
+			if late.client.calls <= lateHandoffInitialReads {
+				t.Fatalf("the late response was never visible: late calls=%d, initial reads=%d",
+					late.client.calls, lateHandoffInitialReads)
 			}
 			if got.Action != want.Action {
 				t.Fatalf("final-refresh verdict = %s (%v), want the early-observation verdict %s (%v)",

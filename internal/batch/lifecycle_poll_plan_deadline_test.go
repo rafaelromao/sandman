@@ -318,7 +318,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 		t.Fatalf("read canonical request: %v", err)
 	}
 	session.reviewRegistrationNow = func() time.Time { return now }
-	handoff, err := session.observeCurrentReviewEvidence(context.Background(), registration.Request, pr, client.comments)
+	handoff, err := session.observeCurrentReviewEvidence(context.Background(), registration.Request, pr, attributedComments(client.comments))
 	if err != nil || handoff == nil || handoff.Outcome != retainedReviewTimeout {
 		t.Fatalf("observe expired canonical request = (%+v, %v), want retained timeout", handoff, err)
 	}
