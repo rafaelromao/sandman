@@ -26,7 +26,7 @@ jobs:
             echo "::error::The RELEASE_PLEASE_TOKEN repository secret is required for release PR creation."
             exit 1
           fi
-      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release-please
         with:
           skip-github-release: true
@@ -73,6 +73,8 @@ jobs:
     needs: candidate
     if: needs.candidate.outputs.tag != ''
     uses: ./.github/workflows/full-regression-linux.yml
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 
   native:
     permissions:

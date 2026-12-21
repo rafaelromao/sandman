@@ -34,6 +34,8 @@ var (
 	// A finding group or item labelled Blocking/Important, e.g. "### Important",
 	// "- Blocking: …" or "- **Important** — …".
 	severityItem = regexp.MustCompile(`(?i)^(?:#{1,6}|[-*+]|\d+[.)])?[ \t]*[*_]*(?:blocking|important)\b`)
+	// A complete tally with no severe findings is not itself a finding.
+	emptySeverityTally = regexp.MustCompile(`(?i)^Blocking:[ \t]*0\.[ \t]+Important:[ \t]*0\.[ \t]+Nit:[ \t]*[0-9]+\.$`)
 )
 
 // TriggerKey identifies one immutable revision of a review trigger comment.
@@ -258,6 +260,9 @@ func DecisionVerdict(body string) Verdict {
 				if !emptyFinding(line) {
 					contradicted = true
 				}
+				continue
+			}
+			if emptySeverityTally.MatchString(line) {
 				continue
 			}
 			if loc := severityItem.FindStringIndex(line); loc != nil {

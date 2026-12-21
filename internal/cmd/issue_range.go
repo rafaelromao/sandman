@@ -7,7 +7,8 @@ import (
 )
 
 func parseIssueRange(s string) (start, end int, isRange bool, err error) {
-	if !strings.Contains(s, ":") {
+	lower, upper, found := strings.Cut(s, ":")
+	if !found {
 		n, err := parsePositiveInt(s)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("invalid issue number %q", s)
@@ -15,29 +16,28 @@ func parseIssueRange(s string) (start, end int, isRange bool, err error) {
 		return n, 0, false, nil
 	}
 
-	parts := strings.SplitN(s, ":", 2)
-	if parts[0] == "" && parts[1] == "" {
+	if lower == "" && upper == "" {
 		return 0, 0, false, fmt.Errorf("invalid range %q: empty range", s)
 	}
 
-	if parts[0] == "" {
-		end, err := parsePositiveInt(parts[1])
+	if lower == "" {
+		end, err := parsePositiveInt(upper)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("invalid range %q", s)
 		}
 		return 1, end, true, nil
 	}
 
-	start, err = parsePositiveInt(parts[0])
+	start, err = parsePositiveInt(lower)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("invalid range %q", s)
 	}
 
-	if parts[1] == "" {
+	if upper == "" {
 		return start, 0, true, nil
 	}
 
-	end, err = parsePositiveInt(parts[1])
+	end, err = parsePositiveInt(upper)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("invalid range %q", s)
 	}
