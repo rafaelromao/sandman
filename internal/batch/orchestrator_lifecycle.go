@@ -236,7 +236,12 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 			completionFailure: true,
 		}
 	case lifecycleGateFailed, lifecycleGatePending, lifecycleGateReady:
-		decision := decideRecoverableLifecycleWithOutcomes(outcomes, gate, in.pr, in.headSHA, in.repository, in.retainedEvidence, in.reviewRequested, in.reviewResolverLive, in.attemptStatus, in.afterAgentAttempt, in.ciFailureInconclusive)
+		facts := recoverableLifecycleFacts{
+			outcomes: outcomes, gate: gate, pr: in.pr, headSHA: in.headSHA, repository: in.repository,
+			evidence: in.retainedEvidence, reviewRequested: in.reviewRequested, reviewResolverLive: in.reviewResolverLive,
+			attemptStatus: in.attemptStatus, afterAgentAttempt: in.afterAgentAttempt, ciFailureInconclusive: in.ciFailureInconclusive,
+		}
+		decision := decideRecoverableLifecycle(facts)
 		if in.blindReview && !in.retainedEvidence.stateError &&
 			strings.EqualFold(in.pr.HeadRefOid, in.headSHA) && in.headSHA != "" &&
 			strings.EqualFold(strings.TrimSpace(in.pr.StatusCheckRollup), "success") &&
@@ -250,7 +255,10 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 				// aggregate reviewDecision need not contain a formal approval,
 				// but approval cannot make a blocked/unknown head mergeable.
 				if strings.EqualFold(strings.TrimSpace(in.pr.MergeStateStatus), "CLEAN") {
-					return decideRecoverableLifecycleWithOutcomes(outcomes, lifecycleGateReady, in.pr, in.headSHA, in.repository, in.retainedEvidence, false, false, in.attemptStatus, in.afterAgentAttempt, in.ciFailureInconclusive)
+					// No delegated request or resolver gates a blind approval.
+					ready := facts
+					ready.gate, ready.reviewRequested, ready.reviewResolverLive = lifecycleGateReady, false, false
+					return decideRecoverableLifecycle(ready)
 				}
 				return decision
 			}
@@ -401,11 +409,33 @@ func retainedCIRerunPrerequisiteMatches(payload, prerequisite map[string]any) bo
 		retained["workflow_run_id"] == prerequisite["workflow_run_id"]
 }
 
-func decideRecoverableLifecycle(gate lifecycleGate, pr *github.PR, headSHA, repository string, evidence retainedReviewEvidence, reviewRequested bool, attemptStatus string, afterAgentAttempt bool) lifecycleDecision {
-	return decideRecoverableLifecycleWithOutcomes(continuityOutcomes, gate, pr, headSHA, repository, evidence, reviewRequested, false, attemptStatus, afterAgentAttempt, false)
+// recoverableLifecycleFacts is the input of decideRecoverableLifecycle: the
+// live gate of an open pull request and the evidence and flags its
+// recoverable-state rules read. A nil table selects continuityOutcomes; any
+// other zero value means the fact was not observed.
+type recoverableLifecycleFacts struct {
+	outcomes   continuityTable
+	gate       lifecycleGate
+	pr         *github.PR
+	headSHA    string
+	repository string
+	evidence   retainedReviewEvidence
+	// reviewRequested reports a confirmed in-deadline delegated-review
+	// request; reviewResolverLive reports a live resolver still working on
+	// an expired one.
+	reviewRequested    bool
+	reviewResolverLive bool
+	attemptStatus      string
+	afterAgentAttempt  bool
+	// ciFailureInconclusive reports that the managed CI evidence for the
+	// failed workflow was read but is inconclusive.
+	ciFailureInconclusive bool
 }
 
-func decideRecoverableLifecycleWithOutcomes(outcomes continuityTable, gate lifecycleGate, pr *github.PR, headSHA, repository string, evidence retainedReviewEvidence, reviewRequested, reviewResolverLive bool, attemptStatus string, afterAgentAttempt, ciFailureInconclusive bool) lifecycleDecision {
+func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision {
+	outcomes, gate, pr, headSHA, repository, evidence := in.outcomes, in.gate, in.pr, in.headSHA, in.repository, in.evidence
+	reviewRequested, reviewResolverLive, attemptStatus := in.reviewRequested, in.reviewResolverLive, in.attemptStatus
+	afterAgentAttempt, ciFailureInconclusive := in.afterAgentAttempt, in.ciFailureInconclusive
 	if outcomes == nil {
 		outcomes = continuityOutcomes
 	}
