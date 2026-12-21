@@ -1131,27 +1131,96 @@ func lifecycleFailureExtras(d lifecycleDecision, issueNumber int) map[string]any
 	return cloneLifecycleExtras(d.failureExtras)
 }
 
-// observeLifecycleForAttempt observes the implementation pull request once
-// for the attempt the request describes.
+// observeLifecycleForAttempt observes the implementation pull request once:
+// it gathers the evidence, records the pull-request head the decision used,
+// and decides.
 func (s *lifecycleObserver) observeLifecycleForAttempt(ctx context.Context, request lifecycleObservationRequest) lifecycleVerdict {
-	return s.decideLifecycleForAttempt(ctx, request.WorkDir, request.Branch, request.RunID, request.HostPathsReady, request.AttemptStatus, request.UsageLimitReached, request.AfterAgentAttempt, request.CIRerunAction)
+	snapshot := s.gatherLifecycleForAttempt(ctx, request)
+	if snapshot.stage == attemptObserved {
+		s.decisionPRHead = strings.TrimSpace(snapshot.pr.HeadRefOid)
+	}
+	return decideLifecycleForAttempt(snapshot)
 }
 
-func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workDir, branch, runID string, hostPathsReady bool, attemptStatus string, usageLimitReached, afterAgentAttempt bool, ciRerunAction *ciRerunActionEvidence) lifecycleVerdict {
+// gatherLifecycleForAttempt performs every read one observation needs: the
+// worktree head, the live pull request, review registration and retained
+// review evidence, the event log, managed CI and runner-shortage history, CI
+// wait state and the clock. It stops reading where the observation has all
+// the evidence its decision needs and records why in the snapshot's stage; it
+// never selects a verdict. The pass resets the observer outputs Observe
+// consumes after the decision (the decision head, the managed CI shortage and
+// identity, and shortage progress) on entry, as each observation did before.
+func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, request lifecycleObservationRequest) lifecycleAttemptSnapshot {
 	s.decisionPRHead = ""
 	s.managedCIShortage = nil
 	s.shortageProgress = false
 	s.managedCIIdentityChanged = false
 	if s.deps.githubClient == nil {
-		return lifecycleVerdict{}
+		return lifecycleAttemptSnapshot{stage: attemptNotObserved}
+	}
+	workDir, branch, runID, hostPathsReady := request.WorkDir, request.Branch, request.RunID, request.HostPathsReady
+	attemptStatus, afterAgentAttempt, ciRerunAction := request.AttemptStatus, request.AfterAgentAttempt, request.CIRerunAction
+	var (
+		pr                    *github.PR
+		headSHA               string
+		worktreeHeadSHA       string
+		headReconcileErr      error
+		repository            string
+		refreshUnavailable    bool
+		errLookup             string // names the read behind err when it is not the PR lookup
+		ciFailureInconclusive bool
+		mergeFacts            *mergedMergeFacts
+		evidence              retainedReviewEvidence
+		reviewDiagnostics     map[string]any
+		reviewResolution      expiredReviewResolution
+	)
+	// finish freezes what this pass has read so far into the snapshot.
+	finish := func(stage lifecycleAttemptStage) lifecycleAttemptSnapshot {
+		return lifecycleAttemptSnapshot{
+			stage:                    stage,
+			branch:                   branch,
+			attemptStatus:            attemptStatus,
+			usageLimitReached:        request.UsageLimitReached,
+			afterAgentAttempt:        afterAgentAttempt,
+			issueNumber:              s.issueNumber,
+			issueState:               s.issueState,
+			alreadyResolved:          s.lifecycleAlreadyResolved,
+			baseBranch:               s.baseBranch,
+			reviewCommand:            s.renderCfg.ReviewCommand,
+			blindReview:              s.blindReviewMode(),
+			outcomes:                 s.continuityTable(),
+			cancelled:                ctx.Err() != nil,
+			pr:                       pr,
+			headSHA:                  headSHA,
+			worktreeHeadSHA:          worktreeHeadSHA,
+			headReconcileErr:         headReconcileErr,
+			repository:               repository,
+			refreshUnavailable:       refreshUnavailable,
+			lookupError:              errLookup,
+			managedCIIdentityChanged: s.managedCIIdentityChanged,
+			mergeFacts:               mergeFacts,
+			evidence:                 evidence,
+			reviewDiagnostics:        reviewDiagnostics,
+			reviewResolution:         reviewResolution,
+			ciFailureInconclusive:    ciFailureInconclusive,
+		}
+	}
+	shortageHistoryUnavailable := func(err error) lifecycleAttemptSnapshot {
+		snapshot := finish(attemptShortageHistoryUnavailable)
+		snapshot.shortageErr = err
+		return snapshot
+	}
+	ciEvidenceInconclusive := func(retained map[string]any, lookupError string) lifecycleAttemptSnapshot {
+		snapshot := finish(attemptCIEvidenceInconclusive)
+		snapshot.ciUnavailable, snapshot.lookupError = retained, lookupError
+		return snapshot
 	}
 	headSHA, currentHeadErr := s.currentGateHeadSnapshot(workDir)
-	worktreeHeadSHA := headSHA
+	worktreeHeadSHA = headSHA
 	if !hostPathsReady {
 		headSHA = ""
 	}
-	var headReconcileErr error
-	pr := s.ciRecoveryPR
+	pr = s.ciRecoveryPR
 	usedRecoverySnapshot := pr != nil
 	s.ciRecoveryPR = nil
 	var err error
@@ -1168,7 +1237,6 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	if err == nil && s.historicalClosedPR(pr, knownHead, runID) {
 		pr = nil
 	}
-	repository := ""
 	var managedCISource *github.ManagedCIExecution
 	var managedCIReplacement *github.ManagedCIExecution
 	var managedCIReplacementFailures []github.ManagedCIFailureEvidence
@@ -1178,11 +1246,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	managedCIObservationUnknown := false
 	var managedCIErr error
 	managedCIReadFailed := false
-	ciFailureInconclusive := false
 	gate := lifecycleGateNone
-	refreshUnavailable := false
-	// errLookup names the read behind err when it is not the PR lookup.
-	errLookup := ""
 	reviewRegistrationFailure := false
 	var blindEvidence retainedReviewEvidence
 	if err != nil {
@@ -1232,18 +1296,18 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// worth evaluating. This is admission filtering only: it does not
 			// select an action; the full decision below remains authoritative
 			// whenever an active operation or retained evidence is present.
-			evidence := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
+			admission := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
 			if s.blindReviewMode() {
-				evidence = blindEvidence
+				admission = blindEvidence
 			}
-			if !evidence.requestActive && !ciActive(pr, headSHA) &&
+			if !admission.requestActive && !ciActive(pr, headSHA) &&
 				!strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") &&
 				!strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") &&
 				!strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING") &&
 				!baseBehind(pr) &&
-				!evidence.actionable && len(evidence.informalFeedback) == 0 &&
-				!(evidence.outcome == retainedReviewApproval && gate == lifecycleGateReady) {
-				return lifecycleVerdict{}
+				!admission.actionable && len(admission.informalFeedback) == 0 &&
+				!(admission.outcome == retainedReviewApproval && gate == lifecycleGateReady) {
+				return finish(attemptNotObserved)
 			}
 		}
 		headChanged := errors.Is(registrationErr, errReviewRegistrationHeadChanged)
@@ -1284,7 +1348,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
 			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
 			if foldErr != nil {
-				return ciShortageUnavailable(s.continuityTable(), branch, foldErr)
+				return shortageHistoryUnavailable(foldErr)
 			}
 			s.shortageAnchor = fold.predecessor
 			if fold.open {
@@ -1325,7 +1389,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
 			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
-				return ciShortageUnavailable(s.continuityTable(), branch, logErr)
+				return shortageHistoryUnavailable(logErr)
 			}
 			s.shortageCheckpoint = &state
 		}
@@ -1361,7 +1425,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		if baseChanged || s.managedCIIdentityChanged {
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
 			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
-				return ciShortageUnavailable(s.continuityTable(), branch, logErr)
+				return shortageHistoryUnavailable(logErr)
 			}
 		}
 		s.shortageProgress = s.shortageProgress || pr.Merged || strings.EqualFold(pr.State, "closed") ||
@@ -1375,74 +1439,26 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 	}
 
 	if gate == lifecycleGateNone {
-		if s.lifecycleAlreadyResolved && pr == nil {
-			// Preserve the verifier fallback for an already-resolved task with
-			// no pull request, while still routing observed PRs through the
-			// lifecycle decision above.
-			return lifecycleVerdict{}
-		}
-		if attemptNeedsRetry(attemptStatus) {
-			return lifecycleVerdict{}
-		}
-		if strings.EqualFold(strings.TrimSpace(s.issueState), "closed") {
-			// A closed work item with no PR has no pending publication or
-			// external operation to resolve. Preserve the existing closed
-			// issue completion path; only an open issue with no PR is a
-			// missing-publication failure.
-			return lifecycleVerdict{}
-		}
-		// A missing pull request is implementor-owned work (push the branch,
-		// create the PR), not an external publication wait. There is no
-		// active resolver, so the run must not enter waiting. Entry
-		// continuations use this structured outcome to launch the agent for
-		// the owned publication work; a session that exits with no PR
-		// terminalizes as failure. Transient publication lag is not inferred
-		// without an initiated operation.
-		// See issue #2743.
-		if ctx.Err() != nil {
-			return lifecycleVerdict{Action: lifecycleAborted}
-		}
-		return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
-			"reason":      missingPRReason,
-			"next_action": missingPRNextAction,
-			"branch":      branch,
-			"gate":        gateOwnedWorkRequired,
-		}}
+		return finish(attemptNoPullRequest)
 	}
 	if refreshUnavailable || err != nil {
-		// GitHub could not be observed. That is an external outage that
-		// usually recovers, not evidence about the pull request: the Run waits
-		// for GitHub (issue #2938). An established review or CI operation is
-		// retained unchanged; its deadline is judged after recovery.
+		// GitHub could not be observed. Read the established operation the
+		// GitHub recovery wait retains.
 		if ctx.Err() != nil {
-			return lifecycleVerdict{Action: lifecycleAborted}
+			return finish(attemptCancelled)
 		}
-		lookupError := "lookup-failed"
-		if refreshUnavailable {
-			lookupError = "refresh-failed"
-		} else if errLookup != "" {
-			lookupError = errLookup
-		}
-		retained, established := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
-		if s.managedCIIdentityChanged {
-			delete(retained, "ci_wait")
-		}
-		if !established && usageLimitReached && attemptNeedsRetry(attemptStatus) {
-			// Provider quota recovery owns recognized usage-limit failures;
-			// do not replace that gate with a GitHub outage wait.
-			return lifecycleVerdict{}
-		}
-		retained["lookup_error"] = lookupError
-		return lifecycleVerdict{Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable}
+		snapshot := finish(attemptLookupFailed)
+		snapshot.prior, snapshot.priorEstablished = s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
+		return snapshot
 	}
 
 	// Merged PRs resolve before retained evidence is consulted, so stale or
 	// malformed review records cannot override verified completion. The
 	// probe runs without the confirmed-request check: verified outcomes
 	// never need it, and merged verification must not perform extra
-	// repository lookups.
-	var mergeFacts *mergedMergeFacts
-	decision := decideImplementationPRLifecycle(implementationPRFacts{
+	// repository lookups. The probe is the pure decision itself; gathering
+	// stops when it verifies completion.
+	probe := decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                pr,
 		headSHA:           headSHA,
 		baseBranch:        s.baseBranch,
@@ -1451,16 +1467,16 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		afterAgentAttempt: afterAgentAttempt,
 		outcomes:          s.continuityTable(),
 	})
-	if decision.needMergeFacts {
+	if probe.needMergeFacts {
 		if ctx.Err() != nil {
-			return lifecycleVerdict{Action: lifecycleAborted}
+			return finish(attemptCancelled)
 		}
 		merged := pr != nil && (pr.Merged || strings.EqualFold(strings.TrimSpace(pr.State), "merged"))
 		mergeFacts = &mergedMergeFacts{
 			mergedWithClosingIntent: merged && pr.ClosesIssue(s.issueNumber),
 			mergedWithoutClosingRef: merged && !pr.ClosesIssue(s.issueNumber),
 		}
-		decision = decideImplementationPRLifecycle(implementationPRFacts{
+		probe = decideImplementationPRLifecycle(implementationPRFacts{
 			pr:                pr,
 			headSHA:           headSHA,
 			baseBranch:        s.baseBranch,
@@ -1471,28 +1487,30 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			outcomes:          s.continuityTable(),
 		})
 		if ctx.Err() != nil {
-			return lifecycleVerdict{Action: lifecycleAborted}
+			return finish(attemptCancelled)
 		}
 	}
 	// The probe runs without retained evidence: it may only terminalize
 	// verified outcomes (merged success or completion failure). Recoverable
 	// gates need the retained evidence below before the decision can select
 	// resume, await, or a policy failure (issue #2743).
-	if decision.action == lifecycleSuccess || (decision.action == lifecycleFailure && decision.completionFailure) {
-		return lifecycleVerdict{Action: decision.action, Evidence: lifecycleFailureExtras(decision, s.issueNumber), Kind: lifecycleVerdictCompletion}
+	if probe.action == lifecycleSuccess || (probe.action == lifecycleFailure && probe.completionFailure) {
+		snapshot := finish(attemptCompleted)
+		snapshot.completion = probe
+		return snapshot
 	}
 	if ctx.Err() != nil {
-		return lifecycleVerdict{Action: lifecycleAborted}
+		return finish(attemptCancelled)
 	}
 	// A confirmed in-deadline review request is an actively resolving
 	// external operation even before the review run starts. Gather it here,
 	// after verified outcomes have resolved, so idle gates cannot borrow a
 	// wait from it and verified completion never pays for the lookup.
-	evidence := s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
+	evidence = s.retainedLifecycleEvidence(ctx, workDir, pr, headSHA)
 	if s.blindReviewMode() {
 		evidence = blindEvidence
 	}
-	reviewDiagnostics := evidence.diagnostics
+	reviewDiagnostics = evidence.diagnostics
 	if evidence.diagnosticErr != nil {
 		reviewDiagnostics = s.invalidRetainedReviewDiagnostic(branch, evidence.diagnosticErr)
 	}
@@ -1507,7 +1525,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		// overlay retained from an earlier await must not mask expiry.
 		evidence.payload = mergeLifecycleDiagnostics(withoutManagedReviewClock(retained), evidence.payload)
 	}
-	reviewResolution := s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload, evidence.clock)
+	reviewResolution = s.expiredReviewRequestResolution(ctx, pr.Number, headSHA, evidence.payload, evidence.clock)
 	if reviewResolution.expired {
 		evidence.payload = cloneLifecycleExtras(evidence.payload)
 		evidence.payload["review_run_observed"] = reviewResolution.reviewRunObserved
@@ -1534,7 +1552,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		evidence.stateError = true
 	}
 	if ctx.Err() != nil {
-		return lifecycleVerdict{Action: lifecycleAborted}
+		return finish(attemptCancelled)
 	}
 	if strings.EqualFold(strings.TrimSpace(pr.State), "open") &&
 		strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(headSHA)) {
@@ -1575,22 +1593,15 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			}
 		}
 		if ctx.Err() != nil {
-			return lifecycleVerdict{Action: lifecycleAborted}
+			return finish(attemptCancelled)
 		}
 		if ciErr != nil {
-			return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
-				"gate":        gateCIWaitTimeout,
-				"reason":      "CI_WAIT_STATE_ERROR",
-				"next_action": "inspect the persisted CI wait state and repair the current pull-request checks",
-			}}
+			return finish(attemptCIWaitStateError)
 		}
 		if waitExecution != nil {
 			if managedCIReplacementOutcomeConflicts(ciEvidence, waitExecution) {
 				retained, _ := s.priorOperationEvidence(runID, branch, worktreeHeadSHA)
-				retained["lookup_error"] = "contradictory-managed-ci-replacement-outcome"
-				return lifecycleVerdict{
-					Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
-				}
+				return ciEvidenceInconclusive(retained, "contradictory-managed-ci-replacement-outcome")
 			}
 			if !confirmedIndependentCI && managedCIReplacement != nil && managedCIWaitMatchesReplacement(ciEvidence, managedCIReplacement) &&
 				len(managedCIReplacementFailures) > 0 {
@@ -1609,10 +1620,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			} else {
 				retained = mergeLifecycleDiagnostics(retained, ciEvidence)
 			}
-			retained["lookup_error"] = "current-replacement-source-failure-unclassified"
-			return lifecycleVerdict{
-				Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
-			}
+			return ciEvidenceInconclusive(retained, "current-replacement-source-failure-unclassified")
 		}
 		if !confirmedIndependentCI &&
 			managedCIReplacementRollupIsStale(ciEvidence, pr, repository, managedCISource) {
@@ -1625,10 +1633,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			if retained == nil {
 				retained = map[string]any{}
 			}
-			retained["lookup_error"] = "replacement-outcome-not-reflected-in-current-rollup"
-			return lifecycleVerdict{
-				Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable,
-			}
+			return ciEvidenceInconclusive(retained, "replacement-outcome-not-reflected-in-current-rollup")
 		}
 		evidence.payload = mergeLifecycleDiagnostics(evidence.payload, ciEvidence)
 		if managedCISourceFailure != nil {
@@ -1684,23 +1689,129 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			markResolvedReviewRequest(&evidence)
 		}
 	}
-	s.decisionPRHead = strings.TrimSpace(pr.HeadRefOid)
-	decision = decideImplementationPRLifecycle(implementationPRFacts{
+	snapshot := finish(attemptObserved)
+	// The decision's clock: deadlines are judged at the end of gathering.
+	snapshot.now = s.runtimeNow()
+	return snapshot
+}
+
+// lifecycleAttemptStage records how far one observation read before it
+// stopped. Gathering stops wherever the observation has all the evidence its
+// decision needs; the decision renders a verdict for every stage.
+type lifecycleAttemptStage uint8
+
+const (
+	// attemptNotObserved: there is no GitHub client, or a failed attempt left
+	// no lifecycle evidence worth evaluating (admission filtering).
+	attemptNotObserved lifecycleAttemptStage = iota
+	// attemptCancelled: the observation's context was cancelled.
+	attemptCancelled
+	// attemptShortageHistoryUnavailable: the runner-shortage recovery
+	// history could not be read or appended (shortageErr).
+	attemptShortageHistoryUnavailable
+	// attemptNoPullRequest: no pull-request gate was observed.
+	attemptNoPullRequest
+	// attemptLookupFailed: a GitHub read failed (refreshUnavailable,
+	// lookupError); prior holds the established operation.
+	attemptLookupFailed
+	// attemptCompleted: the completion probe verified a merged outcome.
+	attemptCompleted
+	// attemptCIWaitStateError: the persisted CI wait state is unusable.
+	attemptCIWaitStateError
+	// attemptCIEvidenceInconclusive: replacement CI evidence contradicts
+	// itself or is not reflected yet (ciUnavailable, lookupError).
+	attemptCIEvidenceInconclusive
+	// attemptObserved: every read finished; the full decision applies.
+	attemptObserved
+)
+
+// lifecycleAttemptSnapshot is what one observation of the implementation pull
+// request read, frozen for the decision. gatherLifecycleForAttempt builds it;
+// decideLifecycleForAttempt only reads it, so the same snapshot always
+// decides the same way. It holds data only: no context, client, event log,
+// worktree or clock.
+type lifecycleAttemptSnapshot struct {
+	stage lifecycleAttemptStage
+
+	// The observed attempt and the Run's settings.
+	branch            string
+	attemptStatus     string
+	usageLimitReached bool
+	afterAgentAttempt bool
+	issueNumber       int
+	issueState        string
+	alreadyResolved   bool
+	baseBranch        string
+	reviewCommand     string
+	blindReview       bool
+	outcomes          continuityTable
+
+	// cancelled is the context's cancellation where gathering stopped.
+	cancelled   bool
+	shortageErr error
+
+	// The live pull request and the heads it was judged against.
+	pr               *github.PR
+	headSHA          string
+	worktreeHeadSHA  string
+	headReconcileErr error
+	repository       string
+
+	// A failed GitHub read and the established operation it retains.
+	refreshUnavailable       bool
+	lookupError              string
+	prior                    map[string]any
+	priorEstablished         bool
+	managedCIIdentityChanged bool
+
+	completion    lifecycleDecision
+	ciUnavailable map[string]any
+
+	// The full observation.
+	mergeFacts            *mergedMergeFacts
+	evidence              retainedReviewEvidence
+	reviewDiagnostics     map[string]any
+	reviewResolution      expiredReviewResolution
+	ciFailureInconclusive bool
+	now                   time.Time
+}
+
+// decideLifecycleForAttempt selects the lifecycle verdict for one gathered
+// observation. It is pure: it reads only its snapshot and writes nothing,
+// including the snapshot's evidence maps.
+func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdict {
+	if snapshot.outcomes == nil {
+		snapshot.outcomes = continuityOutcomes
+	}
+	if snapshot.stage != attemptObserved {
+		return decideStoppedAttempt(snapshot)
+	}
+	pr, headSHA, worktreeHeadSHA := snapshot.pr, snapshot.headSHA, snapshot.worktreeHeadSHA
+	headReconcileErr, repository := snapshot.headReconcileErr, snapshot.repository
+	reviewDiagnostics, reviewResolution := snapshot.reviewDiagnostics, snapshot.reviewResolution
+	// Verdict evidence is assembled in place from the retained payload; copy
+	// it so the snapshot keeps what was gathered. Gathering always supplies a
+	// payload; a nil one stays nil.
+	evidence := snapshot.evidence
+	if evidence.payload != nil {
+		evidence.payload = cloneLifecycleExtras(evidence.payload)
+	}
+	decision := decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                 pr,
 		headSHA:            headSHA,
-		baseBranch:         s.baseBranch,
+		baseBranch:         snapshot.baseBranch,
 		repository:         repository,
-		mergeFacts:         mergeFacts,
+		mergeFacts:         snapshot.mergeFacts,
 		retainedEvidence:   evidence,
 		reviewRequested:    evidence.requestActive,
 		reviewResolverLive: reviewResolution.reviewResolverLive,
-		attemptStatus:      attemptStatus,
-		afterAgentAttempt:  afterAgentAttempt,
-		requireReview:      strings.TrimSpace(s.renderCfg.ReviewCommand) != "",
-		blindReview:        s.blindReviewMode(),
-		outcomes:           s.continuityTable(),
+		attemptStatus:      snapshot.attemptStatus,
+		afterAgentAttempt:  snapshot.afterAgentAttempt,
+		requireReview:      strings.TrimSpace(snapshot.reviewCommand) != "",
+		blindReview:        snapshot.blindReview,
+		outcomes:           snapshot.outcomes,
 
-		ciFailureInconclusive: ciFailureInconclusive,
+		ciFailureInconclusive: snapshot.ciFailureInconclusive,
 	})
 	deferredDeadlineGate := ""
 	deferredDeadlineEvidence := map[string]any(nil)
@@ -1734,14 +1845,14 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// request for it cannot replace the work that starts with it.
 			delete(deadlines, "review_request")
 		}
-		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !deadlineObservationTime(gate, evidence.clock, s.runtimeNow()).Before(deadline) {
+		if deadline, gate, bounded := lifecycleDeadline(deadlines); bounded && !deadlineObservationTime(gate, evidence.clock, snapshot.now).Before(deadline) {
 			expiredGate := gate
 			deferExpiredOperation := false
 			switch gate {
 			case gateReviewTimeout:
 				deferExpiredOperation = decision.action == lifecycleAwait &&
 					(ciActive(pr, headSHA) || reviewResolution.reviewResolverLive)
-				if ciDeadline, ok := lifecycleCIWaitDeadline(deadlines); ok && !s.runtimeNow().Before(ciDeadline) {
+				if ciDeadline, ok := lifecycleCIWaitDeadline(deadlines); ok && !snapshot.now.Before(ciDeadline) {
 					// The CI operation has reached its own bound. Apply its
 					// unchanged timeout row rather than letting review expiry
 					// override it.
@@ -1804,7 +1915,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 					// Only the terminal outcome is decided here; on a hold,
 					// Observe applies continuity once to the returned resume.
 					if reviewResolution.expired {
-						if terminal, ended := expiredReviewTerminal(s.continuityTable(), deadlineVerdict); ended {
+						if terminal, ended := expiredReviewTerminal(snapshot.outcomes, deadlineVerdict); ended {
 							return terminal
 						}
 					}
@@ -1820,9 +1931,9 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			// The head is already approved: only merge work is left.
 			decision.extras["next_action"] = approvedIdleNextAction
 			decision.extras[approvedHeadKey] = true
-		} else if strings.TrimSpace(s.renderCfg.ReviewCommand) != "" {
+		} else if strings.TrimSpace(snapshot.reviewCommand) != "" {
 			decision = lifecycleRemediationDecision(gateReviewRequestRequired, "REVIEW_REQUEST_REQUIRED", "deliver a confirmed current-head delegated-review request before yielding or attempting merge work", pr, evidence.payload)
-		} else if s.blindReviewMode() &&
+		} else if snapshot.blindReview &&
 			strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") && !ciActive(pr, headSHA) {
 			decision = blindReviewRequiredDecision(pr, evidence.payload)
 		}
@@ -1832,7 +1943,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		decision.extras["review_decision"] = strings.TrimSpace(pr.ReviewDecision)
 	}
 	if decision.action == lifecycleSuccess || decision.action == lifecycleFailure {
-		failureExtras := lifecycleFailureExtras(decision, s.issueNumber)
+		failureExtras := lifecycleFailureExtras(decision, snapshot.issueNumber)
 		if decision.action == lifecycleFailure {
 			// Terminal failures keep the retained diagnostics as evidence.
 			// They never carry "gate" or "await", so a finished event
@@ -1841,7 +1952,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			if decision.cause == causeExpired && decision.gate == lifecycleGate(gateReviewTimeout) {
 				if reviewResolution.expired {
 					failureExtras["review_run_observed"] = reviewResolution.reviewRunObserved
-					if terminal, ended := expiredReviewTerminal(s.continuityTable(), lifecycleVerdict{
+					if terminal, ended := expiredReviewTerminal(snapshot.outcomes, lifecycleVerdict{
 						Action: lifecycleResume, Evidence: failureExtras,
 					}); ended {
 						return terminal
@@ -1850,7 +1961,7 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 			}
 			// AFK continuity: the shared outcome table decides whether an
 			// open current-head pull-request failure becomes a continuity hold.
-			if verdict, held := failureContinuity(s.continuityTable(), decision, failureExtras, pr, headSHA); held {
+			if verdict, held := failureContinuity(snapshot.outcomes, decision, failureExtras, pr, headSHA); held {
 				return verdict
 			}
 		}
@@ -1921,6 +2032,91 @@ func (s *lifecycleObserver) decideLifecycleForAttempt(ctx context.Context, workD
 		Action: decision.action, Evidence: extras,
 		ciRepairRequired: decision.ciRepairRequired, ciExecutionID: decision.ciExecutionID,
 		backMerge: decision.backMerge,
+	}
+}
+
+// decideStoppedAttempt renders the verdict for an observation that stopped
+// reading before the full decision.
+func decideStoppedAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdict {
+	switch snapshot.stage {
+	case attemptCancelled:
+		return lifecycleVerdict{Action: lifecycleAborted}
+	case attemptShortageHistoryUnavailable:
+		return ciShortageUnavailable(snapshot.outcomes, snapshot.branch, snapshot.shortageErr)
+	case attemptNoPullRequest:
+		if snapshot.alreadyResolved && snapshot.pr == nil {
+			// Preserve the verifier fallback for an already-resolved task with
+			// no pull request, while still routing observed PRs through the
+			// lifecycle decision.
+			return lifecycleVerdict{}
+		}
+		if attemptNeedsRetry(snapshot.attemptStatus) {
+			return lifecycleVerdict{}
+		}
+		if strings.EqualFold(strings.TrimSpace(snapshot.issueState), "closed") {
+			// A closed work item with no PR has no pending publication or
+			// external operation to resolve. Preserve the existing closed
+			// issue completion path; only an open issue with no PR is a
+			// missing-publication failure.
+			return lifecycleVerdict{}
+		}
+		// A missing pull request is implementor-owned work (push the branch,
+		// create the PR), not an external publication wait. There is no
+		// active resolver, so the run must not enter waiting. Entry
+		// continuations use this structured outcome to launch the agent for
+		// the owned publication work; a session that exits with no PR
+		// terminalizes as failure. Transient publication lag is not inferred
+		// without an initiated operation.
+		// See issue #2743.
+		if snapshot.cancelled {
+			return lifecycleVerdict{Action: lifecycleAborted}
+		}
+		return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
+			"reason":      missingPRReason,
+			"next_action": missingPRNextAction,
+			"branch":      snapshot.branch,
+			"gate":        gateOwnedWorkRequired,
+		}}
+	case attemptLookupFailed:
+		// GitHub could not be observed. That is an external outage that
+		// usually recovers, not evidence about the pull request: the Run waits
+		// for GitHub (issue #2938). An established review or CI operation is
+		// retained unchanged; its deadline is judged after recovery.
+		lookupError := "lookup-failed"
+		if snapshot.refreshUnavailable {
+			lookupError = "refresh-failed"
+		} else if snapshot.lookupError != "" {
+			lookupError = snapshot.lookupError
+		}
+		retained := cloneLifecycleExtras(snapshot.prior)
+		if snapshot.managedCIIdentityChanged {
+			delete(retained, "ci_wait")
+		}
+		if !snapshot.priorEstablished && snapshot.usageLimitReached && attemptNeedsRetry(snapshot.attemptStatus) {
+			// Provider quota recovery owns recognized usage-limit failures;
+			// do not replace that gate with a GitHub outage wait.
+			return lifecycleVerdict{}
+		}
+		retained["lookup_error"] = lookupError
+		return lifecycleVerdict{Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable}
+	case attemptCompleted:
+		// The probe ran without retained evidence: it may only terminalize
+		// verified outcomes (merged success or completion failure). Recoverable
+		// gates need the retained evidence before the decision can select
+		// resume, await, or a policy failure (issue #2743).
+		return lifecycleVerdict{Action: snapshot.completion.action, Evidence: lifecycleFailureExtras(snapshot.completion, snapshot.issueNumber), Kind: lifecycleVerdictCompletion}
+	case attemptCIWaitStateError:
+		return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
+			"gate":        gateCIWaitTimeout,
+			"reason":      "CI_WAIT_STATE_ERROR",
+			"next_action": "inspect the persisted CI wait state and repair the current pull-request checks",
+		}}
+	case attemptCIEvidenceInconclusive:
+		retained := cloneLifecycleExtras(snapshot.ciUnavailable)
+		retained["lookup_error"] = snapshot.lookupError
+		return lifecycleVerdict{Action: lifecycleAwait, Evidence: retained, Kind: lifecycleVerdictGitHubUnavailable}
+	default:
+		return lifecycleVerdict{}
 	}
 }
 
