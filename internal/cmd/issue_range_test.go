@@ -109,3 +109,25 @@ func TestParseIssueRange_SimpleRange(t *testing.T) {
 		t.Errorf("expected end=45, got %d", end)
 	}
 }
+
+func TestParseIssueRange_PreservesRangeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{":", `invalid range ":": empty range`},
+		{"42::", `invalid range "42::"`},
+		{"::42", `invalid range "::42"`},
+		{"42:43:44", `invalid range "42:43:44"`},
+		{"45:42", `invalid range "45:42": start 45 > end 42`},
+		{"42 ", `invalid issue number "42 "`},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			start, end, isRange, err := parseIssueRange(tc.input)
+			if start != 0 || end != 0 || isRange || err == nil || err.Error() != tc.want {
+				t.Fatalf("parseIssueRange(%q) = (%d, %d, %t, %v); want (0, 0, false, %q)",
+					tc.input, start, end, isRange, err, tc.want)
+			}
+		})
+	}
+}
