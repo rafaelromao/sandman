@@ -188,14 +188,24 @@ func (d *DecisionOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error) 
 	if len(lines) == 0 {
 		return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "no-ac"}}, nil
 	}
+	// Every bullet is checked before the first one runs: a section the
+	// oracle can only partly execute proves nothing.
+	commands := make([][]string, 0, len(lines))
+	for _, line := range lines {
+		argv, err := ParseGoTestLine(line)
+		if err != nil {
+			return OracleNoSignal, OracleCheck{Name: "decision", Details: map[string]any{"reason": "unsupported-ac-line", "line": truncate(line, 512), "error": err.Error()}}, nil
+		}
+		commands = append(commands, argv)
+	}
 	runner := d.Runner
 	if runner == nil {
 		runner = decisionRunnerFor(in.Sandbox)
 	}
 	ran := 0
-	for _, line := range lines {
+	for i, line := range lines {
 		ran++
-		out, err := runner(in.Context, strings.Fields(line))
+		out, err := runner(in.Context, commands[i])
 		if err != nil {
 			return OracleFailed, OracleCheck{Name: "decision", Details: map[string]any{"ran": ran, "total": len(lines), "failed": line, "output": truncate(out, 512)}}, fmt.Errorf("decision line %q: %w", line, err)
 		}

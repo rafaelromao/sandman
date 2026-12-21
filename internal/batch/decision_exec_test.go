@@ -171,3 +171,54 @@ func TestDecisionOracle_WorktreeModeFailingBulletFails(t *testing.T) {
 		t.Error("a shell was started to run the acceptance-criteria bullets")
 	}
 }
+
+// A bullet that needs a shell to mean what it says is never executed: no
+// `go`, no shell, and the oracle reports that it has no signal.
+func TestDecisionOracle_ShellSyntaxNeverExecutes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bullets []string
+		refused string
+	}{
+		{"pipe", []string{"go test -run TestA ./... | tee out.log"}, "go test -run TestA ./... | tee out.log"},
+		{"and-list", []string{"go test -run TestA ./... && touch pwned"}, "go test -run TestA ./... && touch pwned"},
+		{"redirection", []string{"go test -run TestA ./... > /tmp/out"}, "go test -run TestA ./... > /tmp/out"},
+		{"command substitution", []string{"go test -run $(touch pwned) ./..."}, "go test -run $(touch pwned) ./..."},
+		{"second command", []string{"go test -run TestA ./...; touch pwned"}, "go test -run TestA ./...; touch pwned"},
+		{"program flag", []string{"go test -run TestA -exec /bin/sh ./..."}, "go test -run TestA -exec /bin/sh ./..."},
+		{
+			"accepted bullet before a refused one",
+			[]string{"go test -run TestA ./internal/a/...", "go test -run TestB ./... | tee out.log"},
+			"go test -run TestB ./... | tee out.log",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakes := newACProcessFakes(t)
+
+			out, check, err := (&DecisionOracle{}).Run(VerifyInput{
+				Context: t.Context(),
+				Issue:   acIssue(tc.bullets...),
+				Sandbox: worktreeSandboxAt(t),
+			})
+
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if out != OracleNoSignal {
+				t.Errorf("outcome = %v, want OracleNoSignal", out)
+			}
+			if check.Details["reason"] != "unsupported-ac-line" || check.Details["line"] != tc.refused {
+				t.Errorf("details = %+v, want reason unsupported-ac-line for %q", check.Details, tc.refused)
+			}
+			if refusal, _ := check.Details["error"].(string); refusal == "" {
+				t.Errorf("details = %+v, want the refusal in error", check.Details)
+			}
+			if got := fakes.goCalls(); len(got) != 0 {
+				t.Errorf("go invocations = %+v, want none", got)
+			}
+			if fakes.shellStarted() {
+				t.Error("a shell was started for a refused bullet")
+			}
+		})
+	}
+}
