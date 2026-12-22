@@ -199,7 +199,14 @@ Interrupted or failed e2e runs leave worktrees, orphaned batch directories, and 
 
 ## `socket directory /tmp/sandman-<uid> ...` when a run or review daemon starts
 
-When the path of a run's socket is too long for the operating system, Sandman binds it in `/tmp/sandman-<uid>/`, where `<uid>` is your user id. Anyone can create a directory in `/tmp`, so Sandman uses an existing one only if it is a real directory that belongs to you and that nobody else can enter.
+When the path of a socket is too long for the operating system, Sandman binds it in `/tmp/sandman-<uid>/`, where `<uid>` is your user id. Anyone can create a directory in `/tmp`, so Sandman uses an existing one only if it is a real directory that belongs to you and that nobody else can enter.
+
+What happens otherwise depends on the socket:
+
+- `create control socket: socket directory ...`: the batch or the review daemon does not start.
+- `start command server ...: create command socket: socket directory ...`: the run continues, but you cannot abort it from the Portal. The path of this socket is the longest one, so it can be the only one affected.
+
+The rest of the message says what to fix:
 
 - `is open to other users`: look at what is in the directory. If it holds only sockets, run `chmod 700 /tmp/sandman-<uid>`.
 - `is not a directory`: remove the file or symbolic link.
