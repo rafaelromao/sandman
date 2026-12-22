@@ -15,7 +15,6 @@
   const logPaneCache = new Map();
   const LOG_PANE_CACHE_LIMIT = 8;
   const shellCommands = 'gh|git|go|npm|yarn|node|npx|ls|echo|cat|make|mkdir|rm|cp|mv|find|grep|sed|awk|curl|wget|pwd|cd|printf|tar|unzip|jq|chmod|ln|whoami|sort|head|tail|less|more|touch|ssh|scp';
-  const actionVerbs = 'Read|Edit|Glob|Skill|Bash|Write|Task|Grep|Search|Apply patch|Todos';
   function takeCachedLogPane(subjectValue) {
     const pane = logPaneCache.get(subjectValue);
     if (pane) logPaneCache.delete(subjectValue);
@@ -688,26 +687,35 @@
     return true;
   }
 
+  // highlightJSON returns HTML for a JSON-looking line or document. Every
+  // caller assigns the result to innerHTML, and log lines that merely start
+  // like JSON reach it, so the text between tokens is escaped as well. The
+  // whitespace before a key's colon matches \s only and is copied as is.
   function highlightJSON(text) {
     if (!text) return '';
-    // local escapeHTML — the helpers bag isn't always in scope
-    const _e = function(v) {
-      return String(v == null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    };
-    return text.replace(
-      /("(?:[^"\\]|\\.)*")(\s*):|("(?:[^"\\]|\\.)*")|(\b(?:true|false)\b)|(\bnull\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}[\]:,])/g,
-      function(match, keyStr, ws, strVal, boolVal, nullVal, numVal, punct) {
-        if (keyStr) return '<span class="json-key">' + _e(keyStr) + '</span>' + (ws || '') + '<span class="json-punctuation">:</span>';
-        if (strVal) return '<span class="json-string">' + _e(strVal) + '</span>';
-        if (boolVal) return '<span class="json-boolean">' + boolVal + '</span>';
-        if (nullVal) return '<span class="json-null">' + nullVal + '</span>';
-        if (numVal) return '<span class="json-number">' + numVal + '</span>';
-        if (punct) return '<span class="json-punctuation">' + punct + '</span>';
-        return match;
-      }
-    );
+    const value = String(text);
+    const token = /("(?:[^"\\]|\\.)*")(\s*):|("(?:[^"\\]|\\.)*")|(\b(?:true|false)\b)|(\bnull\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}[\]:,])/g;
+    let out = '';
+    let last = 0;
+    let match;
+    while ((match = token.exec(value)) !== null) {
+      if (match.index > last) out += escapeHTMLGap(value.slice(last, match.index));
+      if (match[1]) out += '<span class="json-key">' + escapeHTML(match[1]) + '</span>' + match[2] + '<span class="json-punctuation">:</span>';
+      else if (match[3]) out += '<span class="json-string">' + escapeHTML(match[3]) + '</span>';
+      else if (match[4]) out += '<span class="json-boolean">' + match[4] + '</span>';
+      else if (match[5]) out += '<span class="json-null">' + match[5] + '</span>';
+      else if (match[6]) out += '<span class="json-number">' + match[6] + '</span>';
+      else out += '<span class="json-punctuation">' + match[7] + '</span>';
+      last = token.lastIndex;
+    }
+    return last < value.length ? out + escapeHTMLGap(value.slice(last)) : out;
+  }
+
+  // escapeHTMLGap escapes the text between JSON tokens. Those gaps are mostly
+  // single spaces, so the common case skips the five replacements.
+  const htmlSpecialChar = /[&<>"']/;
+  function escapeHTMLGap(value) {
+    return htmlSpecialChar.test(value) ? escapeHTML(value) : value;
   }
 
   function escapeHTML(value) {
@@ -722,68 +730,6 @@
 
   function stripAnsi(value) {
     return String(value == null ? '' : value).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
-  }
-
-  const Prism = global.Prism || (global.Prism = { languages: {}, util: {}, Token: { stringify: function(t) { var cls = ['token', t.type]; var s = '<span class="' + cls.join(' ') + '">' + t.content + '</span>'; return s; } } });
-
-  if (Prism && Prism.languages && Prism.tokenize && Prism.util.encode) {
-    const escapeHTMLPrism = function(value) {
-      return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    };
-
-    const baseEncode = Prism.util.encode;
-    Prism.util.encode = function(t) {
-      if (typeof t === 'string') return escapeHTMLPrism(t);
-      return baseEncode.call(Prism.util.encode, t);
-    };
-
-    const originalStringify = Prism.Token.stringify;
-    Prism.Token.stringify = function(token) {
-      const html = originalStringify.call(Prism.Token.stringify, token);
-      return html.replace(/class="token /g, 'class="');
-    };
-
-    Prism.languages['sandman-log'] = {
-      'term-time': { pattern: /^\d{2}:\d{2}:\d{2}\b/, greedy: true },
-      'term-command': {
-        pattern: new RegExp('^\\$\\s+(?:' + shellCommands + ')\\b'),
-        inside: {
-          'term-prompt': /^\$\s+/,
-          'term-command': new RegExp('\\b(?:' + shellCommands + ')\\b')
-        },
-        greedy: true
-      },
-      'term-prompt': { pattern: /^\$ /, greedy: true },
-      'term-action': {
-        pattern: new RegExp('^\\s*(?:(?:[→←✱]|->)\\s+)?(?:' + actionVerbs + '|PTY (?:Spawn|Read|Write|Kill|List))\\b'),
-        inside: {
-          'term-tool': /^\s*(?:[→←✱]|->)\s+/,
-          'term-action': new RegExp('\\b(?:' + actionVerbs + '|PTY (?:Spawn|Read|Write|Kill|List))\\b')
-        },
-        greedy: true
-      },
-      'term-tool': { pattern: /^(\s*)([→←✱]|->)\s/, lookbehind: true, greedy: true },
-      'term-mark': { pattern: /^--- (?:run|retry) \d+\/\d+ ---$/, greedy: true },
-      'term-heading': { pattern: /^(?:```[A-Za-z0-9_+-]*|lang=[A-Za-z0-9_+-]+|> build.*|#{1,6} .*|@@.*@@)$/, greedy: true },
-      'term-pass': { pattern: /^\*\*APPROVED(?:\s+with\s+comments)?\*\*|^--- PASS:|^--- FAIL:|^FAIL\s+\S|^ok\s+\S|^PASSED$|^FAILED$|^Passed!|^Failed!|^Tests run:.*Failures: 0|^\d+ tests?, 0 failures|^\d+ examples?, 0 failures|^test result: ok|^test result: FAILED|^✓|^✕/, greedy: true },
-      'term-fail': { pattern: /^\*\*CHANGES_REQUESTED\*\*|^--- FAIL:|^FAIL\s+\S|^FAILED$|^Failed!|^Tests run:.*Failures: [1-9]|^\d+ tests?, \d+ failures|^\d+ examples?, [1-9]\d* failures?|^test result: FAILED/, greedy: true },
-      'term-url': { pattern: /^https?:\/\/[^\s<&]+/, greedy: true },
-      'term-path': { pattern: /^[\/\w.\-]+\.(?:go|js|ts|jsx|tsx|py|rs|rb|java|cs|ex|exs|c|cpp|h|hpp|zig|mod|sum):\d+|^\+\+\+ .*|^\-\-\- .*/, greedy: true },
-      'term-issue': { pattern: /\B#\d+\b|PR#?\d+\b/, greedy: true },
-      'term-hash': { pattern: /\b[0-9a-fA-F]{7,}\b/, greedy: true },
-      'term-subagent': { pattern: /\b(?:sub-agent|subagent)\b/, greedy: true },
-      'term-todo-done': { pattern: /^\[✓\]|^\[✔\]/, greedy: true },
-      'term-todo-active': { pattern: /^\[•\]/, greedy: true },
-      'term-todo-pending': { pattern: /^(\s*)\[ \]/, lookbehind: true, greedy: true },
-    };
-  } else {
-    Prism.util.encode = escapeHTML;
-    Prism.highlight = function(text, grammar) {
-      return renderWithGrammar(text, grammar);
-    };
-    Prism.languages['sandman-log'] = terminalGrammar;
   }
 
   function terminalGrammar() {
@@ -894,12 +840,6 @@
     }
     return (h >>> 0).toString(36);
   }
-  function computeTerminalHighlight(value) {
-    if (Prism && Prism.languages && Prism.languages['sandman-log'] && Prism.tokenize) {
-      return renderWithGrammarPrism(value);
-    }
-    return Prism.highlight(value, terminalGrammar);
-  }
   function highlightTerminalLog(text) {
     const value = String(text == null ? '' : text);
     if (!value) return '';
@@ -913,7 +853,7 @@
         highlightCache.set(key, hit);
         return hit.html;
       }
-      const html = computeTerminalHighlight(value);
+      const html = renderWithGrammar(value, terminalGrammar);
       if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
         const firstKey = highlightCache.keys().next().value;
         if (firstKey !== undefined) highlightCache.delete(firstKey);
@@ -921,33 +861,7 @@
       highlightCache.set(key, { value: value, html: html });
       return html;
     }
-    return computeTerminalHighlight(value);
-  }
-
-  function renderWithGrammarPrism(text) {
-    const value = String(text || '');
-    if (!value) return '';
-    const lines = value.split('\n');
-    return lines.map((line) => {
-      const raw = stripAnsi(line);
-      if (/^```[A-Za-z0-9_+-]*$/.test(raw) || /^lang=[A-Za-z0-9_+-]+$/.test(raw)) {
-        return '<span class="term-heading">' + escapeHTML(raw) + '</span>';
-      }
-      if (isFormattedJSONLine(raw)) return highlightJSON(raw);
-      const grammar = Prism.languages['sandman-log'];
-      const tokens = Prism.tokenize(raw, grammar);
-      return tokens.map(token => {
-        if (typeof token === 'string') return escapeHTML(token);
-        const type = token.type.replace(/^term-/, 'term-');
-        return '<span class="' + type + '">' + escapeHTMLPrism(token.content) + '</span>';
-      }).join('');
-    }).join('\n');
-  }
-
-  function escapeHTMLPrism(value) {
-    return String(value == null ? '' : value)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return renderWithGrammar(value, terminalGrammar);
   }
 
   function eventsFingerprint(run) {

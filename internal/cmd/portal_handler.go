@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,34 +14,62 @@ import (
 	"strings"
 )
 
+// portalAPIContentSecurityPolicy is sent with every response except the
+// page: an API response, error or download never needs to load anything.
+const portalAPIContentSecurityPolicy = "default-src 'none'"
+
+// portalPageContentSecurityPolicy allows only the page's own inline scripts
+// and stylesheet, which carry nonce, and same-origin API requests (fetch and
+// the log EventSource).
+func portalPageContentSecurityPolicy(nonce string) string {
+	return fmt.Sprintf("default-src 'none'; script-src 'nonce-%[1]s'; style-src 'nonce-%[1]s'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'", nonce)
+}
+
 var permittedLogPath = regexp.MustCompile(`^batches/[^/]+/runs/[^/]+/run\.log$|^archive/[^/]+/runs/[^/]+/run\.log$`)
 
 type portalHandler struct {
-	repoRoot     string
+	repoRoot string
+	// bindHost is the host the Portal listens on (--host). Requests must
+	// name it or a loopback host; the zero value means the loopback default.
+	bindHost     string
 	runsIndex    *portalRunsIndex
 	staleCleaner func(string) error
 	handler      http.Handler
 	staleDone    chan struct{}
 }
 
+// newPortalHandler returns the Portal handler for the default loopback bind.
 func newPortalHandler(repoRoot string) http.Handler {
+	return newPortalHandlerForHost(repoRoot, portalDefaultHost)
+}
+
+// newPortalHandlerForHost returns the Portal handler for a server bound to
+// bindHost (the --host value), which requests may name besides loopback.
+func newPortalHandlerForHost(repoRoot, bindHost string) http.Handler {
 	h := &portalHandler{
 		repoRoot:     repoRoot,
+		bindHost:     bindHost,
 		runsIndex:    getPortalRunsIndex(repoRoot),
 		staleCleaner: portalStaleCleaner,
 	}
+	h.handler = h.routes()
+	h.startStaleCleaner()
+	return h
+}
 
+// routes returns the Portal's endpoint mux. ServeHTTP checks the Host header
+// before it reaches this mux; the endpoints that change run state also pass
+// through portalMutationGuard.
+func (h *portalHandler) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/instances", h.handleInstances)
 	mux.HandleFunc("/api/runs", h.handleRuns)
 	mux.HandleFunc("/api/runs/stream", h.handleRunStream)
-	mux.HandleFunc("/api/runs/abort", h.handleRunAbort)
-	mux.HandleFunc("/api/runs/archive", h.handleRunArchive)
+	mux.HandleFunc("/api/runs/abort", portalMutationGuard(h.handleRunAbort))
+	mux.HandleFunc("/api/runs/archive", portalMutationGuard(h.handleRunArchive))
 	mux.HandleFunc("/api/logs", h.handleLogs)
 	mux.HandleFunc("/", h.handlePage)
-	h.handler = mux
-	h.startStaleCleaner()
-	return h
+	return mux
 }
 
 func (h *portalHandler) startStaleCleaner() {
@@ -60,6 +89,12 @@ func (h *portalHandler) startStaleCleaner() {
 }
 
 func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", portalAPIContentSecurityPolicy)
+	if !portalHostAllowed(r.Host, h.bindHost) {
+		http.Error(w, "invalid Host header", http.StatusForbidden)
+		return
+	}
 	h.handler.ServeHTTP(w, r)
 }
 
@@ -264,6 +299,8 @@ func (h *portalHandler) handlePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	data.CSPNonce = rand.Text()
+	w.Header().Set("Content-Security-Policy", portalPageContentSecurityPolicy(data.CSPNonce))
 	if err := portalPageTemplate.Execute(w, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}

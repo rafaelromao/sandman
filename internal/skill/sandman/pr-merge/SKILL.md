@@ -28,14 +28,22 @@ of these is full approval on its own:
 - when no review command is configured, a confirmed blind-review publication
   for the current head whose verdict is approved, with no Blocking or Important
   findings or outstanding formal requested changes. The newest current-head
-  blind report supersedes earlier rounds; a trigger or daemon author is not
-  required. A publication that a managed sandbox host followed with exactly one
+  blind report from an author with write access supersedes earlier rounds; a
+  trigger or daemon author is not required. A publication that a managed sandbox host followed with exactly one
   recognised host footer block (a separator line and a known footer line) is
   that same confirmed publication; any other alteration is not, and a stale head
   still invalidates it. Every other gate is unchanged: required checks green,
   a mergeable head and no outstanding formal requested changes. With a
   configured command, blind publications do not satisfy its delegated-review
   gate.
+
+Approval and requested changes count only from an author with write access to
+the repository: permission `admin`, `maintain` or `write`, as
+`gh api repos/<owner>/<repo>/collaborators/<login>/permission` reports it. Your
+own account qualifies. A response from any other author, including a GitHub App
+or bot (which has no collaborator permission), is neither approval nor requested
+changes. When a permission cannot be read, the change request is not fully
+approved yet; never merge on it.
 
 When GraphQL-backed calls are unavailable in a managed sandbox (a probe of a
 minimal GraphQL query fails), read the approval evidence, required checks and

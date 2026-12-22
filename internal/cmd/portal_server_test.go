@@ -1361,14 +1361,16 @@ func TestPortal_PageEmbedsTerminalGrammarInline(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(body)
-	for _, want := range []string{"Prism.highlight", "Prism.languages['sandman-log']"} {
+	for _, want := range []string{"function terminalGrammar()", "renderWithGrammar(value, terminalGrammar)"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("page missing inline terminal grammar marker %q\n%s", want, content[:min(1200, len(content))])
 		}
 	}
-	for _, forbidden := range []string{"cdn.jsdelivr", "prismjs", "unpkg.com"} {
+	// The terminal grammar is the only log renderer: the page carries no
+	// Prism bundle, inline or external.
+	for _, forbidden := range []string{"Prism", "prismjs", "cdn.jsdelivr", "unpkg.com"} {
 		if strings.Contains(content, forbidden) {
-			t.Fatalf("page must not reference external Prism assets: %q\n%s", forbidden, content[:min(1200, len(content))])
+			t.Fatalf("page must not carry or load a Prism bundle: %q\n%s", forbidden, content[:min(1200, len(content))])
 		}
 	}
 }
@@ -2067,7 +2069,8 @@ func TestPortal_HTTPServerHasReadWriteIdleTimeouts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := newPortalHTTPServer(repoRoot)
+	server := newPortalHTTPServer(repoRoot, portalDefaultHost)
+	waitForPortalHandler(t, server.Handler)
 	if server.ReadTimeout == 0 {
 		t.Fatal("expected ReadTimeout to be set on portal http.Server, got zero")
 	}

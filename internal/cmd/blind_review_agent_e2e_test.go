@@ -332,13 +332,27 @@ func (g *blindReviewManagedGitHub) ListPRComments(context.Context, int) ([]githu
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
+	// The recording gh posts every comment as the operator account the real
+	// agent runs under; GitHub names that author on each comment.
 	comments := make([]github.PRComment, 0, len(raw))
 	for _, comment := range raw {
 		comments = append(comments, github.PRComment{
-			ID: comment.ID, Body: comment.Body, CreatedAt: comment.CreatedAt, UpdatedAt: comment.CreatedAt,
+			ID: comment.ID, Body: comment.Body, AuthorLogin: blindReviewOperatorLogin,
+			CreatedAt: comment.CreatedAt, UpdatedAt: comment.CreatedAt,
 		})
 	}
 	return comments, nil
+}
+
+// blindReviewOperatorLogin is the account the fixture's operator posts as. It
+// has write access, so its blind publications count as review evidence.
+const blindReviewOperatorLogin = "operator"
+
+func (g *blindReviewManagedGitHub) CollaboratorPermission(_ context.Context, login string) (string, error) {
+	if login == blindReviewOperatorLogin {
+		return "write", nil
+	}
+	return "none", nil
 }
 
 type blindReviewChildInput struct {

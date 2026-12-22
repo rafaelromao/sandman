@@ -127,6 +127,12 @@ required checks and a mergeable head still gating merge. This tradeoff is
 accepted so the default AFK loop works without a second reviewer identity;
 operators who need an independent reviewer configure a delegated command.
 
+> **Later change (annotated 2026-12-21, #3173):** ADR-0072 supersedes the Trust
+> model section above. A blind publication, like every other review response,
+> is evidence only when its author has write access to the repository; the
+> newest current-head publication from such an author decides. Operators no
+> longer have to treat pull-request comment permission as review permission.
+
 ## Consequences
 
 ### Positive

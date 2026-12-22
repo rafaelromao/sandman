@@ -17,6 +17,11 @@ The existing response surfaces and downstream informal-feedback rules are
 backward-compatibility constraints. This change must structure their evidence,
 not add free-form language inference or an author-based response filter.
 
+> **Later change (annotated 2026-12-21, #3173):** ADR-0072 adds the author
+> filter this ADR ruled out: a response enters the classification's sources only
+> when its author has write access to the repository. Other authors' responses
+> are listed as ignored, without their bodies, and never decide a request.
+
 ## Decision
 
 1. The versioned observer emits an additive `review-classification/v1` object

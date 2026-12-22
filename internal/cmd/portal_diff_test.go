@@ -2766,24 +2766,6 @@ console.log('PASS');
 	runNodeScript(t, js)
 }
 
-func TestPortalDiffHighlightTerminalLog_PrismHarnessRecognizesPTYAndJSON(t *testing.T) {
-	setup := `sandbox.Prism = {
-  languages: {},
-  util: { encode: function(value) { return String(value); } },
-  Token: { stringify: function(token) { return '<span class="token ' + token.type + '">' + token.content + '</span>'; } },
-  tokenize: function(text, grammar) {
-    return grammar['term-action'].pattern.test(text) ? [{ type: 'term-action', content: text }] : [text];
-  }
-};`
-	js := `const pty = SandmanPortalDiff.highlightTerminalLog('→ PTY Kill pty_123');
-if (pty.indexOf('term-action') === -1) throw new Error('Prism PTY label not highlighted: ' + pty);
-const json = SandmanPortalDiff.highlightTerminalLog('{"ok":true}');
-if (json.indexOf('json-key') === -1 || json.indexOf('json-boolean') === -1) throw new Error('Prism JSON not highlighted: ' + json);
-console.log('PASS');
-`
-	runNodeScriptWithSetup(t, setup, js)
-}
-
 func TestPortalHTMLTerminalTimeThemeToken(t *testing.T) {
 	_, currentFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -2920,7 +2902,7 @@ func TestPortalHTMLLogModelProjectsAcceptedSourceRange(t *testing.T) {
 	}
 	for _, forbidden := range []string{"highlightTerminalText(", "term-protected"} {
 		if strings.Contains(content, forbidden) {
-			t.Fatalf("page must no longer contain %q after the Prism-backed SSE change\n%s", forbidden, content[:min(1200, len(content))])
+			t.Fatalf("page must no longer contain %q after the saved-log SSE change\n%s", forbidden, content[:min(1200, len(content))])
 		}
 	}
 	for _, forbidden := range []string{"function appendStreamLine(runKey, line)", "data-stream-replay-pending", "replayCheckpointLines"} {
@@ -3523,10 +3505,6 @@ const documentRef = makeMockDocument();
 }
 
 func runNodeScript(t *testing.T, js string) {
-	runNodeScriptWithSetup(t, "", js)
-}
-
-func runNodeScriptWithSetup(t *testing.T, setup, js string) {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -3565,7 +3543,6 @@ const source = fs.readFileSync(helperPath, 'utf8');
 			helpers.renderRunMeta = sandbox.renderRunMeta;
 		}
 	}
-	` + setup + `
 	vm.runInNewContext(source, sandbox, { filename: helperPath });
 	const SandmanPortalDiff = sandbox.SandmanPortalDiff;
 	if (!SandmanPortalDiff) throw new Error('SandmanPortalDiff missing');
@@ -3987,7 +3964,7 @@ func runPortalHTMLScript(t *testing.T, js string) {
 	if err != nil {
 		t.Fatalf("read %s: %v", htmlPath, err)
 	}
-	src := string(data)
+	src := portalTemplateWithoutNonces(string(data))
 	const startMarker = "<script>\n    const apiPath"
 	const endMarker = "</script>"
 	start := strings.Index(src, startMarker)

@@ -91,7 +91,7 @@ func TestAgentRunLifecycle_ArchiveRestart(t *testing.T) {
 		response := httptest.NewRecorder()
 		// A new Portal process has no per-repository snapshot cache.
 		portalRunsIndexes.Delete(root)
-		newPortalHandler(root).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/runs", nil))
+		newPortalHandler(root).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs", nil))
 		if response.Code != http.StatusOK {
 			t.Fatalf("Portal: %d %s", response.Code, response.Body)
 		}
@@ -417,7 +417,9 @@ func TestArchive_EventAuthorityAcrossBoundaries(t *testing.T) {
 					}
 					if boundary == "http" {
 						response := httptest.NewRecorder()
-						newPortalHandler(root).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/runs/archive", strings.NewReader(`{"runId":"`+id+`"}`)))
+						request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/runs/archive", strings.NewReader(`{"runId":"`+id+`"}`))
+						request.Header.Set("Content-Type", "application/json")
+						newPortalHandler(root).ServeHTTP(response, request)
 						want := http.StatusConflict
 						if terminal {
 							want = http.StatusOK

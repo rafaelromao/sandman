@@ -69,12 +69,29 @@ an earlier version parked on that hold ends the same way on its next
 observation. Explicit abort revokes the resume, and restart rehydrates the
 evidence from events.
 
-The publication author is deliberately not filtered, consistent with informal
-approval. The identity binds the report to one reviewed head, but it is not
-authentication: any account able to comment can post a report carrying a valid
-trailer. The accepted tradeoff is the repository's GitHub permissions plus the
-operator's own-account workflow, with required checks and a mergeable head still
-gating merge. See [ADR-0059](../adr/0059-blind-review-as-the-default-pull-request-review.md).
+### Who can approve
+
+A review response counts only when its author has write access to the
+repository (permission `admin`, `maintain` or `write`). This applies to blind
+publications, review daemon publications, formal reviews, inline comments and
+informal approval or feedback in conversation comments. Sandman reads each
+author's permission from GitHub once per Run. A response from another account
+is ignored: it cannot approve the Run, request changes or put text in front of
+the implementor, and it appears only as an ignored response in the Run's review
+evidence, without its body. If the permission lookup fails, the Run waits for
+GitHub to recover (`lookup_error` `review-author-lookup-failed` or
+`blind-review-lookup-failed`) and never approves.
+
+Blind review needs nothing extra when `gh` signs in as your own user account:
+the implementor publishes with it, and it pushes and merges, so it has write
+access. If `gh` uses an app or bot token instead, the blind publications come
+from that app, which has no collaborator permission, so the Run can never see
+its own blind approval. Sign `gh` in as a user with write access. For delegated review,
+the reviewer's account needs write access. A reviewer account with only read or
+triage access, or an app or bot account (GitHub reports no collaborator
+permission for those), is ignored, and the request waits until its deadline. Give
+that reviewer write access, or use blind review. See
+[ADR-0072](../adr/0072-review-evidence-only-from-authors-with-write-access.md).
 
 ## Review daemon
 
@@ -307,6 +324,10 @@ To delegate to another reviewer whose command does not contain `/sandman`:
 ```bash
 sandman config set review_command "/oc review"
 ```
+
+That reviewer's responses count only when it answers from an account with write
+access to the repository. A reviewer that answers as a GitHub App or bot, such
+as a GitHub Action, is ignored; see [Who can approve](#who-can-approve).
 
 To return to blind review, set it back to an empty value:
 

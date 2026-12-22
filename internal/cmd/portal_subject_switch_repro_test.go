@@ -40,7 +40,7 @@ func loadPortalReproAssets(t *testing.T) (string, string, string, string) {
 	if err != nil {
 		t.Fatalf("read portal diff: %v", err)
 	}
-	return string(html), string(stateJS), string(scrollJS), string(diffJS)
+	return portalTemplateWithoutNonces(string(html)), string(stateJS), string(scrollJS), string(diffJS)
 }
 
 func buildPortalReproPage(t *testing.T, stateJSON string, runsJSON []byte, body string) string {

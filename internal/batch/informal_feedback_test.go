@@ -23,6 +23,7 @@ func informalClassificationForTest(t *testing.T, mutate func(map[string]any)) *r
 	  },
 	  "observed_head_sha": "current-sha",
 	  "request_state": "active",
+	  "author_access": "write",
 	  "decision": "responded",
 	  "window": {
 	    "start": "1970-01-01T00:16:40Z",

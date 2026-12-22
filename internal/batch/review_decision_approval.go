@@ -77,7 +77,7 @@ var (
 // commit identity remain eligible; explicitly stale reviews and formal
 // approval ambiguity retain precedence.
 func (c *reviewClassification) reviewDecisionApprovalEvidenceFor(request reviewRequestEnvelope, windowEnd string) []map[string]any {
-	if c == nil || c.RequestState != "active" || c.Decision != "responded" || c.FormalDecision != "none" {
+	if !c.authorsChecked() || c.RequestState != "active" || c.Decision != "responded" || c.FormalDecision != "none" {
 		return nil
 	}
 	sources, ok := objectValue(c.Raw, "sources")

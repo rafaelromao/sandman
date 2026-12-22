@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/github"
@@ -12,12 +13,16 @@ import (
 // Blind review: with no delegated review command configured, the implementor
 // spawns a blind reviewer itself and publishes its decision as a top-level
 // pull-request comment bound to the current head (reviewpub.BlindBody). The
-// newest current-head blind publication is the Run's review evidence.
+// newest current-head blind publication whose author has write access is the
+// Run's review evidence.
 const (
 	blindReviewRequiredReason     = "BLIND_REVIEW_REQUIRED"
 	blindReviewRequiredNextAction = "run one blind review round for the current head (spawn the blind reviewer with the daemon review prompt), publish it, then act on its verdict"
 	blindReviewLookupError        = "blind-review-lookup-failed"
 	blindReviewKey                = "blind_review"
+	// blindReviewIgnoredKey lists, without their bodies, the current-head
+	// blind publications passed over because their authors lack write access.
+	blindReviewIgnoredKey = "blind_review_ignored"
 )
 
 // blindReviewMode reports whether the Run has no delegated review command:
@@ -31,17 +36,21 @@ func (s *runSession) blindReviewMode() bool {
 }
 
 // blindReviewEvidence reads the pull request's top-level comments and turns
-// the newest blind publication answering currentHead into review evidence.
+// the newest blind publication answering currentHead whose author has write
+// access into review evidence.
 //
-// The comment author is deliberately not filtered, consistent with informal
-// approval: the publication identity binds the verdict to the current head,
-// and the implementor publishes blind rounds with the operator's own account.
+// The publication identity binds the verdict to the current head but does not
+// authenticate it, so the author must have write access to the repository. The
+// implementor publishes blind rounds with the operator's account, which has
+// it. A newer publication from another author is passed over, listed without
+// its body, and neither approves nor revokes the qualifying one.
 //
 // An approved verdict is approval evidence (ready-to-merge once checks are
 // green); changes_requested is actionable feedback that resumes the same
 // RunID. A publication without a trusted verdict, a publication for another
-// head, or no publication at all yields no evidence. A lookup failure is
-// returned to the caller, which waits for GitHub instead of deciding.
+// head, or no publication at all yields no evidence. A lookup failure,
+// including a failed permission lookup, is returned to the caller, which
+// waits for GitHub instead of deciding.
 func (s *runSession) blindReviewEvidence(ctx context.Context, pr *github.PR, currentHead string) (retainedReviewEvidence, error) {
 	if pr == nil || pr.Number <= 0 || s.deps.githubClient == nil || strings.TrimSpace(currentHead) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(currentHead)) {
@@ -51,7 +60,46 @@ func (s *runSession) blindReviewEvidence(ctx context.Context, pr *github.PR, cur
 	if err != nil {
 		return retainedReviewEvidence{}, fmt.Errorf("list blind review publications: %w", err)
 	}
-	return blindReviewEvidenceFromComments(comments, pr.Number, strings.TrimSpace(currentHead)), nil
+	head := strings.TrimSpace(currentHead)
+	// Newest first. Collecting in reverse before the stable sort puts the
+	// later comment first among equal timestamps, the order in which
+	// blindReviewEvidenceFromComments picks.
+	candidates := make([]github.PRComment, 0, len(comments))
+	for i := len(comments) - 1; i >= 0; i-- {
+		if reviewpub.AnswersBlind(comments[i].Body, head) {
+			candidates = append(candidates, comments[i])
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].CreatedAt.After(candidates[j].CreatedAt) })
+	var chosen []github.PRComment
+	ignored := make([]map[string]any, 0)
+	for _, candidate := range candidates {
+		allowed, permission, err := s.reviewAuthorCanWrite(ctx, candidate.AuthorLogin)
+		if err != nil {
+			return retainedReviewEvidence{}, fmt.Errorf("read blind review publication author: %w", err)
+		}
+		if allowed {
+			chosen = []github.PRComment{candidate}
+			break
+		}
+		record := map[string]any{
+			"comment_id": strings.TrimSpace(candidate.ID),
+			"author":     strings.TrimSpace(candidate.AuthorLogin),
+			"permission": permission,
+		}
+		if !candidate.CreatedAt.IsZero() {
+			record["created_at"] = candidate.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
+		}
+		ignored = append(ignored, record)
+	}
+	evidence := blindReviewEvidenceFromComments(chosen, pr.Number, head)
+	if len(ignored) > 0 {
+		if evidence.diagnostics == nil {
+			evidence.diagnostics = map[string]any{}
+		}
+		evidence.diagnostics[blindReviewIgnoredKey] = ignored
+	}
+	return evidence, nil
 }
 
 // blindReviewEvidenceFromComments is the pure selection behind

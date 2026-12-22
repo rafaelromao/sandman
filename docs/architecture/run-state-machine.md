@@ -324,13 +324,16 @@ unless it reports an outage. A successful read goes straight to normal
 lifecycle selection without replaying registration or CI actions. Otherwise
 the Run waits with `await_reason: github-unavailable` (reason `GITHUB_UNAVAILABLE`),
 whether or not a review or CI operation was established. An inconclusive
-managed CI observation or a failed blind-review comment listing enters the same
-wait without the immediate retry; its first attempt is ten minutes later. The
+managed CI observation, a failed blind-review comment listing or a failed
+review-author permission lookup enters the same wait without the immediate
+retry; its first attempt is ten minutes later. The
 wait's `lookup_error` names the read: `lookup-failed` (pull-request
 lookup), `refresh-failed` (pull-request refresh), `managed-ci-read-failed` (an
 Actions read failed), `managed-ci-inconclusive` (Actions evidence was read but
-is incomplete or contradictory, or the client lacks the capability) or
-`blind-review-lookup-failed`. An established operation is retained with its
+is incomplete or contradictory, or the client lacks the capability),
+`blind-review-lookup-failed` (the blind publications, or their authors'
+permissions, could not be read) or `review-author-lookup-failed` (a delegated
+request's response author's permission could not be read). An established operation is retained with its
 deadline unchanged and judged only after GitHub answers again. Recovery is attempted every ten minutes. Before each attempt the
 runtime reads GitHub's health from githubstatus.com: a major or critical
 incident, or a degraded API Requests, Git Operations, Pull Requests or Actions
@@ -410,7 +413,8 @@ implementor-owned work. The implementor spawns a fresh, context-free subagent
 with the exact daemon review prompt in the same worktree, read-only, and
 publishes the report on the pull request. The publication carries the shared
 verdict trailer and a fixed `blind-review` identity bound to the reviewed head;
-the newest current-head publication is the evidence. A configured review command
+the newest current-head publication whose author has write access is the
+evidence. A configured review command
 ignores blind publications entirely.
 
 A managed sandbox host may append exactly one recognised host footer block
@@ -434,11 +438,23 @@ A harness that cannot spawn a fresh subagent fails closed with
 `REVIEW_SUBAGENT_UNAVAILABLE`; it must never review in the implementor's own
 context or post a delegated trigger instead.
 
-The publication author is deliberately not filtered, consistent with informal
-approval. The identity binds the verdict to the reviewed head but is not
-authentication: any account able to comment can publish a report with a valid
-trailer. That tradeoff is accepted in [ADR-0059](../adr/0059-blind-review-as-the-default-pull-request-review.md);
-green checks and a mergeable head still gate merge.
+Review evidence counts only from authors with write access to the repository
+(permission `admin`, `maintain` or `write`), on every surface: top-level
+comments, formal reviews, inline comments, review daemon publications and blind
+publications ([ADR-0072](../adr/0072-review-evidence-only-from-authors-with-write-access.md),
+superseding the trust model of [ADR-0059](../adr/0059-blind-review-as-the-default-pull-request-review.md)).
+The runtime reads each author's permission from GitHub once per Run and keeps it
+for the Run's later polls. A response from another author is listed in the
+classification's `ignored_responses` (source, id, author, permission, timestamp,
+never its body) and never approves, requests changes, relays feedback or settles
+a request; an ignored blind publication is listed in `blind_review_ignored`. A
+newer blind publication from another author neither approves nor overrides the
+newest qualifying one. The implementor publishes with the operator's account,
+which has write access, so the Run's own blind round counts. A failed permission
+lookup persists nothing and waits under GitHub recovery; it never approves. A
+retained classification without the `author_access` marker, written before the
+check existed, yields no approval, requested changes or feedback until a live
+observation replaces it. Green checks and a mergeable head still gate merge.
 
 ## Action and admission rules
 
@@ -494,14 +510,15 @@ quality tags, no-change next steps and informational review prose are not
 actionable feedback. Eligible approval is checked before informal feedback from
 the same request, matching the standalone review loop; formal requested changes,
 current-head CI failures and merge conflicts remain blocking. Explicitly disabled
-managed review retains its configuration contract.
+managed review retains its configuration contract. Every response above counts
+only when its author has write access (see Blind review).
 
 With no configured review command, the current-head blind publication is the
 review evidence. Its approval selects merge work only when CI is green and the
 head is mergeable; a publication bound to another head, an unknown verdict, or a
 configured-command repository cannot authorize merge. Blind requested changes
-resume the same RunID for repair. The author is not filtered; the identity binds
-the head but is not authentication (ADR-0059).
+resume the same RunID for repair. Only a publication whose author has write
+access is evidence (ADR-0072).
 
 The complete managed sequence is request confirmation -> waiting -> current-head
 feedback resume -> renewed request -> approval resume -> verified merge ->
@@ -759,8 +776,15 @@ reference (the work item is Implemented). A Run that reports its work item
 already resolved also finishes `success` without a merge of its own: when the
 verification oracle confirms the work against the Base branch, or when the
 oracle abstains and no open pull request exists for the branch, in which case
-the agent's report stands. Sandman does not read the work item's
-GitHub state at that decision, so a prerequisite kept open by the team's
+the agent's report stands. The oracle runs the work item's `go test -run`
+acceptance-criteria bullets where the Run's agent ran, inside the container in
+container sandbox modes, and never through a shell on the host. It runs none of
+them, and abstains, when one bullet is more than `go test -run <pattern>` with
+packages and allowed flags: shell operators, redirections, expansions,
+unquoted glob characters, another program, a flag that is not allowed, or a
+package pattern that is absolute, has a `..` element, starts with `...` or is
+`all`, `std` or `cmd`. Sandman does not
+read the work item's GitHub state at that decision, so a prerequisite kept open by the team's
 delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.
 Abort propagates aborted. Unknown/non-terminal prerequisite state cannot
