@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/runid"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 // abortSpy records AbortIssue invocations the per-run command socket
@@ -57,7 +57,7 @@ func (s *abortSpy) Snapshot() []int {
 // not need to close it.
 func startAbortCommandServer(t *testing.T, sockPath string, spy *abortSpy) {
 	t.Helper()
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := socketpath.Listen(sockPath)
 	if err != nil {
 		t.Fatal(err)
 	}

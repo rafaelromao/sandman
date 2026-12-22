@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 func TestFindReadyContinuationsUsesLatestDurableCapacityPhase(t *testing.T) {
@@ -181,7 +181,7 @@ func TestFindReadyContinuationsUsesIndexedLocationForLiveOwner(t *testing.T) {
 	if err := os.MkdirAll(physicalDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", (paths.BatchLocation{Dir: physicalDir}).SocketPath())
+	listener, err := socketpath.Listen((paths.BatchLocation{Dir: physicalDir}).SocketPath())
 	if err != nil {
 		t.Fatal(err)
 	}
