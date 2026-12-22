@@ -22,6 +22,15 @@ EOF
     exit 2
 }
 
+# Accepts the tags that scripts/publication_gate.py lets a release have. grep
+# reads line by line, so the first check keeps line breaks away from it.
+valid_version() {
+    case "$1" in
+        *[!0-9a-z.-]*) return 1 ;;
+    esac
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
+}
+
 # --proto also applies to redirects.
 fetch() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
@@ -80,6 +89,9 @@ main() {
         [ -n "$VERSION" ] || fail "no releases found; use --version to specify a release tag, or --include-prerelease to include prereleases"
     fi
 
+    valid_version "$VERSION" || \
+        fail "version '${VERSION}' is not a release tag, for example v1.2.3 or v1.2.3-rc.1"
+
     case "$(uname -s)" in
         Linux) OS=linux ;;
         Darwin) OS=darwin ;;
@@ -92,12 +104,7 @@ main() {
         *) fail "unsupported architecture: $(uname -m); supported platforms: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64" ;;
     esac
 
-    case "$VERSION" in
-        v*) VERSION_NUMBER=${VERSION#v} ;;
-        *) VERSION_NUMBER=$VERSION ;;
-    esac
-
-    ARCHIVE="sandman_${VERSION_NUMBER}_${OS}_${ARCH}.tar.gz"
+    ARCHIVE="sandman_${VERSION#v}_${OS}_${ARCH}.tar.gz"
     BASE_URL="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
     TEMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t sandman-install)
     trap 'rm -rf "$TEMP_DIR"' EXIT INT TERM

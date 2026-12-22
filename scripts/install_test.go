@@ -285,6 +285,65 @@ func TestInstallScriptRefusesAnArchiveWithoutTheBinary(t *testing.T) {
 	fixture.requireRefused(result, "could not extract "+installerArchiveName("v1.2.3"))
 }
 
+func TestInstallScriptAcceptsReleaseTags(t *testing.T) {
+	// The release workflow publishes no other form. After a change here, update
+	// valid_version in install.sh and the tags in these tests.
+	if gate := `re.fullmatch(r'v\d+\.\d+\.\d+(?:-rc\.\d+)?', `; !strings.Contains(readRepositoryFile(t, "publication_gate.py"), gate) {
+		t.Errorf("publication_gate.py no longer checks release tags with %s", gate)
+	}
+	// The first three are the published tags.
+	for _, tag := range []string{"v1.0.0-rc.1", "v1.0.0-rc.2", "v1.0.0-rc.3", "v1.0.0-rc.12", "v1.0.0", "v10.20.30"} {
+		t.Run(tag, func(t *testing.T) {
+			fixture := newInstallerFixture(t)
+			fixture.addRelease(tag, publishedMembers)
+
+			fixture.requireInstalled(fixture.run("--version", tag, "--install-dir", fixture.installDir), tag)
+		})
+	}
+}
+
+func TestInstallScriptRefusesVersionsThatAreNotReleaseTags(t *testing.T) {
+	for _, version := range []string{
+		"1.2.3", "latest", "main", "v1.2", "v1.2.3.4", "V1.2.3", "v1.2.x", "v1.2.3-", "v1.2.3-rc", "v1.2.3-rc.", "v1.2.3-beta.1",
+		"v1.2.3+build", " v1.2.3", "v1.2.3 ", "v1.2.3/", "v1.2.3\n", "v1.2.3\nmore", "more\nv1.2.3",
+	} {
+		t.Run(fmt.Sprintf("%q", version), func(t *testing.T) {
+			fixture := newInstallerFixture(t)
+
+			result := fixture.run("--version", version, "--install-dir", fixture.installDir)
+
+			fixture.requireRefused(result, "is not a release tag")
+			if called(result, "curl") {
+				t.Errorf("installer used the version in a download: %q", result.calls)
+			}
+		})
+	}
+
+	t.Run("environment", func(t *testing.T) {
+		fixture := newInstallerFixture(t)
+		fixture.env = []string{"SANDMAN_VERSION=1.2.3"}
+
+		result := fixture.run("--install-dir", fixture.installDir)
+
+		fixture.requireRefused(result, "is not a release tag")
+		if called(result, "curl") {
+			t.Errorf("installer used the version in a download: %q", result.calls)
+		}
+	})
+
+	t.Run("release list", func(t *testing.T) {
+		fixture := newInstallerFixture(t)
+		fixture.listReleases("nightly")
+
+		result := fixture.run("--install-dir", fixture.installDir)
+
+		fixture.requireRefused(result, "is not a release tag")
+		if slices.ContainsFunc(result.calls, func(call string) bool { return strings.Contains(call, "nightly") }) {
+			t.Errorf("installer used the version in a download: %q", result.calls)
+		}
+	})
+}
+
 // installerFixture runs install.sh the way the documentation does, piped into
 // sh, against releases on disk. It replaces curl and uname, so a run needs no
 // network and always sees Linux on amd64, and it records the commands that run.
