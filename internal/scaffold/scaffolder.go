@@ -606,9 +606,18 @@ var bundledElixirOTPMap = map[string]string{
 
 const bundledElixirDefaultOTP = "29"
 
+// nodeVersionSelectorPattern finds the version inside a Node selector such as
+// ">=20" or "^22.1.0"; nodeVersionPattern accepts only a whole version.
 var nodeVersionSelectorPattern = regexp.MustCompile(`\d+(?:\.\d+){0,2}`)
 
-var rustVersionSelectorPattern = regexp.MustCompile(`\d+(?:\.\d+){0,2}`)
+var nodeVersionPattern = regexp.MustCompile(`^\d+(?:\.\d+){0,2}$`)
+
+// rustVersionSelectorPattern accepts a whole rustup toolchain name,
+// <channel>[-<date>][-<host>]: the channel is stable, beta, nightly or a
+// version with an optional beta prerelease (1.77, 1.77.0, 1.78.0-beta.2), the
+// date is YYYY-MM-DD and the host is a full or partial target triple
+// (x86_64-unknown-linux-gnu, msvc).
+var rustVersionSelectorPattern = regexp.MustCompile(`^(?:stable|beta|nightly|\d+(?:\.\d+){0,2}(?:-beta(?:\.\d+)?)?)(?:-\d{4}-\d{2}-\d{2})?(?:-[0-9A-Za-z_]+)*$`)
 
 var javaVersionSelectorPattern = regexp.MustCompile(`^\d+(\.\d+){0,2}(\+\d+)?$`)
 
@@ -1909,8 +1918,7 @@ var dotnetResolver = versionResolver{
 
 // nodeResolver is the versionResolver configuration for Node. The
 // passThroughValid hook returns the (already-normalised) selector as-is
-// when it matches nodeVersionSelectorPattern (a `\d+(?:\.\d+){0,2}`
-// version shape) and is not "latest"/"lts".
+// when it is a whole version (nodeVersionPattern, `^\d+(?:\.\d+){0,2}$`).
 var nodeResolver = versionResolver{
 	label:      "Node",
 	miseTool:   "node",
@@ -1937,7 +1945,7 @@ var nodeResolver = versionResolver{
 	},
 	catalog: bundledNodeVersionCatalog,
 	passThroughValid: func(selector string) bool {
-		return selector != "" && nodeVersionSelectorPattern.MatchString(selector)
+		return nodeVersionPattern.MatchString(selector)
 	},
 }
 
@@ -2125,7 +2133,9 @@ var rustResolver = versionResolver{
 	},
 	catalog: bundledRustVersionCatalog,
 	passThroughValid: func(selector string) bool {
-		return selector != "" && rustVersionSelectorPattern.MatchString(selector)
+		// A name with no digit (stable-msvc) never passed through: the bare
+		// channels resolve through the bundled catalog.
+		return rustVersionSelectorPattern.MatchString(selector) && strings.ContainsAny(selector, "0123456789")
 	},
 }
 
