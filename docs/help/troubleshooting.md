@@ -79,7 +79,7 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 
 Symptom: a container run stops with `build image from .sandman/Dockerfile: exit status 127`, and the build log ends with `RUN mise use -g --pin ...` and `/bin/sh: 1: mise: not found`. Scroll up to the `RUN curl https://mise.run | ... sh` step: it printed `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
 
-Dockerfiles scaffolded by current Sandman versions download the installer to a file instead, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace it with:
+Dockerfiles scaffolded by current Sandman versions download mise to a file first, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace it with:
 
 ```dockerfile
 RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=<version> MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version

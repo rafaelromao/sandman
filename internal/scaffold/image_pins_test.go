@@ -3,13 +3,18 @@ package scaffold
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 var noHostTools = func(string) (string, error) { return "", os.ErrNotExist }
@@ -385,4 +390,83 @@ func TestBundledGoSelectorsResolveOffline(t *testing.T) {
 			t.Errorf("%s resolved to %q, %v; want %s", selector, got, err, want)
 		}
 	}
+}
+
+// TestImagePinsMatchTheRealServers is opt-in because it contacts GitHub and
+// Docker Hub. It compares every pinned checksum with the digest GitHub reports
+// for the release file, and checks that the base image digest still names an
+// image for both architectures.
+func TestImagePinsMatchTheRealServers(t *testing.T) {
+	if os.Getenv("SANDMAN_TEST_RELEASE_ASSETS") != "1" {
+		t.Skip("set SANDMAN_TEST_RELEASE_ASSETS=1 to contact GitHub and Docker Hub")
+	}
+	mise := miseFiles(DefaultMISEVersion, miseChecksums[DefaultMISEVersion])
+	rtk := rtkFiles(DefaultRTKVersion, rtkChecksums[DefaultRTKVersion])
+	for _, release := range []struct {
+		api   string
+		files []releaseFile
+	}{
+		{"https://api.github.com/repos/jdx/mise/releases/tags/" + DefaultMISEVersion, []releaseFile{mise.amd64, mise.arm64}},
+		{"https://api.github.com/repos/rtk-ai/rtk/releases/tags/" + DefaultRTKVersion, []releaseFile{rtk.amd64, rtk.arm64}},
+		{"https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases%2F" + DefaultPMDVersion, []releaseFile{{pmdArchiveURL(DefaultPMDVersion), pmdChecksums[DefaultPMDVersion]}}},
+	} {
+		var published struct {
+			Assets []struct {
+				Name   string `json:"name"`
+				Digest string `json:"digest"`
+			} `json:"assets"`
+		}
+		if err := getJSON(release.api, nil, &published); err != nil {
+			t.Fatal(err)
+		}
+		digests := map[string]string{}
+		for _, asset := range published.Assets {
+			digests[asset.Name] = asset.Digest
+		}
+		for _, file := range release.files {
+			if got := digests[path.Base(file.url)]; got != "sha256:"+file.sha256 {
+				t.Errorf("%s: GitHub reports %q, pinned %s", file.url, got, file.sha256)
+			}
+		}
+	}
+
+	var auth struct{ Token string }
+	if err := getJSON("https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull", nil, &auth); err != nil {
+		t.Fatal(err)
+	}
+	var index struct {
+		Manifests []struct {
+			Platform struct{ OS, Architecture string }
+		}
+	}
+	header := http.Header{"Authorization": {"Bearer " + auth.Token}, "Accept": {"application/vnd.oci.image.index.v1+json"}}
+	if err := getJSON("https://registry-1.docker.io/v2/library/debian/manifests/"+bookwormSlimDigest, header, &index); err != nil {
+		t.Fatal(err)
+	}
+	platforms := map[string]bool{}
+	for _, manifest := range index.Manifests {
+		platforms[manifest.Platform.OS+"/"+manifest.Platform.Architecture] = true
+	}
+	if !platforms["linux/amd64"] || !platforms["linux/arm64"] {
+		t.Errorf("base image digest covers %v", platforms)
+	}
+}
+
+func getJSON(url string, header http.Header, into any) error {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	if header != nil {
+		req.Header = header
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New(url + ": " + resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(into)
 }

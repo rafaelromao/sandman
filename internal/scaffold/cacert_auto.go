@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// defaultCACertProbeHosts are HTTPS hosts the scaffolded image downloads from
-// while building. `--ca-cert auto` probes them to find a TLS-inspection root.
+// defaultCACertProbeHosts are the HTTPS hosts `--ca-cert auto` probes to find a
+// TLS-inspection root.
 var defaultCACertProbeHosts = []string{"mise.run", "github.com", "registry.npmjs.org"}
 
 const caCertProbeTimeout = 15 * time.Second

@@ -157,6 +157,28 @@ The production release job explicitly installs the Go version declared by
 gate to succeed and are skipped for an already public release. The pull-request
 snapshot workflow shares these toolchain selections.
 
+## Refreshing the Scaffolded Image Pins
+
+`sandman init` writes pins that live in `internal/scaffold`. When you change one,
+change what goes with it:
+
+| Pin | Where | Also update |
+|-----|-------|-------------|
+| `DefaultMISEVersion` | `scaffolder.go` | `miseChecksums`, from `SHASUMS256.txt` in the mise release (`linux-x64.tar.gz` and `linux-arm64.tar.gz`) |
+| `DefaultRTKVersion` | `scaffolder.go` | `rtkChecksums`, from `checksums.txt` in the RTK release (the two `unknown-linux-musl` archives) |
+| `DefaultPMDVersion` | `scaffolder.go` | `pmdChecksums`: PMD publishes no checksum file, so run `sha256sum` on the release's `-bin.zip` |
+| `bookwormSlimDigest` | `image_pins.go` | nothing; use the index digest of `debian:bookworm-slim`, not one architecture's |
+| `DefaultUVVersion`, `bundlerReleases` | `image_pins.go` | the minimum Ruby of each Bundler release |
+| Go `latest` in `bundledGoVersionCatalog` | `scaffolder.go` | an entry for the previous minor, which `lts` resolves to |
+
+The unit tests fail when a bundled version has no checksum and when the Go
+`latest` is older than `.go-version`. Then compare the pins with what GitHub and
+Docker Hub serve:
+
+```bash
+SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestImagePinsMatchTheRealServers$' -count=1 -v
+```
+
 ## First RC Verification
 
 `v1.0.0-rc.1` has been verified: GitHub shows the tag and release as a

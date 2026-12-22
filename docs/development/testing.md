@@ -66,6 +66,10 @@ and `builds.hex.pm`; the default tests never reach the network):
 SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAssetLookupsAgainstTheRealServers$' -count=1 -v
 ```
 
+`TestImagePinsMatchTheRealServers`, behind the same variable, compares the pinned
+download checksums and the base image digest with GitHub and Docker Hub. See
+[Refreshing the scaffolded image pins](releasing.md#refreshing-the-scaffolded-image-pins).
+
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash
