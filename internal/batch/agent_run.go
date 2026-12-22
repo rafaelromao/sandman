@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,7 +168,7 @@ func (r *AgentRun) Execute(ctx context.Context, command string, stdout, stderr i
 		return err
 	}
 	defer logFile.Close()
-	return r.execute(ctx, command, stdout, stderr, nil, nil, logFile, nil)
+	return r.execute(ctx, command, nil, stdout, stderr, nil, nil, logFile, nil)
 }
 
 func (r *AgentRun) setQuotaSignals(modelProgress, usageLimit func()) {
@@ -194,7 +195,9 @@ func (r *AgentRun) openRunLog() (*os.File, error) {
 	return logFile, nil
 }
 
-func (r *AgentRun) execute(ctx context.Context, command string, stdout, stderr io.Writer, parsedStdout, parsedStderr outputParser, logFile *os.File, started func()) error {
+// execute runs command in the sandbox with env, whose values stay off every
+// command line; see sandbox.EnvExecutor.
+func (r *AgentRun) execute(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, parsedStdout, parsedStderr outputParser, logFile *os.File, started func()) error {
 	if r.outputWriter != nil {
 		stdout = io.MultiWriter(stdout, r.outputWriter)
 		stderr = io.MultiWriter(stderr, r.outputWriter)
@@ -235,10 +238,13 @@ func (r *AgentRun) execute(ctx context.Context, command string, stdout, stderr i
 
 	r.reconcileCredentials(warnings)
 	var execErr error
-	if launcher, ok := r.sandbox.(interface {
-		ExecWithStart(context.Context, string, io.Writer, io.Writer, func()) error
-	}); ok && started != nil {
-		execErr = launcher.ExecWithStart(ctx, command, launchOutput{combinedOut, started}, launchOutput{combinedErr, started}, started)
+	if launcher, ok := r.sandbox.(sandbox.EnvExecutor); ok {
+		if started != nil {
+			combinedOut, combinedErr = launchOutput{combinedOut, started}, launchOutput{combinedErr, started}
+		}
+		execErr = launcher.ExecWithEnv(ctx, command, env, combinedOut, combinedErr, started)
+	} else if len(env) > 0 {
+		execErr = fmt.Errorf("%w: the sandbox cannot take environment values", sandbox.ErrExecNotStarted)
 	} else {
 		execErr = r.sandbox.Exec(ctx, command, combinedOut, combinedErr)
 	}
@@ -332,13 +338,13 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		r.status = "failure"
 		return r.Result()
 	}
-	renderedCmd, err = r.prependEnv(renderedCmd)
+	renderedCmd, env, err := r.launchEnv(renderedCmd)
 	if err != nil {
-		// The typed *shellenv.InvalidKeyError from shellenv.Build is
+		// The typed *shellenv.InvalidKeyError from launchEnv is
 		// intentionally not surfaced to the run result: the run is
 		// marked "failure" with a generic status. A future caller
 		// that wants per-key error reporting can inspect the typed
-		// error returned by prependEnv directly.
+		// error returned by launchEnv directly.
 		r.status = "failure"
 		return r.Result()
 	}
@@ -428,7 +434,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		// Nothing is launched after an abort.
 		execErr = fmt.Errorf("%w: %w", sandbox.ErrExecNotStarted, err)
 	} else {
-		execErr = r.execute(attemptCtx, renderedCmd, stdout, stderr, parsedStdout, parsedStderr, logFile, reportCompaction)
+		execErr = r.execute(attemptCtx, renderedCmd, env, stdout, stderr, parsedStdout, parsedStderr, logFile, reportCompaction)
 	}
 	r.launcherStarted = !errors.Is(execErr, sandbox.ErrExecNotStarted)
 	// A refused launch that was asked to compact leaves the previous Task,
@@ -494,13 +500,13 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		if ctx.Err() == nil && attemptCtx.Err() == nil {
 			renderedCmd, err = render("", true)
 			if err == nil {
-				renderedCmd, err = r.prependEnv(renderedCmd)
+				renderedCmd, env, err = r.launchEnv(renderedCmd)
 			}
 			if err == nil {
 				fallbackUsed = true
 				fallbackOut, fallbackErr := strategy.NewOutputParsers(r.warningWriter(), quota)
 				persistSessionsAsObserved(strategy, r, fallbackOut, fallbackErr)
-				execErr = r.execute(attemptCtx, renderedCmd, stdout, stderr, fallbackOut, fallbackErr, logFile, nil)
+				execErr = r.execute(attemptCtx, renderedCmd, env, stdout, stderr, fallbackOut, fallbackErr, logFile, nil)
 				r.ciRerunAction = strategy.CIRerunAction(fallbackOut, fallbackErr)
 				r.permissionDenials = parsersPermissionDenials(parsedStdout, parsedStderr, fallbackOut, fallbackErr)
 				parsedStdout, parsedStderr = fallbackOut, fallbackErr
@@ -522,7 +528,7 @@ func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, comma
 		if r.credentials != nil && attemptCtx.Err() == nil {
 			relaunchOut, relaunchErr := strategy.NewOutputParsers(r.warningWriter(), quota)
 			persistSessionsAsObserved(strategy, r, relaunchOut, relaunchErr)
-			execErr = r.execute(attemptCtx, renderedCmd, stdout, stderr, relaunchOut, relaunchErr, logFile, nil)
+			execErr = r.execute(attemptCtx, renderedCmd, env, stdout, stderr, relaunchOut, relaunchErr, logFile, nil)
 			r.ciRerunAction = strategy.CIRerunAction(relaunchOut, relaunchErr)
 			r.permissionDenials = parsersPermissionDenials(parsedStdout, parsedStderr, relaunchOut, relaunchErr)
 			parsedStdout, parsedStderr = relaunchOut, relaunchErr
@@ -586,29 +592,28 @@ func (r *AgentRun) persistSession(kind agentSessionKind, sessionID string) {
 	}
 }
 
-// prependEnv returns command prefixed with `export KEY=VALUE; ...` entries
-// for the environment this launch exports. The *shellenv.InvalidKeyError
-// returned by shellenv.Build is propagated unchanged so the caller can surface
-// a typed failure.
-func (r *AgentRun) prependEnv(command string) (string, error) {
-	env := make(map[string]string, len(r.env)+2)
-	for key, value := range r.env {
-		env[key] = value
+// launchEnv returns the environment values this launch hands to the sandbox:
+// the configured ones, with the agent Git guard in front of a configured PATH.
+// Sandman's own guard directory is no configured value; it is exported by the
+// returned command, which runs after the sandbox has set the values, so
+// configuration cannot replace it. Invalid names are refused first, before the
+// launch writes anything, with an unwrapped *shellenv.InvalidKeyError.
+func (r *AgentRun) launchEnv(command string) (string, map[string]string, error) {
+	if err := shellenv.ValidateKeys(r.env); err != nil {
+		return "", nil, err
 	}
+	env := maps.Clone(r.env)
 	if guard, ok := r.sandbox.(sandbox.AgentGitGuardProvider); ok {
 		guardDir, err := guard.AgentGitGuardPath()
 		if err != nil {
-			return "", fmt.Errorf("prepare agent Git guard: %w", err)
+			return "", nil, fmt.Errorf("prepare agent Git guard: %w", err)
 		}
 		if path, configured := env["PATH"]; configured {
 			env["PATH"] = guardDir + string(os.PathListSeparator) + path
 		}
-		env["SANDMAN_GIT_GUARD_DIR"] = guardDir
+		command = "export SANDMAN_GIT_GUARD_DIR=" + shellenv.Quote(guardDir) + "; " + command
 	}
-	if len(env) == 0 {
-		return command, nil
-	}
-	return shellenv.Build(env, command)
+	return command, env, nil
 }
 
 func (r *AgentRun) writeTaskPrompt(renderedPromptFile, content string) error {
