@@ -21,7 +21,9 @@ session.json: {
 }
 run.log: [run-1] HH:MM:SS working
 == builtin-dangerous-configured-env
-command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json --auto < ".sandman/task.md"
+command[0]: opencode run --format json --auto < ".sandman/task.md"
+env[0]: EXTRA_FLAG=value with space
+env[0]: OPENCODE_PERMISSION={"external_directory":"allow"}
 status: success
 usage_limit_reached: false
 context_exhausted: false
@@ -32,7 +34,9 @@ session.json: {
 }
 run.log: [run-1] HH:MM:SS working
 == builtin-safe-configured-env
-command[0]: export EXTRA_FLAG='value with space'; export OPENCODE_PERMISSION='{"external_directory":"allow"}'; opencode run --format json < ".sandman/task.md"
+command[0]: opencode run --format json < ".sandman/task.md"
+env[0]: EXTRA_FLAG=value with space
+env[0]: OPENCODE_PERMISSION={"external_directory":"allow"}
 status: success
 usage_limit_reached: false
 context_exhausted: false
@@ -65,8 +69,10 @@ session.json: {
 }
 run.log: [run-1] HH:MM:SS working
 == builtin-reuse-missing-session-fallback
-command[0]: export TEST_ENV=test-value; opencode run --format json --session 'ses-old' < ".sandman/task.md"
-command[1]: export TEST_ENV=test-value; opencode run --format json --continue < ".sandman/task.md"
+command[0]: opencode run --format json --session 'ses-old' < ".sandman/task.md"
+env[0]: TEST_ENV=test-value
+command[1]: opencode run --format json --continue < ".sandman/task.md"
+env[1]: TEST_ENV=test-value
 status: success
 usage_limit_reached: false
 context_exhausted: false

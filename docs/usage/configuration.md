@@ -131,7 +131,7 @@ The `claude` preset (experimental in v1) runs the unmodified Claude Code CLI in 
 
 A `claude-agent/<model>` model, OpenCode's provider that starts the Claude Code CLI, runs on the `opencode` agent when the sandbox image also installs the `claude` agent: the launch borrows Claude's container auth. In a container sandbox mode Sandman checks `model` with `agent` and `review_model` with `review_agent` against the Dockerfile's installed agents at `sandman run`, `sandman review`, `sandman config set agent|review_agent|model|review_model`, `sandman init` and every review daemon batch, and refuses a missing owner with a ``re-run `sandman init --install-agents opencode,claude` `` hint. The configuration file itself always loads, and worktree mode skips the check; see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode).
 
-For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the preset passes it to containers by name only, so the value stays off command lines and out of `.sandman/`. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
+For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the value then stays out of `.sandman/`. Either way containers receive it by name only and it stays off command lines. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
 
 Both built-in presets also see `~/.agents`, which is where Sandman installs the shared skill folder.
 
@@ -151,7 +151,7 @@ agents:
     permission_mode: acceptEdits
 ```
 
-Each entry may set `model`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). The tuning fields are applied on top of the preset's defaults: `model` and `permission_mode` replace the default, `env` is merged over the preset's variables, and `config_dirs` and `config_files` replace the preset's lists when set.
+Each entry may set `model`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). The tuning fields are applied on top of the preset's defaults: `model` and `permission_mode` replace the default, `env` is merged over the preset's variables, and `config_dirs` and `config_files` replace the preset's lists when set. `env` values win over the environment Sandman runs in and over the container image's; a configured `PATH` keeps Sandman's Git guard in front.
 
 Custom agent providers and custom agent commands are not supported ([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)). A config that still uses a removed key fails to load with a config-contract error that names the key and the fix:
 
@@ -192,9 +192,24 @@ Use `sandman run --base-branch` to override `git.base_branch` for a single invoc
 Before each run, Sandman fetches `origin/<base>`, and new run worktrees start from
 that fetched remote-tracking branch. If the local base branch is checked out in
 one clean worktree, Sandman fast-forwards it with `git merge --ff-only`. A dirty
-or multiply checked-out base, or a base that is ahead of or diverged from origin,
-is left unchanged with a warning; Sandman never rewrites a checked-out base or
-resets a diverged local branch to origin.
+or multiply checked-out base, one with a leftover merge autostash, or one that is
+ahead of or diverged from origin is left unchanged with a warning; Sandman never
+rewrites a checked-out base or resets a diverged local branch to origin.
+
+Uncommitted changes inside a submodule do not count as dirty, so they do not stop
+the update; a submodule checked out at another commit than the recorded one does.
+The changes normally stay as they are, also when the update removes the
+submodule. **The update deletes them, without a warning, when the incoming commits
+put other files in the submodule's place**, as plain `git merge --ff-only` does:
+
+- a file or symbolic link at the submodule's path or at one of its parent
+  directories deletes everything in the submodule's directory;
+- a file inside the submodule's old path deletes a directory of the same name there.
+  A file of the same name stops the update with a warning instead.
+
+The same loss is possible when Sandman moves a Run's worktree to its pull
+request's head.
+Commit and push work inside a submodule before you start a Run.
 
 ### Prompt templates
 

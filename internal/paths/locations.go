@@ -46,8 +46,10 @@ func (l Layout) ArchiveBatch(publicID string) BatchLocation {
 
 func (b BatchLocation) RunsDir() string      { return filepath.Join(b.Dir, "runs") }
 func (b BatchLocation) ManifestPath() string { return filepath.Join(b.Dir, "batch.json") }
+
+// SocketPath is where a client reaches the batch control socket.
 func (b BatchLocation) SocketPath() string {
-	return socketpath.Path(filepath.Join(b.Dir, "batch.sock"))
+	return socketpath.ClientPath(filepath.Join(b.Dir, "batch.sock"))
 }
 func (b BatchLocation) Run(runID string) RunLocation {
 	return RunLocation{ID: runID, Dir: filepath.Join(b.RunsDir(), runID)}
@@ -55,4 +57,8 @@ func (b BatchLocation) Run(runID string) RunLocation {
 
 func (r RunLocation) ManifestPath() string { return filepath.Join(r.Dir, "run.json") }
 func (r RunLocation) LogPath() string      { return filepath.Join(r.Dir, "run.log") }
-func (r RunLocation) SocketPath() string   { return socketpath.Path(filepath.Join(r.Dir, "run.sock")) }
+
+// SocketPath is where a client reaches the per-run command socket.
+func (r RunLocation) SocketPath() string {
+	return socketpath.ClientPath(filepath.Join(r.Dir, "run.sock"))
+}

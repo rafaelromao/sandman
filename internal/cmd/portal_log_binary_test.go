@@ -25,6 +25,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 // TestPortalBuiltBinary_ServesEmbeddedLogOwnerAndTerminalSavedLog is an
@@ -323,12 +324,12 @@ func preparePortalBinaryRepository(t *testing.T, fixture *portalLogContinuityFix
 	if err := os.MkdirAll(filepath.Dir(socketPath), 0755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", socketPath)
+	listener, err := socketpath.Listen(socketPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runSocket := (paths.RunLocation{ID: fixture.run.RunID, Dir: runDir}).SocketPath()
-	runListener, err := net.Listen("unix", runSocket)
+	runListener, err := socketpath.Listen(runSocket)
 	if err != nil {
 		_ = listener.Close()
 		t.Fatal(err)

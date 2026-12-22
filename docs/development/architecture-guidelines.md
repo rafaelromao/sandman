@@ -116,6 +116,33 @@ absolute Git executable. It sets `gc.worktreePruneExpire=never` on every command
 because `git gc`, including automatic GC, can prune outside `PATH`. Each guard
 removes its own directory from `PATH` before invoking Git, so guards nest.
 
+`ContainerRuntime.Start` mounts the repository read-write at `/workspace`, then
+mounts `.git/hooks` and `.sandman` read-only over it and the worktree directory
+(`StartOptions.WorktreeDir`) writable over `.sandman`. Container agents can
+still write `.git/config` and each worktree's `config.worktree`, so every Git
+command Sandman runs on the host is built by `internal/hostgit`. It disables
+hook files, fsmonitor and each hook defined in configuration (by name, listed by
+Git just before the command), and sets `gc.worktreePruneExpire=never`. Those
+names come from the repository and worktree the command runs in, as they are
+when it starts. So the command must start no Git process in a submodule or
+another worktree, or after it has switched branches or written files. The
+`forms` table in `hostgit` lists every command Sandman runs, with the options
+that ensure this (such as `--no-checkout` for `worktree add` and `--no-stat` for
+`merge`), and any other command fails to start. So does `merge` in a worktree
+with a leftover merge autostash (`ErrMergeAutostash`), which no option keeps it
+from applying. To run a new one, show what it starts, then add it to the table
+and to `TestFormsStartNoGitProcessInASubmodule`. A guard test fails on any other
+`exec.Command("git", ...)` in production code, and on an argument that would
+override one of those options, such as `--recurse-submodules`. Git has no option
+for some of these processes. `SECURITY.md` states the accepted limitation: any
+hook that becomes visible while the command is already running.
+
+Two of these commands behave differently from plain Git. `git worktree add`
+leaves the new worktree empty; use `addGitWorktree` in `internal/sandbox`, which
+also checks the branch out. A clean `git status` says nothing about uncommitted
+work inside a submodule. Git deletes that work when a checkout moves to a commit
+that puts other files in the submodule's place, which is an accepted loss.
+
 The already-resolved Decision oracle (`internal/batch/oracles.go`) runs a work
 item's `go test -run` acceptance-criteria bullets only through
 `sandbox.ArgvExecutor`, the optional capability a sandbox offers when it can
@@ -129,6 +156,16 @@ into an argument vector or refuses it, and its comment is the accepted line
 grammar, including the flag allowlist. Keep both rules when adding a sandbox
 kind or widening the grammar.
 
+Configured agent `env` values may be secrets, so `AgentRun` never writes them
+into a command: it hands them to `sandbox.EnvExecutor`, which every sandbox kind
+offers. `shellenv.Forward` puts each value into the process environment under a
+`SANDMAN_AGENT_ENV_*` helper name, a container runtime gets those names with
+`exec --env NAME`, and the innermost shell exports the configured names from the
+helpers and removes them before the agent starts. That export has to stay last:
+a value set under its own name is overwritten by a login profile or the shell's
+startup, and a configured `HOME` or `PATH` would change the runtime CLI on the
+host. A sandbox without the capability refuses a launch that has values.
+
 ## Preserve atomic filesystem writes
 
 Sandman stores state in flat files under `.sandman/`. Writers should use atomic replacement patterns: write a temp file, flush it as appropriate, then rename it into place.
@@ -141,7 +178,9 @@ Process coordination uses Unix domain sockets. Socket changes should keep owners
 
 - The process that creates a socket should own its lifecycle.
 - Cleanup should tolerate already-removed sockets.
-- Long socket paths map to a deterministic short filesystem socket under `/tmp` (`internal/socketpath`), never to an abstract socket; see [Disk layout](../architecture/disk-layout.md).
+- Production code opens Unix sockets only through `internal/socketpath`, and a test enforces it. A daemon binds with `Listen`. A client finds the address with `ClientPath` (or a `SocketPath` method in `internal/paths`) and connects with `Dial`, which refuses a daemon of another user on Linux and macOS.
+- `Dial` fails with `ErrUntrustedPeer` when it refuses a peer. Never read that as a dead daemon where the answer leads to recovery, cleanup or archiving.
+- Long socket paths map to a deterministic short filesystem socket in a private directory per user under `/tmp`, never to an abstract socket; see [Disk layout](../architecture/disk-layout.md).
 - Tests that bind sockets should use short temp paths; see [Test Infrastructure](test-infrastructure.md#short-unix-socket-paths).
 
 ## Check blast radius before central changes

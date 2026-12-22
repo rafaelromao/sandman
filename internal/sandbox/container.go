@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
@@ -59,6 +60,11 @@ type StartOptions struct {
 	// (`sandbox_host_ports`), so agents reach services such as local model
 	// servers at 127.0.0.1:<port>. Only podman can forward them, via pasta.
 	HostPorts []int
+	// WorktreeDir is the configured worktree directory (`worktree_dir`),
+	// resolved like paths.Layout.WorktreeDir: empty means .sandman/worktrees
+	// and a relative path is under the repository. It stays writable inside
+	// the container when it is below the read-only .sandman.
+	WorktreeDir string
 }
 
 // ContainerRuntime starts and manages containers.
@@ -82,6 +88,10 @@ func (r *ContainerRuntime) Start(ctx context.Context, image, repoPath string, op
 		return nil, fmt.Errorf("resolve repo path: %w", err)
 	}
 	networkArgs, err := hostPortNetworkArgs(r.binary, opts.HostPorts)
+	if err != nil {
+		return nil, err
+	}
+	controlMounts, err := controlPathMounts(absRepo, opts.WorktreeDir)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +172,11 @@ func (r *ContainerRuntime) Start(ctx context.Context, image, repoPath string, op
 		args = append(args, "--mount", "type=tmpfs,destination="+target)
 	}
 	args = append(args, networkArgs...)
-	args = append(args, "-v", absRepo+":/workspace", image, "tail", "-f", "/dev/null")
+	args = append(args, "-v", absRepo+":/workspace")
+	for _, mount := range controlMounts {
+		args = append(args, "-v", mount)
+	}
+	args = append(args, image, "tail", "-f", "/dev/null")
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -579,12 +593,10 @@ func copyResolvedFile(src, dst string) error {
 
 // DetectRemoteScheme returns "ssh" or "https" for the origin remote.
 func DetectRemoteScheme(repoPath string) string {
-	cmd := exec.Command("git", "config", "--get", "remote.origin.url")
-	cmd.Dir = repoPath
+	cmd := hostgit.Command(repoPath, "config", "--get", "remote.origin.url")
 	out, err := cmd.Output()
 	if err != nil {
-		cmd = exec.Command("git", "remote", "get-url", "origin")
-		cmd.Dir = repoPath
+		cmd = hostgit.Command(repoPath, "remote", "get-url", "origin")
 		out, err = cmd.Output()
 	}
 	if err != nil {

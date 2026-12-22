@@ -194,17 +194,19 @@ The following artefacts do **not** live under `<repo>/.sandman/` and are documen
 - **`os.MkdirTemp(parentDir, ".config-*")`** — the **config-snapshot subdir**, atomically renamed to `<parentDir>/config/` immediately after creation. When `parentDir` is a run-owned path, this lands back under `.sandman/batches/<batchID>/runs/<runID>/config/` and is on-layout; when `parentDir` is the tempdir parent above, this is the out-of-layout half of the same pair.
 - **`~/.agents/skills/sandman/**`** — the **shared Sandman skill tree**, installed by `sandman init` into the user's home directory. This is repo-scoped *content* but not repo-scoped *location*: it is a single installed tree shared across every repo on the host, so it is intentionally out of the per-repo `.sandman/` layout. See `CONTEXT.md` §Sandman Skill.
 - **`~/.claude/skills/sandman` and `~/.claude/skills/sandman-<mode>`** — **symlinks into the shared skill tree** created by skill sync so Claude Code, which discovers skills only under `~/.claude/skills/<name>/`, finds the Sandman skills. Links are replaced atomically (temporary link + rename); a real file or directory at a link path is left untouched.
-- **`/tmp/sandman-<sha256 prefix>.sock`** — the **deterministic short Unix socket address** (issue #2441), used when the logical `.sandman/batches/<batchID>/batch.sock`, `.sandman/batches/<batchID>/runs/<runID>/run.sock`, or `.sandman/reviews/review.sock` path exceeds the host `sun_path` limit. The hash is a 12-byte SHA-256 prefix of the full logical path, so the same logical path always maps to the same short address and every consumer (bind, dial, `os.Stat`, liveness probes, attach, portal discovery) sees the same effective path on every host. Mode 0o600. Removed by the daemon on Stop.
+- **`/tmp/sandman-<uid>/<sha256 prefix>.sock`** — the **deterministic short Unix socket address** (issue #2441), used when the logical `.sandman/batches/<batchID>/batch.sock`, `.sandman/batches/<batchID>/runs/<runID>/run.sock`, or `.sandman/reviews/review.sock` path exceeds the host `sun_path` limit. The hash is a 12-byte SHA-256 prefix of the full logical path, so for one user the same logical path always maps to the same short address, on every host. Daemons bind that address. Clients (attach, the Portal, liveness probes, the review guard) use it too, unless a daemon answers only at the address of an older release (next entry) or, for a root client, in the directory of the user who owns the run folder. Mode 0o600. Removed by the daemon on Stop. The directory `/tmp/sandman-<uid>/` belongs to the user who runs Sandman, with mode 0o700. The first daemon that needs it creates it, and it stays. Sandman refuses to bind there when the directory already exists and is a symlink, belongs to another user, or is open to group or others.
+- **`/tmp/sandman-<sha256 prefix>.sock`** — where releases without per-user directories bound the same sockets. Sandman never binds it any more. Clients still look there when nothing answers at the current address, so a daemon that an older release started stays reachable after an upgrade. The socket must belong to the current user, or for a root client to root or the owner of the run folder.
 
 ## Base branch synchronization
 
 Base branch refs are not Sandman artifacts. Before a run, Sandman fetches
 `origin/<base>` and creates new run worktrees from that remote-tracking ref. A
 checked-out base branch is fast-forwarded only through `git merge --ff-only`
-when its sole worktree is clean. Dirty or multiply checked-out branches and
-branches ahead of or diverged from origin are left unchanged and reported with a
-warning. Sandman never rewrites a checked-out base branch or resets a diverged
-local base branch to origin.
+when its sole worktree is clean. Dirty or multiply checked-out branches, a
+branch whose worktree has a leftover merge autostash, and branches ahead of or
+diverged from origin are left unchanged and reported with a warning. Sandman
+never rewrites a checked-out base branch or resets a diverged local base branch
+to origin.
 
 ## Upgrades
 

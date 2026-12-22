@@ -182,8 +182,8 @@ go test -run 'Quota|PhraseFile|AgentQuota' ./internal/review ./internal/cmd ./in
 ```
 
 `TestAgentStrategyGolden_OpenCodeLaunches` pins the rendered OpenCode commands,
-`session.json` writes, logs, and detector results captured before the agent
-strategy seam existed; regenerate its golden with
+environment values, `session.json` writes, logs, and detector results captured
+before the agent strategy seam existed; regenerate its golden with
 `SANDMAN_AGENT_STRATEGY_UPDATE=1` only for an intended OpenCode behaviour change.
 `TestAgentSelection_NoAgentNameComparisonsOutsideStrategy` fails when a new
 `== "opencode"`-style agent-name comparison appears outside the strategy seam.

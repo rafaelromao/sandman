@@ -1027,12 +1027,12 @@ type cancelingSandbox struct {
 }
 
 func (s cancelingSandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
-	return s.ExecWithStart(ctx, command, stdout, stderr, func() {})
+	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, nil)
 }
 
-func (s cancelingSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
+func (s cancelingSandbox) ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, started func()) error {
 	s.cancel()
-	return s.WorktreeSandbox.ExecWithStart(ctx, command, stdout, stderr, started)
+	return s.WorktreeSandbox.ExecWithEnv(ctx, command, env, stdout, stderr, started)
 }
 
 // An abort before the launcher starts launches nothing, keeps the previous

@@ -2,8 +2,10 @@ package scaffold
 
 import (
 	"fmt"
-	"os/exec"
+	"slices"
 	"strings"
+
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 // GitOps abstracts the small slice of git functionality Scaffolder needs
@@ -27,7 +29,7 @@ func NewDefaultGitOps() GitOps {
 type defaultGitOps struct{}
 
 func (g *defaultGitOps) IsRepo(repoRoot string) bool {
-	cmd := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-dir")
+	cmd := hostgit.Command("", "-C", repoRoot, "rev-parse", "--git-dir")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
@@ -36,18 +38,52 @@ func (g *defaultGitOps) IsRepo(repoRoot string) bool {
 }
 
 func (g *defaultGitOps) DefaultBranch(repoRoot string) string {
-	out, err := exec.Command("git", "-C", repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output()
+	out, err := hostgit.Command("", "-C", repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output()
 	if err != nil {
 		return ""
 	}
 	return strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/")
 }
 
+// Untrack refuses, as `git rm --cached` does, when that would lose staged
+// content that only the index has. It makes the check itself because hostgit
+// runs the command with -f: without it Git starts `git status` inside each
+// submodule under path, whose configuration can define hooks.
 func (g *defaultGitOps) Untrack(repoRoot, path string) error {
-	cmd := exec.Command("git", "-C", repoRoot, "rm", "--cached", "-r", "--ignore-unmatch", path)
+	onlyStaged, err := pathsOnlyStaged(repoRoot, path)
+	if err != nil {
+		return err
+	}
+	if len(onlyStaged) > 0 {
+		return fmt.Errorf("staged content differs from both the file and HEAD, so untracking would lose it: %s; commit, restage or unstage it first", strings.Join(onlyStaged, ", "))
+	}
+	cmd := hostgit.Command("", "-C", repoRoot, "rm", "--cached", "-r", "--ignore-unmatch", path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git rm --cached %s: %s: %w", path, strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+// pathsOnlyStaged returns the paths under path whose staged content is neither
+// in HEAD nor on disk. A file that is gone from the disk does not count, nor
+// does a merge conflict or a file only marked to be added.
+func pathsOnlyStaged(repoRoot, path string) ([]string, error) {
+	changed := func(args ...string) ([]string, error) {
+		args = append([]string{"-C", repoRoot, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=du"}, args...)
+		out, err := hostgit.Command("", append(args, "--", path)...).Output()
+		if err != nil {
+			return nil, fmt.Errorf("git diff %s: %w", path, err)
+		}
+		return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
+	}
+	staged, err := changed("--cached")
+	if err != nil || len(staged) == 0 {
+		return nil, err
+	}
+	unstaged, err := changed()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(staged, func(name string) bool { return !slices.Contains(unstaged, name) }), nil
 }
