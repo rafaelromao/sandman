@@ -1656,6 +1656,9 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			}
 		}
 	}
+	if agentCfg, err = withPassedHostEnv(agentCfg, o.lookupEnv); err != nil {
+		return nil, err
+	}
 
 	baseBranch := strings.TrimSpace(req.BaseBranch)
 	if baseBranch == "" {
