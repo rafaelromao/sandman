@@ -5,7 +5,9 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,14 +24,54 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, offender := range productionRawGitCommands(t, root, self) {
+		t.Errorf("%s builds a git command without hostgit.Command or hostgit.CommandContext", offender)
+	}
+}
+
+// The guard reads the files the go tool builds, so a checkout left under a
+// gitignored directory such as .sandman/worktrees is not production code.
+func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
+	root := t.TempDir()
+	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n"
+	for _, rel := range []string{
+		"internal/pkg/a.go",
+		"internal/pkg/a_test.go",
+		"internal/pkg/testdata/b.go",
+		"internal/.sandman/worktrees/x/internal/c.go",
+		"internal/_scratch/d.go",
+		"cmd/.hidden/e.go",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := productionRawGitCommands(t, root, "")
+	want := []string{filepath.FromSlash("internal/pkg/a.go") + ":5"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("offenders = %q, want %q", got, want)
+	}
+}
+
+// productionRawGitCommands reports the raw git commands in the production Go
+// files under root's internal and cmd directories, other than self. Like the
+// go tool, it skips testdata and directories whose names start with . or _.
+func productionRawGitCommands(t *testing.T, root, self string) []string {
+	t.Helper()
 	var offenders []string
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
+		top := filepath.Join(root, dir)
+		err := filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if entry.IsDir() {
-				if entry.Name() == "testdata" {
+				name := entry.Name()
+				if path != top && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -44,9 +86,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, offender := range offenders {
-		t.Errorf("%s builds a git command without hostgit.Command or hostgit.CommandContext", offender)
-	}
+	return offenders
 }
 
 // rawGitCommands reports each exec.Command("git", ...) and

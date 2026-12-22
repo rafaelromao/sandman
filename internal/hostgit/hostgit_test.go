@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -188,6 +189,109 @@ func writeMarkerScript(t *testing.T, path, marker string, status int) {
 	t.Helper()
 	script := "#!/bin/sh\necho ran >> '" + marker + "'\nexit " + strconv.Itoa(status) + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Git reads an include file only where its condition holds, and the Git
+// processes a command starts can run where it holds while the command's own
+// directory does not: `worktree add -b feature/x` checks out the new branch in
+// a new linked worktree. So hostgit disables the hooks of every file the
+// repository's configuration includes, whatever its condition, following
+// nested includes and resolving their paths as Git does.
+func TestCommandDisablesHooksFromEveryIncludedFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	sub := filepath.Join(repo, "sub")
+	writeFile(t, filepath.Join(sub, "file.txt"), "")
+	writeFile(t, filepath.Join(repo, "cfg", "branch.cfg"), "[hook \"onbranch\"]\n\tcommand = true\n[includeIf \"gitdir:/nowhere/\"]\n\tpath = nested.cfg\n")
+	writeFile(t, filepath.Join(repo, "cfg", "nested.cfg"), "[hook \"nested\"]\n\tevent = post-checkout\n")
+	writeFile(t, filepath.Join(home, "home.cfg"), "[hook \"home\"]\n\tcommand = true\n")
+	elsewhere := filepath.Join(t.TempDir(), "worktrees.cfg")
+	writeFile(t, elsewhere, "[hook \"worktrees\"]\n\tcommand = true\n")
+	git(t, repo, "config", "includeIf.onbranch:feature/**.path", "../cfg/branch.cfg")
+	git(t, repo, "config", "includeIf.gitdir:/nowhere/.path", "~/home.cfg")
+	git(t, repo, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere)
+	// The operator's own configuration is not the agent's to write, so an
+	// include it names but whose condition does not hold is left alone.
+	writeFile(t, filepath.Join(home, ".gitconfig"), "[includeIf \"gitdir:/nowhere/\"]\n\tpath = ~/global.cfg\n")
+	writeFile(t, filepath.Join(home, "global.cfg"), "[hook \"global\"]\n\tcommand = true\n")
+	want := []string{"home", "nested", "onbranch", "worktrees"}
+
+	for name, cmd := range map[string]*exec.Cmd{
+		"repository root":               Command(repo, "worktree", "add", "-b", "feature/x", "../x", "main"),
+		"subdirectory":                  Command(sub, "status"),
+		"-C option from a subdirectory": Command(repo, "-C", "sub", "status"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := disabledHookNames(cmd.Args)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("disabled hooks = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A hook that a conditional include defines for the new linked worktree runs
+// under plain `git worktree add`, and not under hostgit.
+func TestCommandRunsNoHookFromAConditionalInclude(t *testing.T) {
+	for _, condition := range []string{"onbranch:feature/**", "gitdir:**/worktrees/**"} {
+		t.Run(condition, func(t *testing.T) {
+			repo := t.TempDir()
+			markers := t.TempDir()
+			git(t, repo, "init", "-q", "-b", "main")
+			git(t, repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+			hook := filepath.Join(t.TempDir(), "hook")
+			writeMarkerScript(t, hook, filepath.Join(markers, "included-hook"), 0)
+			writeFile(t, filepath.Join(repo, ".git", "agent.cfg"), "[hook \"agent\"]\n\tcommand = "+hook+"\n\tevent = post-checkout\n\tevent = reference-transaction\n")
+			git(t, repo, "config", "includeIf."+condition+".path", "agent.cfg")
+
+			plain := exec.Command("git", "worktree", "add", "-q", "-b", "feature/plain", filepath.Join(t.TempDir(), "plain"), "main")
+			plain.Dir = repo
+			if out, err := plain.CombinedOutput(); err != nil {
+				t.Fatalf("plain worktree add: %v\n%s", err, out)
+			}
+			if err := os.Remove(filepath.Join(markers, "included-hook")); err != nil {
+				t.Fatalf("plain git did not run the included hook, so the test cannot show it is disabled: %v", err)
+			}
+
+			hardened := Command(repo, "worktree", "add", "-q", "-b", "feature/hardened", filepath.Join(t.TempDir(), "hardened"), "main")
+			if out, err := hardened.CombinedOutput(); err != nil {
+				t.Fatalf("hostgit worktree add: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(markers, "included-hook")); err == nil {
+				t.Error("hostgit's worktree add ran the hook a conditional include defines")
+			}
+		})
+	}
+}
+
+// disabledHookNames returns the hook names the --config-env options in args
+// disable.
+func disabledHookNames(args []string) []string {
+	var names []string
+	for _, arg := range args {
+		option, ok := strings.CutPrefix(arg, "--config-env=hook.")
+		if !ok {
+			continue
+		}
+		if name, ok := strings.CutSuffix(option, ".enabled=SANDMAN_HOSTGIT_HOOK_ENABLED"); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

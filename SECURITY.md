@@ -66,7 +66,7 @@ Everything else stays writable from the container, because agents commit, fetch 
 Sandman's own Git commands on the host run with hooks and fsmonitor disabled and never let `git gc` prune worktree registrations:
 
 - `core.hooksPath=/dev/null` disables hook files, wherever the configuration points.
-- Each hook defined in configuration (`hook.<name>.command`, Git 2.54 and later) is disabled by name, because Git has no switch that disables them all. Sandman reads the names just before each command, so a hook an agent adds in that moment can still run.
+- Each hook defined in configuration (`hook.<name>.command`, Git 2.54 and later) is disabled by name, because Git has no switch that disables them all. Sandman reads the names just before each command, from the configuration the command reads and from every file the repository's configuration includes, whatever the include's condition: a Git process the command starts can run where the condition holds, such as the new worktree of `git worktree add`. A hook an agent adds between that read and the command can still run, and so can a hook defined in a submodule's own configuration when Sandman's fetch recurses into that submodule.
 - `core.fsmonitor=` disables fsmonitor.
 - `gc.worktreePruneExpire=never` keeps worktree registrations.
 
