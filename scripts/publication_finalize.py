@@ -1,4 +1,4 @@
-"""Verify all four archives and their checksums before exposing the draft."""
+"""Verify all four archives and their signed checksums before exposing the draft."""
 import hashlib
 import os
 import subprocess
@@ -25,4 +25,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as temporary:
         subprocess.run(['gh', 'release', 'download', tag, '--dir', temporary], check=True)
         verify(Path(temporary), tag.removeprefix('v'))
+        # The publish job signed dist/. An identical checksum file, which pins every
+        # archive, means that each published asset has provenance.
+        assert (Path(temporary) / 'checksums.txt').read_bytes() == Path('dist/checksums.txt').read_bytes(), 'unsigned checksums'
     subprocess.run(['gh', 'release', 'edit', tag, '--draft=false', '--prerelease=' + str('-rc.' in tag).lower()], check=True)
