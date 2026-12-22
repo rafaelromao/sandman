@@ -34,7 +34,9 @@ const (
 	// TypeRunFinished: the agent run completed; the payload's status tells
 	// success from failure.
 	TypeRunFinished = "run.finished"
-	// TypeRunAborted: the run was interrupted by context cancellation.
+	// TypeRunAborted: the run was stopped before it completed, by a
+	// cancellation, by an abort of its blocker, or by recovery after its
+	// process died. The run may never have started.
 	TypeRunAborted = "run.aborted"
 	// TypeRunCancelled is the earlier name of TypeRunAborted. Nothing writes
 	// it any more; it is read from old logs.
@@ -71,9 +73,9 @@ func (e Event) StartsExecution() bool {
 	return e.Type == TypeRunStarted || e.Type == TypeRunContinued
 }
 
-// EndsExecution reports whether the event records a completed or stopped Run.
-// A blocked or queued placeholder also finishes a projected Run, but records
-// work that never ran, so it does not count.
+// EndsExecution reports whether the event records that a Run completed or was
+// stopped, including a Run stopped before it started. A run.blocked event and a
+// run.queued placeholder finish a projected Run too, but do not count here.
 func (e Event) EndsExecution() bool {
 	switch e.Type {
 	case TypeRunFinished, TypeRunAborted, TypeRunCancelled:

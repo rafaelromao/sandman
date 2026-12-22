@@ -20,8 +20,9 @@ import (
 const eventGoldenPath = "testdata/event_types.golden.jsonl"
 
 // goldenEvents returns one representative event per type, in the order of the
-// golden file. Payloads have the shapes the runtime writes, and the envelopes
-// cover an issue, a null issue, no RunID and no payload.
+// golden file. Payloads are shortened versions of the ones the runtime writes,
+// with every kind of value they hold, and the envelopes cover an issue, a null
+// issue, no RunID and no payload.
 func goldenEvents() []Event {
 	const (
 		runID   = "260618113825-abcd-42"
@@ -123,6 +124,7 @@ func assertGoldenLines(t *testing.T, got []byte) {
 	if bytes.Equal(got, want) {
 		return
 	}
+	t.Errorf("serialized events differ from %s (%d bytes, want %d)", eventGoldenPath, len(got), len(want))
 	gotLines, wantLines := bytes.Split(got, []byte("\n")), bytes.Split(want, []byte("\n"))
 	for i := range max(len(gotLines), len(wantLines)) {
 		var gotLine, wantLine []byte

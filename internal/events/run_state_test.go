@@ -497,10 +497,10 @@ func TestPayloadInt_CoercesAcceptedShapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := PayloadInt(tc.payload, tc.key)
 			if ok != tc.wantOK {
-				t.Fatalf("payloadInt ok = %v, want %v", ok, tc.wantOK)
+				t.Fatalf("PayloadInt ok = %v, want %v", ok, tc.wantOK)
 			}
 			if got != tc.want {
-				t.Fatalf("payloadInt value = %d, want %d", got, tc.want)
+				t.Fatalf("PayloadInt value = %d, want %d", got, tc.want)
 			}
 		})
 	}

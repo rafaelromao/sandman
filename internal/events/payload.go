@@ -81,7 +81,8 @@ func ParsePayloadBool(payload map[string]any, key string) (bool, bool) {
 }
 
 // PayloadInt returns the whole number stored at key, and whether there is one.
-// It rejects fractions, numbers an int cannot hold, and text.
+// It rejects text, fractions and out-of-range numbers. The float64 2^63 slips
+// through, because math.MaxInt rounds up to it in the comparison.
 func PayloadInt(payload map[string]any, key string) (int, bool) {
 	if payload == nil {
 		return 0, false

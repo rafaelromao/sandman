@@ -99,7 +99,8 @@ func eventTypeLiterals(root string) (found []string, scanned int, err error) {
 	return found, scanned, err
 }
 
-// The guard finds every way to plant a literal, and nothing else.
+// The guard reports a literal however it is quoted, declared or tagged. It does
+// not join split strings, and it leaves prose that mentions a type alone.
 func TestEventTypeLiterals(t *testing.T) {
 	t.Parallel()
 	planted := map[string]string{

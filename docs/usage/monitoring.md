@@ -236,7 +236,7 @@ Payload shape depends on the abort path:
 - **Queued/blocked run cancelled or cascaded**: minimal payload — `status: aborted`, plus optional `aborted_by` listing the upstream blocker(s) for the cascade case.
 
 #### `ci.recovery.*` and `ci.shortage_recovery.*`
-Emitted while the runtime itself reruns failed CI. They are diagnostic: a Run's status never comes from them. Each payload carries `branch`, `base_branch`, `batch_id` and the recovery record described under [`run.await`](#runawait): `ci_recovery` or `ci_shortage_recovery`.
+Emitted while the runtime itself reruns failed CI. The runtime reads them back, also after a restart, so it never repeats a request that may already have been sent. A Run's status never comes from them. Each payload carries `branch`, `base_branch`, `batch_id` and the recovery record described under [`run.await`](#runawait): `ci_recovery` or `ci_shortage_recovery`.
 
 | Type | Meaning |
 |------|---------|
