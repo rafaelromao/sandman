@@ -363,3 +363,26 @@ func TestEveryPresetPinsTheBaseImageByDigest(t *testing.T) {
 		})
 	}
 }
+
+// Sandman must not hand out an older Go than the one it is built with, which is
+// kept on the current security patch.
+func TestBundledGoLatestIsAtLeastTheRepositoryToolchain(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".go-version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toolchain := strings.TrimSpace(string(data)); !versionAtLeast(BundledGoVersionLatest(), toolchain) {
+		t.Fatalf("bundled Go latest is %s, older than .go-version %s", BundledGoVersionLatest(), toolchain)
+	}
+}
+
+// Without mise on the host, only the catalog can answer.
+func TestBundledGoSelectorsResolveOffline(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for selector, want := range map[string]string{"latest": "1.27.5", "lts": "1.26.12", "1.27": "1.27.5", "1.26": "1.26.12", "1.25": "1.25.14", "1.24": "1.24.13"} {
+		got, err := resolveVersion(goResolver, t.TempDir(), selector, &fakePrompter{confirm: true})
+		if err != nil || got != want {
+			t.Errorf("%s resolved to %q, %v; want %s", selector, got, err, want)
+		}
+	}
+}

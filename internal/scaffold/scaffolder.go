@@ -440,8 +440,10 @@ var agentInstallers = map[string]agentInstaller{
 }
 
 var bundledGoVersionCatalog = map[string]string{
-	"latest":      "1.26.3",
-	"1.25":        "1.25.13",
+	"latest":      "1.27.5",
+	"1.27":        "1.27.5",
+	"1.26":        "1.26.12",
+	"1.25":        "1.25.14",
 	"1.24":        "1.24.13",
 	"prefix:1.20": "1.20.14",
 }
