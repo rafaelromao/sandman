@@ -121,7 +121,7 @@ main() {
         fi
     ) || fail "checksum verification failed"
 
-    tar -xzf "${TEMP_DIR}/${ARCHIVE}" -C "$TEMP_DIR" || \
+    tar -xzf "${TEMP_DIR}/${ARCHIVE}" -C "$TEMP_DIR" sandman || \
         fail "could not extract ${ARCHIVE}"
     mkdir -p "$INSTALL_DIR"
     install -m 755 "${TEMP_DIR}/sandman" "${INSTALL_DIR}/sandman" || \

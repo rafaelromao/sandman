@@ -259,6 +259,32 @@ func TestInstallScriptDownloadsOnlyOverModernTLS(t *testing.T) {
 	}
 }
 
+func TestInstallScriptUnpacksOnlyTheBinary(t *testing.T) {
+	fixture := newInstallerFixture(t)
+	fixture.addRelease("v1.2.3", publishedMembers)
+
+	result := fixture.run("--version", "v1.2.3", "--install-dir", fixture.installDir)
+
+	fixture.requireInstalled(result, "v1.2.3")
+	if !slices.Contains(result.workFiles, "sandman") {
+		t.Errorf("no record of the unpacked binary in %q", result.workFiles)
+	}
+	for _, name := range publishedMembers {
+		if name != "sandman" && slices.Contains(result.workFiles, name) {
+			t.Errorf("installer also unpacked %s", name)
+		}
+	}
+}
+
+func TestInstallScriptRefusesAnArchiveWithoutTheBinary(t *testing.T) {
+	fixture := newInstallerFixture(t)
+	fixture.addRelease("v1.2.3", []string{"README.md"})
+
+	result := fixture.run("--version", "v1.2.3", "--install-dir", fixture.installDir)
+
+	fixture.requireRefused(result, "could not extract "+installerArchiveName("v1.2.3"))
+}
+
 // installerFixture runs install.sh the way the documentation does, piped into
 // sh, against releases on disk. It replaces curl and uname, so a run needs no
 // network and always sees Linux on amd64, and it records the commands that run.
@@ -276,6 +302,8 @@ type installerResult struct {
 	output string
 	// tempDir is the directory that the installer worked in, if it made one.
 	tempDir string
+	// workFiles are the names in tempDir when the binary was installed.
+	workFiles []string
 	// calls holds one line for each recorded command, with its arguments.
 	calls []string
 }
@@ -320,7 +348,7 @@ func newInstallerFixture(t *testing.T) *installerFixture {
 	for name, script := range map[string]string{
 		"tar":     `exec "$command" "$@"`,
 		"mkdir":   `exec "$command" "$@"`,
-		"install": `exec "$command" "$@"`,
+		"install": `ls -A "$(cat "$FIXTURE/temp-dir")" > "$FIXTURE/work-files"; exec "$command" "$@"`,
 		"mktemp":  `"$command" "$@" | tee "$FIXTURE/temp-dir"`,
 	} {
 		command, err := exec.LookPath(name)
@@ -420,7 +448,7 @@ func (f *installerFixture) limitPathTo(tools ...string) {
 
 func (f *installerFixture) run(args ...string) installerResult {
 	f.t.Helper()
-	for _, record := range []string{"calls", "temp-dir"} {
+	for _, record := range []string{"calls", "temp-dir", "work-files"} {
 		if err := os.RemoveAll(filepath.Join(f.root, record)); err != nil {
 			f.t.Fatal(err)
 		}
@@ -435,6 +463,9 @@ func (f *installerFixture) run(args ...string) installerResult {
 	}
 	if recorded, readErr := os.ReadFile(filepath.Join(f.root, "temp-dir")); readErr == nil {
 		result.tempDir = strings.TrimSpace(string(recorded))
+	}
+	if recorded, readErr := os.ReadFile(filepath.Join(f.root, "work-files")); readErr == nil {
+		result.workFiles = strings.Fields(string(recorded))
 	}
 	if result.tempDir != "" {
 		if _, statErr := os.Lstat(result.tempDir); !os.IsNotExist(statErr) {
