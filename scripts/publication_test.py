@@ -210,29 +210,30 @@ class PublicationTests(unittest.TestCase):
             (directory / 'checksums.txt').write_text(''.join(f'{digest}  {name}\n' for name in names))
             verify(directory, '1.0.0')
             (directory / names[0]).write_bytes(b'corrupt')
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ValueError, '^invalid checksum$'):
                 verify(directory, '1.0.0')
             (directory / names[0]).unlink()
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ValueError, '^unexpected assets$'):
                 verify(directory, '1.0.0')
 
-    def finalize(self, tmp, signed, published):
-        """Run finalization over a draft whose assets are the given files."""
-        workspace, draft = Path(tmp) / 'workspace', Path(tmp) / 'draft'
-        (workspace / 'dist').mkdir(parents=True)
-        draft.mkdir()
-        (workspace / 'dist' / 'checksums.txt').write_bytes(signed)
-        for name, content in published.items():
-            (draft / name).write_bytes(content)
-        gh = Path(tmp) / 'gh'
-        gh.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$1 $2" in\n"release download") cp "$DRAFT"/* "$5";;\nesac\n')
-        gh.chmod(0o755)
-        calls = Path(tmp) / 'calls'
-        environment = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], RELEASE_TAG='v1.0.0-rc.7',
-                           DRAFT=str(draft), CALLS=str(calls))
-        result = subprocess.run([sys.executable, str(Path(__file__).with_name('publication_finalize.py'))],
-                                cwd=workspace, env=environment, capture_output=True, text=True)
-        return result, calls.read_text().splitlines()
+    def finalize(self, flags, signed, published):
+        """Finalize a draft that holds the published files; return the result and the gh calls."""
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace, draft = Path(tmp) / 'workspace', Path(tmp) / 'draft'
+            (workspace / 'dist').mkdir(parents=True)
+            draft.mkdir()
+            if signed is not None:
+                (workspace / 'dist' / 'checksums.txt').write_bytes(signed)
+            for name, content in published.items():
+                (draft / name).write_bytes(content)
+            gh = Path(tmp) / 'gh'
+            gh.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$1 $2" in\n"release download") cp "$DRAFT"/* "$5";;\nesac\n')
+            gh.chmod(0o755)
+            calls = Path(tmp) / 'calls'
+            result = run_script('publication_finalize.py', flags, dict(
+                PATH=tmp + ':' + os.environ['PATH'], RELEASE_TAG='v1.0.0-rc.7',
+                DRAFT=str(draft), CALLS=str(calls)), cwd=workspace)
+            return result, calls.read_text().splitlines()
 
     @staticmethod
     def release_assets(content):
@@ -242,19 +243,33 @@ class PublicationTests(unittest.TestCase):
         digest = hashlib.sha256(content).hexdigest()
         return dict(assets, **{'checksums.txt': ''.join(f'{digest}  {name}\n' for name in assets).encode()})
 
-    def test_finalization_publishes_only_the_signed_checksums(self):
+    def test_finalization_publishes_a_signed_draft(self):
         built = self.release_assets(b'built')
-        publish = 'release edit v1.0.0-rc.7 --draft=false --prerelease=true'
-        with self.subTest('signed'), tempfile.TemporaryDirectory() as tmp:
-            result, calls = self.finalize(tmp, built['checksums.txt'], built)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls[-1], publish)
-        # Replaced assets that still match each other were never signed.
-        with self.subTest('replaced'), tempfile.TemporaryDirectory() as tmp:
-            result, calls = self.finalize(tmp, built['checksums.txt'], self.release_assets(b'replaced'))
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('unsigned checksums', result.stderr)
-            self.assertNotIn(publish, calls)
+        for flags in INTERPRETER_FLAGS:
+            with self.subTest(flags=flags):
+                result, calls = self.finalize(flags, built['checksums.txt'], built)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls[-1], 'release edit v1.0.0-rc.7 --draft=false --prerelease=true')
+
+    def test_finalization_refuses_each_condition_on_its_own(self):
+        built = self.release_assets(b'built')
+        signed = built['checksums.txt']
+        first = signed.splitlines(keepends=True)[0]
+        repeated, shortened = signed + first, signed.replace(first, b'')
+        for error, signed_file, changes in (
+            ('ValueError: duplicate checksum', repeated, {'checksums.txt': repeated}),
+            ('ValueError: incomplete artifacts', shortened, {'checksums.txt': shortened}),
+            ('ValueError: unexpected assets', signed, {'notes.txt': b'unlisted'}),
+            ('ValueError: invalid checksum', signed, {'sandman_1.0.0-rc.7_linux_amd64.tar.gz': b'corrupt'}),
+            # Replaced assets that still match each other were never signed.
+            ('ValueError: unsigned checksums', signed, self.release_assets(b'replaced')),
+            ("FileNotFoundError: [Errno 2] No such file or directory: 'dist/checksums.txt'", None, {}),
+        ):
+            for flags in INTERPRETER_FLAGS:
+                with self.subTest(error=error, flags=flags):
+                    result, calls = self.finalize(flags, signed_file, dict(built, **changes))
+                    self.assert_refused(result, error)
+                    self.assertEqual([call.split()[1] for call in calls], ['download'])
 
 
 if __name__ == '__main__':
