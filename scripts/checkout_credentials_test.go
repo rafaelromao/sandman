@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,8 @@ var credentialPersistingJobs = map[string]string{
 }
 
 // jobsPersistingCheckoutCredentials returns the sorted names of the jobs with
-// an actions/checkout step that does not set persist-credentials to false.
+// an actions/checkout step that does not set persist-credentials to an explicit
+// false.
 func jobsPersistingCheckoutCredentials(workflow []byte) ([]string, error) {
 	var parsed struct {
 		Jobs map[string]struct {
@@ -35,7 +37,9 @@ func jobsPersistingCheckoutCredentials(workflow []byte) ([]string, error) {
 	var jobs []string
 	for name, job := range parsed.Jobs {
 		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "actions/checkout@") && step.With["persist-credentials"] != "false" {
+			// GitHub ignores letter case in action names.
+			checkout := strings.HasPrefix(strings.ToLower(step.Uses), "actions/checkout@")
+			if checkout && step.With["persist-credentials"] != "false" {
 				jobs = append(jobs, name)
 				break
 			}
@@ -45,11 +49,29 @@ func jobsPersistingCheckoutCredentials(workflow []byte) ([]string, error) {
 	return jobs, nil
 }
 
+// checkoutCredentialFindings compares the jobs whose checkout keeps credentials
+// with the allowlist and returns what to fix, one message per job.
+func checkoutCredentialFindings(persisting []string, allowed map[string]string) []string {
+	var findings []string
+	for _, job := range persisting {
+		if allowed[job] == "" {
+			findings = append(findings, job+": set persist-credentials: false on actions/checkout, or add the job to credentialPersistingJobs with the reason it needs the token")
+		}
+	}
+	for _, job := range slices.Sorted(maps.Keys(allowed)) {
+		if !slices.Contains(persisting, job) {
+			findings = append(findings, job+": remove the job from credentialPersistingJobs, because it has no checkout that keeps credentials")
+		}
+	}
+	return findings
+}
+
 func TestCheckoutsDoNotPersistCredentials(t *testing.T) {
 	paths, err := filepath.Glob("../.github/workflows/*.y*ml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var persisting []string
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -60,10 +82,69 @@ func TestCheckoutsDoNotPersistCredentials(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 		for _, job := range jobs {
-			key := filepath.Base(path) + "/" + job
-			if credentialPersistingJobs[key] == "" {
-				t.Errorf("%s: set persist-credentials: false on actions/checkout, or add the job to credentialPersistingJobs with the reason it needs the token", key)
-			}
+			persisting = append(persisting, filepath.Base(path)+"/"+job)
 		}
+	}
+	for _, finding := range checkoutCredentialFindings(persisting, credentialPersistingJobs) {
+		t.Error(finding)
+	}
+}
+
+func TestCheckoutCredentialAllowlistMatchesThePersistingJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		persisting []string
+		allowed    map[string]string
+		want       []string
+	}{
+		{"explained job", []string{"a.yml/push"}, map[string]string{"a.yml/push": "pushes a tag"}, nil},
+		{"unlisted job", []string{"a.yml/build"}, nil, []string{"a.yml/build: set persist-credentials: false"}},
+		{"job without a reason", []string{"a.yml/push"}, map[string]string{"a.yml/push": ""}, []string{"a.yml/push: set persist-credentials: false"}},
+		{"entries that outlived their reason", nil, map[string]string{"b.yml/push": "pushes", "a.yml/push": "pushes"}, []string{"a.yml/push: remove", "b.yml/push: remove"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkoutCredentialFindings(tc.persisting, tc.allowed)
+			if !slices.EqualFunc(got, tc.want, strings.HasPrefix) {
+				t.Errorf("findings = %q, want prefixes %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestJobsPersistingCheckoutCredentials(t *testing.T) {
+	const safe = "{uses: actions/checkout@v7, with: {persist-credentials: false}}"
+	for _, tc := range []struct {
+		name  string
+		steps string
+		found bool
+	}{
+		{"no inputs", "[{uses: actions/checkout@v7}]", true},
+		{"other inputs only", "[{uses: actions/checkout@v7, with: {fetch-depth: 0}}]", true},
+		{"enabled", "[{uses: actions/checkout@v7, with: {persist-credentials: true}}]", true},
+		{"expression", "[{uses: actions/checkout@v7, with: {persist-credentials: '${{ inputs.push }}'}}]", true},
+		// An empty input turns persistence off, but the contract wants an
+		// explicit false.
+		{"empty value", "[{uses: actions/checkout@v7, with: {persist-credentials: }}]", true},
+		{"commented-out option", "\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n          # persist-credentials: false\n", true},
+		{"action name in another letter case", "[{uses: Actions/Checkout@v7}]", true},
+		{"second checkout", "[" + safe + ", {uses: actions/checkout@v7}]", true},
+		{"disabled", "[" + safe + "]", false},
+		{"disabled with a quoted value", "[{uses: actions/checkout@v7, with: {persist-credentials: 'false'}}]", false},
+		{"other steps", "[{uses: actions/setup-go@v7}, {run: make}]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workflow := "jobs:\n  called:\n    uses: ./.github/workflows/other.yml\n  job:\n    steps: " + tc.steps + "\n"
+			got, err := jobsPersistingCheckoutCredentials([]byte(workflow))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found {
+				want = []string{"job"}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("jobs = %q, want %q for\n%s", got, want, workflow)
+			}
+		})
 	}
 }
