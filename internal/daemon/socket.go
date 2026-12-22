@@ -37,10 +37,9 @@ func (s *ControlSocket) Broadcaster() *Broadcaster {
 }
 
 // Path returns the address the socket binds to. For long logical paths
-// the resolver maps to a short deterministic filesystem path under
-// /tmp so the bind always succeeds and consumers see a single
-// effective path on every host. For short paths Path returns the
-// logical path verbatim.
+// the resolver maps to a short deterministic path in the current user's
+// socket directory under /tmp. For short paths Path returns the logical
+// path verbatim.
 func (s *ControlSocket) Path() string {
 	return socketpath.Path(filepath.Join(s.dir, s.name))
 }
@@ -53,15 +52,9 @@ func (s *ControlSocket) Start() error {
 		return fmt.Errorf("chmod run dir: %w", err)
 	}
 
-	sockPath := s.Path()
-	_ = os.Remove(sockPath)
-	listener, err := net.Listen("unix", sockPath)
+	listener, err := socketpath.Listen(s.Path())
 	if err != nil {
 		return fmt.Errorf("create control socket: %w", err)
-	}
-	if err := os.Chmod(sockPath, 0o600); err != nil {
-		listener.Close()
-		return fmt.Errorf("chmod control socket: %w", err)
 	}
 	s.listener = listener
 

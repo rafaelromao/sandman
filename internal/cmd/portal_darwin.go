@@ -3,25 +3,23 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
-	"net"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 func resolvePortalPeerPID(sockPath string) (int, error) {
-	conn, err := net.DialTimeout("unix", sockPath, time.Second)
+	conn, err := socketpath.Dial(context.Background(), sockPath, time.Second)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
 
-	unixConn, ok := conn.(*net.UnixConn)
-	if !ok {
-		return 0, fmt.Errorf("connect to run socket: unexpected connection type")
-	}
-	raw, err := unixConn.SyscallConn()
+	raw, err := conn.SyscallConn()
 	if err != nil {
 		return 0, err
 	}
