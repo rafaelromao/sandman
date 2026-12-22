@@ -192,9 +192,9 @@ Use `sandman run --base-branch` to override `git.base_branch` for a single invoc
 Before each run, Sandman fetches `origin/<base>`, and new run worktrees start from
 that fetched remote-tracking branch. If the local base branch is checked out in
 one clean worktree, Sandman fast-forwards it with `git merge --ff-only`. A dirty
-or multiply checked-out base, or a base that is ahead of or diverged from origin,
-is left unchanged with a warning; Sandman never rewrites a checked-out base or
-resets a diverged local branch to origin.
+or multiply checked-out base, one with a leftover merge autostash, or one that is
+ahead of or diverged from origin is left unchanged with a warning; Sandman never
+rewrites a checked-out base or resets a diverged local branch to origin.
 
 Uncommitted changes inside a submodule do not count as dirty, so they do not stop
 the update; a submodule checked out at another commit than the recorded one does.

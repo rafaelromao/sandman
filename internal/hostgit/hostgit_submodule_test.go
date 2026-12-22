@@ -2,6 +2,7 @@ package hostgit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,8 +96,14 @@ func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
 // configuration asks Git to enter its submodule, and to start other work,
 // wherever it can. No Git process may work in the submodule. Only fetch and
 // worktree add may start another Git process at all, because they do it
-// without having changed the checkout or the branch it is on.
+// without having changed the checkout or the branch it is on. When a merge
+// autostash exists, checkout and reset also start one that saves it.
 func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
+	t.Run("clean", func(t *testing.T) { testFormsStartNoGitProcessInASubmodule(t, false) })
+	t.Run("with a merge autostash", func(t *testing.T) { testFormsStartNoGitProcessInASubmodule(t, true) })
+}
+
+func testFormsStartNoGitProcessInASubmodule(t *testing.T, autostash bool) {
 	f := newSubmoduleFixture(t)
 	for _, setting := range [][]string{
 		{"submodule.recurse", "true"},
@@ -161,16 +168,33 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 			// A changed file, which merge.autoStash would stash.
 			writeFile(t, gitmodules, readFile(t, gitmodules)+"# changed\n")
 		}
-		worktrees := tracedGitWorktrees(t, Command(f.repo, args...))
-		if slices.Contains(worktrees, realPath(t, f.sm)) {
-			t.Errorf("git %s started a Git process in the submodule", strings.Join(args, " "))
-		}
 		name := strings.Join(args, " ")
-		if len(worktrees) != 1 && args[0] != "fetch" && !strings.HasPrefix(name, "worktree add ") {
-			t.Errorf("git %s started %d more Git processes", name, len(worktrees)-1)
+		want := 1
+		if autostash {
+			f.leaveMergeAutostash(t, f.repo)
+			if args[0] == "-C" {
+				f.leaveMergeAutostash(t, worktree)
+			}
+			if args[0] == "checkout" || strings.Contains(name, "reset ") {
+				want = 2
+			}
+		}
+		cmd := Command(f.repo, args...)
+		if autostash && args[0] == "merge" {
+			if !errors.Is(cmd.Err, ErrMergeAutostash) {
+				t.Errorf("git %s: error %v, want %v", name, cmd.Err, ErrMergeAutostash)
+			}
+		} else {
+			worktrees := tracedGitWorktrees(t, cmd)
+			if slices.Contains(worktrees, realPath(t, f.sm)) {
+				t.Errorf("git %s started a Git process in the submodule", name)
+			}
+			if len(worktrees) != want && args[0] != "fetch" && !strings.HasPrefix(name, "worktree add ") {
+				t.Errorf("git %s ran as %d Git processes, want %d", name, len(worktrees), want)
+			}
 		}
 		for _, form := range forms {
-			if strings.Contains(" "+strings.Join(args, " ")+" ", " "+strings.Join(form.args, " ")+" ") {
+			if strings.Contains(" "+name+" ", " "+strings.Join(form.args, " ")+" ") {
 				exercised[strings.Join(form.args, " ")] = true
 			}
 		}
@@ -181,6 +205,64 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 			t.Errorf("no case runs the form %q", name)
 		}
 	}
+}
+
+// `git merge` applies a merge autostash that is already there, whatever its
+// options say, by starting `git stash apply`. That starts `git status` inside
+// each populated submodule.
+func TestCommandRefusesAFastForwardWithAMergeAutostash(t *testing.T) {
+	f := newSubmoduleFixture(t)
+	git(t, f.repo, "config", "submodule.sm.ignore", "none")
+	git(t, f.upstream, "commit", "-q", "--allow-empty", "-m", "incoming")
+	git(t, f.repo, "fetch", "-q", "origin")
+	before := gitOutput(t, f.repo, "rev-parse", "HEAD")
+
+	f.statDirty(t, 1)
+	f.leaveMergeAutostash(t, f.repo)
+	f.requirePlainGitRunsSubmoduleHook(t, "merge", "--ff-only", "--no-autostash", "origin/main")
+	git(t, f.repo, "reset", "-q", "--hard", before)
+	f.clearMarkers(t)
+
+	f.statDirty(t, 2)
+	f.leaveMergeAutostash(t, f.repo)
+	for _, cmd := range []*exec.Cmd{
+		Command(f.repo, "merge", "--ff-only", "origin/main"),
+		Command("", "-C", f.repo, "merge", "--ff-only", "origin/main"),
+		CommandContext(t.Context(), f.repo, "merge", "--ff-only", "origin/main"),
+	} {
+		if err := cmd.Run(); !errors.Is(err, ErrMergeAutostash) {
+			t.Errorf("%q: error %v, want %v", cmd.Args, err, ErrMergeAutostash)
+		}
+	}
+	f.assertNoSubmoduleHookRan(t)
+	if after := gitOutput(t, f.repo, "rev-parse", "HEAD"); after != before {
+		t.Errorf("HEAD = %s, want it left at %s", after, before)
+	}
+
+	// The autostash belongs to one worktree and stops no fast-forward in another.
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, f.repo, "worktree", "add", "-q", "-b", "linked", linked)
+	if out, err := Command(linked, "merge", "--ff-only", "origin/main").CombinedOutput(); err != nil {
+		t.Errorf("fast-forward in another worktree: %v\n%s", err, out)
+	}
+
+	// What the error tells the user to do keeps the changes and clears the way.
+	git(t, f.repo, "merge", "--quit")
+	if out, err := Command(f.repo, "merge", "--ff-only", "origin/main").CombinedOutput(); err != nil {
+		t.Errorf("fast-forward after git merge --quit: %v\n%s", err, out)
+	}
+	if stashes := gitOutput(t, f.repo, "stash", "list"); !strings.Contains(stashes, "autostash") {
+		t.Errorf("stash list = %q, want the autostash", stashes)
+	}
+}
+
+// leaveMergeAutostash leaves a merge autostash in the worktree at dir, as an
+// interrupted merge does. It holds no change, so the worktree stays clean.
+func (f submoduleFixture) leaveMergeAutostash(t *testing.T, dir string) {
+	t.Helper()
+	index := gitOutput(t, dir, "commit-tree", "-p", "HEAD", "-m", "index", "HEAD^{tree}")
+	stash := gitOutput(t, dir, "commit-tree", "-p", "HEAD", "-p", index, "-m", "autostash", "HEAD^{tree}")
+	writeFile(t, gitOutput(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_AUTOSTASH"), stash+"\n")
 }
 
 // tracedGitWorktrees runs cmd and returns the worktree of each Git process it

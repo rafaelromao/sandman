@@ -122,6 +122,47 @@ func TestReconcileWorktreeToPRHeadRunsNoSubmoduleHook(t *testing.T) {
 	}
 }
 
+// `git merge` applies a merge autostash that is already there, whatever its
+// options say, and that starts `git status` inside each populated submodule.
+func TestReconcileWorktreeToPRHeadRefusesAMergeAutostash(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		name := "submodule"
+		if embedded {
+			name = "embedded repository"
+		}
+		t.Run(name, func(t *testing.T) {
+			workDir := testenv.MkdirShort(t, "sm-pr-head-autostash-")
+			initGitRepo(t, workDir)
+			hook := plantSubmoduleHook(t, workDir, embedded)
+			remoteHead := pushNewerPRHead(t, workDir)
+			before := strings.TrimSpace(runGit(t, workDir, "rev-parse", "HEAD"))
+			index := strings.TrimSpace(runGit(t, workDir, "commit-tree", "-p", "HEAD", "-m", "index", "HEAD^{tree}"))
+			stash := strings.TrimSpace(runGit(t, workDir, "commit-tree", "-p", "HEAD", "-p", index, "-m", "autostash", "HEAD^{tree}"))
+			leaveAutostash := func() {
+				if err := os.WriteFile(filepath.Join(workDir, ".git", "MERGE_AUTOSTASH"), []byte(stash+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runGit(t, workDir, "fetch", "-q", "origin")
+			leaveAutostash()
+			hook.requirePlainGitRunsHook(t, workDir, []string{"merge", "--ff-only", "--no-autostash", remoteHead})
+			runGit(t, workDir, "reset", "-q", "--hard", before)
+			_ = os.Remove(hook.marker)
+			leaveAutostash()
+			hook.statDirty(t)
+
+			_, moved, err := reconcileWorktreeToPRHead(context.Background(), workDir, gateTestBranch, 592, remoteHead)
+			if err == nil || moved || !strings.Contains(err.Error(), "merge autostash") || !strings.Contains(err.Error(), "git merge --quit") {
+				t.Errorf("reconcile = moved %v, %v; want it refused, naming the merge autostash and what to do about it", moved, err)
+			}
+			hook.assertDidNotRun(t)
+			if after := strings.TrimSpace(runGit(t, workDir, "rev-parse", "HEAD")); after != before {
+				t.Errorf("HEAD = %s, want it left at %s", after, before)
+			}
+		})
+	}
+}
+
 // Uncommitted changes inside a submodule do not keep a worktree from being
 // reconciled to its pull request's head, and stay as they were. A submodule at
 // another commit than the recorded one still does.

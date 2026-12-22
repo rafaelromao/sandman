@@ -67,11 +67,16 @@ type form struct {
 	// names need no lookup. That keeps most of Sandman's commands to one Git
 	// process. Nil means it can start a hook.
 	startsNoHook func(rest []string) bool
+	// refuse returns why the command must not run in the worktree a command in
+	// dir works in, after the -C options in directories. It covers what no
+	// option prevents. Nil means nothing stops the command.
+	refuse func(ctx context.Context, dir string, directories []string) error
 }
 
 // forms lists every command Sandman runs on the host. Before adding one, show
 // that it starts no Git process inside a submodule, in another worktree, or
-// after it has switched branches or written files.
+// after it has switched branches or written files, whatever the configuration
+// says and whichever files another command left in the Git directory.
 // TestFormsStartNoGitProcessInASubmodule covers the first and the last.
 //
 //   - checkout: its report of local changes checks each populated submodule
@@ -85,7 +90,9 @@ type form struct {
 //   - merge: after writing the files it starts maintenance, and its summary
 //     reads their old contents, which can start a fetch. An autostash starts
 //     `git status` inside each populated submodule. branch.<name>.mergeOptions
-//     overrides merge.stat and merge.autoStash, but not these options.
+//     overrides merge.stat and merge.autoStash, but not these options. An
+//     autostash that is already there is applied whatever the options say, so
+//     the form is refused then.
 //   - rm: without -f it starts `git status` inside each matching submodule.
 //     The caller checks what -f no longer does.
 //   - worktree add: it checks the branch out in the new worktree, whose
@@ -101,7 +108,7 @@ var forms = []form{
 	{args: []string{"config"}, startsNoHook: always},
 	{args: []string{"diff"}, options: []string{"--ignore-submodules=dirty"}},
 	{args: []string{"fetch"}},
-	{args: []string{"merge", "--ff-only"}, config: []string{"-c", "maintenance.auto=false"}, options: []string{"--no-stat", "--no-autostash"}},
+	{args: []string{"merge", "--ff-only"}, config: []string{"-c", "maintenance.auto=false"}, options: []string{"--no-stat", "--no-autostash"}, refuse: mergeAutostash},
 	{args: []string{"merge-base", "--is-ancestor"}},
 	{args: []string{"remote", "get-url"}, startsNoHook: always},
 	{args: []string{"reset", "--hard", "--no-recurse-submodules"}},
@@ -116,6 +123,24 @@ var forms = []form{
 }
 
 func always([]string) bool { return true }
+
+// ErrMergeAutostash is the error of a fast-forward in a worktree that has a
+// merge autostash, which an interrupted merge can leave behind.
+var ErrMergeAutostash = errors.New("a merge autostash is left in this checkout; finish the merge, or run `git merge --quit` there to move the autostash to the stash list")
+
+// mergeAutostash returns ErrMergeAutostash when the worktree has a merge
+// autostash. Reading one ref starts no other Git process.
+func mergeAutostash(ctx context.Context, dir string, directories []string) error {
+	_, err := lookUp(ctx, dir, directories, "rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH")
+	switch {
+	case err == nil:
+		return ErrMergeAutostash
+	case errors.Is(err, errNotFound):
+		return nil
+	default:
+		return fmt.Errorf("hostgit: look for a merge autostash: %w", err)
+	}
+}
 
 // namesNoObject reports whether rev-parse only prints paths or resolves refs.
 // Any other name, such as <ref>^{commit}, makes Git read an object. In a
@@ -159,8 +184,8 @@ const hookDisabledEnv = "SANDMAN_HOSTGIT_HOOK_ENABLED"
 // reads the hook names configured for dir when it is called
 // and disables each one with hook.<name>.enabled=false.
 //
-// The command it returns fails to start when args match none of the forms or
-// when the hook names cannot be read.
+// The command it returns fails to start when args match none of the forms,
+// when the form refuses the worktree, or when the hook names cannot be read.
 func Command(dir string, args ...string) *exec.Cmd {
 	full, err := commandArgs(context.Background(), dir, args)
 	return finish(exec.Command("git", full...), dir, err)
@@ -202,6 +227,9 @@ func commandArgs(ctx context.Context, dir string, args []string) ([]string, erro
 	if f.startsNoHook == nil || !f.startsNoHook(rest) {
 		names, err = configuredHookNames(ctx, dir, directories)
 	}
+	if err == nil && f.refuse != nil {
+		err = f.refuse(ctx, dir, directories)
+	}
 	out := slices.Clone(hardening)
 	for _, name := range names {
 		out = append(out, "--config-env=hook."+name+".enabled="+hookDisabledEnv)
@@ -213,22 +241,15 @@ func commandArgs(ctx context.Context, dir string, args []string) ([]string, erro
 // configuration a command in dir reads, after the -C options in directories.
 // Git itself reads it, so it follows the same includes as the command.
 func configuredHookNames(ctx context.Context, dir string, directories []string) ([]string, error) {
-	query := slices.Concat(hardening, directories, []string{"config", "-z", "--name-only", "--get-regexp", `^hook\..*\.(command|event)$`})
-	cmd := exec.CommandContext(ctx, "git", query...)
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return nil, nil // no such key
+	out, err := lookUp(ctx, dir, directories, "config", "-z", "--name-only", "--get-regexp", `^hook\..*\.(command|event)$`)
+	if errors.Is(err, errNotFound) {
+		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("hostgit: read the names of the configured hooks: %w\n%s", err, bytes.TrimSpace(stderr.Bytes()))
+		return nil, fmt.Errorf("hostgit: read the names of the configured hooks: %w", err)
 	}
 	var names []string
-	for _, key := range strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }) {
+	for _, key := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
 		name := strings.TrimPrefix(key, "hook.")
 		name = name[:strings.LastIndexByte(name, '.')]
 		if !slices.Contains(names, name) {
@@ -236,4 +257,26 @@ func configuredHookNames(ctx context.Context, dir string, directories []string) 
 		}
 	}
 	return names, nil
+}
+
+var errNotFound = errors.New("not found")
+
+// lookUp runs a Git command that only reads, where a command in dir runs after
+// the -C options in directories, and returns its output. Exit status 1 is how
+// Git reports that there is no such key or ref; lookUp returns errNotFound.
+func lookUp(ctx context.Context, dir string, directories []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(hardening, directories, args)...)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", errNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w\n%s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return string(out), nil
 }

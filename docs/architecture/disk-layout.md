@@ -201,10 +201,11 @@ The following artefacts do **not** live under `<repo>/.sandman/` and are documen
 Base branch refs are not Sandman artifacts. Before a run, Sandman fetches
 `origin/<base>` and creates new run worktrees from that remote-tracking ref. A
 checked-out base branch is fast-forwarded only through `git merge --ff-only`
-when its sole worktree is clean. Dirty or multiply checked-out branches and
-branches ahead of or diverged from origin are left unchanged and reported with a
-warning. Sandman never rewrites a checked-out base branch or resets a diverged
-local base branch to origin.
+when its sole worktree is clean. Dirty or multiply checked-out branches, a
+branch whose worktree has a leftover merge autostash, and branches ahead of or
+diverged from origin are left unchanged and reported with a warning. Sandman
+never rewrites a checked-out base branch or resets a diverged local base branch
+to origin.
 
 ## Upgrades
 

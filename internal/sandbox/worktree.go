@@ -496,6 +496,10 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			if revErr == nil && currentHash == remoteHash {
 				return nil
 			}
+			if errors.Is(err, hostgit.ErrMergeAutostash) {
+				warn(err.Error())
+				return nil
+			}
 			// The status above does not show an untracked file inside a
 			// submodule, but Git refuses to overwrite one.
 			if revErr == nil && currentHash == localHash && strings.Contains(string(out), "untracked working tree files would be") {

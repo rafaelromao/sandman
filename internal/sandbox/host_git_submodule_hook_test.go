@@ -145,6 +145,43 @@ func TestSyncBaseBranchRunsNoSubmoduleHook(t *testing.T) {
 	}
 }
 
+// `git merge` applies a merge autostash that is already there, whatever its
+// options say, and that starts `git status` inside each populated submodule.
+// An agent can leave one, so base sync does not fast-forward past it.
+func TestSyncBaseBranchLeavesBaseWithAMergeAutostashAndWarns(t *testing.T) {
+	seedDir, localDir := cloneWithSubmodule(t)
+	sm := plantSubmoduleHook(t, filepath.Join(localDir, "sm"))
+	commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
+	runGit(t, seedDir, "push", "origin", "main")
+	before := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD"))
+	index := strings.TrimSpace(runGit(t, localDir, "commit-tree", "-p", "HEAD", "-m", "index", "HEAD^{tree}"))
+	stash := strings.TrimSpace(runGit(t, localDir, "commit-tree", "-p", "HEAD", "-p", index, "-m", "autostash", "HEAD^{tree}"))
+	leaveAutostash := func() {
+		if err := os.WriteFile(filepath.Join(localDir, ".git", "MERGE_AUTOSTASH"), []byte(stash+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, localDir, "fetch", "-q", "origin")
+	leaveAutostash()
+	sm.requirePlainGitRunsSubmoduleHook(t, localDir, []string{"merge", "--ff-only", "--no-autostash", "origin/main"})
+	runGit(t, localDir, "reset", "-q", "--hard", before)
+	_ = os.Remove(filepath.Join(sm.markers, "submodule-hook"))
+	leaveAutostash()
+	sm.statDirty(t)
+
+	var warnings strings.Builder
+	if err := SyncBaseBranchWithLog(localDir, "main", &warnings); err != nil {
+		t.Fatalf("sync base branch: %v", err)
+	}
+	sm.assertHookDidNotRun(t)
+	if after := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD")); after != before {
+		t.Errorf("base = %s, want it left at %s", after, before)
+	}
+	if got := warnings.String(); !strings.Contains(got, "merge autostash") || !strings.Contains(got, "git merge --quit") {
+		t.Errorf("warnings = %q, want the merge autostash and what to do about it", got)
+	}
+}
+
 // Uncommitted changes inside a submodule do not keep a checked-out base branch
 // from fast-forwarding, and the fast-forward leaves them alone, also when it
 // only removes the submodule.

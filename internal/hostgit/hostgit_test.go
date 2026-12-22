@@ -104,6 +104,17 @@ func TestCommandRefusesToRunWhenTheHookNamesCannotBeRead(t *testing.T) {
 	}
 }
 
+// Outside a repository Git reads its configuration but no ref.
+func TestCommandRefusesAFastForwardWhenItCannotLookForAMergeAutostash(t *testing.T) {
+	cmd := Command(t.TempDir(), "merge", "--ff-only", "main")
+	if err := cmd.Run(); err == nil || !strings.Contains(err.Error(), "look for a merge autostash") || !strings.Contains(err.Error(), "\nfatal: not a git repository") {
+		t.Fatalf("Run = %v, want the failed lookup with Git's error on a line of its own", err)
+	}
+	if cmd.Process != nil {
+		t.Fatal("the command started")
+	}
+}
+
 func TestCommandWithEmptyDirKeepsCurrentDirectory(t *testing.T) {
 	cmd := Command("", "rev-parse", "--show-toplevel")
 
