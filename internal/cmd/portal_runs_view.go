@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/runid"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 type portalEvent struct {
@@ -2672,7 +2674,7 @@ func (v *portalRunsView) isSocketAlive(socketPath string) bool {
 	if socketPath == "" {
 		return false
 	}
-	conn, err := net.DialTimeout("unix", socketPath, portalSocketProbeTimeout)
+	conn, err := socketpath.Dial(context.Background(), socketPath, portalSocketProbeTimeout)
 	if err != nil {
 		return false
 	}
@@ -2982,7 +2984,7 @@ func (v *portalRunsView) readPortalTextFile(path string) string {
 }
 
 func (v *portalRunsView) readPortalSocketOutput(sockPath string) string {
-	conn, err := net.DialTimeout("unix", sockPath, portalReadTimeout)
+	conn, err := socketpath.Dial(context.Background(), sockPath, portalReadTimeout)
 	if err != nil {
 		logPortalViewDegrade("dial-socket:"+sockPath, "dial live socket %q: %v", sockPath, err)
 		return ""

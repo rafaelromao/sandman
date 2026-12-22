@@ -3,7 +3,6 @@ package batch
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"reflect"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 	"github.com/rafaelromao/sandman/internal/reviewquota"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -388,7 +388,7 @@ func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *test
 		if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		listener, err := net.Listen("unix", layout.ReviewSocketPath())
+		listener, err := socketpath.Listen(layout.ReviewSocketPath())
 		if err != nil {
 			t.Fatal(err)
 		}
