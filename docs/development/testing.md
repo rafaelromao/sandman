@@ -39,14 +39,15 @@ the toolchain in `.go-version`, the one CI installs, whichever newer Go is on
 `PATH`. `gofmt` output and the standard library that govulncheck judges change
 between Go releases, so a newer Go could flag or rewrite files that CI accepts, or
 report vulnerabilities that the pinned toolchain does not have. `build-check`,
-`vet`, `contracts` and `test` still use the Go on `PATH`.
+`vet`, `contracts` and `test` use the Go on `PATH`, or the `go.mod` toolchain when
+that Go is older.
 
 Go downloads the pinned toolchain the first time one of these commands needs it.
 If the toolchain is unavailable, for example offline, they fail instead of using
-another Go. To see the cause, run:
+another Go. The security check hides Go's own error; to see it, run:
 
 ```bash
-GOTOOLCHAIN="go$(cat .go-version)" go version
+GO111MODULE=on GOTOOLCHAIN="go$(cat .go-version)" go version
 ```
 
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.

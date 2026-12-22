@@ -27,6 +27,17 @@ class WorkspaceCase(unittest.TestCase):
         self.addCleanup(self.workspace.close)
         self.workspace.commit("README.md", "fixture\n")
 
+    def unavailable_toolchains(self):
+        """Put the fixture in each state where the pinned toolchain cannot be used, with only that cause."""
+        version_file = self.workspace.repo / ".go-version"
+        self.workspace.configure_go(NEWER_GO, available=())
+        yield "not downloaded"
+        self.workspace.configure_go(NEWER_GO)
+        version_file.write_text(f"{PINNED_GO} or later\n")
+        yield "malformed version"
+        version_file.unlink()
+        yield "no version file"
+
 
 class GateTest(WorkspaceCase):
     def test_gate_scans_full_history_with_fixed_arguments(self):
@@ -129,15 +140,8 @@ class GateTest(WorkspaceCase):
                     self.assertEqual(self.workspace.scanned_libraries()[-1], f"go{PINNED_GO}")
 
     def test_an_unavailable_toolchain_is_named_instead_of_reported_as_a_vulnerability(self):
-        version_file = self.workspace.repo / ".go-version"
-        cases = {
-            "not downloaded": lambda: self.workspace.configure_go(NEWER_GO, available=()),
-            "malformed version": lambda: version_file.write_text("1.90.2 or later\n"),
-            "no version file": version_file.unlink,
-        }
-        for name, break_toolchain in cases.items():
-            with self.subTest(name):
-                break_toolchain()
+        for cause in self.unavailable_toolchains():
+            with self.subTest(cause):
                 scans = len(self.workspace.scanner_calls())
                 result = self.workspace.run()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -284,15 +288,15 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
         self.assertEqual(self.workspace.gofmt_calls(), [f"{PINNED_GO} -w ."])
 
     def test_formatting_fails_when_the_pinned_toolchain_is_unavailable(self):
-        self.workspace.configure_go(NEWER_GO, available=())
-        for target in ("fmt", "fmt-check"):
-            with self.subTest(target):
-                result = self.make(target)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"go{PINNED_GO}: toolchain not available", result.stderr)
-                # An empty GOROOT would make the shell look for a distribution's /bin/gofmt.
-                self.assertNotIn("/bin/gofmt", result.stderr)
-                self.assertEqual(self.workspace.gofmt_calls(), [], "no other gofmt may stand in")
+        for cause in self.unavailable_toolchains():
+            for target in ("fmt", "fmt-check"):
+                with self.subTest(target, cause=cause):
+                    result = self.make(target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("toolchain not available", result.stderr)
+                    # An empty GOROOT would make the shell look for a distribution's /bin/gofmt.
+                    self.assertNotIn("/bin/gofmt", result.stderr)
+                    self.assertEqual(self.workspace.gofmt_calls(), [], "no other gofmt may stand in")
 
     def test_make_variables_cannot_narrow_the_gate(self):
         self.workspace.configure_gitleaks(exit=0, report="[]")
