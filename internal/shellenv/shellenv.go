@@ -12,6 +12,7 @@ package shellenv
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -26,6 +27,58 @@ func ValidateKey(key string) error {
 		return &InvalidKeyError{Keys: []string{key}}
 	}
 	return nil
+}
+
+// helperPrefix starts the name of every variable Forward hands a value over in.
+const helperPrefix = "SANDMAN_AGENT_ENV_"
+
+// Forward returns a shell command string that exports every entry in env and
+// then runs cmd, without holding any of the values: it reads each one from a
+// helper variable. environ holds those helpers as NAME=value entries for the
+// environment of the process that runs the command, and only their names may
+// appear on a command line. When env is empty, cmd is returned unchanged with
+// no helpers. If any key fails validation, Forward returns no command and a
+// *InvalidKeyError listing every rejected key.
+//
+// Helpers are used, instead of setting each entry under its own name, so that
+// the export comes last: a login profile, a container image or the shell's own
+// startup (PWD, IFS) cannot replace an entry, and an entry such as HOME or
+// PATH does not affect the programs that only pass it on. The command removes
+// the helpers before cmd runs. A helper that was lost on the way stops the
+// shell with an error that names it, so cmd never runs with a silently empty
+// value.
+func Forward(env map[string]string, cmd string) (command string, environ []string, err error) {
+	if len(env) == 0 {
+		return cmd, nil, nil
+	}
+	keys := make([]string, 0, len(env))
+	var bad []string
+	for k := range env {
+		if validKeyPattern.MatchString(k) {
+			keys = append(keys, k)
+		} else {
+			bad = append(bad, k)
+		}
+	}
+	if len(bad) > 0 {
+		return "", nil, &InvalidKeyError{Keys: bad}
+	}
+	sort.Strings(keys)
+	// A helper must not have the name of an entry, or one would replace the
+	// other.
+	prefix := helperPrefix
+	for slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, prefix) }) {
+		prefix += "_"
+	}
+	var exports, unset strings.Builder
+	unset.WriteString("unset")
+	for _, k := range keys {
+		helper := prefix + k
+		exports.WriteString("export " + k + `="${` + helper + `?}"; `)
+		unset.WriteString(" " + helper)
+		environ = append(environ, helper+"="+env[k])
+	}
+	return exports.String() + unset.String() + "; " + cmd, environ, nil
 }
 
 // Build returns a shell command string that exports every entry in env (sorted

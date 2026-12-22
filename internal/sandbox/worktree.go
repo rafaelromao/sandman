@@ -15,6 +15,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/shellenv"
 )
 
 // WorktreeSandbox provides isolation via git worktree only.
@@ -775,12 +776,23 @@ func (s *WorktreeSandbox) Exec(ctx context.Context, command string, stdout, stde
 
 // ExecWithStart notifies the caller once the local launcher has spawned.
 func (s *WorktreeSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
+	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, started)
+}
+
+// ExecWithEnv runs command in the worktree with env; see EnvExecutor.
+func (s *WorktreeSandbox) ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, started func()) error {
 	guardDir, err := s.AgentGitGuardPath()
 	if err != nil {
 		return fmt.Errorf("%w: prepare agent Git guard: %w", ErrExecNotStarted, err)
 	}
+	command, environ, err := shellenv.Forward(env, command)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrExecNotStarted, err)
+	}
 	cmd := exec.Command("sh", "-c", guardedAgentShellCommand(guardDir), "_", command)
 	cmd.Dir = s.workDir
+	// Environ, unlike os.Environ, carries the PWD of cmd.Dir.
+	cmd.Env = append(cmd.Environ(), environ...)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -796,7 +808,9 @@ func (s *WorktreeSandbox) ExecWithStart(ctx context.Context, command string, std
 	s.cmd = cmd
 	s.processWrapper = newProcessWrapper(cmd)
 	s.mu.Unlock()
-	started()
+	if started != nil {
+		started()
+	}
 
 	if contextErr, _ := waitCmd(ctx, cmd, s.processWrapper, nil); contextErr != nil {
 		return fmt.Errorf("exec: %w", contextErr)
