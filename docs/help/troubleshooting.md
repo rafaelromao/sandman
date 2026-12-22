@@ -42,6 +42,14 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 - Confirm `keychain_auth: false` on the active agent preset. **Keychain auth is explicitly rejected in container mode** — see [Agent Compatibility > Container auth model](../usage/agent-compatibility.md#container-auth-model).
 - `scaffold metadata drift: Dockerfile installed-agents [...] does not include agent "claude"` means the run's agent is not installed in the image. Re-run `sandman init --install-agents opencode,claude` (list every agent the image should install), or add the agent's install line and list it in the `# sandman installed-agents:` header (see [Scaffolding > Agents in the image](../usage/scaffolding.md#agents-in-the-image)).
 
+## A run stops with `SANDMAN_AGENT_ENV_…: parameter not set`
+
+The agent never started. The run log shows this line from the shell, with the name of one of the agent's variables after `SANDMAN_AGENT_ENV_`; some shells print `parameter null or not set`.
+
+Sandman passes the variables of an agent, those in `agents.<preset>.env` and those the preset sets itself, through the process environment, and to a container by name only. Something between Sandman and the agent removed them, usually a `docker` or `podman` wrapper that clears its environment, such as a script that calls `sudo docker`.
+
+Let the wrapper keep the variables whose names start with `SANDMAN_AGENT_ENV_`, or make the container runtime work without the wrapper. See [Container mode refuses to start](#container-mode-refuses-to-start) for the runtime checks.
+
 ## Claude Code runs fail in containers
 
 - `--dangerously-skip-permissions cannot be used with root/sudo privileges`: podman runs the agent as root. The `claude` preset exports `IS_SANDBOX=1` for this check; if your Claude Code version still refuses, switch to the pre-approved-tools command in [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
@@ -65,7 +73,7 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
            CLAUDE_CODE_OAUTH_TOKEN: sk-ant-oat01-...
      ```
 
-  `.sandman/` is gitignored and Sandman writes the config with owner-only permissions, but treat the file as a secret. The token is exported on the agent's command line and is visible to `ps` on the host during a run. When it expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
+  `.sandman/` is gitignored and Sandman writes the config with owner-only permissions, but treat the file as a secret. The token stays off command lines: the container receives it by name only. When it expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
 - `Failed to authenticate: OAuth session expired and could not be refreshed`, and the run stops with reason `AGENT_AUTHENTICATION`: another copy of your subscription sign-in (the host's Claude Code, or a container of another batch) refreshed first and spent the refresh token this copy held. Export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman so containers need no refresh, or sign in again with `claude` and `/login`; then resume with `sandman run --continue`. See [Agent Compatibility > Authentication](../usage/agent-compatibility.md#authentication).
 - `⚠ Sandbox disabled: sandbox is enabled but dependencies are missing: bubblewrap (bwrap) not installed, socat not installed` at the top of every run: your `~/.claude/settings.json` enables Claude Code's own sandbox, and the image lacks its tools. The container already isolates the run, so this is harmless; add `bubblewrap socat` to the Dockerfile's `apt-get install` line to enable it anyway.
 - `Permission denied: Bash` with `This Bash command contains multiple operations`: a Claude Code safety check that still applies in bypass mode to some compound commands. The agent normally retries with simpler commands; nothing to fix in Sandman.

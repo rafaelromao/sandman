@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -302,6 +303,7 @@ func TestClaudeUsageLimitLine(t *testing.T) {
 type claudeLaunch struct {
 	command  string
 	commands []string
+	envs     []map[string]string
 	status   string
 	result   AgentRunResult
 	runLog   string
@@ -327,6 +329,7 @@ func runClaudeLaunch(t *testing.T, configure func(*AgentRun), results ...opencod
 	result := run.Run(context.Background(), &spyRenderer{result: "task"}, agent.Command, prompt.RenderConfig{})
 	launch := claudeLaunch{status: result.Status, result: result, root: root}
 	launch.commands = sb.commands
+	launch.envs = sb.envs
 	if len(sb.commands) > 0 {
 		launch.command = sb.commands[len(sb.commands)-1]
 	}
@@ -337,7 +340,12 @@ func runClaudeLaunch(t *testing.T, configure func(*AgentRun), results ...opencod
 }
 
 func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
-	const env = "export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1; export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0; export DISABLE_AUTOUPDATER=1; export IS_SANDBOX=1; "
+	wantEnv := map[string]string{
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS":     "0",
+		"DISABLE_AUTOUPDATER":                      "1",
+		"IS_SANDBOX":                               "1",
+	}
 	skip := true
 	noSkip := false
 	ok := opencodeExecResult{stdout: `{"type":"system","subtype":"init","session_id":"abc"}` + "\n" + `{"type":"result","subtype":"success","is_error":false,"result":"SMOKE_OK"}` + "\n"}
@@ -352,7 +360,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.model = "sonnet"
 				r.dangerouslySkipPermissions = &skip
 			},
-			want: env + `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' --model 'sonnet' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' --model 'sonnet' < ".sandman/task.md"`,
 		},
 		{
 			name: "await re-entry without a recorded session starts fresh",
@@ -363,14 +371,14 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.previousBatchID = "batch-0"
 				r.previousRunID = "run-0"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' --model 'sonnet' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' --model 'sonnet' < ".sandman/task.md"`,
 		},
 		{
 			name: "worktree launch keeps permission prompts",
 			configure: func(r *AgentRun) {
 				r.dangerouslySkipPermissions = &noSkip
 			},
-			want: env + `claude -p --output-format stream-json --verbose --name 'Sandman run-1: ' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --name 'Sandman run-1: ' < ".sandman/task.md"`,
 		},
 		{
 			name: "repair launch may edit only .sandman",
@@ -378,7 +386,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.dangerouslySkipPermissions = &noSkip
 				r.editScope = ".sandman"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk --name 'Sandman run-1: ' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk --name 'Sandman run-1: ' < ".sandman/task.md"`,
 		},
 		{
 			name: "skipped permissions need no edit scope",
@@ -386,7 +394,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.dangerouslySkipPermissions = &skip
 				r.editScope = ".sandman"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --dangerously-skip-permissions --name 'Sandman run-1: ' < ".sandman/task.md"`,
 		},
 		{
 			name: "configured permission mode replaces skipped permissions",
@@ -399,7 +407,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.previousBatchID = "batch-0"
 				r.previousRunID = "run-0"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --permission-mode 'acceptEdits' --name 'Sandman run-1: ' --model 'sonnet' --effort 'high' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --permission-mode 'acceptEdits' --name 'Sandman run-1: ' --model 'sonnet' --effort 'high' < ".sandman/task.md"`,
 		},
 		{
 			name: "configured permission mode applies to worktree launches",
@@ -407,7 +415,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.dangerouslySkipPermissions = &noSkip
 				r.permissionMode = "dontAsk"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --permission-mode 'dontAsk' --name 'Sandman run-1: ' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --permission-mode 'dontAsk' --name 'Sandman run-1: ' < ".sandman/task.md"`,
 		},
 		{
 			name: "repair edit scope wins over a configured permission mode",
@@ -416,7 +424,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.editScope = ".sandman"
 				r.permissionMode = "acceptEdits"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk --name 'Sandman run-1: ' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --allowedTools 'Edit(/.sandman/**)' --permission-mode dontAsk --name 'Sandman run-1: ' < ".sandman/task.md"`,
 		},
 		{
 			name: "variant maps to effort",
@@ -424,7 +432,7 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 				r.model = " opus "
 				r.variant = "high"
 			},
-			want: env + `claude -p --output-format stream-json --verbose --name 'Sandman run-1: ' --model 'opus' --effort 'high' < ".sandman/task.md"`,
+			want: `claude -p --output-format stream-json --verbose --name 'Sandman run-1: ' --model 'opus' --effort 'high' < ".sandman/task.md"`,
 		},
 	}
 	for _, tt := range tests {
@@ -435,6 +443,9 @@ func TestAgentRun_ClaudePresetRendersPrintModeCommand(t *testing.T) {
 			}
 			if launch.command != tt.want {
 				t.Fatalf("command:\n got %s\nwant %s", launch.command, tt.want)
+			}
+			if len(launch.envs) != 1 || !reflect.DeepEqual(launch.envs[0], wantEnv) {
+				t.Fatalf("environment = %q, want %q", launch.envs, wantEnv)
 			}
 			if !strings.Contains(launch.runLog, "Result: success") || strings.Contains(launch.runLog, `"type":"result"`) {
 				t.Fatalf("run.log = %q, want the rendered result instead of raw stream-json", launch.runLog)
@@ -656,6 +667,9 @@ func TestAgentRun_ClaudeMissingSessionRelaunchesFresh(t *testing.T) {
 	}
 	if strings.Contains(launch.commands[1], "--resume") || strings.Contains(launch.commands[1], "--continue") {
 		t.Fatalf("relaunch = %s, want a fresh session", launch.commands[1])
+	}
+	if len(launch.envs) != 2 || launch.envs[0]["IS_SANDBOX"] != "1" || !reflect.DeepEqual(launch.envs[0], launch.envs[1]) {
+		t.Fatalf("environments = %q, want the preset's for both launches", launch.envs)
 	}
 	if id, ok := ReadAgentSessionID(filepath.Join(launch.root, "run")); !ok || id != fresh {
 		t.Fatalf("recorded session = %q, %v; want the fresh relaunch's session %s", id, ok, fresh)

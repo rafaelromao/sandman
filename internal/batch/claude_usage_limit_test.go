@@ -252,6 +252,10 @@ func (s *claudeUsageLimitSandbox) Exec(_ context.Context, command string, stdout
 	return nil
 }
 
+func (s *claudeUsageLimitSandbox) ExecWithEnv(ctx context.Context, command string, _ map[string]string, stdout, stderr io.Writer, _ func()) error {
+	return s.Exec(ctx, command, stdout, stderr)
+}
+
 func (s *claudeUsageLimitSandbox) ExecInteractive(context.Context, string) error { return nil }
 func (s *claudeUsageLimitSandbox) Stop() error                                   { return nil }
 func (s *claudeUsageLimitSandbox) WorkDir() string                               { return s.workDir }
