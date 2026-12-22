@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Sandman's own Git commands do not recurse into submodules. A recursion
@@ -46,6 +47,69 @@ func TestCommandDoesNotRecurseIntoSubmodules(t *testing.T) {
 	})
 }
 
+// Git checks each populated submodule for uncommitted changes by starting
+// `git status` inside it, whatever submodule.recurse says, from `status`, the
+// diff family, and `checkout` or `switch` when they report local changes.
+// That process writes the submodule's index and runs post-index-change there.
+// hostgit stops the check, even where the repository asks for it.
+func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		restore []string
+	}{
+		{args: []string{"status", "--porcelain"}},
+		{args: []string{"diff", "--quiet", "HEAD"}},
+		{args: []string{"diff-index", "--quiet", "HEAD"}},
+		{args: []string{"checkout", "--detach"}, restore: []string{"checkout", "-q", "main"}},
+		{args: []string{"switch", "--detach", "main"}, restore: []string{"switch", "-q", "main"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			f := newSubmoduleFixture(t)
+			git(t, f.repo, "config", "submodule.sm.ignore", "none")
+			git(t, f.repo, "config", "diff.ignoreSubmodules", "none")
+			f.statDirty(t, 1)
+			plain := exec.Command("git", tc.args...)
+			plain.Dir = f.repo
+			_ = plain.Run() // diff --quiet exits 1 on a difference
+			if _, err := os.Stat(filepath.Join(f.markers, "submodule-hook")); err != nil {
+				t.Fatalf("plain git %s did not run the submodule's hook, so the test cannot show it is stopped: %v", strings.Join(tc.args, " "), err)
+			}
+			if tc.restore != nil {
+				git(t, f.repo, tc.restore...)
+			}
+			f.clearMarkers(t)
+			f.statDirty(t, 2)
+
+			_ = Command(f.repo, tc.args...).Run()
+			f.assertNoSubmoduleHookRan(t)
+		})
+	}
+}
+
+// Stopping the check hides only changes inside a submodule: a submodule
+// checked out at another commit than the recorded one still shows.
+func TestStatusStillReportsASubmoduleAtAnotherCommit(t *testing.T) {
+	f := newSubmoduleFixture(t)
+	git(t, f.repo, "config", "submodule.sm.ignore", "none")
+	writeFile(t, filepath.Join(f.sm, "untracked.txt"), "inside\n")
+	if out := hostgitStatus(t, f.repo); out != "" {
+		t.Fatalf("status = %q, want no change for an untracked file inside the submodule", out)
+	}
+	git(t, f.sm, "checkout", "-q", "--detach", "HEAD~1")
+	if out := hostgitStatus(t, f.repo); out != " M sm" {
+		t.Fatalf("status = %q, want the submodule at another commit reported as modified", out)
+	}
+}
+
+func hostgitStatus(t *testing.T, repo string) string {
+	t.Helper()
+	out, err := Command(repo, "status", "--porcelain").Output()
+	if err != nil {
+		t.Fatalf("hostgit status: %v", err)
+	}
+	return strings.TrimRight(string(out), "\n")
+}
+
 // submoduleFixture is a clone whose populated submodule sm defines a
 // marker-writing hook in its own configuration. The superproject has two
 // commits that record different submodule commits.
@@ -61,7 +125,9 @@ func newSubmoduleFixture(t *testing.T) submoduleFixture {
 	writeFile(t, filepath.Join(home, ".gitconfig"), "[protocol \"file\"]\n\tallow = always\n[user]\n\temail = t@example.invalid\n\tname = t\n")
 	upstreamSub := t.TempDir()
 	git(t, upstreamSub, "init", "-q", "-b", "main")
-	git(t, upstreamSub, "commit", "-q", "--allow-empty", "-m", "sub first")
+	writeFile(t, filepath.Join(upstreamSub, "sub.txt"), "sub\n")
+	git(t, upstreamSub, "add", "sub.txt")
+	git(t, upstreamSub, "commit", "-q", "-m", "sub first")
 	upstream := t.TempDir()
 	git(t, upstream, "init", "-q", "-b", "main")
 	git(t, upstream, "submodule", "add", "-q", upstreamSub, "sm")
@@ -78,7 +144,19 @@ func newSubmoduleFixture(t *testing.T) submoduleFixture {
 	git(t, f.sm, "config", "hook.sub.command", hook)
 	git(t, f.sm, "config", "--add", "hook.sub.event", "reference-transaction")
 	git(t, f.sm, "config", "--add", "hook.sub.event", "post-checkout")
+	git(t, f.sm, "config", "--add", "hook.sub.event", "post-index-change")
 	return f
+}
+
+// statDirty gives the submodule's tracked file the modification time an hour
+// ago plus n seconds, so a `git status` inside it refreshes and writes its
+// index.
+func (f submoduleFixture) statDirty(t *testing.T, n int) {
+	t.Helper()
+	mtime := time.Now().Add(-time.Hour).Add(time.Duration(n) * time.Second)
+	if err := os.Chtimes(filepath.Join(f.sm, "sub.txt"), mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // requirePlainGitRunsSubmoduleHook shows that plain git with args runs the

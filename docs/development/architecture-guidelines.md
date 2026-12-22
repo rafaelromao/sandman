@@ -126,9 +126,16 @@ command from its configuration and from every file the repository's
 configuration includes, whatever the condition, opened by the uncleaned path
 Git builds for it) and fsmonitor, turns off
 submodule recursion (`submodule.recurse=false`, `fetch.recurseSubmodules=false`)
+and the check of submodules for uncommitted changes (`--ignore-submodules=dirty`
+after `status` and the diff commands, `-q` after `checkout` and `switch`)
 and sets `gc.worktreePruneExpire=never`. A guard test fails
 on any other `exec.Command("git", ...)` in production code, and on a
-`--recurse-submodules` argument, which would override that setting.
+`--recurse-submodules`, `--ignore-submodules` or `--no-quiet` argument, which
+would override those settings.
+Because a clean `git status` therefore says nothing about work inside a
+submodule, code that moves a checkout someone may be using to another commit
+first asks `sandbox.OverwrittenSubmodule` whether Git would delete a
+submodule's files.
 
 The already-resolved Decision oracle (`internal/batch/oracles.go`) runs a work
 item's `go test -run` acceptance-criteria bullets only through

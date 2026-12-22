@@ -33,7 +33,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 // gitignored directory such as .sandman/worktrees is not production code.
 func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	root := t.TempDir()
-	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n"
+	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n\nvar _ = []string{\"status\", \"--ignore-submodules=none\", \"--no-quiet\"}\n"
 	for _, rel := range []string{
 		"internal/pkg/a.go",
 		"internal/pkg/a_test.go",
@@ -54,6 +54,8 @@ func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	a := filepath.FromSlash("internal/pkg/a.go")
 	want := []string{
 		a + ":7 passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false",
+		a + ":9 passes --ignore-submodules=none, which overrides the option hostgit adds to stop the submodule check",
+		a + ":9 passes --no-quiet, which overrides the option hostgit adds to stop the submodule check",
 		a + ":5 builds a git command without hostgit.Command or hostgit.CommandContext",
 	}
 	if !slices.Equal(got, want) {
@@ -96,9 +98,9 @@ func productionRawGitCommands(t *testing.T, root, self string) []string {
 
 // rawGitCommands reports each exec.Command("git", ...) and
 // exec.CommandContext(ctx, "git", ...) call in the file at path, and each
-// string that starts with --recurse-submodules: a command-line flag overrides
-// the configuration hostgit sets to keep Sandman's commands out of
-// submodules.
+// string that starts with --recurse-submodules or --ignore-submodules, or is
+// --no-quiet: such a flag overrides the configuration and options hostgit
+// sets to keep Sandman's commands out of submodules.
 func rawGitCommands(t *testing.T, root, path string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -110,8 +112,13 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 	var found []string
 	ast.Inspect(file, func(node ast.Node) bool {
 		if literal, ok := node.(*ast.BasicLit); ok && literal.Kind == token.STRING {
-			if value, _ := strconv.Unquote(literal.Value); strings.HasPrefix(value, "--recurse-submodules") {
-				found = append(found, rel+":"+strconv.Itoa(fset.Position(literal.Pos()).Line)+" passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false")
+			value, _ := strconv.Unquote(literal.Value)
+			at := rel + ":" + strconv.Itoa(fset.Position(literal.Pos()).Line)
+			switch {
+			case strings.HasPrefix(value, "--recurse-submodules"):
+				found = append(found, at+" passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false")
+			case strings.HasPrefix(value, "--ignore-submodules"), value == "--no-quiet":
+				found = append(found, at+" passes "+value+", which overrides the option hostgit adds to stop the submodule check")
 			}
 		}
 		return true

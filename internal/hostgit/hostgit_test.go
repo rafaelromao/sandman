@@ -21,14 +21,40 @@ var wantHardening = []string{
 }
 
 func TestCommandPrefixesHardeningOptions(t *testing.T) {
-	cmd := Command("/some/repo", "status", "--porcelain")
+	cmd := Command("/some/repo", "fetch", "origin")
 
-	want := append(append([]string{"git"}, wantHardening...), "status", "--porcelain")
+	want := append(append([]string{"git"}, wantHardening...), "fetch", "origin")
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatalf("Args = %q, want %q", cmd.Args, want)
 	}
 	if cmd.Dir != "/some/repo" {
 		t.Fatalf("Dir = %q, want /some/repo", cmd.Dir)
+	}
+}
+
+// A subcommand that would check each submodule for uncommitted changes gets
+// the option that stops the check, right after the subcommand.
+func TestCommandStopsTheSubmoduleCheck(t *testing.T) {
+	for _, tc := range []struct {
+		args, want []string
+	}{
+		{args: []string{"status", "--porcelain"}, want: []string{"status", "--ignore-submodules=dirty", "--porcelain"}},
+		{args: []string{"-C", "sub", "status"}, want: []string{"-C", "sub", "status", "--ignore-submodules=dirty"}},
+		{args: []string{"diff", "--quiet", "HEAD"}, want: []string{"diff", "--ignore-submodules=dirty", "--quiet", "HEAD"}},
+		{args: []string{"diff-index", "HEAD"}, want: []string{"diff-index", "--ignore-submodules=dirty", "HEAD"}},
+		{args: []string{"diff-files"}, want: []string{"diff-files", "--ignore-submodules=dirty"}},
+		{args: []string{"checkout", "--detach"}, want: []string{"checkout", "-q", "--detach"}},
+		{args: []string{"switch", "--detach", "main"}, want: []string{"switch", "-q", "--detach", "main"}},
+		{args: []string{"merge", "--ff-only", "origin/main"}, want: []string{"merge", "--ff-only", "origin/main"}},
+		{args: []string{"branch", "-D", "status"}, want: []string{"branch", "-D", "status"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			got := hardenedArgs(nil, tc.args)
+			want := append(append([]string(nil), wantHardening...), tc.want...)
+			if !slices.Equal(got, want) {
+				t.Fatalf("args = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

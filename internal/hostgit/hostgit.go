@@ -31,7 +31,9 @@ import (
 //     recurses into a submodule, where Git would start a process that reads
 //     the submodule's own configuration, which the agent can write under
 //     .git/modules. A --recurse-submodules flag would override them, so a
-//     guard test rejects one in production code.
+//     guard test rejects one in production code. Git also starts such a
+//     process to check a submodule for uncommitted changes, whatever these
+//     settings say; submoduleCheckOptions stops that.
 var hardening = []string{
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "core.fsmonitor=",
@@ -82,11 +84,47 @@ func finish(cmd *exec.Cmd, dir string, lookupErr error) *exec.Cmd {
 	return cmd
 }
 
+// submoduleCheckOptions holds the option placed right after each subcommand
+// that would otherwise check every populated submodule for uncommitted
+// changes. Git makes that check by starting `git status` inside the
+// submodule, whatever submodule.recurse says. That process reads the
+// submodule's own configuration, which the agent can write in .git/modules or
+// in an embedded repository it records in the index, and runs the hooks
+// configured there, whose names hostgit never reads.
+//
+//   - status and the diff family: --ignore-submodules=dirty. A submodule
+//     checked out at another commit than the recorded one still shows as
+//     changed; changes inside it no longer do. A submodule.<name>.ignore or
+//     diff.ignoreSubmodules setting does not override the option.
+//   - checkout and switch: -q, because only their report of local changes
+//     makes the check.
+//
+// A later --ignore-submodules or --no-quiet would override these, so a guard
+// test rejects one in production code.
+var submoduleCheckOptions = map[string]string{
+	"status":     "--ignore-submodules=dirty",
+	"diff":       "--ignore-submodules=dirty",
+	"diff-index": "--ignore-submodules=dirty",
+	"diff-files": "--ignore-submodules=dirty",
+	"checkout":   "-q",
+	"switch":     "-q",
+}
+
 func hardenedArgs(hookNames, args []string) []string {
-	out := make([]string, 0, len(hardening)+len(hookNames)+len(args))
+	out := make([]string, 0, len(hardening)+len(hookNames)+len(args)+1)
 	out = append(out, hardening...)
 	for _, name := range hookNames {
 		out = append(out, "--config-env=hook."+name+".enabled="+hookDisabledEnv)
+	}
+	i := 0
+	for ; i+1 < len(args) && args[i] == "-C"; i += 2 {
+	}
+	if i < len(args) {
+		if option, ok := submoduleCheckOptions[args[i]]; ok {
+			out = append(out, args[:i+1]...)
+			out = append(out, option)
+			return append(out, args[i+1:]...)
+		}
 	}
 	return append(out, args...)
 }

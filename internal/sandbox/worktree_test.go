@@ -375,11 +375,12 @@ func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
 			t.Setenv("SANDMAN_TEST_READ_DIAGNOSTIC", tc.diagnostic)
 			t.Setenv("SANDMAN_TEST_READ_PERSISTENT", strconv.FormatBool(tc.persistent))
 			// Sandman's host git commands start with -c options; match the
-			// subcommand after them.
+			// subcommand after them. hostgit places --ignore-submodules=dirty
+			// right after status.
 			shim := `#!/bin/sh
 is_read() {
   while [ "${1-}" = -c ]; do shift 2; done
-  { [ "$SANDMAN_TEST_READ_COMMAND" = status ] && [ "${1-}" = status ] && [ "${2-}" = --porcelain ]; } ||
+  { [ "$SANDMAN_TEST_READ_COMMAND" = status ] && [ "${1-}" = status ] && [ "${2-}" = --ignore-submodules=dirty ] && [ "${3-}" = --porcelain ]; } ||
   { [ "$SANDMAN_TEST_READ_COMMAND" = list ] && [ "${1-}" = worktree ] && [ "${2-}" = list ] && [ "${3-}" = --porcelain ]; }
 }
 if is_read "$@"; then

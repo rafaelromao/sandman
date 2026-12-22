@@ -7,22 +7,36 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // In container sandbox modes the agent can write .git/config and plant
 // hooks, so Sandman's own Git commands on the host must run none of the
 // commands a repository names as hooks or fsmonitor (issue #3139).
 
-var repositoryHooks = []string{"post-checkout", "post-merge", "reference-transaction"}
+var repositoryHooks = []string{"post-checkout", "post-merge", "reference-transaction", "post-index-change"}
 
 // plantRepositoryCommands installs marker-writing hooks in the repository's
 // default hooks directory, or in a directory core.hooksPath names, plus a hook
 // defined in configuration (Git 2.54) and a core.fsmonitor command. Plain git
-// runs them first, so a missing marker later means Sandman disabled them. It
-// returns the directory the markers appear in, empty.
+// runs them first, so a missing marker later means Sandman disabled them. When
+// the repository tracks a file, plain git status also writes the index after
+// the file gets a new modification time, which runs post-index-change; the
+// file is left with yet another one, so Sandman's commands write the index
+// too. It returns the directory the markers appear in, empty.
 func plantRepositoryCommands(t *testing.T, repo string, viaHooksPath bool) string {
 	t.Helper()
 	markers := t.TempDir()
+	tracked := strings.Fields(runGit(t, repo, "ls-files"))
+	statDirty := func(n int) {
+		if len(tracked) == 0 {
+			return
+		}
+		mtime := time.Now().Add(-time.Hour).Add(time.Duration(n) * time.Second)
+		if err := os.Chtimes(filepath.Join(repo, tracked[0]), mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
 	hooksDir := filepath.Join(repo, ".git", "hooks")
 	if viaHooksPath {
 		hooksDir = t.TempDir()
@@ -44,14 +58,20 @@ func plantRepositoryCommands(t *testing.T, repo string, viaHooksPath bool) strin
 		runGit(t, repo, "config", "--add", "hook.agent.event", hook)
 	}
 
+	statDirty(1)
 	runGit(t, repo, "update-ref", "refs/sandman-control", "HEAD")
 	runGit(t, repo, "status", "--porcelain")
 	runGit(t, repo, "update-ref", "-d", "refs/sandman-control")
-	for _, want := range []string{"reference-transaction", "fsmonitor"} {
+	required := []string{"reference-transaction", "fsmonitor"}
+	if len(tracked) > 0 {
+		required = append(required, "post-index-change")
+	}
+	for _, want := range required {
 		if _, err := os.Stat(filepath.Join(markers, want)); err != nil {
 			t.Fatalf("plain git did not run the planted %s, so the test cannot show it is disabled: %v", want, err)
 		}
 	}
+	statDirty(2)
 	entries, err := os.ReadDir(markers)
 	if err != nil {
 		t.Fatal(err)
