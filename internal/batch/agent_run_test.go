@@ -1004,39 +1004,55 @@ func TestAgentRun_Run_KeepsGitGuardAheadOfConfiguredPath(t *testing.T) {
 	}
 }
 
-// A real shell in a real worktree sandbox sees the configured values, and
+// A real shell sees the configured values in both sandbox modes, and
 // configuration cannot take the Git guard away.
-func TestAgentRun_Run_WorktreeAgentSeesConfiguredEnvironmentBehindTheGitGuard(t *testing.T) {
-	repo := t.TempDir()
-	sb := sandbox.NewWorktreeSandbox(repo, filepath.Join(repo, "worktrees"), "42-env", "main")
-	if err := os.MkdirAll(sb.WorkDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	guardDir, err := sb.AgentGitGuardPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DEMO_VALUE", "inherited")
-	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Env"}, "42-env", sb, paths.NewLayout(&config.Config{}, repo))
-	run.env = map[string]string{
-		"DEMO_VALUE":            "it's\n\"configured\"",
-		"PATH":                  "/configured tools:/usr/bin:/bin",
-		"SANDMAN_GIT_GUARD_DIR": "/configured/guard",
-	}
+func TestAgentRun_Run_AgentSeesConfiguredEnvironmentBehindTheGitGuard(t *testing.T) {
+	for name, wrap := range map[string]func(t *testing.T, worktree sandbox.Sandbox, repo string) sandbox.Sandbox{
+		"worktree": func(_ *testing.T, worktree sandbox.Sandbox, _ string) sandbox.Sandbox { return worktree },
+		"container": func(t *testing.T, worktree sandbox.Sandbox, repo string) sandbox.Sandbox {
+			// This runtime runs the launch command, its last argument, here.
+			runtime := filepath.Join(t.TempDir(), "docker")
+			if err := os.WriteFile(runtime, []byte("#!/bin/sh\nfor command; do :; done\nexec /bin/sh -c \"$command\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return sandbox.NewContainerSandbox(worktree, &fakeContainerForOrchestrator{id: "ctr-42"}, runtime, repo)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			worktree := sandbox.NewWorktreeSandbox(repo, filepath.Join(repo, "worktrees"), "42-env", "main")
+			if err := os.MkdirAll(worktree.WorkDir(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			sb := wrap(t, worktree, repo)
+			guardDir, err := sb.(sandbox.AgentGitGuardProvider).AgentGitGuardPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("DEMO_VALUE", "inherited")
+			run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Env"}, "42-env", sb, paths.NewLayout(&config.Config{}, repo))
+			run.env = map[string]string{
+				"DEMO_VALUE":            "it's\n\"configured\"",
+				"PATH":                  "/configured tools:/usr/bin:/bin",
+				"SANDMAN_GIT_GUARD_DIR": "/configured/guard",
+			}
+			seenFile := filepath.Join(t.TempDir(), "seen")
 
-	res := run.Run(context.Background(), &spyRenderer{result: "prompt"},
-		`printf '%s\n' "$DEMO_VALUE" "$PATH" "$SANDMAN_GIT_GUARD_DIR" "$(command -v git)" > seen`, prompt.RenderConfig{})
+			res := run.Run(context.Background(), &spyRenderer{result: "prompt"},
+				`printf '%s\n' "$DEMO_VALUE" "$PATH" "$SANDMAN_GIT_GUARD_DIR" > `+shellenv.Quote(seenFile), prompt.RenderConfig{})
 
-	if res.Status != "success" {
-		t.Fatalf("status = %q, want success", res.Status)
-	}
-	seen, err := os.ReadFile(filepath.Join(sb.WorkDir(), "seen"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "it's\n\"configured\"\n" + guardDir + ":/configured tools:/usr/bin:/bin\n" + guardDir + "\n" + filepath.Join(guardDir, "git") + "\n"
-	if string(seen) != want {
-		t.Errorf("the agent sees\n%s\nwant\n%s", seen, want)
+			if res.Status != "success" {
+				t.Fatalf("status = %q, want success", res.Status)
+			}
+			seen, err := os.ReadFile(seenFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "it's\n\"configured\"\n" + guardDir + ":/configured tools:/usr/bin:/bin\n" + guardDir + "\n"
+			if string(seen) != want {
+				t.Errorf("the agent sees\n%s\nwant\n%s", seen, want)
+			}
+		})
 	}
 }
 
@@ -1249,7 +1265,11 @@ func TestAgentRun_Run_OpenCodeExportsConfiguredEnvironmentUnfiltered(t *testing.
 
 func TestAgentRun_Run_InvalidEnvKeyFails(t *testing.T) {
 	root := t.TempDir()
-	sb := envFakeSandbox{&fakeSandbox{workDir: filepath.Join(root, "worktree")}}
+	// The names are checked before the guard, whose lookup writes to disk.
+	sb := &gitGuardProviderTestSandbox{
+		envFakeSandbox: envFakeSandbox{&fakeSandbox{workDir: filepath.Join(root, "worktree")}},
+		guardErr:       errors.New("the guard was prepared before the names were checked"),
+	}
 	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb, paths.NewLayout(&config.Config{}, root))
 	run.runFolder = filepath.Join(root, "run")
 	run.env = map[string]string{

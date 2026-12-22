@@ -160,7 +160,7 @@ func parseEnvDump(t *testing.T, dump string) map[string]string {
 	for entry := range strings.SplitSeq(strings.TrimSuffix(dump, "\x00"), "\x00") {
 		name, value, ok := strings.Cut(entry, "=")
 		if !ok {
-			t.Fatalf("environment dump holds %q, want NAME=value entries", entry)
+			t.Fatal("an entry of the environment dump is not NAME=value")
 		}
 		env[name] = value
 	}
@@ -169,6 +169,8 @@ func parseEnvDump(t *testing.T, dump string) map[string]string {
 
 // assertSameEnv compares the environment a command got from ExecWithEnv with
 // the one the export prefix gives it, and with the entries it was asked for.
+// Only those entries are invented: a worktree command also inherits the
+// environment of whoever runs the tests, so other values are never printed.
 func assertSameEnv(t *testing.T, got, prefixed, want map[string]string) {
 	t.Helper()
 	for name, value := range want {
@@ -178,7 +180,7 @@ func assertSameEnv(t *testing.T, got, prefixed, want map[string]string) {
 	}
 	for name, value := range prefixed {
 		if gotValue, ok := got[name]; !ok || gotValue != value {
-			t.Errorf("%s = %q (set: %v), want %q as with the export prefix", name, gotValue, ok, value)
+			t.Errorf("%s (set: %v) does not have the value it has with the export prefix", name, ok)
 		}
 	}
 	for name := range got {
@@ -352,7 +354,14 @@ func TestContainerSandbox_ExecWithEnv_PassesValuesToTheRuntimeByNameOnly(t *test
 	}
 	cliEnv := parseEnvDump(t, argvReadFile(t, filepath.Join(logDir, "runtime.env")))
 	if cliEnv["HOME"] != hostHome || cliEnv["PATH"] != hostPath {
-		t.Errorf("the runtime CLI ran with HOME = %q and PATH = %q, want the host's %q and %q", cliEnv["HOME"], cliEnv["PATH"], hostHome, hostPath)
+		t.Errorf("the runtime CLI did not keep the host's HOME (kept: %v) and PATH (kept: %v)", cliEnv["HOME"] == hostHome, cliEnv["PATH"] == hostPath)
+	}
+
+	if err := sb.Exec(t.Context(), "true", io.Discard, io.Discard); err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if args := argvReadFile(t, filepath.Join(logDir, "runtime.args")); strings.Contains(args, "--env") {
+		t.Errorf("runtime arguments without values = %q, want no --env", args)
 	}
 }
 

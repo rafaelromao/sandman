@@ -2,7 +2,7 @@
 // run through `sh -c`.
 //
 // Forward hands environment values to a command without writing them into it,
-// so they do not show up in process listings. Every env-map key is checked
+// so no process has them in its arguments. Every env-map key is checked
 // against POSIX shell-variable naming rules (^[A-Za-z_][A-Za-z0-9_]*$); bad
 // keys are surfaced as a typed *InvalidKeyError listing every rejection so
 // callers can refuse the whole batch instead of silently dropping dangerous

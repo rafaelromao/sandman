@@ -20,7 +20,7 @@ import (
 // value on the launch that fails and on the retry, and the value is in no
 // event, log or other file Sandman writes.
 func TestRunExecutor_ConfiguredEnvironmentReachesOnlyTheAgent(t *testing.T) {
-	dir := testenv.MkdirShort(t, "agent-env-")
+	dir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 	if err := os.WriteFile(".gitignore", []byte(".sandman/\n"), 0o644); err != nil {

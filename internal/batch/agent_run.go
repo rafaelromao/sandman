@@ -596,9 +596,12 @@ func (r *AgentRun) persistSession(kind agentSessionKind, sessionID string) {
 // the configured ones, with the agent Git guard in front of a configured PATH.
 // Sandman's own guard directory is no configured value; it is exported by the
 // returned command, which runs after the sandbox has set the values, so
-// configuration cannot replace it. Invalid names are refused here, before the
+// configuration cannot replace it. Invalid names are refused first, before the
 // launch writes anything, with an unwrapped *shellenv.InvalidKeyError.
 func (r *AgentRun) launchEnv(command string) (string, map[string]string, error) {
+	if err := shellenv.ValidateKeys(r.env); err != nil {
+		return "", nil, err
+	}
 	env := maps.Clone(r.env)
 	if guard, ok := r.sandbox.(sandbox.AgentGitGuardProvider); ok {
 		guardDir, err := guard.AgentGitGuardPath()
@@ -609,9 +612,6 @@ func (r *AgentRun) launchEnv(command string) (string, map[string]string, error) 
 			env["PATH"] = guardDir + string(os.PathListSeparator) + path
 		}
 		command = "export SANDMAN_GIT_GUARD_DIR=" + shellenv.Quote(guardDir) + "; " + command
-	}
-	if err := shellenv.ValidateKeys(env); err != nil {
-		return "", nil, err
 	}
 	return command, env, nil
 }
