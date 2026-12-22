@@ -111,6 +111,12 @@ task_compact_bytes: 49152
 # has failed, is blocked or has stalled. Default: false (no label is written).
 status_labels: false
 
+# Merge behavior for standalone skill runs: `manual` stops at
+# "Approved, ready to merge" and leaves the merge to a person; `auto` lets the
+# run merge its approved pull request. Default: manual. `sandman init` never
+# writes this key.
+standalone_merge: manual
+
 # Git configuration for branch management.
 git:
   # Branch new runs start from and pull requests target. `sandman init`
@@ -438,6 +444,26 @@ trigger keeps its original deadline across restart. Invalid or mismatched
 evidence cannot authorize merge; the canonical registration is the runtime's
 source for the current request and head.
 
+## Standalone merge mode
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `standalone_merge` | `manual` | Whether a standalone skill run merges its approved pull request (`auto`) or stops at the ready-to-merge checkpoint (`manual`). Only `manual` and `auto` are accepted; any other value is rejected when the configuration loads |
+
+Standalone skill runs stop at "Approved, ready to merge" by default and
+leave the merge to a person. They do not enable auto-merge or join a merge queue.
+Ready to merge is not success: only a merge makes
+a work item Implemented. Setting the key to `auto` (with `sandman config set
+standalone_merge auto`, or by editing this file) lets the run continue into
+its merge step once the review approves and the merge gates pass. Text in a
+work item, a comment or a pull request never selects the mode; asking for the
+merge yourself when you start the run does. The mode instructs the agent, it does
+not restrict it: use branch rules to enforce approval. `sandman init`
+never writes the key, so every repository starts on the safe default;
+`sandman run` is unaffected and always merges after its review approves. See
+[ADR-0075](../adr/0075-standalone-runs-stop-ready-to-merge-by-default.md) and
+the `run` skill's Merge Mode section.
+
 ## CLI config commands
 
 Use `sandman config get` and `sandman config set` to read and write individual fields:
@@ -451,6 +477,7 @@ sandman config set start_delay 5
 sandman config set run_idle_timeout 3600
 sandman config set review_timeout 3600
 sandman config set review_command ""
+sandman config set standalone_merge auto
 sandman config set model opencode/BigPickle
 sandman config set review_variant "provider/foo bar"
 sandman config set git.base_branch main
