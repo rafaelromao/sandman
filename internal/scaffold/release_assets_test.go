@@ -183,7 +183,7 @@ func TestEveryAssetURLHasAConfirmationRule(t *testing.T) {
 // the Linux image. The URL that is looked up must be the URL the Dockerfile
 // downloads.
 func TestScaffoldHostRTKRequiresAConfirmedArchive(t *testing.T) {
-	download := regexp.MustCompile(`curl -fsSL (\S+rtk-x86_64-unknown-linux-musl\.tar\.gz) \|`)
+	download := regexp.MustCompile(`(https://\S+rtk-x86_64-unknown-linux-musl\.tar\.gz)\b`)
 	for _, tc := range []struct {
 		name        string
 		host        string

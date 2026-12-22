@@ -46,9 +46,16 @@ func newInitCommandForTest(t *testing.T) *cobra.Command {
 	return NewInitCmd(WithHostVersion(hermeticHostVersion), WithAssetAvailable(hermeticAssetAvailable), WithHostAgentOnPath(hermeticHostAgentOnPath))
 }
 
-// initMiseInstall is the fail-fast mise install `sandman init` scaffolds.
-var initMiseInstall = "RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=" + scaffold.DefaultMISEVersion +
-	" MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version"
+// initMiseInstall is the verified install of the bundled mise that `sandman init`
+// scaffolds, from the choice of archive to its checksum.
+const initMiseInstall = `RUN case "$(dpkg --print-architecture)" in \
+      amd64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-x64.tar.gz; sha256=19e56db5286f7fae879f13c43a6f2aa9bf80a959b3bfb71eff8ee001fe2532d6 ;; \
+      arm64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-arm64.tar.gz; sha256=7759e0a149481b1e757653964aa04f72cd29c48f9aee0a44fe7f2bd1a027535e ;; \
+      *) echo "sandman: no mise build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL "$url" -o /tmp/mise.tar.gz && \
+    echo "$sha256  /tmp/mise.tar.gz" | sha256sum -c - && \
+`
 
 // Host tool versions reach init through cmd.Dependencies, not package state.
 func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {

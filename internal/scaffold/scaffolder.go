@@ -2514,6 +2514,12 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 		}
 		version := s.hostAnalyzerVersion(name, fallback)
 		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
+		if name == "pmd" {
+			// A checksum belongs to one version, so this step is rendered for the
+			// chosen version rather than edited.
+			install = renderPMDInstallCommand(version)
+			continue
+		}
 		install = strings.ReplaceAll(install, fallback, version)
 	}
 	fmt.Fprintf(&out, "%s\n", metadata)
@@ -2523,10 +2529,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	aptPackages = append(aptPackages, preset.ExtraPackages...)
 	fmt.Fprintf(&out, "RUN apt-get update && apt-get install -y --no-install-recommends %s && rm -rf /var/lib/apt/lists/*\n", strings.Join(aptPackages, " "))
 	out.WriteString(renderCACertInstall(caFingerprints))
-	// Download to a file so a failed download fails this step: Debian's sh has
-	// no pipefail, and `curl | sh` caches an empty layer that only surfaces as
-	// `mise: not found` at the first step using mise.
-	fmt.Fprintf(&out, "RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=%s MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version\n", preset.MiseVersion)
+	out.WriteString(renderMiseInstallCommand(preset.MiseVersion))
 	out.WriteString("ENV MISE_GLOBAL_CONFIG_FILE=\"/etc/mise/config.toml\"\n")
 	out.WriteString("ENV MISE_CONFIG_DIR=\"/etc/mise\"\n")
 	out.WriteString("ENV MISE_DATA_DIR=\"/usr/local/share/mise\"\n")
@@ -2901,7 +2904,7 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 	case rustBuildToolsPreset:
 		return ""
 	case javaBuildToolsPreset:
-		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F%s/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion, DefaultPMDVersion)
+		return renderPMDInstallCommand(DefaultPMDVersion)
 	default:
 		return ""
 	}
@@ -3021,10 +3024,6 @@ func agentInstallName(agent string) string {
 		return agent
 	}
 	return installer.InstallName()
-}
-
-func renderRTKInstallCommand(version string) string {
-	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
 }
 
 func (s *Scaffolder) formatInitSummary(presetName string, installs []agentInstall, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {

@@ -407,7 +407,7 @@ func TestScaffoldDotnetResolvesHostMiseAndSDKTogether(t *testing.T) {
 		// mise 2024.12.14 has no core dotnet backend: `mise use dotnet@<any SDK>`
 		// fails with "asdf plugin dotnet is not installed".
 		got := scaffoldedDockerfile2(t, hostWith("2024.12.14", "8.0.404"), Options{BuildTools: "dotnet", ToolVersion: "8.0"}, nil)
-		for _, want := range []string{"# sandman mise-version: " + DefaultMISEVersion + "\n", "MISE_VERSION=" + DefaultMISEVersion + " ", "# sandman dotnet-version: " + BundledDotnetVersion("8.0") + "\n"} {
+		for _, want := range []string{"# sandman mise-version: " + DefaultMISEVersion + "\n", renderMiseInstallCommand(DefaultMISEVersion), "# sandman dotnet-version: " + BundledDotnetVersion("8.0") + "\n"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("Dockerfile missing %q:\n%s", want, got)
 			}

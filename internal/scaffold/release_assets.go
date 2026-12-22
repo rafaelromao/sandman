@@ -16,9 +16,26 @@ import (
 // the single source of each download URL, shared by the Dockerfile renderer and
 // by the lookup, so the URL that is checked is the URL that is downloaded.
 
-// rtkArchiveURL is the RTK release archive the Dockerfile downloads.
+// miseArchiveURL is the mise release archive for a Linux architecture, named as
+// mise names it: x64 or arm64.
+func miseArchiveURL(version, arch string) string {
+	return fmt.Sprintf("https://github.com/jdx/mise/releases/download/%s/mise-%s-linux-%s.tar.gz", version, version, arch)
+}
+
+// rtkArchiveURL is the RTK release archive for amd64 images, and the one a host
+// RTK version is confirmed with.
 func rtkArchiveURL(version string) string {
 	return fmt.Sprintf("https://github.com/rtk-ai/rtk/releases/download/%s/rtk-x86_64-unknown-linux-musl.tar.gz", version)
+}
+
+// rtkArm64ArchiveURL is the RTK release archive for arm64 images.
+func rtkArm64ArchiveURL(version string) string {
+	return fmt.Sprintf("https://github.com/rtk-ai/rtk/releases/download/%s/rtk-aarch64-unknown-linux-musl.tar.gz", version)
+}
+
+// pmdArchiveURL is the PMD release zip, which serves every architecture.
+func pmdArchiveURL(version string) string {
+	return fmt.Sprintf("https://github.com/pmd/pmd/releases/download/pmd_releases%%2F%s/pmd-dist-%s-bin.zip", version, version)
 }
 
 // otpBuildURL identifies the precompiled Erlang/OTP build record mise requires

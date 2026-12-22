@@ -309,7 +309,7 @@ func TestScaffoldHostMiseBelowTheBundledVersionIsNotUsed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, line := range []string{"# sandman mise-version: " + tc.want + "\n", "MISE_VERSION=" + tc.want + " "} {
+				for _, line := range []string{"# sandman mise-version: " + tc.want + "\n", renderMiseInstallCommand(tc.want)} {
 					if !strings.Contains(string(data), line) {
 						t.Errorf("Dockerfile missing %q:\n%s", line, data)
 					}

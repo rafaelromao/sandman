@@ -1,0 +1,306 @@
+package scaffold
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// dockerfileFor scaffolds preset with the given host tool versions and returns
+// the generated Dockerfile. Every release asset is confirmed to exist.
+func dockerfileFor(t *testing.T, opts Options, host map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	s := &Scaffolder{AssetAvailable: assetsConfirmed, HostVersion: func(tool string) (string, error) {
+		if version, ok := host[tool]; ok {
+			return version, nil
+		}
+		return "", os.ErrNotExist
+	}}
+	if err := s.Scaffold(dir, opts, &fakePrompter{confirm: true}); err != nil {
+		t.Fatalf("scaffold: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A checksum belongs to one release. A host version Sandman has no checksum for
+// must never be checked against the bundled release's.
+func TestHostSelectedDownloadsNeverCarryABundledChecksum(t *testing.T) {
+	content := dockerfileFor(t, Options{BuildTools: "java"}, map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"})
+	for _, line := range []string{
+		"RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=v2026.11.8 MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version\n",
+		"RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n",
+		"RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.27.1/pmd-dist-7.27.1-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-7.27.1/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n",
+	} {
+		if !strings.Contains(content, line) {
+			t.Errorf("Dockerfile missing %q:\n%s", line, content)
+		}
+	}
+	if strings.Contains(content, "sha256sum") {
+		t.Errorf("a host version is checked against a checksum that is not its own:\n%s", content)
+	}
+}
+
+// The bundled releases are the ones Sandman has checksums for, so their
+// downloads are always checked, on every preset.
+func TestBundledDownloadsAreVerifiedInEveryPreset(t *testing.T) {
+	for _, preset := range KnownBuildToolsPresets {
+		t.Run(preset, func(t *testing.T) {
+			content := dockerfileFor(t, Options{BuildTools: preset}, nil)
+			want := []string{
+				renderMiseInstall(miseFiles(DefaultMISEVersion, miseChecksums[DefaultMISEVersion]), imageDirs),
+				renderRTKInstall(rtkFiles(DefaultRTKVersion, rtkChecksums[DefaultRTKVersion]), imageDirs),
+			}
+			if preset == javaBuildToolsPreset {
+				want = append(want, renderPMDInstall(DefaultPMDVersion, pmdChecksums[DefaultPMDVersion], imageDirs))
+			}
+			for _, step := range want {
+				if !strings.Contains(content, step) {
+					t.Errorf("Dockerfile missing verified step:\n%s\ngot:\n%s", step, content)
+				}
+			}
+			for _, url := range []string{
+				"https://github.com/jdx/mise/releases/download/" + DefaultMISEVersion + "/mise-" + DefaultMISEVersion + "-linux-x64.tar.gz",
+				"https://github.com/jdx/mise/releases/download/" + DefaultMISEVersion + "/mise-" + DefaultMISEVersion + "-linux-arm64.tar.gz",
+				"https://github.com/rtk-ai/rtk/releases/download/" + DefaultRTKVersion + "/rtk-x86_64-unknown-linux-musl.tar.gz",
+				"https://github.com/rtk-ai/rtk/releases/download/" + DefaultRTKVersion + "/rtk-aarch64-unknown-linux-musl.tar.gz",
+			} {
+				if !strings.Contains(content, url) {
+					t.Errorf("Dockerfile does not download %s", url)
+				}
+			}
+			if strings.Contains(content, "mise.run") {
+				t.Errorf("Dockerfile runs the mise.run script:\n%s", content)
+			}
+			// Every instruction that downloads a file checks it, and none feeds
+			// curl into another program.
+			for _, instruction := range dockerfileInstructions(content) {
+				if !strings.Contains(instruction, "curl -fsSL") {
+					continue
+				}
+				if !strings.Contains(instruction, "sha256sum -c -") || regexp.MustCompile(`curl [^&]*[^|]\|[^|]`).MatchString(instruction) {
+					t.Errorf("unverified download: %s", instruction)
+				}
+			}
+		})
+	}
+}
+
+// dockerfileInstructions joins continued lines, so each entry is one instruction.
+func dockerfileInstructions(content string) []string {
+	return strings.Split(strings.ReplaceAll(content, "\\\n", " "), "\n")
+}
+
+// A version bump without new checksums would fall back to an unverified line.
+func TestEveryBundledDownloadHasAChecksum(t *testing.T) {
+	sum := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	pmd := pmdChecksums[DefaultPMDVersion]
+	for name, got := range map[string]archChecksums{
+		"mise " + DefaultMISEVersion: miseChecksums[DefaultMISEVersion],
+		"rtk " + DefaultRTKVersion:   rtkChecksums[DefaultRTKVersion],
+		"pmd " + DefaultPMDVersion:   {amd64: pmd, arm64: pmd},
+	} {
+		if !sum.MatchString(got.amd64) || !sum.MatchString(got.arm64) {
+			t.Errorf("%s has no SHA-256 for both architectures: %+v; see docs/development/releasing.md", name, got)
+		}
+	}
+}
+
+// installStep runs one rendered RUN instruction the way the image build does,
+// with every directory inside a sandbox and curl and dpkg replaced by fakes.
+type installStep struct {
+	dirs installDirs
+	// served maps each URL to the file curl downloads; any other URL fails the
+	// way `curl -f` does.
+	served map[string]string
+	stubs  string
+}
+
+func newInstallStep(t *testing.T) installStep {
+	t.Helper()
+	root := t.TempDir()
+	step := installStep{
+		dirs:   installDirs{bin: filepath.Join(root, "bin"), opt: filepath.Join(root, "opt"), tmp: filepath.Join(root, "tmp")},
+		served: map[string]string{},
+		stubs:  filepath.Join(root, "stubs"),
+	}
+	for _, dir := range []string{step.dirs.bin, step.dirs.opt, step.dirs.tmp, step.stubs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return step
+}
+
+func (s installStep) run(t *testing.T, arch, instruction string) (string, error) {
+	t.Helper()
+	curl := "#!/bin/sh\nfor last; do :; done\ncase \"$2\" in\n"
+	for url, file := range s.served {
+		curl += fmt.Sprintf("'%s') cp '%s' \"$last\" ;;\n", url, file)
+	}
+	curl += "*) echo \"curl: (22) $2 returned error: 404\" >&2; exit 22 ;;\nesac\n"
+	for name, script := range map[string]string{"curl": curl, "dpkg": "#!/bin/sh\necho " + arch + "\n"} {
+		if err := os.WriteFile(filepath.Join(s.stubs, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shell := "sh"
+	if _, err := exec.LookPath("dash"); err == nil {
+		shell = "dash" // Debian's /bin/sh
+	}
+	body, ok := strings.CutPrefix(instruction, "RUN ")
+	if !ok {
+		t.Fatalf("not a RUN instruction: %s", instruction)
+	}
+	cmd := exec.Command(shell, "-c", body)
+	cmd.Env = append(os.Environ(), "PATH="+s.stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// installed lists what the step left in the directories the image keeps.
+func (s installStep) installed(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for _, dir := range []string{s.dirs.bin, s.dirs.opt} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// packed builds an archive from files with the named packer and returns its path
+// and SHA-256.
+func packed(t *testing.T, name string, files map[string]string, pack ...string) (string, string) {
+	t.Helper()
+	src := t.TempDir()
+	for file, content := range files {
+		path := filepath.Join(src, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), name)
+	args := append(append([]string{}, pack[1:]...), archive)
+	for file := range files {
+		args = append(args, strings.Split(file, "/")[0])
+	}
+	cmd := exec.Command(pack[0], args...)
+	cmd.Dir = src
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %v\n%s", cmd.Args, err, out)
+	}
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	return archive, hex.EncodeToString(sum[:])
+}
+
+func TestVerifiedInstallStepsRunOnlyACheckedArchive(t *testing.T) {
+	const fakeTool = "#!/bin/sh\necho fake-tool\n"
+	miseArchive, miseSum := packed(t, "mise.tar.gz", map[string]string{"mise/bin/mise": fakeTool, "mise/README.md": "docs"}, "tar", "-czf")
+	rtkArchive, rtkSum := packed(t, "rtk.tar.gz", map[string]string{"rtk": fakeTool}, "tar", "-czf")
+	other := strings.Repeat("0", 64)
+
+	for _, tool := range []struct {
+		name, binary, archive, sum string
+		files                      func(archChecksums) archFiles
+		render                     func(archFiles, installDirs) string
+	}{
+		{"mise", "mise", miseArchive, miseSum, func(s archChecksums) archFiles { return miseFiles("v1.2.3", s) }, renderMiseInstall},
+		{"rtk", "rtk", rtkArchive, rtkSum, func(s archChecksums) archFiles { return rtkFiles("v1.2.3", s) }, renderRTKInstall},
+	} {
+		for _, tc := range []struct {
+			name    string
+			arch    string
+			sums    archChecksums
+			missing bool
+			wantErr string
+		}{
+			{"amd64", "amd64", archChecksums{amd64: tool.sum, arm64: other}, false, ""},
+			{"arm64", "arm64", archChecksums{amd64: other, arm64: tool.sum}, false, ""},
+			{"tampered", "amd64", archChecksums{amd64: other, arm64: tool.sum}, false, "FAILED"},
+			{"download fails", "arm64", archChecksums{amd64: tool.sum, arm64: tool.sum}, true, "curl: (22)"},
+			{"architecture without a checksum", "armhf", archChecksums{amd64: tool.sum, arm64: tool.sum}, false, "no " + tool.name + " build for armhf"},
+		} {
+			t.Run(tool.name+"/"+tc.name, func(t *testing.T) {
+				step := newInstallStep(t)
+				files := tool.files(tc.sums)
+				if !tc.missing {
+					// Only the architecture's own URL is served.
+					step.served[map[string]string{"amd64": files.amd64.url, "arm64": files.arm64.url}[tc.arch]] = tool.archive
+				}
+				out, err := step.run(t, tc.arch, tool.render(files, step.dirs))
+				if tc.wantErr != "" {
+					if err == nil || !strings.Contains(out, tc.wantErr) {
+						t.Fatalf("want a failure containing %q, got %v:\n%s", tc.wantErr, err, out)
+					}
+					if got := step.installed(t); len(got) != 0 {
+						t.Fatalf("a failed step installed %v", got)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("install failed: %v\n%s", err, out)
+				}
+				if got, err := os.ReadFile(filepath.Join(step.dirs.bin, tool.binary)); err != nil || string(got) != fakeTool {
+					t.Fatalf("installed %q, %v", got, err)
+				}
+				if left, _ := os.ReadDir(step.dirs.tmp); len(left) != 0 {
+					t.Errorf("the download was left in the image: %v", left)
+				}
+			})
+		}
+	}
+}
+
+func TestVerifiedPMDInstallRunsOnlyACheckedZip(t *testing.T) {
+	for _, tool := range []string{"zip", "unzip"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	archive, sum := packed(t, "pmd.zip", map[string]string{"pmd-bin-1.2.3/bin/pmd": "#!/bin/sh\n"}, "zip", "-qr")
+	for _, tc := range []struct {
+		name, sum string
+		wantErr   bool
+	}{{"matching", sum, false}, {"tampered", strings.Repeat("0", 64), true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := newInstallStep(t)
+			step.served[pmdArchiveURL("1.2.3")] = archive
+			out, err := step.run(t, "arm64", renderPMDInstall("1.2.3", tc.sum, step.dirs))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want failure %v:\n%s", err, tc.wantErr, out)
+			}
+			if tc.wantErr {
+				if got := step.installed(t); len(got) != 0 {
+					t.Fatalf("a failed step installed %v", got)
+				}
+				return
+			}
+			if _, err := os.Stat(filepath.Join(step.dirs.bin, "pmd")); err != nil {
+				t.Fatalf("pmd is not on the path: %v", err)
+			}
+		})
+	}
+}
