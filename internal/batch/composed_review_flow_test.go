@@ -116,14 +116,18 @@ func newComposedGitHub() *composedGitHub {
 	}
 }
 
-// postComment appends a server-stamped comment and returns it.
+// postComment appends a server-stamped comment and returns it. Stamps are
+// distinct, so comments keep their order, and never in the future: the
+// lifecycle rejects a review request that is newer than its own clock. When two
+// comments land in one clock tick (macOS wall time has microsecond resolution),
+// the second waits for the next tick instead of inventing a later stamp.
 func (g *composedGitHub) postComment(pr int, author, body string) github.PRComment {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nextID++
 	stamp := time.Now().UTC()
-	if !stamp.After(g.lastStamp) {
-		stamp = g.lastStamp.Add(time.Millisecond)
+	for !stamp.After(g.lastStamp) {
+		stamp = time.Now().UTC()
 	}
 	g.lastStamp = stamp
 	comment := github.PRComment{
