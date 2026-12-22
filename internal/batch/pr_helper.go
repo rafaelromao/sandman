@@ -28,7 +28,7 @@ type lookupOpenPRResult struct {
 // `gh` reports mergeable as one of: `"MERGEABLE"`, `"CONFLICTING"`, or
 // `"UNKNOWN"` (when GitHub has not yet finished computing). Callers
 // should compare case-insensitively (see `detectConflictingPR` in
-// orchestrator.go for the canonical helper). When the mergeable value
+// run_session.go for the canonical helper). When the mergeable value
 // is irrelevant for a given caller, the `mergeable` return can be
 // ignored — pass an `_` binding.
 //
