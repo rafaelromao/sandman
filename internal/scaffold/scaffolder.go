@@ -207,7 +207,7 @@ type Options struct {
 type BuildToolsPreset struct {
 	Name           string
 	BaseImage      string // tag, kept in the Dockerfile as a comment
-	BaseDigest     string // digest the image is built from; empty uses the tag
+	BaseDigest     string // digest the image is built from
 	SharedPackages []string
 	ExtraPackages  []string
 	MiseVersion    string
@@ -2529,7 +2529,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 			// pinned release rather than edited.
 			pmd := s.pinRelease(pmdRelease, version)
 			version = pmd.version
-			install = renderPMDInstall(version, pmd.files.amd64.sha256, imageDirs)
+			install = renderPMDInstall(version, pmd.files.amd64, imageDirs)
 		} else {
 			install = strings.ReplaceAll(install, fallback, version)
 		}

@@ -43,6 +43,12 @@ precompiled Ruby builds and vendor-specific Java builds.
   for each host: a redirect to GitHub release storage, or a catalog record with a
   SHA-256 checksum. A missing, unexpected, throttled, timed-out or unreachable
   answer keeps the bundled pin. The bundled pin is never looked up.
+
+  > **Later change (annotated 2026-12-22, #3142):** ADR-0073 confirms a host mise,
+  > RTK or PMD by the SHA-256 GitHub publishes for each of its release files,
+  > instead of by the redirect for RTK's archive. Offline, a host mise or PMD now
+  > keeps the bundled pin too.
+
 - Java, Python and Ruby never follow the host. Their installs depend on builds
   that mise publishes for only some releases, and a host release cannot be
   confirmed installable from its version alone.

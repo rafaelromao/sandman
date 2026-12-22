@@ -169,11 +169,13 @@ change what goes with it:
 | `DefaultPMDVersion` | `scaffolder.go` | `pmdChecksums`: PMD publishes no checksum file, so run `sha256sum` on the release's `-bin.zip` |
 | `bookwormSlimDigest` | `image_pins.go` | nothing; use the index digest of `debian:bookworm-slim`, not one architecture's |
 | `DefaultUVVersion`, `bundlerReleases` | `image_pins.go` | the minimum Ruby of each Bundler release |
-| Go `latest` in `bundledGoVersionCatalog` | `scaffolder.go` | an entry for the previous minor, which `lts` resolves to |
+| Go `latest` in `bundledGoVersionCatalog` | `scaffolder.go` | the entries for its own minor and the previous one, which `lts` resolves to |
 
-The unit tests fail when a bundled version has no checksum and when the Go
-`latest` is older than `.go-version`. Then compare the pins with what GitHub and
-Docker Hub serve:
+`internal/scaffold/scaffolder_test.go` and `internal/cmd/init_test.go` spell out the
+bundled mise and RTK steps on purpose, so update them too. The unit tests fail when
+a bundled version has no checksum and when the Go `latest` is older than
+`.go-version`. Then check the mise, RTK and PMD checksums against GitHub, and that
+Docker Hub serves the digest as `bookworm-slim` for both architectures:
 
 ```bash
 SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestImagePinsMatchTheRealServers$' -count=1 -v

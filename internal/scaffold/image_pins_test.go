@@ -1,6 +1,8 @@
 package scaffold
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +22,7 @@ import (
 
 var noHostTools = func(string) (string, error) { return "", os.ErrNotExist }
 
-// publishedChecksum is the checksum fakeReleases publishes for a file. It differs
+// publishedChecksum is the checksum releasesPublished gives a file. It differs
 // per file, so a checksum rendered next to the wrong URL is caught.
 func publishedChecksum(url string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(url)))
@@ -85,7 +87,7 @@ func TestHostSelectedDownloadsAreCheckedWithTheirOwnChecksums(t *testing.T) {
 		"# sandman analyzers: pmd@7.27.1\n",
 		renderMiseInstall(miseFiles("v2026.11.8", published(miseArchiveURL("v2026.11.8", "x64"), miseArchiveURL("v2026.11.8", "arm64"))), imageDirs),
 		renderRTKInstall(rtkFiles("v1.4.0", published(rtkArchiveURL("v1.4.0"), rtkArm64ArchiveURL("v1.4.0"))), imageDirs),
-		renderPMDInstall("7.27.1", publishedChecksum(pmdArchiveURL("7.27.1")), imageDirs),
+		renderPMDInstall("7.27.1", releaseFile{pmdArchiveURL("7.27.1"), publishedChecksum(pmdArchiveURL("7.27.1"))}, imageDirs),
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Dockerfile missing %q:\n%s", want, content)
@@ -180,7 +182,7 @@ func TestBundledDownloadsAreVerifiedInEveryPreset(t *testing.T) {
 				renderRTKInstall(rtkFiles(DefaultRTKVersion, rtkChecksums[DefaultRTKVersion]), imageDirs),
 			}
 			if preset == javaBuildToolsPreset {
-				want = append(want, renderPMDInstall(DefaultPMDVersion, pmdChecksums[DefaultPMDVersion].amd64, imageDirs))
+				want = append(want, renderPMDInstall(DefaultPMDVersion, pmdFiles(DefaultPMDVersion, pmdChecksums[DefaultPMDVersion]).amd64, imageDirs))
 			}
 			for _, step := range want {
 				if !strings.Contains(content, step) {
@@ -333,7 +335,19 @@ func packed(t *testing.T, name string, files map[string]string, pack ...string) 
 	return archive, hex.EncodeToString(sum[:])
 }
 
+// needsTools skips a test that runs an install step where a program the image
+// always has is missing.
+func needsTools(t *testing.T, tools ...string) {
+	t.Helper()
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+}
+
 func TestVerifiedInstallStepsRunOnlyACheckedArchive(t *testing.T) {
+	needsTools(t, "sha256sum")
 	const fakeTool = "#!/bin/sh\necho fake-tool\n"
 	miseArchive, miseSum := packed(t, "mise.tar.gz", map[string]string{"mise/bin/mise": fakeTool, "mise/README.md": "docs"}, "tar", "-czf")
 	rtkArchive, rtkSum := packed(t, "rtk.tar.gz", map[string]string{"rtk": fakeTool}, "tar", "-czf")
@@ -392,20 +406,36 @@ func TestVerifiedInstallStepsRunOnlyACheckedArchive(t *testing.T) {
 }
 
 func TestVerifiedPMDInstallRunsOnlyACheckedZip(t *testing.T) {
-	for _, tool := range []string{"zip", "unzip"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not installed", tool)
-		}
+	needsTools(t, "sha256sum", "unzip")
+	var zipped bytes.Buffer
+	writer := zip.NewWriter(&zipped)
+	if file, err := writer.Create("pmd-bin-1.2.3/bin/pmd"); err != nil {
+		t.Fatal(err)
+	} else if _, err := file.Write([]byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
 	}
-	archive, sum := packed(t, "pmd.zip", map[string]string{"pmd-bin-1.2.3/bin/pmd": "#!/bin/sh\n"}, "zip", "-qr")
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "pmd.zip")
+	if err := os.WriteFile(archive, zipped.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(zipped.Bytes()))
+	url := pmdArchiveURL("1.2.3")
 	for _, tc := range []struct {
 		name, sum string
+		served    map[string]string
 		wantErr   bool
-	}{{"matching", sum, false}, {"tampered", strings.Repeat("0", 64), true}} {
+	}{
+		{"matching", sum, map[string]string{url: archive}, false},
+		{"tampered", strings.Repeat("0", 64), map[string]string{url: archive}, true},
+		{"failed download", sum, nil, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			step := newInstallStep(t)
-			step.served[pmdArchiveURL("1.2.3")] = archive
-			out, err := step.run(t, "arm64", renderPMDInstall("1.2.3", tc.sum, step.dirs))
+			step.served = tc.served
+			out, err := step.run(t, "arm64", renderPMDInstall("1.2.3", releaseFile{url, tc.sum}, step.dirs))
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, want failure %v:\n%s", err, tc.wantErr, out)
 			}
@@ -527,7 +557,8 @@ func TestImagePinsMatchTheRealServers(t *testing.T) {
 	}
 	var index struct {
 		Manifests []struct {
-			Platform struct{ OS, Architecture string }
+			Platform    struct{ OS, Architecture string }
+			Annotations map[string]string
 		}
 	}
 	header := http.Header{"Authorization": {"Bearer " + auth.Token}, "Accept": {"application/vnd.oci.image.index.v1+json"}}
@@ -535,7 +566,13 @@ func TestImagePinsMatchTheRealServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	platforms := map[string]bool{}
+	_, tag, _ := strings.Cut(bookwormSlimTag, ":")
 	for _, manifest := range index.Manifests {
+		// Docker's official images record the tag they were built for. Attestations
+		// in the same index have no real platform and no tag.
+		if name := manifest.Annotations["org.opencontainers.image.version"]; name != tag && manifest.Platform.OS == "linux" {
+			t.Errorf("the pinned digest is %q for %s, not %s", name, manifest.Platform.Architecture, tag)
+		}
 		platforms[manifest.Platform.OS+"/"+manifest.Platform.Architecture] = true
 	}
 	if !platforms["linux/amd64"] || !platforms["linux/arm64"] {

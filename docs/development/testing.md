@@ -68,8 +68,8 @@ SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAsse
 
 `TestImagePinsMatchTheRealServers`, behind the same variable, does this for the
 lookup that reads mise, RTK and PMD checksums from GitHub: it compares the answers
-with the checksums recorded for the bundled versions, and the base image digest
-with Docker Hub. See
+with the checksums recorded for the bundled versions. It also checks that Docker Hub
+serves the pinned base image digest as `bookworm-slim` for both architectures. See
 [Refreshing the scaffolded image pins](releasing.md#refreshing-the-scaffolded-image-pins).
 
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:

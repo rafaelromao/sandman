@@ -15,9 +15,6 @@ const (
 // renderBaseImage pins the image by digest, under a comment with the tag the
 // digest was read from.
 func renderBaseImage(tag, digest string) string {
-	if digest == "" {
-		return "FROM " + tag + "\n"
-	}
 	repository, _, _ := strings.Cut(tag, ":")
 	return "# Base image: " + tag + "\nFROM " + repository + "@" + digest + "\n"
 }
@@ -48,12 +45,12 @@ var (
 	// PMD publishes no checksum file: computed from the official release zip,
 	// which is the same for every architecture.
 	pmdChecksums = map[string]archChecksums{
-		"7.27.0": {
-			amd64: "4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9",
-			arm64: "4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9",
-		},
+		"7.27.0": everyArch("4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9"),
 	}
 )
+
+// everyArch is the checksum of a file that every architecture downloads.
+func everyArch(sum string) archChecksums { return archChecksums{amd64: sum, arm64: sum} }
 
 // releaseFile is a file the generated Dockerfile downloads, with the SHA-256 the
 // build checks before it unpacks the file.
@@ -159,14 +156,14 @@ func renderRTKInstall(files archFiles, dirs installDirs) string {
 `, archive, dirs.bin, archive)
 }
 
-func renderPMDInstall(version, sha256 string, dirs installDirs) string {
+func renderPMDInstall(version string, file releaseFile, dirs installDirs) string {
 	archive := dirs.tmp + "/pmd.zip"
 	return fmt.Sprintf(`RUN curl -fsSL %s -o %s && \
     echo "%s  %s" | sha256sum -c - && \
     unzip -q %s -d %s && \
     ln -s %s/pmd-bin-%s/bin/pmd %s/pmd && \
     rm -f %s
-`, pmdArchiveURL(version), archive, sha256, archive, archive, dirs.opt, dirs.opt, version, dirs.bin, archive)
+`, file.url, archive, file.sha256, archive, archive, dirs.opt, dirs.opt, version, dirs.bin, archive)
 }
 
 // DefaultUVVersion is the uv release installed next to Python. It needs Python
@@ -174,8 +171,9 @@ func renderPMDInstall(version, sha256 string, dirs installDirs) string {
 const DefaultUVVersion = "0.14.0"
 
 // bundlerReleases are the Bundler pins, newest first, each with the oldest Ruby
-// its gem declares. mise compiles a Ruby it has no precompiled build for, so an
-// older Ruby still needs a Bundler that supports it.
+// its gem declares. The bundled mise compiles a Ruby it has no precompiled
+// build for, even with MISE_RUBY_COMPILE=false (3.1.7 was tried), so an older Ruby
+// still needs a Bundler that supports it.
 var bundlerReleases = []struct{ minRuby, version string }{
 	{"3.2.0", "4.1.2"},
 	{"3.1.0", "2.6.9"},

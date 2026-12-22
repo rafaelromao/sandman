@@ -17,7 +17,8 @@ import (
 )
 
 // defaultCACertProbeHosts are the HTTPS hosts `--ca-cert auto` probes to find a
-// TLS-inspection root.
+// TLS-inspection root. The build no longer downloads from mise.run, but
+// Dockerfiles from earlier releases still do.
 var defaultCACertProbeHosts = []string{"mise.run", "github.com", "registry.npmjs.org"}
 
 const caCertProbeTimeout = 15 * time.Second

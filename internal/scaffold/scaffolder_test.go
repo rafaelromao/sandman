@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -404,13 +405,16 @@ func TestScaffold_AllPresetsInstallMiseFailFast(t *testing.T) {
 				t.Fatalf("Dockerfile missing fail-fast mise install, got:\n%s", content)
 			}
 			for _, instruction := range dockerfileInstructions(content) {
-				if strings.Contains(instruction, "curl ") && (strings.Contains(instruction, "| sh ") || strings.Contains(instruction, "| bash")) {
+				if strings.Contains(instruction, "curl ") && pipedToShell.MatchString(instruction) {
 					t.Fatalf("Dockerfile pipes a download into a shell: %s", instruction)
 				}
 			}
 		})
 	}
 }
+
+// pipedToShell matches a pipe into sh or bash, but not into sha256sum.
+var pipedToShell = regexp.MustCompile(`\|\s*(ba)?sh(\s|$)`)
 
 func TestScaffold_AllPresetsIncludeRTK(t *testing.T) {
 	for _, preset := range []string{"generic", "go", "dotnet", "node", "python", "elixir"} {

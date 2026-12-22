@@ -24,7 +24,10 @@ Three answers were considered:
 
 mise and RTK publish checksum files; PMD does not. GitHub reports a SHA-256
 digest for every file uploaded to a release since mid-2025, through an API that
-needs no sign-in. Files uploaded earlier have none.
+needs no sign-in. Files uploaded earlier have none. The digest and a project's own
+checksum file come from the same release, so neither proves more than the other.
+Reading the digest covers the three tools with one lookup, at the cost of the
+API's request limit.
 
 ## Decision
 

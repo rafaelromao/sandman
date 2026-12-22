@@ -60,8 +60,9 @@ expected "node"`. Language versions are resolved again too: pass
 `--tool-version` to keep a specific one.
 
 Alternatively, as the minimal upgrade of only RTK in a customized Dockerfile,
-update the `# sandman rtk-version:` header and replace the RTK install step with
-the one a new Dockerfile has, then leave everything else alone. Rebuild the image
+replace the `# sandman rtk-version:` header and the RTK install step with the ones
+from a new Dockerfile, then leave everything else alone. To get a new Dockerfile
+without touching yours, run `sandman init` in an empty directory. Rebuild the image
 from the updated Dockerfile before using it; an existing image keeps its old
 binary. The step picks the x86_64 or arm64 Linux musl archive to match the image
 and holds a checksum for each, so change the version, both URLs and both checksums

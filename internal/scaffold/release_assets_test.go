@@ -205,6 +205,23 @@ func TestReadReleaseChecksumsReadsOnlyCompleteReleases(t *testing.T) {
 	})
 }
 
+// A URL its lookup does not recognize would silently never be confirmed.
+func TestEveryLookedUpURLIsOneItsLookupReads(t *testing.T) {
+	for _, tool := range []releaseTool{miseRelease, rtkRelease, pmdRelease} {
+		files := tool.files("1.2.3", archChecksums{})
+		for _, url := range []string{files.amd64.url, files.arm64.url} {
+			if !releaseFileURL.MatchString(url) {
+				t.Errorf("%s is not read as a GitHub release file", url)
+			}
+		}
+	}
+	for _, url := range []string{otpBuildURL("27.2.4"), elixirBuildURL("1.18.4-otp-27")} {
+		if !strings.HasPrefix(url, "https://builds.hex.pm/") {
+			t.Errorf("%s is not read as a build catalog", url)
+		}
+	}
+}
+
 // Only the build catalogs are read, over https. No request is made for any other
 // URL.
 func TestProbeAssetAvailableRefusesOtherURLs(t *testing.T) {
