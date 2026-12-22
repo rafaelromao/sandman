@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"maps"
-	"os"
 	"slices"
 	"testing"
 
@@ -102,10 +101,6 @@ func TestMainRulesetProtectsTheDefaultBranch(t *testing.T) {
 // A required check that no job reports blocks every pull request, and one that
 // is not bound to GitHub Actions can be satisfied by any other status reporter.
 func TestMainRulesetRequiresOnlyChecksThatPullRequestCIReports(t *testing.T) {
-	data, err := os.ReadFile("../.github/workflows/go.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var ci struct {
 		Jobs map[string]struct {
 			Name     string `yaml:"name"`
@@ -113,7 +108,7 @@ func TestMainRulesetRequiresOnlyChecksThatPullRequestCIReports(t *testing.T) {
 			Strategy any    `yaml:"strategy"`
 		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal(data, &ci); err != nil {
+	if err := yaml.Unmarshal([]byte(readRepositoryFile(t, "../.github/workflows/go.yml")), &ci); err != nil {
 		t.Fatal(err)
 	}
 	var reported []string

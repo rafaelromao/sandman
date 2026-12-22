@@ -761,7 +761,9 @@ Last verified on 2026-12-22, with an administrator credential:
 - The ruleset is active and has no bypass actors, so it also applies to
   administrators.
 - `main` cannot be deleted or force-pushed, and changes reach it only through a
-  pull request. No approving review is required.
+  pull request. The required approval count is 0, so no approving review is
+  required. `require_extra_approval_for_unattributed_changes` adds one only when
+  that count is above 0.
 - A pull request must be up to date with `main` and pass every check that the file
   lists under `required_status_checks`, each reported by GitHub Actions.
 - It is the only ruleset in the repository, and `main` has no legacy branch
@@ -791,23 +793,38 @@ gh api repos/rafaelromao/sandman/branches/main/protection
 ```
 
 The first two must name only this ruleset. The last one must fail with
-`Branch not protected`; any other error means that the credential cannot tell.
+`Branch not protected`. If it prints settings, `main` also has legacy protection;
+any other error means that the credential does not have enough access to check.
 
 To change the ruleset:
 
 1. For a new required check, first let a pull request report it. Its context is
    the job's `name`, or the job's key when it has none. The pull request page
    shows `CI / quality-gate`, but the context is `quality-gate`; a ruleset that
-   requires the longer name waits for a check that never reports.
-2. A repository administrator changes the live ruleset in GitHub Settings (Rules /
-   Rulesets) and keeps every other rule. A pull request that renames or removes a
-   required job cannot merge before that.
-3. Export the ruleset again: run the comparison with
-   `> .github/rulesets/main.json` in place of the last pipe and `diff`. Commit the
-   file with a new verification date in this section.
+   requires the longer name waits for a check that never reports. Matrix jobs and
+   jobs that call a reusable workflow report composed names, such as
+   `security / security`; the tests accept neither as a required check.
+2. A repository administrator edits the live ruleset in GitHub Settings (Rules /
+   Rulesets) and keeps every other rule. Afterwards, confirm that a pull request
+   with a failed required check cannot merge.
+3. Export the ruleset again and commit the file with a new verification date in
+   this section:
 
-`go test ./scripts` checks that every required check is a job of the `CI`
-workflow. It works offline, so it cannot detect a change made on GitHub.
+   ```bash
+   gh api repos/rafaelromao/sandman/rulesets/27134860 |
+     jq -S 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' \
+     > .github/rulesets/main.json
+   ```
+
+A pull request that renames or removes a required job needs steps 2 and 3 before it
+can merge: until the ruleset changes, GitHub waits for the old check, and until the
+file changes, `go test ./scripts` fails because the `CI` workflow no longer has a
+job for that check. This test works offline, so it cannot detect a change made on
+GitHub.
+
+If the ruleset is ever deleted, an administrator can import the file under Rules /
+Rulesets to create it again. The new ruleset gets another id; update it in this
+section. Do not import the file to change a ruleset that exists.
 
 ### Separate CI validation and reports
 
