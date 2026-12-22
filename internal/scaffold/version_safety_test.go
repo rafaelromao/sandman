@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 // Fake mise behaviours. A test puts one of them first on PATH with
@@ -323,5 +325,26 @@ func TestScaffoldRefusesRustHintThatIsNotAToolchainName(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(repo, ".sandman", "Dockerfile")); !os.IsNotExist(statErr) {
 		t.Fatalf(".sandman/Dockerfile exists after a refused Rust hint (stat: %v)", statErr)
+	}
+}
+
+// Of the generated recipes, only Python's mounts the github_token secret, so
+// only a Python image build is offered the token.
+func TestOnlyThePythonRecipeIsOfferedTheBuildSecret(t *testing.T) {
+	t.Setenv("MISE_GITHUB_TOKEN", "fixture-credential-do-not-persist")
+	s := &Scaffolder{}
+	for _, preset := range KnownBuildToolsPresets {
+		t.Run(preset, func(t *testing.T) {
+			p := BuildToolsPreset{Name: preset, BaseImage: "debian:bookworm-slim", SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
+			recipe := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: DefaultBuiltInAgentVersion("opencode")}}, "1.26.3", "10.0.100", "24.2.0", "3.13.3", "1.20.2-otp-29", "29", "3.4.5", "1.96.1", "21.0.2", nil)
+			path := filepath.Join(t.TempDir(), "Dockerfile")
+			if err := os.WriteFile(path, []byte(recipe), 0644); err != nil {
+				t.Fatal(err)
+			}
+			offered := strings.Contains(strings.Join(sandbox.ImageBuildArgs("image", path, "context"), " "), "--secret=id=github_token")
+			if want := preset == pythonBuildToolsPreset; offered != want {
+				t.Fatalf("%s build offered the secret = %v, want %v", preset, offered, want)
+			}
+		})
 	}
 }

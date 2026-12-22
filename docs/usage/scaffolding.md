@@ -155,6 +155,14 @@ Python, Ruby and Java skip step 3 and always resolve to bundled versions. RTK,
 mise, OpenCode, Claude Code and the analyzers have no selector: they use the host
 version when it qualifies and the bundled pin otherwise.
 
+Whichever step decides, the version `init` writes may contain only letters,
+digits, `.`, `+`, `_` and `-`, because it goes into the Dockerfile's `RUN`
+instructions verbatim. A version with whitespace, a line break or shell syntax
+is refused with an error that names the toolchain, and `init` writes neither
+`config.yaml` nor the Dockerfile. A Rust hint that mise cannot resolve is pinned
+only when it is a rustup toolchain name, such as `1.77.0`, `nightly-2024-01-01`
+or `1.77.0-x86_64-unknown-linux-gnu`.
+
 ### Host versions
 
 A host version is only a candidate. It is used when the Dockerfile generated for
