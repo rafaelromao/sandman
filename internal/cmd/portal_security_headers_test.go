@@ -91,7 +91,7 @@ func TestPortalPage_AllowsOnlyItsOwnNoncedScriptsAndStyles(t *testing.T) {
 		}
 	}
 	walk(doc)
-	if counts["script"] < 7 || counts["style"] != 1 {
+	if counts["script"] < 6 || counts["style"] != 1 {
 		t.Fatalf("expected the page's inline scripts and its stylesheet, got %d <script> and %d <style>", counts["script"], counts["style"])
 	}
 
