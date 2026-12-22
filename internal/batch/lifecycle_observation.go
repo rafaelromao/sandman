@@ -1360,7 +1360,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		o.deps.eventLog != nil && request.RunID != "" {
 		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
 		if err != nil {
-			return o.ciShortageUnavailable(request.Branch, err)
+			return ciShortageUnavailable(o.continuityTable(), request.Branch, err)
 		}
 		o.retiredShortageBindings = fold.retired
 		if fold.open && fold.state.Branch == request.Branch {
@@ -1396,17 +1396,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	if !recovering && !recoveryUnknown && !request.UsageLimitReached {
 		o.initialRecovery = &recovery
 	}
-	verdict := o.decideLifecycleForAttempt(
-		ctx,
-		request.WorkDir,
-		request.Branch,
-		request.RunID,
-		request.HostPathsReady,
-		request.AttemptStatus,
-		request.UsageLimitReached,
-		request.AfterAgentAttempt,
-		request.CIRerunAction,
-	)
+	verdict := o.observeLifecycleForAttempt(ctx, request)
 	o.initialRecovery = nil
 	shortage := o.managedCIShortage
 	o.managedCIShortage = nil
@@ -1442,7 +1432,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 					BaseRefName: replacement.BaseRefName, BaseRefOid: replacement.BaseSHA}
 				evidence, err := o.replacementCIWaitEvidence(ctx, request.WorkDir, pr, replacement.HeadSHA, &replacement)
 				if err != nil {
-					return o.ciShortageUnavailable(request.Branch, err)
+					return ciShortageUnavailable(o.continuityTable(), request.Branch, err)
 				}
 				evidence = mergeLifecycleDiagnostics(verdict.Evidence, evidence)
 				evidence["branch"] = request.Branch
@@ -1906,7 +1896,14 @@ func (o *lifecycleObserver) continuityTable() continuityTable {
 }
 
 func (o *lifecycleObserver) applyContinuityDisposition(row continuityRow, wait, terminal lifecycleVerdict) lifecycleVerdict {
-	switch o.continuityTable().outcome(row) {
+	return continuityDisposition(o.continuityTable(), row, wait, terminal)
+}
+
+// continuityDisposition applies a row's table outcome: wait keeps the wait,
+// hold turns it into a continuity hold, and terminal ends the Run with the
+// supplied failure or a remediation-budget failure built from the wait.
+func continuityDisposition(table continuityTable, row continuityRow, wait, terminal lifecycleVerdict) lifecycleVerdict {
+	switch table.outcome(row) {
 	case outcomeWait:
 		return wait
 	case outcomeHold:
@@ -1929,18 +1926,18 @@ func (o *lifecycleObserver) applyContinuityDisposition(row continuityRow, wait, 
 // previously authorized, bounded recovery attempt remains available. A
 // terminal row ends it before another implementation attempt can launch.
 func (o *lifecycleObserver) applyExpiredReviewOutcome(branch, runID string, verdict lifecycleVerdict) lifecycleVerdict {
-	if terminal, ended := o.expiredReviewTerminal(verdict); ended {
+	if terminal, ended := expiredReviewTerminal(o.continuityTable(), verdict); ended {
 		return terminal
 	}
 	return o.applyContinuity(branch, runID, verdict)
 }
 
-// expiredReviewTerminal consults the expiry row for an expired review request.
-// A hold leaves continuity to the caller: Observe applies it once to the
-// verdict the decision returns, so a decision site that observes through it
-// must not apply it first. A second application takes the await branch and
+// expiredReviewTerminal consults the table's expiry row for an expired review
+// request. A hold leaves continuity to the caller: Observe applies it once to
+// the verdict the decision returns, so a decision site that observes through
+// it must not apply it first. A second application takes the await branch and
 // overwrites the stalled signature the first one recorded.
-func (o *lifecycleObserver) expiredReviewTerminal(verdict lifecycleVerdict) (lifecycleVerdict, bool) {
+func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lifecycleVerdict, bool) {
 	request, ok := verdict.Evidence["review_request"].(map[string]any)
 	if !ok || !confirmedReviewExpiryEvidence(request) {
 		return lifecycleVerdict{}, false
@@ -1953,7 +1950,7 @@ func (o *lifecycleObserver) expiredReviewTerminal(verdict lifecycleVerdict) (lif
 	if row.reason == "" {
 		row.reason = reviewTimeoutReason
 	}
-	if o.continuityTable().outcome(row) == outcomeHold {
+	if table.outcome(row) == outcomeHold {
 		return lifecycleVerdict{}, false
 	}
 	evidence := cloneLifecycleExtras(verdict.Evidence)

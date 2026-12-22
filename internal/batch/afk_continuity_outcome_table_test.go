@@ -302,7 +302,7 @@ func failureReasonProbe(reason string) continuityProbe {
 // expired while nothing else (running CI, a confirmed request) resolves it.
 func expiredRequestProbe() continuityProbe {
 	return continuityProbe{consultsTable: true, observe: func(t *testing.T, table continuityTable) continuityOutcomeKind {
-		verdict, ended := (&lifecycleObserver{outcomes: table}).expiredReviewTerminal(
+		verdict, ended := expiredReviewTerminal(table,
 			lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
 				"gate": gateReviewRequestRequired, "reason": reviewTimeoutReason, "review_request": confirmedExpiryProbeRequest(),
 			}},

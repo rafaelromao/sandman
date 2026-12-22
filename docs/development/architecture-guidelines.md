@@ -56,6 +56,13 @@ When changing lifecycle behavior:
 1. Identify the event types involved.
 2. Trace the fold/projection path that produces current state.
 3. Add tests against the projected behavior.
+4. Keep reads out of the attempt decision. `gatherLifecycleForAttempt`
+   (`internal/batch/orchestrator_lifecycle.go`) performs all of one attempt
+   observation's I/O (every GitHub, Git, event-log and clock read, and every
+   write) and returns a `lifecycleAttemptSnapshot`. `decideLifecycleForAttempt` is a pure
+   function of that snapshot: it takes no context or client and must not
+   modify the maps it was given. Add a new read to gathering, record its
+   result in the snapshot, and test the decision with hand-built snapshots.
 
 ## Preserve dependency-injection seams
 
