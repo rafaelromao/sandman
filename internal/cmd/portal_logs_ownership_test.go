@@ -158,7 +158,7 @@ func TestPortalLogs_RejectsLogOutsideTheFolderItNames(t *testing.T) {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			// Rejected whether or not the log exists there.
+			// The linked folder exists; rejected before and after the log does.
 			assertPortalLogRejected(t, server.URL, tc.logPath)
 			writePortalOwnedLog(t, filepath.Join(target, rel))
 			assertPortalLogRejected(t, server.URL, tc.logPath)

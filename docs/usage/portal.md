@@ -270,7 +270,7 @@ The path must be inside `.sandman/` and match the permitted pattern (`batches/<b
 
 The log must be a regular file. A symbolic link in place of `run.log`, or a linked folder that leads out of the `batches/` or `archive/` folder named in the path, is refused as an invalid `path`.
 
-**Response** `200 OK` — `application/octet-stream`
+**Response** `200 OK` — a text type, normally `text/plain`
 
 The log file is served as an attachment with `Content-Disposition: attachment; filename="run.log"`.
 
