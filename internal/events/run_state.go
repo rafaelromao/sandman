@@ -79,7 +79,7 @@ func ProjectRunStates(events []Event) []RunState {
 		}
 		state := getOrCreate(event.RunID)
 		switch event.Type {
-		case "run.started":
+		case TypeRunStarted:
 			if state.IsTerminal() {
 				continue
 			}
@@ -92,7 +92,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = event.Timestamp
-		case "run.continued":
+		case TypeRunContinued:
 			if state.IsTerminal() {
 				continue
 			}
@@ -107,7 +107,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = event.Timestamp
-		case "run.blocked":
+		case TypeRunBlocked:
 			if state.IsTerminal() {
 				continue
 			}
@@ -120,7 +120,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = time.Time{}
-		case "run.queued":
+		case TypeRunQueued:
 			if state.HasStarted() || state.IsTerminal() {
 				// A stale admission event cannot return execution to its initial
 				// queue or replace an existing terminal decision.
@@ -139,7 +139,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.capacityQueued = false
 			state.activeDuration = 0
 			state.activeSince = time.Time{}
-		case "run.await":
+		case TypeRunAwait:
 			if state.IsTerminal() {
 				continue
 			}
@@ -152,7 +152,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.AwaitEvent = &awaitEvent
 			state.awaiting = true
 			state.capacityQueued = false
-		case "run.capacity_queued":
+		case TypeRunCapacityQueued:
 			if state.IsTerminal() {
 				continue
 			}
@@ -167,7 +167,7 @@ func ProjectRunStates(events []Event) []RunState {
 			}
 			state.awaiting = false
 			state.capacityQueued = true
-		case "run.resumed":
+		case TypeRunResumed:
 			// run.resumed is a non-terminal event: it records that the
 			// run relaunched its agent session in-session with
 			// request-scoped review evidence (actionable feedback or a
@@ -182,7 +182,7 @@ func ProjectRunStates(events []Event) []RunState {
 				state.awaiting = false
 				state.capacityQueued = false
 			}
-		case "run.finished", "run.aborted", "run.cancelled":
+		case TypeRunFinished, TypeRunAborted, TypeRunCancelled:
 			if state.IsTerminal() {
 				continue
 			}
@@ -191,7 +191,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.Finished = &finished
 			state.awaiting = false
 			state.capacityQueued = false
-		case "run.retry":
+		case TypeRunRetry:
 			if state.IsTerminal() {
 				continue
 			}
@@ -203,7 +203,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.capacityQueued = false
 		}
 		switch event.Type {
-		case "run.started", "run.continued", "run.queued", "run.await", "run.capacity_queued", "run.blocked", "run.finished", "run.aborted", "run.cancelled":
+		case TypeRunStarted, TypeRunContinued, TypeRunQueued, TypeRunAwait, TypeRunCapacityQueued, TypeRunBlocked, TypeRunFinished, TypeRunAborted, TypeRunCancelled:
 			if id, ok := payloadString(event.Payload, "batch_id"); ok && id != "" {
 				state.ownerBatchID = id
 			}
@@ -310,7 +310,7 @@ func (r RunState) IsTerminal() bool {
 // HasStarted reports actual execution admission, never an initial queue or an
 // artifact snapshot. It remains true through external and capacity waits.
 func (r RunState) HasStarted() bool {
-	return r.Started.Type == "run.started" || r.Started.Type == "run.continued"
+	return r.Started.Type == TypeRunStarted || r.Started.Type == TypeRunContinued
 }
 
 // ReadRunStates reads the authoritative event projection, keyed by RunID.
@@ -355,7 +355,7 @@ func (r RunState) Status() string {
 		}
 		return RunStatusQueued.String()
 	}
-	if r.IsActive() && r.Started.Type == "run.queued" {
+	if r.IsActive() && r.Started.Type == TypeRunQueued {
 		return RunStatusQueued.String()
 	}
 	return runStatusFromFinished(r.Finished).String()
@@ -375,11 +375,11 @@ func runStatusFromFinished(finished *Event) RunStatus {
 		return RunStatusZero
 	}
 	switch finished.Type {
-	case "run.blocked":
+	case TypeRunBlocked:
 		return RunStatusBlocked
-	case "run.queued":
+	case TypeRunQueued:
 		return RunStatusQueued
-	case "run.aborted", "run.cancelled":
+	case TypeRunAborted, TypeRunCancelled:
 		return RunStatusAborted
 	}
 	status, _ := finished.Payload["status"].(string)
