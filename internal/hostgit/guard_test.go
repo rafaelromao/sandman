@@ -25,7 +25,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, offender := range productionRawGitCommands(t, root, self) {
-		t.Errorf("%s builds a git command without hostgit.Command or hostgit.CommandContext", offender)
+		t.Error(offender)
 	}
 }
 
@@ -33,7 +33,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 // gitignored directory such as .sandman/worktrees is not production code.
 func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	root := t.TempDir()
-	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n"
+	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n"
 	for _, rel := range []string{
 		"internal/pkg/a.go",
 		"internal/pkg/a_test.go",
@@ -51,15 +51,20 @@ func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 		}
 	}
 	got := productionRawGitCommands(t, root, "")
-	want := []string{filepath.FromSlash("internal/pkg/a.go") + ":5"}
+	a := filepath.FromSlash("internal/pkg/a.go")
+	want := []string{
+		a + ":7 passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false",
+		a + ":5 builds a git command without hostgit.Command or hostgit.CommandContext",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("offenders = %q, want %q", got, want)
 	}
 }
 
-// productionRawGitCommands reports the raw git commands in the production Go
-// files under root's internal and cmd directories, other than self. Like the
-// go tool, it skips testdata and directories whose names start with . or _.
+// productionRawGitCommands reports the raw git commands and the
+// --recurse-submodules arguments in the production Go files under root's
+// internal and cmd directories, other than self. Like the go tool, it skips
+// testdata and directories whose names start with . or _.
 func productionRawGitCommands(t *testing.T, root, self string) []string {
 	t.Helper()
 	var offenders []string
@@ -90,7 +95,10 @@ func productionRawGitCommands(t *testing.T, root, self string) []string {
 }
 
 // rawGitCommands reports each exec.Command("git", ...) and
-// exec.CommandContext(ctx, "git", ...) call in the file at path.
+// exec.CommandContext(ctx, "git", ...) call in the file at path, and each
+// string that starts with --recurse-submodules: a command-line flag overrides
+// the configuration hostgit sets to keep Sandman's commands out of
+// submodules.
 func rawGitCommands(t *testing.T, root, path string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -98,6 +106,16 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
+	rel, _ := filepath.Rel(root, path)
+	var found []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		if literal, ok := node.(*ast.BasicLit); ok && literal.Kind == token.STRING {
+			if value, _ := strconv.Unquote(literal.Value); strings.HasPrefix(value, "--recurse-submodules") {
+				found = append(found, rel+":"+strconv.Itoa(fset.Position(literal.Pos()).Line)+" passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false")
+			}
+		}
+		return true
+	})
 	execName := ""
 	for _, spec := range file.Imports {
 		if importPath, _ := strconv.Unquote(spec.Path.Value); importPath == "os/exec" {
@@ -108,9 +126,8 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 		}
 	}
 	if execName == "" {
-		return nil
+		return found
 	}
-	var found []string
 	ast.Inspect(file, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
@@ -136,8 +153,7 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 		}
 		if literal, ok := call.Args[program].(*ast.BasicLit); ok && literal.Kind == token.STRING {
 			if name, _ := strconv.Unquote(literal.Value); name == "git" {
-				rel, _ := filepath.Rel(root, path)
-				found = append(found, rel+":"+strconv.Itoa(fset.Position(call.Pos()).Line))
+				found = append(found, rel+":"+strconv.Itoa(fset.Position(call.Pos()).Line)+" builds a git command without hostgit.Command or hostgit.CommandContext")
 			}
 		}
 		return true

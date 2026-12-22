@@ -16,6 +16,8 @@ var wantHardening = []string{
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "core.fsmonitor=",
 	"-c", "gc.worktreePruneExpire=never",
+	"-c", "submodule.recurse=false",
+	"-c", "fetch.recurseSubmodules=false",
 }
 
 func TestCommandPrefixesHardeningOptions(t *testing.T) {

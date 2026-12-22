@@ -254,3 +254,59 @@ func TestSyncBaseBranchRunsNoHookFromAConditionalInclude(t *testing.T) {
 	}
 	assertNoRepositoryCommandRan(t, markers)
 }
+
+// Sandman's own Git commands do not recurse into submodules, whose own
+// configuration the agent can write under .git/modules. Syncing a checked-out
+// base branch with recursion turned on in the repository's configuration runs
+// no hook the submodule defines and leaves the submodule where it was.
+func TestSyncBaseBranchDoesNotRecurseIntoSubmodules(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+	t.Setenv("GIT_CONFIG_VALUE_0", "always")
+	subUpstream := t.TempDir()
+	initGitRepo(t, subUpstream)
+	seedDir := t.TempDir()
+	remoteDir := initGitRepoWithRemote(t, seedDir)
+	runGit(t, seedDir, "submodule", "add", subUpstream, "sm")
+	runGit(t, seedDir, "commit", "-m", "add submodule")
+	runGit(t, seedDir, "push", "origin", "main")
+
+	localDir := t.TempDir()
+	runGit(t, localDir, "clone", "--recurse-submodules", "-b", "main", remoteDir, ".")
+	runGit(t, localDir, "config", "fetch.recurseSubmodules", "true")
+	runGit(t, localDir, "config", "submodule.recurse", "true")
+	sm := filepath.Join(localDir, "sm")
+	markers := t.TempDir()
+	hook := filepath.Join(t.TempDir(), "submodule-hook")
+	writeMarkerScript(t, hook, filepath.Join(markers, "submodule-hook"), 0)
+	runGit(t, sm, "config", "hook.sub.command", hook)
+	for _, event := range repositoryHooks {
+		runGit(t, sm, "config", "--add", "hook.sub.event", event)
+	}
+
+	commitGitFile(t, subUpstream, "sub.txt", "for plain git\n", "sub change for plain git")
+	runGit(t, localDir, "fetch", "origin")
+	if err := os.Remove(filepath.Join(markers, "submodule-hook")); err != nil {
+		t.Fatalf("plain git did not run the submodule's hook, so the test cannot show it is stopped: %v", err)
+	}
+
+	commitGitFile(t, subUpstream, "sub.txt", "for the sync\n", "sub change for the sync")
+	runGit(t, seedDir, "submodule", "update", "--remote", "sm")
+	runGit(t, seedDir, "commit", "-am", "record new submodule commit")
+	runGit(t, seedDir, "push", "origin", "main")
+	smBefore := strings.TrimSpace(runGit(t, sm, "rev-parse", "HEAD"))
+
+	if err := SyncBaseBranchWithLog(localDir, "main", io.Discard); err != nil {
+		t.Fatalf("sync base branch: %v", err)
+	}
+
+	localHead := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD"))
+	originHead := strings.TrimSpace(runGit(t, localDir, "rev-parse", "origin/main"))
+	if localHead != originHead {
+		t.Fatalf("checked-out base HEAD = %s, want origin/main %s: the sync did not fast-forward", localHead, originHead)
+	}
+	assertNoRepositoryCommandRan(t, markers)
+	if smAfter := strings.TrimSpace(runGit(t, sm, "rev-parse", "HEAD")); smAfter != smBefore {
+		t.Errorf("submodule HEAD = %s, want %s: the sync updated the submodule", smAfter, smBefore)
+	}
+}

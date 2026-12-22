@@ -27,10 +27,17 @@ import (
 //   - gc.worktreePruneExpire=never: an automatic gc started by a host fetch
 //     never prunes worktree registrations, the protection the agent Git guard
 //     gives agent commands.
+//   - submodule.recurse=false and fetch.recurseSubmodules=false: no command
+//     recurses into a submodule, where Git would start a process that reads
+//     the submodule's own configuration, which the agent can write under
+//     .git/modules. A --recurse-submodules flag would override them, so a
+//     guard test rejects one in production code.
 var hardening = []string{
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "core.fsmonitor=",
 	"-c", "gc.worktreePruneExpire=never",
+	"-c", "submodule.recurse=false",
+	"-c", "fetch.recurseSubmodules=false",
 }
 
 // hookDisabledEnv names the environment variable that holds "false" for the
