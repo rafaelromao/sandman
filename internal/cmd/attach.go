@@ -1,9 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/spf13/cobra"
 )
 
@@ -29,7 +30,7 @@ func NewAttachCmd() *cobra.Command {
 				return err
 			}
 
-			conn, err := net.Dial("unix", sockPath)
+			conn, err := socketpath.Dial(context.Background(), sockPath, 0)
 			if err != nil {
 				return fmt.Errorf("connect to daemon: %w", err)
 			}

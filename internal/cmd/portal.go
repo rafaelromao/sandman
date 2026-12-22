@@ -23,6 +23,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/spf13/cobra"
 )
 
@@ -469,8 +470,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 	dialCtx, cancel := context.WithTimeout(ctx, portalAbortTimeout)
 	defer cancel()
 
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(dialCtx, "unix", cmdSock)
+	conn, err := socketpath.Dial(dialCtx, cmdSock, 0)
 	if err != nil {
 		return &portalAbortError{status: http.StatusBadGateway, message: fmt.Sprintf("could not connect to the agent daemon for run %q", runKey)}
 	}

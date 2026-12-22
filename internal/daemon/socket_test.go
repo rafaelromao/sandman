@@ -715,3 +715,13 @@ func TestIsRunActive_LongPathFindsDaemonOfAnOlderRelease(t *testing.T) {
 		t.Fatal("IsRunActive() = false for a batch whose daemon listens on the address older releases used")
 	}
 }
+
+// Whatever accepts on the batch's socket, the batch is not proven dead when
+// the peer is refused. Recovery, cleanup and archiving act on a dead batch, so
+// a refusal must not read as one.
+func TestIsRunActive_RefusedPeerIsNotDead(t *testing.T) {
+	batchDir := filepath.Dir(testenv.ForeignSocket(t, "batch.sock", ""))
+	if !IsRunActive(batchDir) {
+		t.Fatal("IsRunActive() = false for a batch whose socket accepts connections")
+	}
+}

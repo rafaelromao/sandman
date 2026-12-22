@@ -151,3 +151,9 @@ func TestExpiredReviewRequestResolutionScopesResolverToRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewDaemonAccepting_RefusesSocketOfAnotherUser(t *testing.T) {
+	if reviewDaemonAccepting(testenv.ForeignSocket(t, "review.sock", "")) {
+		t.Fatal("reviewDaemonAccepting() = true for a daemon of another user")
+	}
+}
