@@ -11,11 +11,20 @@ permissions:
 
 jobs:
   opencode:
+    # Only the repo owner, org members and collaborators can trigger OpenCode.
+    # Issue comments run with access to secrets, even on PRs from forks.
     if: |
-      contains(github.event.comment.body, ' /oc') ||
-      startsWith(github.event.comment.body, '/oc') ||
-      contains(github.event.comment.body, ' /opencode') ||
-      startsWith(github.event.comment.body, '/opencode')
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && (
+        contains(github.event.comment.body, ' /oc') ||
+        startsWith(github.event.comment.body, '/oc') ||
+        contains(github.event.comment.body, ' /opencode') ||
+        startsWith(github.event.comment.body, '/opencode'))
+    # Job-level: a workflow-level group would also hold the runs of comments
+    # that skip the job. A group holds one running and one pending job; a
+    # newer pending job replaces the pending one.
+    concurrency:
+      group: opencode-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30  # Job timeout in minutes
     permissions:
@@ -29,14 +38,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Dependabot has not proposed updates for this monorepo tag: bump the pin
+      # by hand. Whatever the pin, the action installs the newest OpenCode
+      # release at run time.
       - name: Run opencode
-        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # latest (resolved 2026-10-16; Dependabot maintains the commit pin)
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19 (upstream "latest" on 2026-12-21)
         env:
-          FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
         with:
-          fireworks_model: fireworks-ai/accounts/fireworks/models/kimi-k2p6
-          opencodego_model: opencode-go/kimi-k2.6
-          minimax_model: minimax/MiniMax-M2.7
           model: opencode/big-pickle
