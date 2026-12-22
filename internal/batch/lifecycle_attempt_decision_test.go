@@ -83,6 +83,17 @@ func TestDecideLifecycleForAttempt_LeavesItsSnapshotUnchanged(t *testing.T) {
 			lookupError:   "replacement-outcome-not-reflected-in-current-rollup",
 			ciUnavailable: map[string]any{"ci_wait": map[string]any{"head_sha": "head-1"}},
 		},
+		"pending delegated review with diagnostics": {
+			stage: attemptObserved, branch: continuityBranch, attemptStatus: "success",
+			pr: attemptDecisionPR(), headSHA: "head-1", worktreeHeadSHA: "head-1", reviewCommand: "/review",
+			evidence: retainedReviewEvidence{present: true, requestActive: true, payload: map[string]any{
+				"review_request": map[string]any{"trigger_id": "trigger-1", "head_sha": "head-1"},
+			}},
+			reviewDiagnostics: map[string]any{
+				"review_request":    map[string]any{"classification": map[string]any{"outcome": "pending"}},
+				"review_diagnostic": map[string]any{"status": "valid"},
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := attemptSnapshotMaps(t, snapshot)
@@ -126,17 +137,22 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 	}
 	shortageErr := errors.New("event log unreadable")
 
-	for _, tc := range []struct {
+	type stopCase struct {
 		name     string
 		snapshot lifecycleAttemptSnapshot
 		check    func(t *testing.T, got lifecycleVerdict)
-	}{
+	}
+	cases := []stopCase{
 		{"not observed selects no action", lifecycleAttemptSnapshot{stage: attemptNotObserved}, wantNoLifecycleAction},
 		{"cancellation aborts", lifecycleAttemptSnapshot{stage: attemptCancelled}, wantLifecycleAction(lifecycleAborted)},
 		{"already resolved without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.alreadyResolved = true }), wantNoLifecycleAction},
 		{"failed attempt without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.attemptStatus = "failure" }), wantNoLifecycleAction},
 		{"closed issue without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.issueState = "CLOSED" }), wantNoLifecycleAction},
 		{"cancelled without a pull request aborts", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.cancelled = true }), wantLifecycleAction(lifecycleAborted)},
+		// Cancellation is consulted only after the three no-action checks.
+		{"cancelled and already resolved without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.cancelled, s.alreadyResolved = true, true }), wantNoLifecycleAction},
+		{"cancelled after a failed attempt without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.cancelled, s.attemptStatus = true, "failure" }), wantNoLifecycleAction},
+		{"cancelled on a closed issue without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.cancelled, s.issueState = true, "closed" }), wantNoLifecycleAction},
 		{"open issue without a pull request resumes publication", missingPR, func(t *testing.T, got lifecycleVerdict) {
 			wantLifecycleAction(lifecycleResume)(t, got)
 			want := map[string]any{"reason": missingPRReason, "next_action": missingPRNextAction, "branch": continuityBranch, "gate": gateOwnedWorkRequired}
@@ -179,11 +195,6 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 				t.Fatalf("CI wait state error evidence = %v", got.Evidence)
 			}
 		}},
-		{"inconclusive replacement CI waits for GitHub", lifecycleAttemptSnapshot{
-			stage: attemptCIEvidenceInconclusive, lookupError: "contradictory-managed-ci-replacement-outcome", ciUnavailable: map[string]any{},
-		}, func(t *testing.T, got lifecycleVerdict) {
-			wantGitHubRecovery(t, got, "contradictory-managed-ci-replacement-outcome")
-		}},
 		{"unreadable shortage history applies its row", lifecycleAttemptSnapshot{
 			stage: attemptShortageHistoryUnavailable, branch: continuityBranch, shortageErr: shortageErr,
 		}, func(t *testing.T, got lifecycleVerdict) {
@@ -192,7 +203,23 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 				t.Fatalf("shortage history verdict = %+v, want %+v", got, want)
 			}
 		}},
+	}
+	for _, lookupError := range []string{
+		"contradictory-managed-ci-replacement-outcome",
+		"current-replacement-source-failure-unclassified",
+		"replacement-outcome-not-reflected-in-current-rollup",
 	} {
+		cases = append(cases, stopCase{"inconclusive replacement CI waits for GitHub: " + lookupError, lifecycleAttemptSnapshot{
+			stage: attemptCIEvidenceInconclusive, lookupError: lookupError,
+			ciUnavailable: map[string]any{"ci_wait": map[string]any{"head_sha": "head-1"}},
+		}, func(t *testing.T, got lifecycleVerdict) {
+			wantGitHubRecovery(t, got, lookupError)
+			if got.Evidence["ci_wait"] == nil {
+				t.Fatalf("retained CI wait lost: %v", got.Evidence)
+			}
+		}})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.check(t, decideLifecycleForAttempt(tc.snapshot))
 		})
