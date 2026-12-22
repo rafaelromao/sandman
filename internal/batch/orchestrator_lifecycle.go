@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/daemon"
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -1388,7 +1389,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 			state.Writes, state.LastWriteUnixSeconds, state.NotBeforeUnixSeconds = 0, 0, 0
 			state.LastOutcome, state.LastCause = "predecessor-intent-unresolved", ""
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
-			if logErr := s.logShortageEvent(request, state, ciShortageWindowEvent, nil); logErr != nil {
+			if logErr := s.logShortageEvent(request, state, events.TypeCIShortageWindowOpened, nil); logErr != nil {
 				return shortageHistoryUnavailable(logErr)
 			}
 			s.shortageCheckpoint = &state
@@ -1424,7 +1425,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 				pr.BaseRefOid != "" && !strings.EqualFold(pr.BaseRefOid, state.Source.BaseSHA))
 		if baseChanged || s.managedCIIdentityChanged {
 			request := lifecycleObservationRequest{RunID: runID, Branch: branch}
-			if logErr := s.logShortageEvent(request, state, ciShortageRetiredEvent, nil); logErr != nil {
+			if logErr := s.logShortageEvent(request, state, events.TypeCIShortageBindingRetired, nil); logErr != nil {
 				return shortageHistoryUnavailable(logErr)
 			}
 		}
@@ -2186,10 +2187,10 @@ func (s *runSession) originalAdmission(runID string) (time.Time, bool) {
 			if event.RunID != runID {
 				continue
 			}
-			if event.Type == "run.started" {
+			if event.Type == events.TypeRunStarted {
 				return event.Timestamp, !event.Timestamp.IsZero()
 			}
-			if event.Type == "run.continued" {
+			if event.Type == events.TypeRunContinued {
 				previous, _ := event.Payload["previous_run_id"].(string)
 				if previous = strings.TrimSpace(previous); previous != runID {
 					next = previous
