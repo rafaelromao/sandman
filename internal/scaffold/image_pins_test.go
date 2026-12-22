@@ -9,9 +9,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,17 +20,35 @@ import (
 
 var noHostTools = func(string) (string, error) { return "", os.ErrNotExist }
 
-// dockerfileFor scaffolds preset with the given host tool versions and returns
-// the generated Dockerfile. Every release asset is confirmed to exist.
-func dockerfileFor(t *testing.T, opts Options, host map[string]string) string {
-	t.Helper()
-	dir := t.TempDir()
-	s := &Scaffolder{AssetAvailable: assetsConfirmed, HostVersion: func(tool string) (string, error) {
-		if version, ok := host[tool]; ok {
+// publishedChecksum is the checksum fakeReleases publishes for a file. It differs
+// per file, so a checksum rendered next to the wrong URL is caught.
+func publishedChecksum(url string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(url)))
+}
+
+// releasesPublished answers as if every release had every file.
+func releasesPublished(urls []string) ([]string, error) {
+	var sums []string
+	for _, url := range urls {
+		sums = append(sums, publishedChecksum(url))
+	}
+	return sums, nil
+}
+
+// hostTools reports the given versions as the ones installed on this machine.
+func hostTools(versions map[string]string) func(string) (string, error) {
+	return func(tool string) (string, error) {
+		if version, ok := versions[tool]; ok {
 			return version, nil
 		}
 		return "", os.ErrNotExist
-	}}
+	}
+}
+
+// dockerfileFrom scaffolds with s and returns the generated Dockerfile.
+func dockerfileFrom(t *testing.T, s *Scaffolder, opts Options) string {
+	t.Helper()
+	dir := t.TempDir()
 	if err := s.Scaffold(dir, opts, &fakePrompter{confirm: true}); err != nil {
 		t.Fatalf("scaffold: %v", err)
 	}
@@ -40,21 +59,113 @@ func dockerfileFor(t *testing.T, opts Options, host map[string]string) string {
 	return string(data)
 }
 
-// A checksum belongs to one release. A host version Sandman has no checksum for
-// must never be checked against the bundled release's.
-func TestHostSelectedDownloadsNeverCarryABundledChecksum(t *testing.T) {
+// dockerfileFor scaffolds preset with the given host tool versions and returns
+// the generated Dockerfile. Every release is published.
+func dockerfileFor(t *testing.T, opts Options, host map[string]string) string {
+	t.Helper()
+	return dockerfileFrom(t, &Scaffolder{ReleaseChecksums: releasesPublished, HostVersion: hostTools(host)}, opts)
+}
+
+// miseInstallFor is the install step for a mise release, bundled or published.
+func miseInstallFor(version string) string {
+	pinned := (&Scaffolder{ReleaseChecksums: releasesPublished}).pinRelease(miseRelease, version)
+	return renderMiseInstall(pinned.files, imageDirs)
+}
+
+// A host version is downloaded and checked exactly as the bundled one is, with
+// the checksums published for its own release.
+func TestHostSelectedDownloadsAreCheckedWithTheirOwnChecksums(t *testing.T) {
 	content := dockerfileFor(t, Options{BuildTools: "java"}, map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"})
-	for _, line := range []string{
-		"RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=v2026.11.8 MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version\n",
-		"RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin\n",
-		"RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.27.1/pmd-dist-7.27.1-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-7.27.1/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n",
+	published := func(urls ...string) archChecksums {
+		return archChecksums{amd64: publishedChecksum(urls[0]), arm64: publishedChecksum(urls[len(urls)-1])}
+	}
+	for _, want := range []string{
+		"# sandman mise-version: v2026.11.8\n",
+		"# sandman rtk-version: v1.4.0\n",
+		"# sandman analyzers: pmd@7.27.1\n",
+		renderMiseInstall(miseFiles("v2026.11.8", published(miseArchiveURL("v2026.11.8", "x64"), miseArchiveURL("v2026.11.8", "arm64"))), imageDirs),
+		renderRTKInstall(rtkFiles("v1.4.0", published(rtkArchiveURL("v1.4.0"), rtkArm64ArchiveURL("v1.4.0"))), imageDirs),
+		renderPMDInstall("7.27.1", publishedChecksum(pmdArchiveURL("7.27.1")), imageDirs),
 	} {
-		if !strings.Contains(content, line) {
-			t.Errorf("Dockerfile missing %q:\n%s", line, content)
+		if !strings.Contains(content, want) {
+			t.Errorf("Dockerfile missing %q:\n%s", want, content)
 		}
 	}
-	if strings.Contains(content, "sha256sum") {
-		t.Errorf("a host version is checked against a checksum that is not its own:\n%s", content)
+	if strings.Contains(content, "https://mise.run") || strings.Contains(content, "| tar") {
+		t.Errorf("a host version is installed unchecked:\n%s", content)
+	}
+}
+
+// Without a checksum for every file it would download, a host version is not
+// used: the Dockerfile is the one a machine without that tool gets.
+func TestHostVersionWithoutPublishedChecksumsKeepsTheBundledRelease(t *testing.T) {
+	java := Options{BuildTools: "java"}
+	bundled := dockerfileFor(t, java, nil)
+	sum := publishedChecksum("file")
+	for _, answer := range []struct {
+		name string
+		sums []string
+		err  error
+	}{
+		{"lookup fails", nil, errors.New("offline")},
+		{"lookup fails after a partial read", []string{sum, sum}, errors.New("truncated")},
+		{"no checksum for the amd64 file", []string{"", sum}, nil},
+		{"no checksum for the arm64 file", []string{sum, ""}, nil},
+		{"one checksum for two files", []string{sum}, nil},
+		{"nothing published", nil, nil},
+		{"not a SHA-256", []string{sum[:40], sum[:40]}, nil},
+		{"shell syntax", []string{sum, sum + "; true"}, nil},
+		{"a line break", []string{sum + "\n", sum}, nil},
+	} {
+		for tool, version := range map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"} {
+			t.Run(answer.name+"/"+tool, func(t *testing.T) {
+				s := &Scaffolder{
+					HostVersion:      hostTools(map[string]string{tool: version}),
+					ReleaseChecksums: func([]string) ([]string, error) { return answer.sums, answer.err },
+				}
+				if got := dockerfileFrom(t, s, java); got != bundled {
+					t.Errorf("host %s %s changed the Dockerfile:\n%s", tool, version, got)
+				}
+			})
+		}
+	}
+}
+
+// init asks once per host release, for exactly the files the Dockerfile
+// downloads, and never for a bundled one.
+func TestReleaseChecksumsAreLookedUpOncePerHostRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host map[string]string
+		want [][]string
+	}{
+		{"no host tools", nil, nil},
+		{"the bundled versions", map[string]string{"mise": DefaultMISEVersion, "rtk": DefaultRTKVersion, "pmd": DefaultPMDVersion}, nil},
+		{"versions that do not qualify", map[string]string{"mise": "2024.12.14", "rtk": "1.2.9", "pmd": "7.28.0"}, nil},
+		{"host versions", map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"}, [][]string{
+			{miseArchiveURL("v2026.11.8", "x64"), miseArchiveURL("v2026.11.8", "arm64")},
+			{rtkArchiveURL("v1.4.0"), rtkArm64ArchiveURL("v1.4.0")},
+			{pmdArchiveURL("7.27.1"), pmdArchiveURL("7.27.1")},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked [][]string
+			content := dockerfileFrom(t, &Scaffolder{
+				HostVersion: hostTools(tc.host),
+				ReleaseChecksums: func(urls []string) ([]string, error) {
+					asked = append(asked, urls)
+					return releasesPublished(urls)
+				},
+			}, Options{BuildTools: "java"})
+			if !reflect.DeepEqual(asked, tc.want) {
+				t.Errorf("looked up %v, want %v", asked, tc.want)
+			}
+			for _, url := range slices.Concat(asked...) {
+				if !strings.Contains(content, url) {
+					t.Errorf("looked up %s, which the Dockerfile does not download", url)
+				}
+			}
+		})
 	}
 }
 
@@ -69,7 +180,7 @@ func TestBundledDownloadsAreVerifiedInEveryPreset(t *testing.T) {
 				renderRTKInstall(rtkFiles(DefaultRTKVersion, rtkChecksums[DefaultRTKVersion]), imageDirs),
 			}
 			if preset == javaBuildToolsPreset {
-				want = append(want, renderPMDInstall(DefaultPMDVersion, pmdChecksums[DefaultPMDVersion], imageDirs))
+				want = append(want, renderPMDInstall(DefaultPMDVersion, pmdChecksums[DefaultPMDVersion].amd64, imageDirs))
 			}
 			for _, step := range want {
 				if !strings.Contains(content, step) {
@@ -108,14 +219,13 @@ func dockerfileInstructions(content string) []string {
 	return strings.Split(strings.ReplaceAll(content, "\\\n", " "), "\n")
 }
 
-// A version bump without new checksums would fall back to an unverified line.
+// A version bump without new checksums would leave init nothing to pin offline.
 func TestEveryBundledDownloadHasAChecksum(t *testing.T) {
 	sum := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	pmd := pmdChecksums[DefaultPMDVersion]
 	for name, got := range map[string]archChecksums{
 		"mise " + DefaultMISEVersion: miseChecksums[DefaultMISEVersion],
 		"rtk " + DefaultRTKVersion:   rtkChecksums[DefaultRTKVersion],
-		"pmd " + DefaultPMDVersion:   {amd64: pmd, arm64: pmd},
+		"pmd " + DefaultPMDVersion:   pmdChecksums[DefaultPMDVersion],
 	} {
 		if !sum.MatchString(got.amd64) || !sum.MatchString(got.arm64) {
 			t.Errorf("%s has no SHA-256 for both architectures: %+v; see docs/development/releasing.md", name, got)
@@ -400,33 +510,14 @@ func TestImagePinsMatchTheRealServers(t *testing.T) {
 	if os.Getenv("SANDMAN_TEST_RELEASE_ASSETS") != "1" {
 		t.Skip("set SANDMAN_TEST_RELEASE_ASSETS=1 to contact GitHub and Docker Hub")
 	}
-	mise := miseFiles(DefaultMISEVersion, miseChecksums[DefaultMISEVersion])
-	rtk := rtkFiles(DefaultRTKVersion, rtkChecksums[DefaultRTKVersion])
-	for _, release := range []struct {
-		api   string
-		files []releaseFile
-	}{
-		{"https://api.github.com/repos/jdx/mise/releases/tags/" + DefaultMISEVersion, []releaseFile{mise.amd64, mise.arm64}},
-		{"https://api.github.com/repos/rtk-ai/rtk/releases/tags/" + DefaultRTKVersion, []releaseFile{rtk.amd64, rtk.arm64}},
-		{"https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases%2F" + DefaultPMDVersion, []releaseFile{{pmdArchiveURL(DefaultPMDVersion), pmdChecksums[DefaultPMDVersion]}}},
-	} {
-		var published struct {
-			Assets []struct {
-				Name   string `json:"name"`
-				Digest string `json:"digest"`
-			} `json:"assets"`
-		}
-		if err := getJSON(release.api, nil, &published); err != nil {
+	for _, tool := range []releaseTool{miseRelease, rtkRelease, pmdRelease} {
+		files := tool.files(tool.bundled, tool.checksums[tool.bundled])
+		published, err := fetchReleaseChecksums([]string{files.amd64.url, files.arm64.url})
+		if err != nil {
 			t.Fatal(err)
 		}
-		digests := map[string]string{}
-		for _, asset := range published.Assets {
-			digests[asset.Name] = asset.Digest
-		}
-		for _, file := range release.files {
-			if got := digests[path.Base(file.url)]; got != "sha256:"+file.sha256 {
-				t.Errorf("%s: GitHub reports %q, pinned %s", file.url, got, file.sha256)
-			}
+		if published[0] != files.amd64.sha256 || published[1] != files.arm64.sha256 {
+			t.Errorf("GitHub publishes %v, pinned %+v", published, files)
 		}
 	}
 

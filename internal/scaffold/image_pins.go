@@ -28,7 +28,8 @@ type archChecksums struct{ amd64, arm64 string }
 
 // The checksums of the bundled releases, keyed by version so that a checksum is
 // never applied to another release. Bump them together with the Default*Version
-// constants; docs/development/releasing.md has the steps.
+// constants; docs/development/releasing.md has the steps. A host version's are
+// read from GitHub when init runs (see pinRelease).
 var (
 	// From SHASUMS256.txt in the mise release.
 	miseChecksums = map[string]archChecksums{
@@ -46,8 +47,11 @@ var (
 	}
 	// PMD publishes no checksum file: computed from the official release zip,
 	// which is the same for every architecture.
-	pmdChecksums = map[string]string{
-		"7.27.0": "4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9",
+	pmdChecksums = map[string]archChecksums{
+		"7.27.0": {
+			amd64: "4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9",
+			arm64: "4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9",
+		},
 	}
 )
 
@@ -69,6 +73,52 @@ func rtkFiles(version string, sums archChecksums) archFiles {
 		amd64: releaseFile{rtkArchiveURL(version), sums.amd64},
 		arm64: releaseFile{rtkArm64ArchiveURL(version), sums.arm64},
 	}
+}
+
+// pmdFiles names the same zip twice: PMD runs on Java and has one release file.
+func pmdFiles(version string, sums archChecksums) archFiles {
+	return archFiles{
+		amd64: releaseFile{pmdArchiveURL(version), sums.amd64},
+		arm64: releaseFile{pmdArchiveURL(version), sums.arm64},
+	}
+}
+
+// releaseTool is a tool the generated Dockerfile downloads from its GitHub
+// release.
+type releaseTool struct {
+	bundled   string
+	checksums map[string]archChecksums
+	files     func(version string, sums archChecksums) archFiles
+}
+
+var (
+	miseRelease = releaseTool{DefaultMISEVersion, miseChecksums, miseFiles}
+	rtkRelease  = releaseTool{DefaultRTKVersion, rtkChecksums, rtkFiles}
+	pmdRelease  = releaseTool{DefaultPMDVersion, pmdChecksums, pmdFiles}
+)
+
+// pinnedRelease is the release an install step downloads. Every file has the
+// checksum of that release.
+type pinnedRelease struct {
+	version string
+	files   archFiles
+}
+
+// pinRelease pins version, which is the bundled one or a host candidate. A host
+// version needs a published checksum for every file the Dockerfile downloads;
+// without them, for example offline, the bundled release is pinned instead.
+func (s *Scaffolder) pinRelease(tool releaseTool, version string) pinnedRelease {
+	sums, ok := tool.checksums[version]
+	if !ok {
+		files := tool.files(version, archChecksums{})
+		published, err := s.releaseChecksums(files.amd64.url, files.arm64.url)
+		if err != nil {
+			version, sums = tool.bundled, tool.checksums[tool.bundled]
+		} else {
+			sums = archChecksums{amd64: published[0], arm64: published[1]}
+		}
+	}
+	return pinnedRelease{version, tool.files(version, sums)}
 }
 
 // installDirs are the directories an install step writes to.
@@ -117,29 +167,6 @@ func renderPMDInstall(version, sha256 string, dirs installDirs) string {
     ln -s %s/pmd-bin-%s/bin/pmd %s/pmd && \
     rm -f %s
 `, pmdArchiveURL(version), archive, sha256, archive, archive, dirs.opt, dirs.opt, version, dirs.bin, archive)
-}
-
-// renderMiseInstallCommand checks the download when Sandman has the checksums of
-// version, which it has for the bundled release.
-func renderMiseInstallCommand(version string) string {
-	if sums, ok := miseChecksums[version]; ok {
-		return renderMiseInstall(miseFiles(version, sums), imageDirs)
-	}
-	return fmt.Sprintf("RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=%s MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version\n", version)
-}
-
-func renderRTKInstallCommand(version string) string {
-	if sums, ok := rtkChecksums[version]; ok {
-		return renderRTKInstall(rtkFiles(version, sums), imageDirs)
-	}
-	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
-}
-
-func renderPMDInstallCommand(version string) string {
-	if sum, ok := pmdChecksums[version]; ok {
-		return renderPMDInstall(version, sum, imageDirs)
-	}
-	return fmt.Sprintf("RUN curl -fsSL %s -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", pmdArchiveURL(version), version)
 }
 
 // DefaultUVVersion is the uv release installed next to Python. It needs Python

@@ -4056,5 +4056,8 @@ func TestMain(m *testing.M) {
 	productionAssetProbe := defaultAssetProbe
 	defaultAssetProbe = func(string) (bool, error) { return false, errors.New("test env: asset lookup unavailable") }
 	defer func() { defaultAssetProbe = productionAssetProbe }()
+	productionReleaseChecksums := defaultReleaseChecksums
+	defaultReleaseChecksums = func([]string) ([]string, error) { return nil, errors.New("test env: release lookup unavailable") }
+	defer func() { defaultReleaseChecksums = productionReleaseChecksums }()
 	m.Run()
 }

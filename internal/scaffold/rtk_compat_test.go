@@ -14,7 +14,7 @@ import (
 
 func TestScaffoldHostSharedToolVersions(t *testing.T) {
 	dir := t.TempDir()
-	s := &Scaffolder{AssetAvailable: assetsConfirmed, HostVersion: func(tool string) (string, error) {
+	s := &Scaffolder{ReleaseChecksums: releasesPublished, HostVersion: func(tool string) (string, error) {
 		switch tool {
 		case "rtk":
 			return "1.4.0", nil
@@ -35,7 +35,7 @@ func TestScaffoldHostSharedToolVersions(t *testing.T) {
 		"# sandman rtk-version: v1.4.0",
 		"releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz",
 		"# sandman mise-version: v2026.11.8",
-		"MISE_VERSION=v2026.11.8",
+		"releases/download/v2026.11.8/mise-v2026.11.8-linux-x64.tar.gz",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated Dockerfile missing %q", want)
@@ -301,7 +301,7 @@ func TestScaffoldHostMiseBelowTheBundledVersionIsNotUsed(t *testing.T) {
 					return "", os.ErrNotExist
 				}
 				dir := t.TempDir()
-				s := &Scaffolder{HostVersion: host, AssetAvailable: assetsConfirmed}
+				s := &Scaffolder{HostVersion: host, ReleaseChecksums: releasesPublished}
 				if err := s.Scaffold(dir, Options{BuildTools: preset.name, ToolVersion: preset.toolVersion}, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -309,7 +309,7 @@ func TestScaffoldHostMiseBelowTheBundledVersionIsNotUsed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, line := range []string{"# sandman mise-version: " + tc.want + "\n", renderMiseInstallCommand(tc.want)} {
+				for _, line := range []string{"# sandman mise-version: " + tc.want + "\n", miseInstallFor(tc.want)} {
 					if !strings.Contains(string(data), line) {
 						t.Errorf("Dockerfile missing %q:\n%s", line, data)
 					}

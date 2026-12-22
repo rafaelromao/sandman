@@ -23,7 +23,7 @@ func TestScaffold_AnalyzerHostVersions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
 			dir := t.TempDir()
-			s := &Scaffolder{HostVersion: func(tool string) (string, error) {
+			s := &Scaffolder{ReleaseChecksums: releasesPublished, HostVersion: func(tool string) (string, error) {
 				if tool == tc.tool {
 					return tc.host, nil
 				}
@@ -75,7 +75,7 @@ func TestScaffold_AnalyzerHostFallback(t *testing.T) {
 	for _, host := range []string{"", "7.28.0", "8.0.0", "7.27.2-rc1", "7.27.2;echo bad"} {
 		t.Run(host, func(t *testing.T) {
 			dir := t.TempDir()
-			s := &Scaffolder{HostVersion: func(string) (string, error) { return host, nil }}
+			s := &Scaffolder{ReleaseChecksums: releasesPublished, HostVersion: func(string) (string, error) { return host, nil }}
 			if err := s.Scaffold(dir, Options{BuildTools: "java"}, &fakePrompter{confirm: true}); err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +106,7 @@ func TestScaffold_AnalyzerDefaultHostProbe(t *testing.T) {
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			dir := t.TempDir()
-			if err := (&Scaffolder{HostVersion: probeSharedToolVersion}).Scaffold(dir, Options{BuildTools: tc.preset}, &fakePrompter{confirm: true}); err != nil {
+			if err := (&Scaffolder{HostVersion: probeSharedToolVersion, ReleaseChecksums: releasesPublished}).Scaffold(dir, Options{BuildTools: tc.preset}, &fakePrompter{confirm: true}); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))

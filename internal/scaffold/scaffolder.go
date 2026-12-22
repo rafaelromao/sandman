@@ -73,15 +73,7 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	if tool == "mise" && !versionAtLeast(version, strings.TrimPrefix(fallback, "v")) {
 		return fallback
 	}
-	pinned := "v" + version
-	// The hook check proves the host RTK can run the hook, not that a release
-	// archive exists for the Linux image: a build from source or a new version
-	// may have no published asset. The bundled pin is known good, so it is
-	// never looked up.
-	if tool == "rtk" && pinned != fallback && !s.assetAvailable(rtkArchiveURL(pinned)) {
-		return fallback
-	}
-	return pinned
+	return "v" + version
 }
 
 const defaultBuildToolsPreset = "generic"
@@ -661,10 +653,15 @@ type Scaffolder struct {
 	// Nil looks the binary up on the real PATH.
 	HostAgentOnPath func(binary string) bool
 	// AssetAvailable reports whether a release asset exists at a URL. A host
-	// tool version is used only when the asset the Dockerfile would download
-	// for it is confirmed; an error or false keeps the bundled pin. Nil asks
+	// Elixir/OTP pair is used only when the builds the Dockerfile would install
+	// for it are confirmed; an error or false keeps the bundled pin. Nil asks
 	// the real server with one bounded request.
 	AssetAvailable func(url string) (bool, error)
+	// ReleaseChecksums returns the SHA-256 checksum GitHub publishes for each of
+	// the given files of one release. A host mise, RTK or PMD is used only when
+	// every file the Dockerfile downloads for it has one; an error keeps the
+	// bundled pin. Nil asks GitHub with one bounded request.
+	ReleaseChecksums func(urls []string) ([]string, error)
 }
 
 // resolveGitignore returns the configured GitignoreRuleWriter, falling
@@ -2510,12 +2507,14 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	if preset.Name == javaBuildToolsPreset {
 		fmt.Fprintf(&out, "# sandman java-version: %s\n", javaVersion)
 	}
-	fmt.Fprintf(&out, "# sandman mise-version: %s\n", preset.MiseVersion)
+	mise := s.pinRelease(miseRelease, preset.MiseVersion)
+	fmt.Fprintf(&out, "# sandman mise-version: %s\n", mise.version)
 	rtkVersion := preset.RTKVersion
 	if rtkVersion == "" {
 		rtkVersion = DefaultRTKVersion
 	}
-	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtkVersion)
+	rtk := s.pinRelease(rtkRelease, rtkVersion)
+	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtk.version)
 	analyzers := analyzerList(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
 	metadata := renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
 	install := renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion)
@@ -2525,14 +2524,16 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 			continue
 		}
 		version := s.hostAnalyzerVersion(name, fallback)
-		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
 		if name == "pmd" {
 			// A checksum belongs to one version, so this step is rendered for the
-			// chosen version rather than edited.
-			install = renderPMDInstallCommand(version)
-			continue
+			// pinned release rather than edited.
+			pmd := s.pinRelease(pmdRelease, version)
+			version = pmd.version
+			install = renderPMDInstall(version, pmd.files.amd64.sha256, imageDirs)
+		} else {
+			install = strings.ReplaceAll(install, fallback, version)
 		}
-		install = strings.ReplaceAll(install, fallback, version)
+		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
 	}
 	fmt.Fprintf(&out, "%s\n", metadata)
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
@@ -2541,7 +2542,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	aptPackages = append(aptPackages, preset.ExtraPackages...)
 	fmt.Fprintf(&out, "RUN apt-get update && apt-get install -y --no-install-recommends %s && rm -rf /var/lib/apt/lists/*\n", strings.Join(aptPackages, " "))
 	out.WriteString(renderCACertInstall(caFingerprints))
-	out.WriteString(renderMiseInstallCommand(preset.MiseVersion))
+	out.WriteString(renderMiseInstall(mise.files, imageDirs))
 	out.WriteString("ENV MISE_GLOBAL_CONFIG_FILE=\"/etc/mise/config.toml\"\n")
 	out.WriteString("ENV MISE_CONFIG_DIR=\"/etc/mise\"\n")
 	out.WriteString("ENV MISE_DATA_DIR=\"/usr/local/share/mise\"\n")
@@ -2579,7 +2580,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	for _, install := range installs {
 		out.WriteString(renderAgentInstallCommand(install.name, install.version))
 	}
-	out.WriteString(renderRTKInstallCommand(rtkVersion))
+	out.WriteString(renderRTKInstall(rtk.files, imageDirs))
 	return out.String()
 }
 
@@ -2915,8 +2916,6 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 			"RUN ln -sf \"$(dirname \"$(mise which ruby)\")/flog\" /usr/local/bin/flog\n"
 	case rustBuildToolsPreset:
 		return ""
-	case javaBuildToolsPreset:
-		return renderPMDInstallCommand(DefaultPMDVersion)
 	default:
 		return ""
 	}

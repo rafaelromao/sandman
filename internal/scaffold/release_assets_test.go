@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,21 +33,12 @@ func (f *fakeAssets) available(url string) (bool, error) {
 	return f.exists[url], nil
 }
 
-// The two shapes a host can publish an asset in. The rules mirror assetRules,
-// pointed at the local TLS server.
-var (
-	catalogRule  = assetRule{catalog: true}
-	redirectRule = assetRule{redirectHost: "127.0.0.1", redirectPath: "/github-production-release-asset"}
-)
-
 const testChecksum = "98257c51bb8d0042c417638b4a109ce073b7044e60550887dfde5223cdea9c93"
 
-// "Not an error" is not confirmation: a missing archive can answer with a login
+// "Not an error" is not confirmation: a missing catalog can answer with a login
 // redirect, an HTML page or a 304, and mise refuses a build record without a
-// checksum even when the archive exists. Only the shape the host really sends
-// for an installable asset confirms it.
-func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
-	var followed atomic.Int32
+// checksum even when the archive exists. Only a checksummed record confirms it.
+func TestConfirmCatalogRecordReadsOnlyThePublishedShape(t *testing.T) {
 	mux := http.NewServeMux()
 	redirect := func(location string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -71,16 +61,8 @@ func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 	})
 	mux.HandleFunc("/moved-catalog", redirect("/catalog"))
 	mux.HandleFunc("/big", func(w http.ResponseWriter, r *http.Request) {
-		w.Write(make([]byte, maxCatalogBytes+10))
+		w.Write(make([]byte, maxLookupBytes+10))
 	})
-	mux.HandleFunc("/ok200", func(w http.ResponseWriter, r *http.Request) {})
-	mux.HandleFunc("/published", redirect("/github-production-release-asset/1/asset"))
-	mux.HandleFunc("/login", redirect("/login?return_to=%2Fdownload"))
-	mux.HandleFunc("/other-path", redirect("/somewhere/else"))
-	mux.HandleFunc("/lookalike-suffix", redirect("https://evil127.0.0.1/github-production-release-asset/1"))
-	mux.HandleFunc("/lookalike-subdomain", redirect("https://127.0.0.1.evil.example/github-production-release-asset/1"))
-	mux.HandleFunc("/no-location", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusFound) })
-	mux.HandleFunc("/github-production-release-asset/", func(http.ResponseWriter, *http.Request) { followed.Add(1) })
 	mux.HandleFunc("/not-modified", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
 	mux.HandleFunc("/missing", http.NotFound)
 	mux.HandleFunc("/limited", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) })
@@ -93,142 +75,143 @@ func TestConfirmAssetReadsOnlyThePublishedShape(t *testing.T) {
 	})
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
-	plain := httptest.NewServer(redirect("/github-production-release-asset/1/asset"))
-	defer plain.Close()
 
 	for _, tc := range []struct {
 		name    string
-		rule    assetRule
 		path    string
 		want    bool
 		wantErr bool
 	}{
-		{"catalog record with a checksum", catalogRule, "/catalog#OTP-27.2.1", true, false},
-		{"another record with a checksum", catalogRule, "/catalog#OTP-28.0.1", true, false},
-		{"record without a checksum", catalogRule, "/catalog#OTP-26.2.5", false, false},
-		{"record with a malformed checksum", catalogRule, "/catalog#OTP-27.9.9", false, false},
-		{"record that is not in the catalog", catalogRule, "/catalog#OTP-23.3.4", false, false},
-		{"a name that only prefixes a record", catalogRule, "/catalog#OTP-27.2", false, false},
-		{"an HTML page is not a catalog", catalogRule, "/html#OTP-27.2.1", false, false},
-		{"no record named", catalogRule, "/catalog", false, true},
-		{"catalog not found", catalogRule, "/missing#OTP-27.2.1", false, true},
-		{"catalog behind a redirect", catalogRule, "/moved-catalog#OTP-27.2.1", false, true},
-		{"catalog larger than the bound", catalogRule, "/big#OTP-27.2.1", false, true},
-		{"catalog slower than the bound", catalogRule, "/slow#OTP-27.2.1", false, true},
-		{"catalog server error", catalogRule, "/broken#OTP-27.2.1", false, true},
-		{"release storage redirect", redirectRule, "/published", true, false},
-		{"login redirect", redirectRule, "/login", false, true},
-		{"redirect to another path", redirectRule, "/other-path", false, true},
-		{"redirect to a host that only ends like the storage host", redirectRule, "/lookalike-suffix", false, true},
-		{"redirect to a subdomain of an unrelated domain", redirectRule, "/lookalike-subdomain", false, true},
-		{"redirect without a location", redirectRule, "/no-location", false, true},
-		{"a plain 200 where a redirect is required", redirectRule, "/ok200", false, true},
-		{"304 under a redirect rule", redirectRule, "/not-modified", false, true},
-		{"missing under a redirect rule", redirectRule, "/missing", false, false},
-		{"throttled", redirectRule, "/limited", false, true},
-		{"redirect rule server error", redirectRule, "/broken", false, true},
-		{"redirect rule slower than the bound", redirectRule, "/slow", false, true},
+		{"catalog record with a checksum", "/catalog#OTP-27.2.1", true, false},
+		{"another record with a checksum", "/catalog#OTP-28.0.1", true, false},
+		{"record without a checksum", "/catalog#OTP-26.2.5", false, false},
+		{"record with a malformed checksum", "/catalog#OTP-27.9.9", false, false},
+		{"record that is not in the catalog", "/catalog#OTP-23.3.4", false, false},
+		{"a name that only prefixes a record", "/catalog#OTP-27.2", false, false},
+		{"an HTML page is not a catalog", "/html#OTP-27.2.1", false, false},
+		{"no record named", "/catalog", false, true},
+		{"catalog not found", "/missing#OTP-27.2.1", false, true},
+		{"catalog behind a redirect", "/moved-catalog#OTP-27.2.1", false, true},
+		{"catalog larger than the bound", "/big#OTP-27.2.1", false, true},
+		{"catalog slower than the bound", "/slow#OTP-27.2.1", false, true},
+		{"catalog server error", "/broken#OTP-27.2.1", false, true},
+		{"catalog not modified", "/not-modified#OTP-27.2.1", false, true},
+		{"catalog throttled", "/limited#OTP-27.2.1", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := confirmAsset(srv.Client(), srv.URL+tc.path, tc.rule, 300*time.Millisecond)
+			got, err := confirmCatalogRecord(srv.Client(), srv.URL+tc.path, 300*time.Millisecond)
 			if got != tc.want || (err != nil) != tc.wantErr {
 				t.Fatalf("got %v, %v; want %v, error=%v", got, err, tc.want, tc.wantErr)
 			}
 		})
 	}
-	if n := followed.Load(); n != 0 {
-		t.Fatalf("the redirect target was requested %d times; the first answer is enough", n)
-	}
-
-	t.Run("redirect over plain http", func(t *testing.T) {
-		got, err := confirmAsset(plain.Client(), plain.URL+"/x", redirectRule, 300*time.Millisecond)
-		if got || err == nil {
-			t.Fatalf("a redirect to http must not confirm an asset: got %v, %v", got, err)
-		}
-	})
 	t.Run("unreachable", func(t *testing.T) {
 		client, url := srv.Client(), srv.URL+"/catalog#OTP-27.2.1"
 		srv.Close()
-		if got, err := confirmAsset(client, url, catalogRule, 300*time.Millisecond); got || err == nil {
+		if got, err := confirmCatalogRecord(client, url, 300*time.Millisecond); got || err == nil {
 			t.Fatalf("an unreachable host must not confirm an asset: got %v, %v", got, err)
 		}
 	})
 }
 
-// The lookup reads only hosts it has a rule for, over https, and every URL the
-// scaffold asks about must have one: a new asset URL without a rule would
-// silently never be confirmed.
-func TestEveryAssetURLHasAConfirmationRule(t *testing.T) {
-	for name, rawURL := range map[string]string{
-		"rtk":    rtkArchiveURL("v1.4.0"),
-		"otp":    otpBuildURL("27.2.4"),
-		"elixir": elixirBuildURL("1.18.4-otp-27"),
-	} {
-		u, err := url.Parse(rawURL)
-		if err != nil || u.Scheme != "https" {
-			t.Fatalf("%s: %q is not an https URL (%v)", name, rawURL, err)
-		}
-		if _, ok := assetRules[u.Hostname()]; !ok {
-			t.Errorf("%s: no assetRules entry for %s", name, u.Hostname())
-		}
+// The release API is read strictly: only its own JSON answer, with a SHA-256
+// digest for every file that is asked about, gives a host version checksums.
+func TestReadReleaseChecksumsReadsOnlyCompleteReleases(t *testing.T) {
+	const tool = "https://github.com/owner/tool/releases/download/"
+	other := strings.Repeat("ab", 32)
+	var requests atomic.Int32
+	mux := http.NewServeMux()
+	release := func(tag, body string) {
+		mux.HandleFunc("/repos/owner/tool/releases/tags/"+tag, func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			fmt.Fprint(w, body)
+		})
 	}
-	for _, rawURL := range []string{"http://github.com/x", "https://example.com/x", "://bad"} {
+	asset := func(name, digest string) string { return fmt.Sprintf(`{"name":%q,"digest":%s}`, name, digest) }
+	assets := func(list ...string) string { return `{"assets":[` + strings.Join(list, ",") + `]}` }
+	quoted := func(sum string) string { return `"sha256:` + sum + `"` }
+	release("v1.0.0", assets(asset("tool-arm64.tgz", quoted(other)), asset("tool-amd64.tgz.sig", quoted(other)), asset("tool-amd64.tgz", quoted(testChecksum))))
+	release("v1.1.0", assets(asset("tool-amd64.tgz", quoted(testChecksum)), asset("tool-arm64.tgz", "null")))
+	release("v1.2.0", assets(asset("tool-amd64.tgz", quoted(testChecksum))))
+	release("v1.3.0", assets(asset("tool-amd64.tgz", quoted(testChecksum)), asset("tool-arm64.tgz", `"sha512:`+other+`"`)))
+	release("v1.4.0", assets(asset("tool-amd64.tgz", quoted(testChecksum)), asset("tool-arm64.tgz", `"sha256:`+other+`; true"`)))
+	release("v1.5.0", "<html><body>Sign in to continue</body></html>")
+	release("v1.6.0", assets(asset("tool-amd64.tgz", quoted(testChecksum)))+strings.Repeat(" ", maxLookupBytes))
+	mux.HandleFunc("/repos/owner/tool/releases/tags/v1.7.0", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/repos/owner/tool/releases/tags/v1.0.0", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/repos/owner/tool/releases/tags/v1.8.0", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+	})
+	mux.HandleFunc("/repos/owner/tool/releases/tags/v1.9.0", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+	})
+	// ServeMux decodes the path, so a tag with a slash needs its own check.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() == "/repos/owner/tool/releases/tags/tool_releases%2F2.0.0" {
+			fmt.Fprint(w, assets(asset("tool.zip", quoted(testChecksum))))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	both := func(tag string) []string {
+		return []string{tool + tag + "/tool-amd64.tgz", tool + tag + "/tool-arm64.tgz"}
+	}
+	for _, tc := range []struct {
+		name string
+		urls []string
+		want []string
+	}{
+		{"every file has a digest", both("v1.0.0"), []string{testChecksum, other}},
+		{"a tag with an escaped slash, one file for both architectures", []string{tool + "tool_releases%2F2.0.0/tool.zip", tool + "tool_releases%2F2.0.0/tool.zip"}, []string{testChecksum, testChecksum}},
+		{"a file without a digest", both("v1.1.0"), nil},
+		{"a file that is not in the release", both("v1.2.0"), nil},
+		{"another digest algorithm", both("v1.3.0"), nil},
+		{"text after the digest", both("v1.4.0"), nil},
+		{"an HTML page", both("v1.5.0"), nil},
+		{"an answer larger than the bound", []string{tool + "v1.6.0/tool-amd64.tgz"}, nil},
+		{"a redirect", both("v1.7.0"), nil},
+		{"rate limited", both("v1.8.0"), nil},
+		{"slower than the bound", both("v1.9.0"), nil},
+		{"a release that does not exist", both("v9.9.9"), nil},
+		{"files of two releases", []string{tool + "v1.0.0/tool-amd64.tgz", tool + "v1.2.0/tool-amd64.tgz"}, nil},
+		{"not a GitHub release file", []string{"https://example.com/owner/tool/releases/download/v1.0.0/tool-amd64.tgz"}, nil},
+		{"plain http", []string{"http://github.com/owner/tool/releases/download/v1.0.0/tool-amd64.tgz"}, nil},
+		{"no files", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readReleaseChecksums(srv.Client(), srv.URL, tc.urls, 300*time.Millisecond)
+			if (err == nil) != (tc.want != nil) || !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+	requests.Store(0)
+	if _, err := readReleaseChecksums(srv.Client(), srv.URL, both("v1.0.0"), time.Second); err != nil || requests.Load() != 1 {
+		t.Fatalf("one release took %d requests (%v), want 1", requests.Load(), err)
+	}
+	t.Run("unreachable", func(t *testing.T) {
+		client, api := srv.Client(), srv.URL
+		srv.Close()
+		if got, err := readReleaseChecksums(client, api, both("v1.0.0"), 300*time.Millisecond); err == nil {
+			t.Fatalf("an unreachable host gave checksums %v", got)
+		}
+	})
+}
+
+// Only the build catalogs are read, over https. No request is made for any other
+// URL.
+func TestProbeAssetAvailableRefusesOtherURLs(t *testing.T) {
+	for _, rawURL := range []string{"http://builds.hex.pm/builds/otp/amd64/ubuntu-22.04/builds.txt#OTP-27.2.1", "https://github.com/x", "https://example.com/x", "://bad"} {
 		if ok, err := probeAssetAvailable(rawURL); ok || err == nil {
 			t.Errorf("%s must be unconfirmed with an error, got %v, %v", rawURL, ok, err)
 		}
-	}
-}
-
-// A host RTK that passes the hook check can still have no published archive for
-// the Linux image. The URL that is looked up must be the URL the Dockerfile
-// downloads.
-func TestScaffoldHostRTKRequiresAConfirmedArchive(t *testing.T) {
-	download := regexp.MustCompile(`(https://\S+rtk-x86_64-unknown-linux-musl\.tar\.gz)\b`)
-	for _, tc := range []struct {
-		name        string
-		host        string
-		exists      map[string]bool
-		err         error
-		wantVersion string
-		wantAsked   []string
-	}{
-		{"published archive", "1.4.0", map[string]bool{rtkArchiveURL("v1.4.0"): true}, nil, "v1.4.0", []string{rtkArchiveURL("v1.4.0")}},
-		{"archive that does not exist", "1.4.0", nil, nil, DefaultRTKVersion, []string{rtkArchiveURL("v1.4.0")}},
-		{"lookup fails", "1.4.0", nil, errors.New("offline"), DefaultRTKVersion, []string{rtkArchiveURL("v1.4.0")}},
-		{"bundled pin is never looked up", "1.3.0", nil, nil, DefaultRTKVersion, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assets := &fakeAssets{exists: tc.exists, err: tc.err}
-			s := &Scaffolder{AssetAvailable: assets.available, HostVersion: func(tool string) (string, error) {
-				if tool == "rtk" {
-					return tc.host, nil
-				}
-				return "", os.ErrNotExist
-			}}
-			dir := t.TempDir()
-			if err := s.Scaffold(dir, Options{BuildTools: "generic", Agent: "opencode"}, &fakePrompter{confirm: true}); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(filepath.Join(dir, ".sandman", "Dockerfile"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			content := string(data)
-			if !strings.Contains(content, "# sandman rtk-version: "+tc.wantVersion+"\n") {
-				t.Errorf("want rtk-version %s:\n%s", tc.wantVersion, content)
-			}
-			match := download.FindStringSubmatch(content)
-			if match == nil || match[1] != rtkArchiveURL(tc.wantVersion) {
-				t.Errorf("Dockerfile downloads %v, want %s", match, rtkArchiveURL(tc.wantVersion))
-			}
-			if strings.Join(assets.asked, ",") != strings.Join(tc.wantAsked, ",") {
-				t.Errorf("looked up %v, want %v", assets.asked, tc.wantAsked)
-			}
-			// The URL that was checked is the URL that is downloaded.
-			if len(tc.wantAsked) == 1 && tc.wantVersion != DefaultRTKVersion && len(assets.asked) == 1 && match != nil && assets.asked[0] != match[1] {
-				t.Errorf("checked %s but the Dockerfile downloads %s", assets.asked[0], match[1])
-			}
-		})
 	}
 }
 
@@ -362,10 +345,9 @@ func TestScaffoldHostElixirPairRequiresInstallableBuilds(t *testing.T) {
 }
 
 // TestReleaseAssetLookupsAgainstTheRealServers is opt-in because it contacts
-// github.com and builds.hex.pm. It checks the one thing a fake server cannot:
-// that each URL layout above still answers "exists" and "missing" the way the
-// lookup reads them, so a host RTK or Elixir/OTP pair is confirmed against the
-// archive the Dockerfile really downloads.
+// builds.hex.pm. It checks the one thing a fake server cannot: that the catalogs
+// still answer "exists" and "missing" the way the lookup reads them.
+// TestImagePinsMatchTheRealServers does the same for the GitHub releases.
 func TestReleaseAssetLookupsAgainstTheRealServers(t *testing.T) {
 	if os.Getenv("SANDMAN_TEST_RELEASE_ASSETS") != "1" {
 		t.Skip("set SANDMAN_TEST_RELEASE_ASSETS=1 to contact the release servers")
@@ -375,8 +357,6 @@ func TestReleaseAssetLookupsAgainstTheRealServers(t *testing.T) {
 		url  string
 		want bool
 	}{
-		{"bundled RTK archive", rtkArchiveURL(DefaultRTKVersion), true},
-		{"RTK release that does not exist", rtkArchiveURL("v9.9.9"), false},
 		{"OTP 27.2.1 has a checksummed build record", otpBuildURL("27.2.1"), true},
 		{"OTP 29.1.2 has a checksummed build record", otpBuildURL("29.1.2"), true},
 		{"OTP 26.2.5 has a record but no checksum", otpBuildURL("26.2.5"), false},
