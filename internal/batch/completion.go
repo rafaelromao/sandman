@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
 
@@ -227,7 +227,7 @@ func logRetryMarker(logPath string, attempt, maxRetries int) error {
 }
 
 func currentBranchHead(workDir string) (string, error) {
-	cmd := exec.Command("git", "-C", workDir, "rev-parse", "HEAD")
+	cmd := hostgit.Command("", "-C", workDir, "rev-parse", "HEAD")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %w\n%s", err, out)

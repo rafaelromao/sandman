@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
@@ -33,7 +33,7 @@ func ClearReviewArtifacts(branch, worktreeDir string, logWriter io.Writer) {
 	if out, err := sandbox.RemoveGitWorktree(".", wtPath); err != nil && !isMissingWorktreeErr(out) {
 		fmt.Fprintf(logWriter, "error: remove review worktree %s: %v: %s\n", wtPath, err, out)
 	}
-	if out, err := exec.Command("git", "branch", "-D", branch).CombinedOutput(); err != nil && !isMissingBranchErr(out) {
+	if out, err := hostgit.Command("", "branch", "-D", branch).CombinedOutput(); err != nil && !isMissingBranchErr(out) {
 		fmt.Fprintf(logWriter, "error: delete review branch %s: %v: %s\n", branch, err, out)
 	}
 }

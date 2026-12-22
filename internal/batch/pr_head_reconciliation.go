@@ -3,11 +3,11 @@ package batch
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 const gatePRHeadChanged = "pull-request-head-changed"
@@ -51,7 +51,10 @@ func (s *runSession) livePRHeadForLifecycle(ctx context.Context, workDir, branch
 // reconcileWorktreeToPRHead advances a clean issue worktree to the exact live
 // PR head. It refuses branch changes, dirty trees, non-matching remote heads,
 // and non-fast-forward updates so a lifecycle re-entry never overwrites agent
-// work or silently switches to a different revision.
+// work or silently switches to a different revision. The exception is
+// uncommitted work inside a submodule: hostgit's status does not look there,
+// and Git deletes it when the PR head puts other files in the submodule's
+// place.
 func reconcileWorktreeToPRHead(ctx context.Context, workDir, branch string, prNumber int, prHead string) (string, bool, error) {
 	workDir = strings.TrimSpace(workDir)
 	branch = strings.TrimSpace(branch)
@@ -76,7 +79,7 @@ func reconcileWorktreeToPRHead(ctx context.Context, workDir, branch string, prNu
 		return currentHead, false, nil
 	}
 
-	status, err := runGitAt(ctx, workDir, "status", "--porcelain=v1", "--untracked-files=all")
+	status, err := runGitAt(ctx, workDir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return currentHead, false, fmt.Errorf("inspect worktree changes: %w", err)
 	}
@@ -135,7 +138,7 @@ func isGitObjectID(value string) bool {
 
 func runGitAt(ctx context.Context, workDir string, args ...string) (string, error) {
 	cmdArgs := append([]string{"-C", workDir}, args...)
-	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+	cmd := hostgit.CommandContext(ctx, "", cmdArgs...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))

@@ -5,9 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 var commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -20,17 +21,14 @@ func FetchReviewHead(ctx context.Context, repo string, pr int, head string) erro
 	}
 	ref := "refs/sandman/review-fetch/" + rand.Text()
 	defer func() {
-		cmd := exec.Command("git", "update-ref", "-d", ref)
-		cmd.Dir = repo
+		cmd := hostgit.Command(repo, "update-ref", "-d", ref)
 		_ = cmd.Run()
 	}()
-	cmd := exec.CommandContext(ctx, "git", "fetch", "--no-tags", "--no-write-fetch-head", "origin", fmt.Sprintf("refs/pull/%d/head:%s", pr, ref))
-	cmd.Dir = repo
+	cmd := hostgit.CommandContext(ctx, repo, "fetch", "--no-tags", "--no-write-fetch-head", "origin", fmt.Sprintf("refs/pull/%d/head:%s", pr, ref))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch review head: %w: %s", err, out)
 	}
-	cmd = exec.CommandContext(ctx, "git", "rev-parse", ref+"^{commit}")
-	cmd.Dir = repo
+	cmd = hostgit.CommandContext(ctx, repo, "rev-parse", ref+"^{commit}")
 	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("resolve fetched review head: %w", err)
