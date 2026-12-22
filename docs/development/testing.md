@@ -766,7 +766,7 @@ Last verified on 2026-12-22, with an administrator credential:
   that count is above 0.
 - A pull request must be up to date with `main` and pass every check that the file
   lists under `required_status_checks`, each reported by GitHub Actions.
-- It is the only ruleset in the repository, and `main` has no legacy branch
+- It is the only branch ruleset in the repository, and `main` has no legacy branch
   protection.
 
 To compare the file with the live ruleset, run this read-only command from the
@@ -787,7 +787,7 @@ ruleset, so a difference in that field alone can mean missing access.
 The command reads one ruleset. To find protection from another source, run:
 
 ```bash
-gh api repos/rafaelromao/sandman/rulesets --jq '.[] | [.id, .name, .enforcement]'
+gh api repos/rafaelromao/sandman/rulesets --jq '.[] | select(.target == "branch") | [.id, .name, .enforcement]'
 gh api repos/rafaelromao/sandman/rules/branches/main --jq 'map(.ruleset_id) | unique'
 gh api repos/rafaelromao/sandman/branches/main/protection
 ```
