@@ -37,10 +37,9 @@ func (s *ControlSocket) Broadcaster() *Broadcaster {
 }
 
 // Path returns the address the socket binds to. For long logical paths
-// the resolver maps to a short deterministic filesystem path under
-// /tmp so the bind always succeeds and consumers see a single
-// effective path on every host. For short paths Path returns the
-// logical path verbatim.
+// the resolver maps to a short deterministic path in the current user's
+// socket directory under /tmp. For short paths Path returns the logical
+// path verbatim.
 func (s *ControlSocket) Path() string {
 	return socketpath.Path(filepath.Join(s.dir, s.name))
 }

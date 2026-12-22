@@ -425,7 +425,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 	}
 
 	// For batch-level sockets (batch.sock), resolve to the per-run folder.
-	cmdSock := daemon.CommandSocketPath(runDir)
+	cmdSock := paths.RunLocation{Dir: runDir}.SocketPath()
 	if _, err := os.Stat(cmdSock); err != nil {
 		// If the command socket isn't at the batch level, check the per-run folder.
 		if run.RunID != "" && run.BatchKey != "" {
@@ -439,7 +439,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 			// the `+N` suffix. `run.RunID` is now the canonical per-row
 			// id in all cases, so use it directly.
 			perRunDir := filepath.Join(runDir, "runs", perRunID)
-			perRunSock := daemon.CommandSocketPath(perRunDir)
+			perRunSock := paths.RunLocation{Dir: perRunDir}.SocketPath()
 			if _, statErr := os.Stat(perRunSock); statErr == nil {
 				// SA4006 flagged the old runDir reassignment; cmdSock is the
 				// authoritative value used by the remaining abort path.

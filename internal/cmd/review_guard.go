@@ -68,7 +68,7 @@ func requireReviewDaemon(reviewCommand, sandmanDir string) error {
 	if !strings.Contains(reviewCommand, "/sandman") {
 		return nil
 	}
-	conn, err := net.DialTimeout("unix", socketpath.Path(ReviewSocketPath(sandmanDir)), reviewDaemonDialTimeout)
+	conn, err := net.DialTimeout("unix", socketpath.ClientPath(ReviewSocketPath(sandmanDir)), reviewDaemonDialTimeout)
 	if err != nil {
 		return errors.New(reviewGuardMessage)
 	}

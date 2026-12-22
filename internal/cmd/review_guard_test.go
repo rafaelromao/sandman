@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"os"
 	"path/filepath"
@@ -241,5 +243,21 @@ func TestRequireReviewDaemon_FailsWhenLongPathSocketMissing(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "sandman review daemon is not running") {
 		t.Errorf("expected guard message, got: %v", err)
+	}
+}
+
+// olderReleaseAddress is where releases without per-user socket directories
+// bound a long logical path.
+func olderReleaseAddress(logical string) string {
+	hash := sha256.Sum256([]byte(logical))
+	return "/tmp/sandman-" + hex.EncodeToString(hash[:12]) + ".sock"
+}
+
+func TestRequireReviewDaemon_AcceptsDaemonOfAnOlderReleaseOnLongPath(t *testing.T) {
+	sandmanDir := longSandmanDirIn(t, testenv.MkdirShort(t, "sm-rguard-"))
+	createUnixRunSocket(t, olderReleaseAddress(ReviewSocketPath(sandmanDir)))
+
+	if err := requireReviewDaemon("/sandman review", sandmanDir); err != nil {
+		t.Fatalf("the guard missed a live daemon of an older release: %v", err)
 	}
 }

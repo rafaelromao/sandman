@@ -57,8 +57,9 @@ type CommandResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-// CommandSocketPath returns the unix socket path for the per-run command
-// server inside a run folder.
+// CommandSocketPath returns the address the per-run command server of a run
+// folder binds. Clients use paths.RunLocation.SocketPath instead, which can
+// also name a server that an older release started.
 func CommandSocketPath(dir string) string {
 	return socketpath.Path(filepath.Join(dir, "run.sock"))
 }

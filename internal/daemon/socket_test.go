@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net"
 	"os"
@@ -693,5 +695,23 @@ func TestSocketServers_StartReportsStaleEntryThatCannotBeRemoved(t *testing.T) {
 				t.Fatalf("the entry was changed: %v", statErr)
 			}
 		})
+	}
+}
+
+// A daemon started by a release that bound long paths directly under /tmp
+// keeps running through an upgrade. Its batch must still count as active, or
+// recovery would record its live runs as aborted and cleanup would remove
+// their files.
+func TestIsRunActive_LongPathFindsDaemonOfAnOlderRelease(t *testing.T) {
+	dir := longSocketDir(t)
+	hash := sha256.Sum256([]byte(filepath.Join(dir, "batch.sock")))
+	listener, err := net.Listen("unix", "/tmp/sandman-"+hex.EncodeToString(hash[:12])+".sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	if !IsRunActive(dir) {
+		t.Fatal("IsRunActive() = false for a batch whose daemon listens on the address older releases used")
 	}
 }

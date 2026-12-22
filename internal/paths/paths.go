@@ -74,14 +74,13 @@ func (l Layout) QualityRulesPath() string {
 	return filepath.Join(l.ReviewsDir(), "quality-rules.md")
 }
 
-// ReviewSocketPath returns the address the review daemon binds to.
-// For typical repos the socket lives at
+// ReviewSocketPath returns the address where a client reaches the review
+// daemon. For typical repos the socket lives at
 // <repo>/.sandman/reviews/review.sock. When the logical path exceeds
-// the host sun_path limit (issue #2441), the resolver maps it to a
-// deterministic short /tmp filesystem path so bind, dial, stat, and
-// cleanup all agree on the same effective path on every host.
+// the host sun_path limit (issue #2441), socketpath.ClientPath maps it
+// to a deterministic short filesystem path under /tmp.
 func (l Layout) ReviewSocketPath() string {
-	return socketpath.Path(filepath.Join(l.ReviewsDir(), "review.sock"))
+	return socketpath.ClientPath(filepath.Join(l.ReviewsDir(), "review.sock"))
 }
 
 // DockerfilePath returns the sandbox Dockerfile: <repo>/.sandman/Dockerfile
@@ -120,12 +119,11 @@ func (l Layout) LegacyRunSessionPath(runID string) string {
 	return filepath.Join(l.BatchesDir, "runs", runID, "session.json")
 }
 
-// RunSocketPath returns the per-run command socket address. For
-// typical repos the socket lives at
+// RunSocketPath returns the address where a client reaches the per-run
+// command socket. For typical repos the socket lives at
 // <batchesDir>/<batchID>/runs/<runID>/run.sock. When the logical path
-// exceeds the host sun_path limit (issue #2441), the resolver maps it
-// to a deterministic short /tmp filesystem path so bind, dial, stat,
-// and cleanup all agree on the same effective path on every host.
+// exceeds the host sun_path limit (issue #2441), socketpath.ClientPath
+// maps it to a deterministic short filesystem path under /tmp.
 func (l Layout) RunSocketPath(batchID, runID string) string {
 	return l.LocateBatch(batchID, "").Run(runID).SocketPath()
 }
@@ -169,12 +167,11 @@ func (l Layout) BatchManifestPath(batchID string) string {
 	return l.LocateBatch(batchID, "").ManifestPath()
 }
 
-// BatchSocketPath returns the batch control socket address. For
-// typical repos the socket lives at
+// BatchSocketPath returns the address where a client reaches the batch
+// control socket. For typical repos the socket lives at
 // <batchesDir>/<batchID>/batch.sock. When the logical path exceeds the
-// host sun_path limit (issue #2441), the resolver maps it to a
-// deterministic short /tmp filesystem path so bind, dial, stat, and
-// cleanup all agree on the same effective path on every host.
+// host sun_path limit (issue #2441), socketpath.ClientPath maps it to a
+// deterministic short filesystem path under /tmp.
 func (l Layout) BatchSocketPath(batchID string) string {
 	return l.LocateBatch(batchID, "").SocketPath()
 }
