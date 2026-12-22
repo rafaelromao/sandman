@@ -26,9 +26,38 @@ type toolchainVersions struct {
 	elixirVersion, erlangVersion                                                                string
 }
 
+// renderableVersionPattern is the character set a resolved toolchain version
+// may use. The version is written verbatim into the Dockerfile's metadata
+// comments and `RUN` instructions, so whitespace, line breaks and shell syntax
+// would change the recipe. Every real release identifier fits (1.26.3,
+// 9.0.100-preview.7.24407.12, 1.18.4-otp-28, 21.0.2+13, nightly-2024-01-01).
+var renderableVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+_-]+$`)
+
+// validate refuses a resolved version the Dockerfile cannot carry verbatim.
+// Only the selected preset's fields are set; empty fields are not rendered.
+func (v toolchainVersions) validate() error {
+	for _, field := range []struct{ label, version string }{
+		{goResolver.label, v.goVersion},
+		{dotnetResolver.label, v.dotnetVersion},
+		{nodeResolver.label, v.nodeVersion},
+		{pythonResolver.label, v.pythonVersion},
+		{elixirResolver.label, v.elixirVersion},
+		{"Erlang/OTP", v.erlangVersion},
+		{rubyResolver.label, v.rubyVersion},
+		{rustResolver.label, v.rustVersion},
+		{javaResolver.label, v.javaVersion},
+	} {
+		if field.version != "" && !renderableVersionPattern.MatchString(field.version) {
+			return fmt.Errorf("refuse %s version %q: a toolchain version may contain only letters, digits, '.', '+', '_' and '-'", field.label, field.version)
+		}
+	}
+	return nil
+}
+
 // resolveToolchainVersions resolves the toolchain version for a preset:
 // explicit selector, then repository hint, then the host, then the bundled
-// default.
+// default. Whatever the source, the result is checked here, where resolution
+// ends and before init writes config.yaml or renders the Dockerfile.
 func (s *Scaffolder) resolveToolchainVersions(preset, repoRoot, selector string, p Prompter) (toolchainVersions, error) {
 	var v toolchainVersions
 	var err error
@@ -50,7 +79,10 @@ func (s *Scaffolder) resolveToolchainVersions(preset, repoRoot, selector string,
 	case javaBuildToolsPreset:
 		v.javaVersion, err = s.resolveJavaVersion(repoRoot, selector, p)
 	}
-	return v, err
+	if err != nil {
+		return v, err
+	}
+	return v, v.validate()
 }
 
 // resolveElixirPair resolves Elixir together with the Erlang/OTP release it
