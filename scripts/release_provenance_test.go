@@ -160,6 +160,31 @@ func TestOnlyPublishMaySignProvenance(t *testing.T) {
 	}
 }
 
+func TestReleaseDocsShowProvenanceCheckAndPinnedInstaller(t *testing.T) {
+	for _, path := range []string{"../README.md", "../docs/development/releasing.md"} {
+		commands := strings.Split(strings.ReplaceAll(readFileText(t, path), "\\\n", " "), "\n")
+		for name, parts := range map[string][]string{
+			// Without the source ref, an edited release.yml on any branch would pass.
+			"provenance check": {
+				"gh attestation verify ",
+				"--repo rafaelromao/sandman ",
+				"--signer-workflow rafaelromao/sandman/.github/workflows/release.yml",
+				"--source-ref refs/heads/main",
+			},
+			"installer pinned to the release tag": {
+				"https://raw.githubusercontent.com/rafaelromao/sandman/${TAG}/scripts/install.sh",
+				`--version "$TAG"`,
+			},
+		} {
+			if !slices.ContainsFunc(commands, func(command string) bool {
+				return !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(command, part) })
+			}) {
+				t.Errorf("%s lacks one command for the %s with %q", path, name, parts)
+			}
+		}
+	}
+}
+
 func readFileText(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

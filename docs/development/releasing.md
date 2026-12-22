@@ -39,9 +39,12 @@ binary installation ([#2392](https://github.com/rafaelromao/sandman/issues/2392)
    authorize publication of this new commit.
 5. After the publication gate succeeds, the publisher creates an immutable tag
    and draft release, sets up the patched Go toolchain from `.go-version`, and
-   runs GoReleaser `v2.10.1` with `release --clean --draft`. Finalization verifies
-   all four archives and checksums before exposing the release. Go `1.26.0` from `go.mod`
+   runs GoReleaser `v2.10.1` with `release --clean --draft`. It then signs
+   [build provenance](#build-provenance) for the packaged files. Finalization verifies
+   all four archives and the signed checksums before exposing the release. Go `1.26.0` from `go.mod`
    remains the language minimum; `.go-version` selects the patched build toolchain.
+   The workflow never moves a tag, but nothing else enforces this until the
+   [tag ruleset](#maintainer-follow-up-protect-release-tags) is active.
 
 If Release fails at startup with no jobs, inspect its workflow annotations first.
 The reusable CI call must grant `contents: read`, `actions: read` and
@@ -73,6 +76,62 @@ The configured release targets are:
 
 The exact archive names are produced by `.goreleaser.yml`; use the assets on
 the published release rather than guessing a version string.
+
+## Build Provenance
+
+`checksums.txt` comes from the same release as the archives, so it proves that a
+download is intact, not where it was built. For that, the `publish` job signs one
+[artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+that covers the four archives and `checksums.txt`. Releases up to `v1.0.0-rc.3`
+have none.
+
+GitHub stores the attestation with the repository. It is not a release asset, so
+a release still has exactly the five files above. `scripts/install.sh` neither
+needs nor checks it, and works the same for releases with and without one.
+
+After each release, download an archive and `checksums.txt`, and check both:
+
+```bash
+TAG=vX.Y.Z
+ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
+gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
+for FILE in "$ARCHIVE" checksums.txt; do
+  gh attestation verify "$FILE" \
+    --repo rafaelromao/sandman \
+    --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
+    --source-ref refs/heads/main \
+    --source-digest "$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha)"
+done
+```
+
+- `--source-ref` is `refs/heads/main`, not the tag, because the Release workflow
+  runs on `main`. Without this flag, an edited `release.yml` on any other branch
+  would also pass.
+- `--source-digest` ties the files to the commit that the tag names now.
+- A signature covers a file's content, not its name. The entries in
+  `checksums.txt` tie each archive name and version to its content.
+
+To install one release with that release's own installer, pin the installer URL to
+the tag instead of `main`:
+
+```bash
+TAG=vX.Y.Z
+curl -fsSL "https://raw.githubusercontent.com/rafaelromao/sandman/${TAG}/scripts/install.sh" | sh -s -- --version "$TAG"
+```
+
+### Maintainer follow-up: protect release tags
+
+No tag ruleset is active: on 2026-12-22 the rulesets API listed one ruleset, for
+branches. Until a maintainer adds one, anyone with write access can move or delete
+a release tag. In the repository settings, under Rules / Rulesets, create a tag
+ruleset:
+
+1. Set enforcement to Active and target the tags `v*`.
+2. Turn on **Restrict updates** and **Restrict deletions**, with no bypass actors.
+3. Leave **Restrict creations** off. The `publish` job creates each tag with its
+   workflow token and would fail.
+4. Read the result back with `gh api repos/rafaelromao/sandman/rulesets`, and
+   update this section.
 
 ## Versioning Policy
 
@@ -177,10 +236,12 @@ and GoReleaser versions after the publication gate succeeds.
 
 Only after that gate succeeds does publication create an immutable tag and draft
 release. GoReleaser uses `release.use_existing_draft: true` to upload to the prepared
-draft, with `release.draft: true` and `--draft` retaining draft state; finalization downloads every asset and
-verifies exactly the four platform archives against `checksums.txt` before making
-the draft public. A failed validation creates no tag/release; failed packaging or
-upload leaves a draft, never a complete public release. Existing tags must resolve
+draft, with `release.draft: true` and `--draft` retaining draft state. The job then signs
+provenance for the packaged files. Finalization downloads every asset and
+verifies exactly the four platform archives against `checksums.txt`, and that
+`checksums.txt` is the signed file, before making
+the draft public. A failed validation creates no tag/release; failed packaging,
+upload or signing leaves a draft, never a complete public release. Existing tags must resolve
 to the candidate SHA. Tags are never moved and assets are never overwritten.
 Publication runs serialize without cancelling validation. Later main commits do
 not change the candidate's SHA; strict up-to-date PR protection handles concurrent
@@ -189,7 +250,14 @@ merges before admission (see testing.md for live enforcement verification).
 Rerun the failed Release run, or dispatch Release at the same main release commit.
 A fully published release at that immutable tag is a no-op. An empty draft can be
 retried. A partially uploaded draft fails closed: inspect the failed run, confirm
-the tag SHA, then remove only that draft's partial assets and rerun. Never delete
+the tag SHA, then remove only that draft's partial assets and rerun. The same applies
+when signing fails, for example during a Sigstore or GitHub outage: the draft is
+complete but private. The rerun builds and signs new archives; an attestation left
+from the failed run covers files that were never published. A rerun uses the workflow
+and scripts of the candidate commit, so it cannot pick up a repair. If the job fails
+the same way each time, leave the draft private, repair `main` and publish the next
+version. That needs a release-bearing commit such as `fix:`, because `ci:` and
+`build:` commits do not cause a release. Never delete
 or replace assets of an already public release. Do not dispatch a later unrelated
 main commit expecting it to publish an earlier version; rerun the original run.
 If a tag points elsewhere, stop and investigate rather than force-update it.

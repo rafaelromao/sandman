@@ -12,11 +12,44 @@ go install github.com/rafaelromao/sandman/cmd/sandman@latest
 
 If Go is not installed, download a prebuilt binary from the
 [latest release](https://github.com/rafaelromao/sandman/releases).
-For a verified install with automatic platform detection:
+For a checksum-verified install with automatic platform detection:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rafaelromao/sandman/main/scripts/install.sh | sh -s -- --include-prerelease
 ```
+
+That command runs the installer from `main`. To run the installer of one
+release instead, set `TAG` to its tag from the
+[releases page](https://github.com/rafaelromao/sandman/releases):
+
+```bash
+TAG=vX.Y.Z
+curl -fsSL "https://raw.githubusercontent.com/rafaelromao/sandman/${TAG}/scripts/install.sh" | sh -s -- --version "$TAG"
+```
+
+### Verify where a release was built
+
+The installer checks the archive against `checksums.txt` from the same release.
+This shows that the download is intact, not who built it. Releases after
+`v1.0.0-rc.3` also have signed build provenance for each archive and for
+`checksums.txt`. Check it with the [GitHub CLI](https://cli.github.com). For
+another platform, replace `linux_amd64` with `linux_arm64`, `darwin_amd64` or
+`darwin_arm64`:
+
+```bash
+TAG=vX.Y.Z
+ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
+gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
+gh attestation verify "$ARCHIVE" \
+  --repo rafaelromao/sandman \
+  --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
+  --source-ref refs/heads/main
+```
+
+The signature covers the file's content, not its name or version. To confirm
+those too, run the same `gh attestation verify` command on `checksums.txt`, then
+[check the archive against it](docs/get-started/install.md#manual-checksum-verification).
+Install from the archive you verified, because the installer downloads its own copy.
 
 ## Quick Start
 
