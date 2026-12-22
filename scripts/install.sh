@@ -22,6 +22,11 @@ EOF
     exit 2
 }
 
+# --proto also applies to redirects.
+fetch() {
+    curl --proto '=https' --tlsv1.2 -fsSL "$@"
+}
+
 main() {
     VERSION="${SANDMAN_VERSION:-}"
     INSTALL_DIR="${SANDMAN_INSTALL_DIR:-${HOME}/.local/bin}"
@@ -56,7 +61,7 @@ main() {
     command -v tar >/dev/null 2>&1 || fail "tar is required"
 
     if [ -z "$VERSION" ]; then
-        VERSION=$(curl -fsSL "https://api.github.com/repos/${REPOSITORY}/releases" |
+        VERSION=$(fetch "https://api.github.com/repos/${REPOSITORY}/releases" |
             awk -v include_prerelease="$INCLUDE_PRERELEASE" '
                 /"tag_name":/ {
                     tag = $0; gsub(/.*"tag_name": *"/, "", tag); gsub(/".*/, "", tag)
@@ -97,9 +102,9 @@ main() {
     TEMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t sandman-install)
     trap 'rm -rf "$TEMP_DIR"' EXIT INT TERM
 
-    curl -fsSL -o "${TEMP_DIR}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}" || \
+    fetch -o "${TEMP_DIR}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}" || \
         fail "could not download ${ARCHIVE}"
-    curl -fsSL -o "${TEMP_DIR}/checksums.txt" "${BASE_URL}/checksums.txt" || \
+    fetch -o "${TEMP_DIR}/checksums.txt" "${BASE_URL}/checksums.txt" || \
         fail "could not download checksums.txt"
 
     grep -F "  ${ARCHIVE}" "${TEMP_DIR}/checksums.txt" > "${TEMP_DIR}/checksum-entry" || \

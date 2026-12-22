@@ -233,6 +233,32 @@ func TestInstallScriptCutShortRunsNothing(t *testing.T) {
 	}
 }
 
+func TestInstallScriptDownloadsOnlyOverModernTLS(t *testing.T) {
+	fixture := newInstallerFixture(t)
+	fixture.addRelease("v1.2.3", publishedMembers)
+	fixture.listReleases("v1.2.3")
+
+	result := fixture.run("--install-dir", fixture.installDir)
+
+	fixture.requireInstalled(result, "v1.2.3")
+	downloads := 0
+	for _, call := range result.calls {
+		if !strings.HasPrefix(call, "curl ") {
+			continue
+		}
+		downloads++
+		// --proto also limits redirects; --tlsv1.2 sets the oldest version.
+		for _, limit := range []string{" --proto =https ", " --tlsv1.2 "} {
+			if !strings.Contains(call, limit) {
+				t.Errorf("download lacks%s: %q", limit, call)
+			}
+		}
+	}
+	if downloads != 3 {
+		t.Errorf("installer made %d downloads, want the release list, the archive and the checksums: %q", downloads, result.calls)
+	}
+}
+
 // installerFixture runs install.sh the way the documentation does, piped into
 // sh, against releases on disk. It replaces curl and uname, so a run needs no
 // network and always sees Linux on amd64, and it records the commands that run.
