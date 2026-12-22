@@ -39,7 +39,4 @@ jobs:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
         with:
-          fireworks_model: fireworks-ai/accounts/fireworks/models/kimi-k2p6
-          opencodego_model: opencode-go/kimi-k2.6
-          minimax_model: minimax/MiniMax-M2.7
           model: opencode/big-pickle

@@ -14,8 +14,14 @@ import (
 // organization members and collaborators can start a comment-triggered agent.
 const commentAuthorGate = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`
 
+type openCodeStep struct {
+	Uses string            `yaml:"uses"`
+	With map[string]string `yaml:"with"`
+}
+
 type openCodeJob struct {
-	If string `yaml:"if"`
+	If    string         `yaml:"if"`
+	Steps []openCodeStep `yaml:"steps"`
 }
 
 type openCodeWorkflow struct {
@@ -100,4 +106,32 @@ func TestOpenCodeWorkflowRunsOnlyForTrustedCommenters(t *testing.T) {
 			t.Errorf("opencode job if lost trigger %s", trigger)
 		}
 	}
+}
+
+func TestOpenCodeWorkflowPassesOnlyInputsTheActionDefines(t *testing.T) {
+	// The inputs of action.yml in anomalyco/opencode/github at the pinned
+	// github-v1.2.19 commit. Revisit this list when the pin moves.
+	defined := []string{"model", "agent", "share", "prompt", "use_github_token", "mentions", "variant", "oidc_base_url"}
+	step := openCodeActionStep(t, readOpenCodeJob(t))
+	for input := range step.With {
+		if !slices.Contains(defined, input) {
+			t.Errorf("the opencode action does not define input %s", input)
+		}
+	}
+	if step.With["model"] != "opencode/big-pickle" {
+		t.Errorf("model = %q, want opencode/big-pickle", step.With["model"])
+	}
+}
+
+// openCodeActionStep finds the step by action path, not by SHA or comment, so
+// a pin bump does not break the contract.
+func openCodeActionStep(t *testing.T, job openCodeJob) openCodeStep {
+	t.Helper()
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "anomalyco/opencode/github@") {
+			return step
+		}
+	}
+	t.Fatal("the opencode job does not run anomalyco/opencode/github")
+	return openCodeStep{}
 }
