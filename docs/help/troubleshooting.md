@@ -79,13 +79,13 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 
 Symptom: a container run stops with `build image from .sandman/Dockerfile: exit status 127`, and the build log ends with `RUN mise use -g --pin ...` and `/bin/sh: 1: mise: not found`. Scroll up to the `RUN curl https://mise.run | ... sh` step: it printed `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
 
-Dockerfiles scaffolded by current Sandman versions download the installer to a file instead, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace it with:
+Dockerfiles scaffolded by current Sandman versions download mise to a file first, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace the piped line and the `# sandman mise-version:` header with the ones from a new Dockerfile, which also checks the download. To get one without touching yours, run `sandman init` in an empty directory:
 
-```dockerfile
-RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=<version> MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version
+```bash
+mkdir /tmp/sandman-new && cd /tmp/sandman-new && sandman init --build-tools generic
 ```
 
-Keep the `<version>` from the `# sandman mise-version:` header. Changing the line also makes the next build rerun that step instead of reusing the cached layer that has no `mise`. To keep the old line, rebuild once with `podman build --no-cache -f .sandman/Dockerfile .sandman` instead; a later failed download can still pass silently and poison the cache again.
+Changing the line also makes the next build rerun that step instead of reusing the cached layer that has no `mise`. To keep the old line, rebuild once with `podman build --no-cache -f .sandman/Dockerfile .sandman` instead; a later failed download can still pass silently and poison the cache again.
 
 Cause: HTTPS traffic from the container build is re-signed by a certificate authority the Debian base image does not trust, usually a corporate TLS-inspection proxy. The host trusts that authority, so the same URLs work outside the container, and `apt-get` still works because Debian mirrors use plain HTTP. With the piped line, the mise step only looks successful: `curl` fails, `sh` reads empty input and exits 0, the build caches that layer, and the missing `mise` surfaces at the first step that uses it, on every later build too.
 
@@ -127,6 +127,20 @@ Manual fallback, for a hand-maintained Dockerfile:
 - A `.dockerignore` or `.containerignore` that excludes `.sandman/` breaks both the manual `COPY` and `--ca-cert`.
 - To run without the image while you fix it, use a worktree run, which uses the agent CLI installed on the host: `sandman run <issue> --sandbox worktree`. The `claude` preset also needs `--dangerously-skip-permissions` there; see [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
 
+## Podman builds the sandbox image for the wrong architecture
+
+Symptom: the build prints `WARNING: image platform (linux/amd64) does not match the expected platform (linux/arm64)` (or the reverse), and the image is very slow or its tools crash, for example with `fatal error: lfstack.push`.
+
+Cause: `.sandman/Dockerfile` pins the base image by a digest that covers every architecture. When Podman has already stored that base image for another architecture, for example after a `podman build --platform linux/amd64` of any project based on it, it can pick the stored one although it does not match this machine.
+
+First thing to try: name this machine's platform in the `FROM` line of `.sandman/Dockerfile`. The next run rebuilds the image:
+
+```dockerfile
+FROM --platform=linux/arm64 debian@sha256:<digest already in the file>
+```
+
+`sandman init` regenerates `.sandman/Dockerfile`, so re-apply this after a re-init. Removing the stored image of the other architecture with `podman rmi <image id>` also works; `podman images --digests` lists both with the same digest.
+
 ## `sandman init` pinned a different version than the one on this machine
 
 Symptom: the generated `.sandman/Dockerfile` pins a bundled version, such as `# sandman rtk-version: v1.3.0` or an older `# sandman node-version:`, although another version is installed on this machine, and the interactive picker does not offer `host`.
@@ -135,11 +149,11 @@ Cause: `init` uses a host version only when the image generated for it can build
 
 - A `--tool-version` or a repository version hint (such as `go.mod` or `.nvmrc`) takes precedence over the host.
 - The host version is below the floor for its toolchain (for example Rust before 1.31, .NET before 6.0, Node before 18), or is a pre-release or an unrecognized format.
-- The host RTK's Linux archive, or the Elixir/OTP build records mise needs, cannot be confirmed: the release is not published, or this machine is offline.
+- The checksums of the host mise, RTK or PMD release, or the Elixir/OTP build records mise needs, cannot be read: the release is not published, this machine is offline, or GitHub's hourly limit for requests without a sign-in is used up. Running `init` again later can then pick the host version.
 - The host mise is older than the one bundled with your Sandman release.
 - The tool is Python, Ruby or Java, which never follow the host.
 
-First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image.
+First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image. For mise, RTK and PMD the install step also contains the SHA-256 of each release file, which must change with the version; see [Confirming a release](../usage/scaffolding.md#confirming-a-release).
 
 ## Portal shows unknown rows after upgrading Sandman
 

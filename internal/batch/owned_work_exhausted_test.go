@@ -187,7 +187,7 @@ func requireParkedHoldEnded(t *testing.T, observed parkedHoldObservation, gate, 
 // current-head CI, with the signature the Run's stalled ledger records for it.
 func ciRepairVerdict(t *testing.T, pr github.PR) (lifecycleVerdict, string) {
 	t.Helper()
-	decision := decideRecoverableLifecycle(lifecycleGatePending, &pr, pr.HeadRefOid, "", retainedReviewEvidence{}, false, "success", true)
+	decision := decideRecoverableLifecycle(recoverableLifecycleFacts{gate: lifecycleGatePending, pr: &pr, headSHA: pr.HeadRefOid, attemptStatus: "success", afterAgentAttempt: true})
 	if decision.action != lifecycleResume || decision.gate != "ci-failure" {
 		t.Fatalf("failing CI decision = %v/%s, want a ci-failure relaunch", decision.action, decision.gate)
 	}
@@ -218,7 +218,7 @@ func TestOwnedWorkExhausted_ParkedCIHoldEndsOnNextObservation(t *testing.T) {
 	t.Run("a new merge conflict resumes conflict repair first", func(t *testing.T) {
 		conflicted := failing
 		conflicted.MergeStateStatus = "DIRTY"
-		decision := decideRecoverableLifecycle(lifecycleGatePending, &conflicted, "head-1", "", retainedReviewEvidence{}, false, "success", true)
+		decision := decideRecoverableLifecycle(recoverableLifecycleFacts{gate: lifecycleGatePending, pr: &conflicted, headSHA: "head-1", attemptStatus: "success", afterAgentAttempt: true})
 		extras := cloneLifecycleExtras(decision.extras)
 		extras["gate"], extras["await"] = string(decision.gate), true
 		verdict := applyContinuityForTest(parkedHoldSession(signature), continuityBranch, "run", lifecycleVerdict{Action: decision.action, Evidence: extras})

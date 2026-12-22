@@ -428,7 +428,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	source := ciShortageExecutionFrom(candidate.Source)
 	fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, source.PullRequest, source.HeadSHA)
 	if err != nil {
-		return o.ciShortageUnavailable(request.Branch, err)
+		return ciShortageUnavailable(o.continuityTable(), request.Branch, err)
 	}
 	now := o.runtimeNow()
 	state := fold.state
@@ -445,7 +445,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	state.ShortageChecks = ciShortageCheckNames(candidate.ShortageJobs)
 	if !fold.open {
 		if err := o.logShortageEvent(request, state, ciShortageWindowEvent, nil); err != nil {
-			return o.ciShortageUnavailable(request.Branch, err)
+			return ciShortageUnavailable(o.continuityTable(), request.Branch, err)
 		}
 	}
 	if !now.Before(state.bound()) {
@@ -695,13 +695,15 @@ func (o *lifecycleObserver) ciShortageRefused(state ciShortageRecoveryState, res
 	)
 }
 
-func (o *lifecycleObserver) ciShortageUnavailable(branch string, err error) lifecycleVerdict {
+// ciShortageUnavailable applies the table's row for runner-shortage recovery
+// history that could not be safely read or appended.
+func ciShortageUnavailable(table continuityTable, branch string, err error) lifecycleVerdict {
 	evidence := map[string]any{
 		"gate": ciShortageRecoveryGate, "await_reason": ciShortageRecoveryGate, "branch": branch,
 		"reason":            ciRecoveryStateUnavailableReason,
 		"observation_error": "runner-shortage recovery history could not be safely read: " + err.Error(),
 	}
-	return o.applyContinuityDisposition(
+	return continuityDisposition(table,
 		continuityRow{gate: ciShortageRecoveryGate, reason: ciRecoveryStateUnavailableReason, cause: causeFailure},
 		lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence},
 		lifecycleVerdict{Action: lifecycleFailure, Evidence: evidence},

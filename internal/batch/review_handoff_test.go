@@ -163,10 +163,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 func (f *lateReviewHandoffFixture) decide(t *testing.T) lifecycleVerdict {
 	t.Helper()
 	observer := &lifecycleObserver{runSession: f.session, outcomes: continuityOutcomes}
-	return observer.decideLifecycleForAttempt(
-		t.Context(), f.workDir, continuityBranch, "run-late-handoff",
-		true, "success", false, true, nil,
-	)
+	return observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: f.workDir, Branch: continuityBranch, RunID: "run-late-handoff", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 }
 
 func (f *lateReviewHandoffFixture) persistedClassification(t *testing.T) string {
