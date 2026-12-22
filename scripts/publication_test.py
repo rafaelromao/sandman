@@ -12,6 +12,22 @@ from publication_candidate import candidate
 from publication_finalize import verify
 from publication_gate import validate
 
+# Python drops assert statements under -O, and a gate must refuse there too.
+INTERPRETER_FLAGS = ((), ('-O',))
+
+
+def run_script(name, flags, inputs, cwd=None):
+    """Run a script as the release workflow does. It sees only the given release inputs, not CI's own."""
+    inherited = {key: value for key, value in os.environ.items()
+                 if not key.startswith(('GITHUB_', 'RELEASE_', 'NEEDS_JSON', 'PYTHONOPTIMIZE'))}
+    return subprocess.run([sys.executable, *flags, str(Path(__file__).with_name(name))],
+                          cwd=cwd, env=dict(inherited, **inputs), capture_output=True, text=True)
+
+
+def changed(values, changes):
+    """Copy values with the changes applied; None removes the key."""
+    return {key: value for key, value in dict(values, **changes).items() if value is not None}
+
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
@@ -22,6 +38,56 @@ class PublicationTests(unittest.TestCase):
         self.needs = {name: dict(result='success') for name in
                       ('candidate', 'quality', 'regression', 'native')}
         self.needs['candidate']['outputs'] = dict(sha='a' * 40, tag='v1.0.0-rc.7')
+
+    def assert_refused(self, result, error):
+        self.assertNotEqual(result.returncode, 0, 'the gate accepted the input')
+        self.assertEqual(result.stderr.splitlines()[-1], error)
+
+    def run_gate(self, flags, context, needs):
+        inputs = dict(changed(self.context, context), NEEDS_JSON=json.dumps(changed(self.needs, needs)))
+        return run_script('publication_gate.py', flags, inputs)
+
+    def test_gate_accepts_validated_events(self):
+        for event in ('push', 'workflow_dispatch'):
+            for flags in INTERPRETER_FLAGS:
+                with self.subTest(event=event, flags=flags):
+                    result = self.run_gate(flags, dict(GITHUB_EVENT_NAME=event), {})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gate_refuses_each_condition_on_its_own(self):
+        cases = (
+            ('ValueError: incomplete validation', {}, dict(regression=dict(result='failure'))),
+            ('ValueError: invalid SHA', dict(GITHUB_SHA='A' * 40, GITHUB_WORKFLOW_SHA='A' * 40),
+             dict(candidate=dict(result='success', outputs=dict(sha='A' * 40, tag='v1.0.0')))),
+            ('ValueError: invalid repository', dict(GITHUB_REPOSITORY='attacker/sandman'), {}),
+            ('ValueError: invalid ref', dict(GITHUB_REF='refs/heads/release-please--branches--main'), {}),
+            ('ValueError: invalid event', dict(GITHUB_EVENT_NAME='pull_request'), {}),
+            ('ValueError: invalid provenance', dict(GITHUB_WORKFLOW_REF='spoofed-status'), {}),
+            ('ValueError: stale workflow source', dict(GITHUB_WORKFLOW_SHA='b' * 40), {}),
+            ('ValueError: missing validation', {}, dict(quality=None)),
+            ('ValueError: missing validation', {}, dict(regression=None)),
+            ('ValueError: missing validation', {}, dict(native=None)),
+            ('ValueError: missing validation', {}, dict(unknown=dict(result='success'))),
+            ('ValueError: source mismatch', {},
+             dict(candidate=dict(result='success', outputs=dict(sha='b' * 40, tag='v1.0.0')))),
+            ('ValueError: invalid tag', {},
+             dict(candidate=dict(result='success', outputs=dict(sha='a' * 40, tag='v1.0')))),
+            # Missing input is refused too.
+            ("KeyError: 'GITHUB_SHA'", dict(GITHUB_SHA=None), {}),
+            ("KeyError: 'GITHUB_REPOSITORY'", dict(GITHUB_REPOSITORY=None), {}),
+            ("KeyError: 'GITHUB_REF'", dict(GITHUB_REF=None), {}),
+            ("KeyError: 'GITHUB_EVENT_NAME'", dict(GITHUB_EVENT_NAME=None), {}),
+            ("KeyError: 'GITHUB_WORKFLOW_REF'", dict(GITHUB_WORKFLOW_REF=None), {}),
+            ("KeyError: 'GITHUB_WORKFLOW_SHA'", dict(GITHUB_WORKFLOW_SHA=None), {}),
+            ("KeyError: 'result'", {}, dict(native={})),
+            ("KeyError: 'outputs'", {}, dict(candidate=dict(result='success'))),
+            ("KeyError: 'sha'", {}, dict(candidate=dict(result='success', outputs=dict(tag='v1.0.0')))),
+            ("KeyError: 'tag'", {}, dict(candidate=dict(result='success', outputs=dict(sha='a' * 40)))),
+        )
+        for error, context, needs in cases:
+            for flags in INTERPRETER_FLAGS:
+                with self.subTest(error=error, context=context, needs=needs, flags=flags):
+                    self.assert_refused(self.run_gate(flags, context, needs), error)
 
     def test_validated_path(self):
         validate(self.needs, self.context)
@@ -34,26 +100,28 @@ class PublicationTests(unittest.TestCase):
                 with self.subTest(name=name, state=state):
                     needs = copy.deepcopy(self.needs)
                     needs[name]['result'] = state
-                    with self.assertRaises(AssertionError):
+                    with self.assertRaisesRegex(ValueError, '^incomplete validation$'):
                         validate(needs, self.context)
             needs = copy.deepcopy(self.needs)
             del needs[name]
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ValueError, '^missing validation$'):
                 validate(needs, self.context)
 
     def test_mismatched_source(self):
         self.needs['candidate']['outputs']['sha'] = 'b' * 40
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(ValueError, '^source mismatch$'):
             validate(self.needs, self.context)
 
     def test_stale_and_invalid_provenance(self):
-        for key, value in dict(GITHUB_WORKFLOW_SHA='b' * 40,
-                               GITHUB_WORKFLOW_REF='spoofed-status',
-                               GITHUB_EVENT_NAME='pull_request',
-                               GITHUB_REF='refs/heads/release-please--branches--main',
-                               GITHUB_REPOSITORY='attacker/sandman').items():
+        for key, value, message in (
+            ('GITHUB_WORKFLOW_SHA', 'b' * 40, 'stale workflow source'),
+            ('GITHUB_WORKFLOW_REF', 'spoofed-status', 'invalid provenance'),
+            ('GITHUB_EVENT_NAME', 'pull_request', 'invalid event'),
+            ('GITHUB_REF', 'refs/heads/release-please--branches--main', 'invalid ref'),
+            ('GITHUB_REPOSITORY', 'attacker/sandman', 'invalid repository'),
+        ):
             context = dict(self.context, **{key: value})
-            with self.subTest(key=key), self.assertRaises(AssertionError):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f'^{message}$'):
                 validate(self.needs, context)
 
     def test_candidate(self):
