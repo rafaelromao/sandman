@@ -66,17 +66,26 @@ Everything else stays writable from the container, because agents commit, fetch 
 Sandman's own Git commands on the host run with hooks and fsmonitor disabled, start no Git process in a submodule, and never let `git gc` prune worktree registrations:
 
 - `core.hooksPath=/dev/null` disables hook files, wherever the configuration points.
-- Each hook defined in configuration (`hook.<name>.command`, Git 2.54 and later) is disabled by name, because Git has no switch that disables them all. Just before each command that can start a hook, Sandman has Git list the names in the configuration of the repository and worktree the command runs in. If that fails, Sandman refuses to run the command. A hook an agent adds after that can still run, in the command or in the `git gc` a fetch can leave running in the background.
+- Each hook defined in configuration (`hook.<name>.command`, Git 2.54 and later) is disabled by name, because Git has no switch for all of them that an agent cannot bypass. Just before each command that can start a hook, Sandman has Git list the names in the configuration of the repository and worktree the command runs in. If that fails, Sandman refuses to run the command. A hook that becomes visible after that can still run; see the accepted limitation below.
 - `core.fsmonitor=` disables fsmonitor.
 - `gc.worktreePruneExpire=never` keeps worktree registrations.
 
-A Git process in another worktree or in a submodule reads other configuration, whose hooks these settings do not disable. Sandman therefore runs only a fixed list of Git commands on the host, each with the options that keep it from starting one, and refuses any other:
+A Git process that a command starts in another worktree or in a submodule, or after it has switched branches or written files, can read other configuration, whose hooks these settings do not disable. Sandman therefore runs only a fixed list of Git commands on the host, each with the options that keep it from starting such a process, and refuses any other:
 
 - `git worktree add` runs with `--no-checkout`. Sandman checks the branch out with a second command in the new worktree, after listing the hooks configured there.
+- `-q` (`git checkout`), `--no-stat` and `--no-autostash` (`git merge --ff-only`) stop Git from reading more commits or starting other work once the branch or the files have changed. `maintenance.auto=false` stops a fast-forward from starting Git's automatic maintenance; the fetch before it still does.
 - `submodule.recurse=false` and `fetch.recurseSubmodules=false` stop recursion into submodules. Sandman's fetches therefore no longer fetch submodule commits, and its checkouts and base-branch fast-forward no longer update submodules, even with `submodule.recurse=true`. Your main checkout can show a submodule as modified afterwards; run `git submodule update` to bring it in line.
 - `--ignore-submodules=dirty` (`git status`, `git diff`), `-q` (`git checkout --detach`) and `-f` (`git rm --cached`, in `sandman init`) stop Git from looking for uncommitted changes inside each populated submodule, and `diff.submodule=short` from reading a changed submodule's commits. No repository setting overrides them, so they also cover an embedded repository an agent records in the index. The base-branch fast-forward and pull-request head reconciliation therefore no longer count uncommitted changes inside a submodule as making a checkout dirty; a submodule checked out at another commit than the recorded one still does. Those changes stay as they are, unless the incoming commits put other files in the submodule's place: then the update deletes them, as plain Git does (see [Base branch](docs/usage/configuration.md#base-branch)).
 
 A fetch also starts Git in a repository that this one borrows objects from (`objects/info/alternates`) and in one that a remote names by its path. Those two processes only list refs and send objects, which runs no hook in current Git versions.
+
+**Accepted limitation:** a hook that becomes visible only while a command runs can still run on the host, in a Git process that command starts. It can become visible because an agent changes the configuration at that moment, or because the command itself switches to a branch or writes a file that the configuration includes, which an agent can prepare in advance. Git has no option that stops every such process. The known ones are:
+
+- the `git fetch` of a missing object during a checkout in a partial clone;
+- the `git stash` that saves or applies an existing merge autostash;
+- the `git gc` that a fetch can leave running in the background.
+
+Sandman's maintainer accepted this, because an agent that can prepare it can already name a filter driver in `.git/config`, which the same checkouts run.
 
 Sandman's commands still honor the rest of the repository configuration, such as external diff and filter drivers, credential helpers, `core.sshCommand`, `gc.recentObjectsHook` and remote URLs. Each of these can name a program that Git runs. Git commands you run yourself honor all of it, including hooks and an fsmonitor an agent set. Before you run Git in a repository that an untrusted container agent used, check that `.git` is the directory you expect, then check `.git/config`, `.git/hooks/`, `.git/modules/*/config`, `.git/modules/*/hooks/` and each `.git/worktrees/*/config.worktree`.
 

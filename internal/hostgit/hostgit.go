@@ -154,7 +154,9 @@ const hookDisabledEnv = "SANDMAN_HOSTGIT_HOOK_ENABLED"
 //
 // Git 2.54 also runs hooks defined in configuration (hook.<name>.command),
 // which core.hooksPath does not cover and which Git can disable only by name.
-// Command therefore reads the hook names configured for dir when it is called
+// hook.<event>.enabled=false (Git 2.55 and later) disables all hooks of an
+// event, but not once an agent sets hook.<event>.command. Command therefore
+// reads the hook names configured for dir when it is called
 // and disables each one with hook.<name>.enabled=false.
 //
 // The command it returns fails to start when args match none of the forms or

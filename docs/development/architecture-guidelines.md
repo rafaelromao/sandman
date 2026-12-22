@@ -123,15 +123,17 @@ still write `.git/config` and each worktree's `config.worktree`, so every Git
 command Sandman runs on the host is built by `internal/hostgit`. It disables hook
 files, fsmonitor and each hook defined in configuration (by name, listed by Git
 just before the command), and sets `gc.worktreePruneExpire=never`. Those names
-come from the repository and worktree the command runs in, so the command must
-start no Git process that could run a hook anywhere else. The `forms` table in
-`hostgit` lists every command Sandman runs, with the options that ensure this
-(such as `--no-checkout` for `worktree add` and `--ignore-submodules=dirty` for
-`status`), and any other command fails to start. To run a new one, show what it
-starts, then add it to the table and to
-`TestFormsStartNoGitProcessInASubmodule`. A guard test fails on any other
-`exec.Command("git", ...)` in production code, and on an argument that would
-override one of those options, such as `--recurse-submodules`.
+come from the repository and worktree the command runs in, as they are when it
+starts. So the command must start no Git process in a submodule or another
+worktree, or after it has switched branches or written files. The `forms` table
+in `hostgit` lists every command Sandman runs, with the options that ensure this
+(such as `--no-checkout` for `worktree add` and `--no-stat` for `merge`), and any
+other command fails to start. To run a new one, show what it starts, then add it
+to the table and to `TestFormsStartNoGitProcessInASubmodule`. A guard test fails
+on any other `exec.Command("git", ...)` in production code, and on an argument
+that would override one of those options, such as `--recurse-submodules`. Git has
+no option for a few such processes; `SECURITY.md` lists them as an accepted
+limitation.
 
 Two of these commands behave differently from plain Git. `git worktree add`
 leaves the new worktree empty; use `addGitWorktree` in `internal/sandbox`, which
