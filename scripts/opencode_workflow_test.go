@@ -22,15 +22,20 @@ type openCodeStep struct {
 }
 
 type openCodeJob struct {
-	If    string         `yaml:"if"`
+	If          string `yaml:"if"`
+	Concurrency struct {
+		Group            string `yaml:"group"`
+		CancelInProgress *bool  `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
 	Steps []openCodeStep `yaml:"steps"`
 }
 
 type openCodeWorkflow struct {
-	Jobs map[string]openCodeJob `yaml:"jobs"`
+	Concurrency any                    `yaml:"concurrency"`
+	Jobs        map[string]openCodeJob `yaml:"jobs"`
 }
 
-func readOpenCodeJob(t *testing.T) openCodeJob {
+func readOpenCodeWorkflow(t *testing.T) openCodeWorkflow {
 	t.Helper()
 	data, err := os.ReadFile("../.github/workflows/opencode.yml")
 	if err != nil {
@@ -40,11 +45,15 @@ func readOpenCodeJob(t *testing.T) openCodeJob {
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	job, ok := workflow.Jobs["opencode"]
-	if !ok {
+	if _, ok := workflow.Jobs["opencode"]; !ok {
 		t.Fatal("opencode.yml lacks the opencode job")
 	}
-	return job
+	return workflow
+}
+
+func readOpenCodeJob(t *testing.T) openCodeJob {
+	t.Helper()
+	return readOpenCodeWorkflow(t).Jobs["opencode"]
 }
 
 // splitTopLevel splits a GitHub expression on operator ("&&" or "||") where it
@@ -139,6 +148,23 @@ func TestOpenCodeWorkflowExposesOnlyTheModelProviderSecret(t *testing.T) {
 		if secret != "secrets.OPENCODE_API_KEY" {
 			t.Errorf("opencode.yml references %s", secret)
 		}
+	}
+}
+
+func TestOpenCodeWorkflowNeverRunsTwoJobsForOneIssueOrPullRequest(t *testing.T) {
+	workflow := readOpenCodeWorkflow(t)
+	// A workflow-level group would also take runs whose job is skipped, so an
+	// unrelated comment could cancel a pending OpenCode job.
+	if workflow.Concurrency != nil {
+		t.Error("opencode.yml must not set workflow-level concurrency")
+	}
+	concurrency := workflow.Jobs["opencode"].Concurrency
+	// Groups are repository-wide: the prefix keeps them apart from claude.yml's.
+	if want := "opencode-${{ github.event.issue.number || github.event.pull_request.number }}"; concurrency.Group != want {
+		t.Errorf("opencode job concurrency group = %q, want %q", concurrency.Group, want)
+	}
+	if concurrency.CancelInProgress == nil || *concurrency.CancelInProgress {
+		t.Error("opencode job must set cancel-in-progress: false so a running job finishes")
 	}
 }
 

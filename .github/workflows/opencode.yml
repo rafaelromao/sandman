@@ -19,6 +19,11 @@ jobs:
         startsWith(github.event.comment.body, '/oc') ||
         contains(github.event.comment.body, ' /opencode') ||
         startsWith(github.event.comment.body, '/opencode'))
+    # Job-level, so comments that skip the job never enter the group. A group
+    # holds one running and one pending job; a newer pending job replaces it.
+    concurrency:
+      group: opencode-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30  # Job timeout in minutes
     permissions:
