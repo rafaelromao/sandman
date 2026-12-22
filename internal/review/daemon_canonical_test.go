@@ -114,7 +114,7 @@ func TestDaemon_ReviewRunIDAndFolder_AreCanonical(t *testing.T) {
 	// AC #3 (run.log, run.sock end up under the canonical folder):
 	// the orchestrator derives the run folder for run.log / run.sock
 	// from `req.RunID` via `daemon.RunFolder(batchDir, runID)` (see
-	// internal/batch/orchestrator.go and internal/batch/agent_run.go).
+	// internal/batch/run_session.go and internal/batch/agent_run.go).
 	// Pin the captured RunID against that derivation explicitly so a
 	// future refactor that introduces a separate run-folder path for
 	// review runs cannot silently regress acceptance criterion #3.
