@@ -253,10 +253,11 @@ func runClaudeAuthLaunch(t *testing.T, sb *fakeSandbox, credentials *credentialS
 	t.Helper()
 	root := t.TempDir()
 	sb.workDir = filepath.Join(root, "worktree")
-	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Claude auth"}, "42-claude", sb, paths.NewLayout(&config.Config{}, root))
+	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Claude auth"}, "42-claude", envFakeSandbox{sb}, paths.NewLayout(&config.Config{}, root))
 	run.preset = "claude"
 	run.credentials = credentials
 	agent := config.BuiltInAgentPresets["claude"].Agent("claude")
+	run.env = agent.Env
 	return run.Run(context.Background(), &spyRenderer{result: "task"}, agent.Command, prompt.RenderConfig{})
 }
 
@@ -266,8 +267,12 @@ func runClaudeAuthLaunch(t *testing.T, sb *fakeSandbox, credentials *credentialS
 func TestAgentRun_AuthenticationFailureRelaunchesOnceWithReconciledCredentials(t *testing.T) {
 	f := newCredentialFixture(t, "batch-start")
 	launches := 0
-	sb := &fakeSandbox{execFunc: func(_ context.Context, _ string, stdout, _ io.Writer) error {
+	var sb *fakeSandbox
+	sb = &fakeSandbox{execFunc: func(_ context.Context, _ string, stdout, _ io.Writer) error {
 		launches++
+		if want := config.BuiltInAgentPresets["claude"].Env; !reflect.DeepEqual(sb.execEnv, want) {
+			t.Errorf("launch %d got environment %v, want %v", launches, sb.execEnv, want)
+		}
 		if launches == 1 {
 			writeCredential(t, f.host, "host-refreshed")
 			_, _ = io.WriteString(stdout, claudeExpiredOAuthResult+"\n")

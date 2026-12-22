@@ -3,6 +3,7 @@ package shellenv
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,90 +50,83 @@ func TestShellenvValidateKey(t *testing.T) {
 	})
 }
 
-// TestShellenvBuild covers the behaviour of Build in one place.
-func TestShellenvBuild(t *testing.T) {
+func TestShellenvForward(t *testing.T) {
 	t.Run("empty env returns cmd unchanged", func(t *testing.T) {
-		cases := []map[string]string{nil, {}}
 		cmd := "opencode run .sandman/task.md"
-		for _, env := range cases {
-			got, err := Build(env, cmd)
-			if err != nil {
-				t.Fatalf("Build(%v, %q) returned error: %v", env, cmd, err)
-			}
-			if got != cmd {
-				t.Errorf("Build(%v, %q) = %q, want %q", env, cmd, got, cmd)
+		for _, env := range []map[string]string{nil, {}} {
+			got, environ, err := Forward(env, cmd)
+			if err != nil || got != cmd || len(environ) != 0 {
+				t.Errorf("Forward(%v, %q) = %q, %q, %v, want cmd and no helpers", env, cmd, got, environ, err)
 			}
 		}
 	})
-	t.Run("prefixes sorted exports and runs cmd", func(t *testing.T) {
-		got, err := Build(map[string]string{"A": "1", "B": "two words"}, "<cmd>")
+	t.Run("command names every entry in order and holds no value", func(t *testing.T) {
+		got, environ, err := Forward(map[string]string{"B": "two words", "A": "one"}, "<cmd>")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := "export A=1; export B='two words'; <cmd>"
+		want := `export A="${SANDMAN_AGENT_ENV_A?}"; export B="${SANDMAN_AGENT_ENV_B?}"; ` +
+			"unset SANDMAN_AGENT_ENV_A SANDMAN_AGENT_ENV_B; <cmd>"
 		if got != want {
-			t.Errorf("Build output:\ngot:  %q\nwant: %q", got, want)
+			t.Errorf("Forward command:\ngot:  %q\nwant: %q", got, want)
 		}
-	})
-	t.Run("escapes single quotes in values", func(t *testing.T) {
-		got, err := Build(map[string]string{"S": "it's fine"}, "echo $S")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		want := `export S='it'"'"'s fine'; echo $S`
-		if got != want {
-			t.Errorf("Build output:\ngot:  %q\nwant: %q", got, want)
+		if want := []string{"SANDMAN_AGENT_ENV_A=one", "SANDMAN_AGENT_ENV_B=two words"}; !slices.Equal(environ, want) {
+			t.Errorf("Forward environ = %q, want %q", environ, want)
 		}
 	})
 	t.Run("rejects all bad keys with a single error", func(t *testing.T) {
-		env := map[string]string{
+		got, environ, err := Forward(map[string]string{
 			"GOOD":     "ok",
 			"FOO; rm":  "x",
 			"1BAD":     "y",
 			"ALSO BAD": "z",
-		}
-		got, err := Build(env, "echo hi")
-		if err == nil {
-			t.Fatalf("expected error, got output %q", got)
-		}
-		if got != "" {
-			t.Errorf("expected empty output on error, got %q", got)
-		}
+		}, "echo hi")
 		var inv *InvalidKeyError
 		if !errors.As(err, &inv) {
-			t.Fatalf("Build returned %T, want *InvalidKeyError", err)
+			t.Fatalf("Forward returned %T, want *InvalidKeyError", err)
 		}
-		wantBad := map[string]bool{"FOO; rm": true, "1BAD": true, "ALSO BAD": true}
-		if len(inv.Keys) != len(wantBad) {
-			t.Errorf("InvalidKeyError.Keys = %v, want exactly %v", inv.Keys, wantBad)
+		if got != "" || environ != nil {
+			t.Errorf("Forward = %q, %q on error, want nothing", got, environ)
 		}
-		for _, k := range inv.Keys {
-			if !wantBad[k] {
-				t.Errorf("unexpected key %q in error", k)
+		slices.Sort(inv.Keys)
+		if want := []string{"1BAD", "ALSO BAD", "FOO; rm"}; !slices.Equal(inv.Keys, want) {
+			t.Errorf("InvalidKeyError.Keys = %q, want exactly %q", inv.Keys, want)
+		}
+	})
+	t.Run("helpers never take the name of an entry", func(t *testing.T) {
+		env := map[string]string{"A": "1", "SANDMAN_AGENT_ENV_A": "2", "SANDMAN_AGENT_ENV__A": "3"}
+		_, environ, err := Forward(env, "true")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, entry := range environ {
+			name, _, _ := strings.Cut(entry, "=")
+			if _, taken := env[name]; taken {
+				t.Errorf("helper %s has the name of an entry", name)
 			}
 		}
 	})
-	t.Run("round-trips under sh -c", func(t *testing.T) {
-		if _, err := exec.LookPath("sh"); err != nil {
-			t.Skip("sh not available on PATH")
+}
+
+// FuzzForward runs the command under a real shell: the value must arrive
+// unchanged whatever it holds.
+func FuzzForward(f *testing.F) {
+	for _, value := range []string{"", "value with spaces", "it's fine", "$(id) `id` ${X}", "a\nb\n\n", "\x01\x7f", "\\", "ação"} {
+		f.Add(value)
+	}
+	f.Fuzz(func(t *testing.T, value string) {
+		if strings.ContainsRune(value, 0) {
+			t.Skip("no process environment holds a NUL byte")
 		}
-		env := map[string]string{
-			"FOO_BAR_2": "value with spaces",
-			"IT":        "it's fine",
-		}
-		cmd := `printf "%s|%s\n" "$FOO_BAR_2" "$IT"`
-		built, err := Build(env, cmd)
+		command, environ, err := Forward(map[string]string{"DEMO": value}, `printf '%s' "$DEMO"`)
 		if err != nil {
-			t.Fatalf("Build returned error: %v", err)
+			t.Fatalf("Forward: %v", err)
 		}
-		out, err := exec.Command("sh", "-c", built).CombinedOutput()
-		if err != nil {
-			t.Fatalf("sh -c failed: %v\noutput: %s", err, out)
-		}
-		got := strings.TrimSpace(string(out))
-		want := "value with spaces|it's fine"
-		if got != want {
-			t.Errorf("shell round-trip:\ngot:  %q\nwant: %q", got, want)
+		cmd := exec.Command("sh", "-c", command)
+		cmd.Env = append(cmd.Environ(), environ...)
+		out, err := cmd.Output()
+		if err != nil || string(out) != value {
+			t.Errorf("the command sees %q (err: %v), want %q", out, err, value)
 		}
 	})
 }
@@ -150,10 +144,10 @@ func FuzzValidateKey(f *testing.F) {
 	f.Fuzz(func(t *testing.T, key string) {
 		err := ValidateKey(key)
 		if err == nil {
-			// Sanity: a key that passes ValidateKey must be acceptable to Build
-			// when used on its own, and must round-trip through sh -c.
-			if _, berr := Build(map[string]string{key: "v"}, "true"); berr != nil {
-				t.Errorf("ValidateKey(%q) accepted but Build rejected: %v", key, berr)
+			// Sanity: a key that passes ValidateKey must be acceptable to Forward
+			// when used on its own.
+			if _, _, ferr := Forward(map[string]string{key: "v"}, "true"); ferr != nil {
+				t.Errorf("ValidateKey(%q) accepted but Forward rejected: %v", key, ferr)
 			}
 			return
 		}
