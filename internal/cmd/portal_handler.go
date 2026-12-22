@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/rafaelromao/sandman/internal/paths"
 )
 
 // portalAPIContentSecurityPolicy is sent with every response except the
@@ -278,9 +280,20 @@ func (h *portalHandler) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	absPath := filepath.Join(h.repoRoot, relPath)
-	info, err := os.Stat(absPath)
+	// The name alone does not say where the log is: a symbolic link may lead
+	// out of the folder it names, or be the log itself.
+	layout := paths.NewLayout(nil, h.repoRoot)
+	if err := validateOwnedPath(absPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
+	info, err := os.Lstat(absPath)
 	if err != nil {
 		http.NotFound(w, r)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", info.Name()))
