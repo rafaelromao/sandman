@@ -514,7 +514,7 @@ func emitRunAbortedForQueuedRun(repoRoot string, run portalRun, issueNumber int)
 		runID = run.BatchKey
 	}
 	ev := events.Event{
-		Type:      "run.aborted",
+		Type:      events.TypeRunAborted,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     issueNumber,

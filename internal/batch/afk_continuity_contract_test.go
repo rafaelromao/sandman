@@ -826,7 +826,7 @@ func (o continuityOutcome) verdict() string {
 		if event.RunID == continuityPriorRunID {
 			continue
 		}
-		if payloadBoolValue(event.Payload, "review") {
+		if events.PayloadFlag(event.Payload, "review") {
 			continue
 		}
 		if event.Type != "run.finished" {
@@ -2417,7 +2417,7 @@ func TestAFKContinuityContract_RestartedAdmissionOutagePreservesRetryBudget(t *t
 		if event.RunID != runID {
 			continue
 		}
-		if event.Type == "run.capacity_queued" && payloadBoolValue(event.Payload, "ready_continuation") {
+		if event.Type == "run.capacity_queued" && events.PayloadFlag(event.Payload, "ready_continuation") {
 			requeued = event
 		}
 		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
