@@ -105,7 +105,7 @@ check_provenance() {
 }
 gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt &&
   check_provenance "$ARCHIVE" && check_provenance checksums.txt &&
-  grep -F "  ${ARCHIVE}" checksums.txt | sha256sum -c -
+  grep -F "  ${ARCHIVE}" checksums.txt > checksum-entry && sha256sum -c checksum-entry
 ```
 
 - `--source-ref` is `refs/heads/main`, not the tag, because the Release workflow
