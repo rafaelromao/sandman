@@ -2,6 +2,8 @@ package socketpath
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
@@ -13,15 +15,59 @@ import (
 // live daemon.
 const probeTimeout = 100 * time.Millisecond
 
-// Dial connects to the daemon socket at address. A timeout of zero means no
-// limit besides ctx.
+// ErrUntrustedPeer reports that something accepted the connection, but that it
+// is not a daemon of the expected user.
+var ErrUntrustedPeer = errors.New("untrusted socket peer")
+
+// Dial connects to the daemon socket at address and checks who listens there,
+// where the platform can tell. It fails with ErrUntrustedPeer when that is not
+// the expected user; any other error means that nothing accepted the
+// connection. A timeout of zero means no limit besides ctx.
 func Dial(ctx context.Context, address string, timeout time.Duration) (*net.UnixConn, error) {
 	dialer := net.Dialer{Timeout: timeout}
 	conn, err := dialer.DialContext(ctx, "unix", address)
 	if err != nil {
 		return nil, err
 	}
-	return conn.(*net.UnixConn), nil
+	unixConn := conn.(*net.UnixConn)
+	if err := checkPeer(address, unixConn); err != nil {
+		_ = unixConn.Close()
+		return nil, err
+	}
+	return unixConn, nil
+}
+
+// checkPeer refuses a daemon of another user. In a per-user directory the
+// daemon must also be the user the directory is named after.
+//
+// Elsewhere root may reach any user's daemon, as file modes allow: `sudo
+// sandman` in a user's repository, or root in a container that shares it.
+// Anyone else can only connect to a daemon's socket (mode 0600) as the same
+// kernel user, so a mapped user id reads as the client's own id here.
+func checkPeer(address string, conn *net.UnixConn) error {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUntrustedPeer, err)
+	}
+	var (
+		peer    int
+		peerErr error
+	)
+	if err := raw.Control(func(fd uintptr) { peer, peerErr = peerUID(int(fd)) }); err != nil {
+		return fmt.Errorf("%w: %v", ErrUntrustedPeer, err)
+	}
+	if errors.Is(peerErr, errors.ErrUnsupported) {
+		return nil
+	}
+	if peerErr != nil {
+		return fmt.Errorf("%w: read the user of the process at %s: %v", ErrUntrustedPeer, address, peerErr)
+	}
+	user := effectiveUID()
+	owner, inUserDir := directoryUID(address)
+	if (inUserDir && peer != owner) || (user != 0 && peer != user) {
+		return fmt.Errorf("%w: the process at %s belongs to another user", ErrUntrustedPeer, address)
+	}
+	return nil
 }
 
 // ClientPath returns the address where a client reaches the daemon socket for

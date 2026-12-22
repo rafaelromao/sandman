@@ -1,9 +1,13 @@
 package socketpath
 
 import (
+	"context"
+	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func listenAt(t *testing.T, address string) *net.UnixListener {
@@ -99,5 +103,60 @@ func TestClientPath_ShortPathIsReturnedVerbatim(t *testing.T) {
 	const logical = "/repo/.sandman/batches/b/batch.sock"
 	if got := ClientPath(logical); got != logical {
 		t.Fatalf("ClientPath(%q) = %q", logical, got)
+	}
+}
+
+func TestDial_RefusesPeerOfAnotherUser(t *testing.T) {
+	me := os.Geteuid()
+	const root = 0
+	cases := map[string]struct {
+		client    int
+		directory int // whose per-user directory holds the socket; -1 for none
+		refused   bool
+	}{
+		"own daemon":                                  {client: me, directory: -1},
+		"own daemon in own directory":                 {client: me, directory: me},
+		"another user's daemon":                       {client: me + 1, directory: -1, refused: true},
+		"another user's daemon in that directory":     {client: me + 1, directory: me, refused: true},
+		"own daemon in another user's directory":      {client: me, directory: me + 1, refused: true},
+		"root reaches a user's daemon":                {client: root, directory: -1},
+		"root reaches a user's daemon in its own dir": {client: root, directory: me},
+		"root meets a foreign daemon in a user's dir": {client: root, directory: me + 1, refused: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			address := filepath.Join(useSharedDir(t), "daemon.sock")
+			if tc.directory >= 0 {
+				address = addressFor(tc.directory, longPath(t))
+				if err := os.Mkdir(filepath.Dir(address), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			listenAt(t, address)
+			runAs(t, tc.client)
+
+			conn, err := Dial(context.Background(), address, time.Second)
+			if err == nil {
+				conn.Close()
+			}
+			if tc.refused && !errors.Is(err, ErrUntrustedPeer) {
+				t.Fatalf("Dial() error = %v, want ErrUntrustedPeer", err)
+			}
+			if !tc.refused && err != nil {
+				t.Fatalf("Dial() error = %v, want a connection", err)
+			}
+		})
+	}
+}
+
+// A failed connection is not a refusal: callers treat the two differently.
+func TestDial_ReportsMissingDaemonAsConnectionFailure(t *testing.T) {
+	address := filepath.Join(useSharedDir(t), "daemon.sock")
+	leaveStale(t, address)
+
+	for _, target := range []string{address, address + ".missing"} {
+		if _, err := Dial(context.Background(), target, time.Second); err == nil || errors.Is(err, ErrUntrustedPeer) {
+			t.Fatalf("Dial(%q) error = %v, want a connection failure", target, err)
+		}
 	}
 }
