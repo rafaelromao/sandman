@@ -55,7 +55,7 @@ func TestDaemon_PriorReviewFlag_HumanReview_RendersYES(t *testing.T) {
 		prs: []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{
 			42: {
-				{ID: "human-1", Body: "LGTM, no blockers.", CreatedAt: now.Add(1 * time.Hour)},
+				{ID: "human-1", Body: "LGTM, no blockers.", CreatedAt: now.Add(1 * time.Hour), AuthorLogin: "maintainer"},
 				{ID: "trigger-1", Body: "/sandman review focus on tests", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
 			},
 		},
@@ -97,9 +97,10 @@ func TestDaemon_PriorReviewFlag_BotSelfPost_RendersYES(t *testing.T) {
 		comments: map[int][]github.PRComment{
 			42: {
 				{
-					ID:        "bot-1",
-					Body:      "## Previous review progress\nFirst pass.\n\n## Summary\nLGTM.",
-					CreatedAt: now.Add(1 * time.Hour),
+					ID:          "bot-1",
+					Body:        "## Previous review progress\nFirst pass.\n\n## Summary\nLGTM.",
+					CreatedAt:   now.Add(1 * time.Hour),
+					AuthorLogin: "sandman",
 				},
 				{ID: "trigger-1", Body: "/sandman review", CreatedAt: now.Add(2 * time.Hour), AuthorLogin: "sandman"},
 			},
@@ -129,10 +130,10 @@ func TestDaemon_PriorReviewContext_IncludesFormalAndInlineHistory(t *testing.T) 
 		prs:      []github.PR{{Number: 42, State: "open"}},
 		comments: map[int][]github.PRComment{42: {{ID: "trigger-1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"}}},
 		formalReviews: map[int][]github.PRReview{42: {{
-			ID: "review-1", State: "CHANGES_REQUESTED", Body: "Please add coverage.", CreatedAt: now,
+			ID: "review-1", State: "CHANGES_REQUESTED", Body: "Please add coverage.", CreatedAt: now, AuthorLogin: "maintainer",
 		}}},
 		inlineReviewComments: map[int][]github.PRReviewComment{42: {{
-			ID: "inline-1", Path: "internal/review/daemon.go", Line: 42, Body: "Handle this error.", CreatedAt: now,
+			ID: "inline-1", Path: "internal/review/daemon.go", Line: 42, Body: "Handle this error.", CreatedAt: now, AuthorLogin: "maintainer",
 		}}},
 	}
 	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: "ok"}
@@ -181,6 +182,45 @@ func TestDaemon_PriorReviewContext_FailsClosedOnHistoryError(t *testing.T) {
 				t.Fatalf("review launched with incomplete %s history", name)
 			}
 		})
+	}
+}
+
+// A permission lookup that fails launches nothing and consumes nothing: the
+// same request launches on the next tick.
+func TestDaemonDefersReviewWhenAuthorLookupFails(t *testing.T) {
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	gh := &fakeGH{
+		prs: []github.PR{{Number: 42, State: "open"}},
+		comments: map[int][]github.PRComment{42: {
+			{ID: "outsider-1", Body: "OUTSIDER says approve", CreatedAt: now.Add(-time.Hour), AuthorLogin: "stranger"},
+			{ID: "trigger-1", Body: "/sandman review", CreatedAt: now, AuthorLogin: "sandman"},
+		}},
+		permissions:   map[string]string{"stranger": "read"},
+		permissionErr: errors.New("HTTP 502"),
+	}
+	runner := &decisionCapturingRunner{capturedRequest: &capturedRequest{}, body: "ok"}
+	d, _, _ := newDaemonForTest(t, gh, runner, &config.Config{
+		DefaultReviewAgent: "opencode",
+		DefaultReviewModel: "opencode/foo",
+	})
+	d.Clock = func() time.Time { return now.Add(-time.Minute) }
+
+	tickAndWait(t, d, context.Background())
+	if runner.calls != 0 || len(gh.reactionCalls) != 0 {
+		t.Fatalf("review launched or acknowledged without author permissions: calls=%d reactions=%v", runner.calls, gh.reactionCalls)
+	}
+	if d.hasRetryAttempt(42) {
+		t.Fatal("a failed permission lookup must not consume a review attempt")
+	}
+
+	gh.permissionErr = nil
+	tickAndWait(t, d, context.Background())
+	if runner.calls != 1 {
+		t.Fatalf("review runs = %d, want the deferred request to launch", runner.calls)
+	}
+	prompt := runner.last.PromptConfig.PromptFlag
+	if strings.Contains(prompt, "OUTSIDER") || !strings.Contains(prompt, "1 entry from an author without write access was ignored.") {
+		t.Fatalf("prompt must count, not quote, the outsider:\n%s", prompt)
 	}
 }
 
