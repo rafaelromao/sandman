@@ -34,6 +34,21 @@ The Staticcheck gate inherits the default checks and explicitly defers `U1000`
 and runs with Go `1.26.0` so newer local toolchains do not provide incompatible
 export data.
 
+`make fmt`, `make fmt-check` and the govulncheck step of `make security-check` use
+the toolchain in `.go-version`, the one CI installs, whichever newer Go is on
+`PATH`. `gofmt` output and the standard library that govulncheck judges change
+between Go releases, so a newer Go could flag or rewrite files that CI accepts, or
+report vulnerabilities that the pinned toolchain does not have. `build-check`,
+`vet`, `contracts` and `test` still use the Go on `PATH`.
+
+Go downloads the pinned toolchain the first time one of these commands needs it.
+If the toolchain is unavailable, for example offline, they fail instead of using
+another Go. To see the cause, run:
+
+```bash
+GOTOOLCHAIN="go$(cat .go-version)" go version
+```
+
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
 
 To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
@@ -830,7 +845,8 @@ validation gets pull-request read. Existing protection contexts remain in place.
 
 The Go language minimum is 1.26; `toolchain go1.26.12` selects a patched
 standard library for normal builds; `.go-version` selects the same patched
-toolchain explicitly in setup-go and security scans. Keep automatic
+toolchain explicitly in setup-go, `make fmt`, `make fmt-check` and security scans
+([Default check](#default-check)). Keep automatic
 toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
 for export-data compatibility; it does not build release binaries. The checked-in
 ruleset also requires workflow-validation explicitly; apply/verify live protection
@@ -896,7 +912,8 @@ validation, the 30-day warning and the named errors, also through the gate with
 stub scanners), `scripts/security_report_test.py` (the sanitizer),
 `scripts/security_check_test.py` (the gate and diagnostic with stub scanners:
 exit-code verdicts, fail-closed behavior, scope and environment handling, output
-sanitization) and `scripts/security_scan_live_test.py`. The live suite drives
+sanitization, and the pinned Go toolchain for the gate and the format targets with
+a stub newer Go on `PATH`) and `scripts/security_scan_live_test.py`. The live suite drives
 the production `secrets` path with the real pinned Gitleaks in disposable
 repositories: convention fixtures pass, while canaries for `key`, `api_key`, a
 provider token and the legacy run ID literal are still detected in the same

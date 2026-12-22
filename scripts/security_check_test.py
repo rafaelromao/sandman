@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from security_testkit import ROOT, Workspace, git
+from security_testkit import NEWER_GO, PINNED_GO, ROOT, Workspace, git
 
 PRIVATE_DIAGNOSTIC = "SYNTHETIC_PRIVATE_DIAGNOSTIC"
 
@@ -111,6 +111,44 @@ class GateTest(WorkspaceCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 self.assertNotIn(PRIVATE_DIAGNOSTIC, result.stdout + result.stderr)
 
+    def test_vulnerability_scan_uses_the_pinned_go_whichever_newer_go_is_on_path(self):
+        for on_path in (PINNED_GO, NEWER_GO, "2.0.1"):
+            with self.subTest(on_path=on_path):
+                self.workspace.configure_go(on_path)
+                result = self.workspace.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.workspace.scanned_libraries()[-1], f"go{PINNED_GO}")
+
+    def test_inherited_go_settings_cannot_change_the_scanned_library(self):
+        for on_path in (PINNED_GO, NEWER_GO):
+            self.workspace.configure_go(on_path, available=(PINNED_GO, NEWER_GO))
+            for name, settings in self.workspace.inherited_go_settings().items():
+                with self.subTest(on_path=on_path, inherited=name):
+                    result = self.workspace.run(env=settings)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(self.workspace.scanned_libraries()[-1], f"go{PINNED_GO}")
+
+    def test_an_unavailable_toolchain_is_named_instead_of_reported_as_a_vulnerability(self):
+        version_file = self.workspace.repo / ".go-version"
+        cases = {
+            "not downloaded": lambda: self.workspace.configure_go(NEWER_GO, available=()),
+            "malformed version": lambda: version_file.write_text("1.90.2 or later\n"),
+            "no version file": version_file.unlink,
+        }
+        for name, break_toolchain in cases.items():
+            with self.subTest(name):
+                break_toolchain()
+                scans = len(self.workspace.scanner_calls())
+                result = self.workspace.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("::error::Go vulnerability scan could not run", result.stdout)
+                self.assertIn(".go-version", result.stdout)
+                self.assertNotIn("reachable vulnerabilities", result.stdout)
+                self.assertEqual(self.workspace.govulncheck_calls(), [])
+                self.assertEqual(len(self.workspace.scanner_calls()), scans + 1, "the secret scan still runs")
+
+                diagnostic = self.workspace.run("secrets")
+                self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
 
     def test_gate_accepts_no_arguments_so_it_cannot_be_narrowed(self):
         for arguments in (("HEAD~1..HEAD",), ("--no-exceptions",), ("secrets-scope", "x"), ("--all",)):
@@ -213,17 +251,48 @@ class DiagnosticTest(WorkspaceCase):
 
 
 class MakeAndWorkflowWiringTest(WorkspaceCase):
-    def make(self, *arguments):
+    def make(self, *arguments, env=None):
         environment = os.environ | {"PATH": f"{self.workspace.stubs}{os.pathsep}{os.environ['PATH']}", "STUB_DIR": str(self.workspace.stubs)}
         environment.update(self.workspace._govulncheck)
         for name in [name for name in environment if name.startswith(("GITLEAKS_", "SECRET_"))]:
             del environment[name]
+        environment.update(env or {})
         return subprocess.run(
             ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(self.workspace.repo), *arguments],
             env=environment,
             capture_output=True,
             text=True,
         )
+
+    def test_fmt_check_gives_the_verdict_of_the_pinned_gofmt(self):
+        for on_path in (PINNED_GO, NEWER_GO):
+            self.workspace.configure_go(on_path, available=(PINNED_GO, NEWER_GO))
+            for name, settings in {"nothing": {}, **self.workspace.inherited_go_settings()}.items():
+                with self.subTest(on_path=on_path, inherited=name):
+                    result = self.make("fmt-check", env=settings)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                    self.assertEqual(self.workspace.gofmt_calls()[-1], f"{PINNED_GO} -l .")
+
+        self.workspace.configure_gofmt(PINNED_GO, flagged="unformatted.go")
+        result = self.make("fmt-check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "unformatted.go\n")
+
+    def test_fmt_rewrites_with_the_pinned_gofmt(self):
+        result = self.make("fmt")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.workspace.gofmt_calls(), [f"{PINNED_GO} -w ."])
+
+    def test_formatting_fails_when_the_pinned_toolchain_is_unavailable(self):
+        self.workspace.configure_go(NEWER_GO, available=())
+        for target in ("fmt", "fmt-check"):
+            with self.subTest(target):
+                result = self.make(target)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"go{PINNED_GO}: toolchain not available", result.stderr)
+                # An empty GOROOT would make the shell look for a distribution's /bin/gofmt.
+                self.assertNotIn("/bin/gofmt", result.stderr)
+                self.assertEqual(self.workspace.gofmt_calls(), [], "no other gofmt may stand in")
 
     def test_make_variables_cannot_narrow_the_gate(self):
         self.workspace.configure_gitleaks(exit=0, report="[]")
