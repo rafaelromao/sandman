@@ -59,8 +59,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 	}
 	observe := func(at time.Time) lifecycleVerdict {
 		observer := &lifecycleObserver{runSession: newSession(at), outcomes: continuityOutcomes}
-		return observer.decideLifecycleForAttempt(t.Context(), workDir, continuityBranch, "quota-recovery-run",
-			true, "success", false, true, nil)
+		return observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: workDir, Branch: continuityBranch, RunID: "quota-recovery-run", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 	}
 
 	// A parent restarted during a recorded pause can still observe the same
@@ -141,7 +140,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	}
 	now = deadline.Add(time.Millisecond)
 	observer := newLifecycleObserver(session)
-	verdict := observer.decideLifecycleForAttempt(t.Context(), root, continuityBranch, "run", true, "success", false, false, nil)
+	verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: "success"})
 	request, _ := verdict.Evidence["review_request"].(map[string]any)
 	if !pauseCommitted || !payloadBoolValue(request, reviewQuotaPausedKey) {
 		t.Fatalf("observation did not see the committed pause: %+v", verdict)
@@ -261,7 +260,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 			observe := func() {
 				t.Helper()
 				observer := newLifecycleObserver(newRunSession(executor, row))
-				verdict := observer.decideLifecycleForAttempt(t.Context(), root, continuityBranch, row.RunID, true, "success", false, true, nil)
+				verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: row.RunID, HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 				if verdict.Action != lifecycleAwait {
 					t.Fatalf("at %v: got %s, want await: %v", now, verdict.status(), verdict.Evidence)
 				}
@@ -338,7 +337,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 					t.Fatal(err)
 				}
 				observer := newLifecycleObserver(newRunSession(executor, row))
-				verdict := observer.decideLifecycleForAttempt(t.Context(), root, continuityBranch, row.RunID, true, "success", false, true, nil)
+				verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: row.RunID, HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
 					t.Fatalf("request did not expire after the live resolver stopped: %s (%s)", verdict.status(), verdict.Evidence["reason"])
 				}
@@ -423,8 +422,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	observe := func() lifecycleVerdict {
 		t.Helper()
 		observer := &lifecycleObserver{runSession: newSession(), outcomes: continuityOutcomes}
-		return observer.decideLifecycleForAttempt(t.Context(), workDir, continuityBranch, "quota-handoff-run",
-			true, "success", false, true, nil)
+		return observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: workDir, Branch: continuityBranch, RunID: "quota-handoff-run", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 	}
 
 	// The probe cleared the pause and the reviewer has not relaunched yet.

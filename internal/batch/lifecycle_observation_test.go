@@ -3785,8 +3785,7 @@ func TestLifecycleDecisionRejectsDuplicateNamesFromParsedGitHubRollup(t *testing
 		Repository: "owner/repo", PullRequest: 17, SourceHeadSHA: "current-sha", TestedSHA: "tested-merge-sha",
 		Diagnosis: "transient-provider-timeout", RunID: "101", JobID: "987654321", JobName: "opencode-canary", ObservedAttempt: 1,
 	}
-	decision := decideRecoverableLifecycle(lifecycleGatePending, pr, "current-sha", "owner/repo",
-		retainedReviewEvidence{payload: map[string]any{ciRerunActionKey: action.payload()}}, false, "success", true)
+	decision := decideRecoverableLifecycle(recoverableLifecycleFacts{gate: lifecycleGatePending, pr: pr, headSHA: "current-sha", repository: "owner/repo", evidence: retainedReviewEvidence{payload: map[string]any{ciRerunActionKey: action.payload()}}, attemptStatus: "success", afterAgentAttempt: true})
 	if decision.action != lifecycleResume || !decision.ciRepairRequired {
 		t.Fatalf("database job ID for one same-name check authorized waiting for both parsed failures: %+v", decision)
 	}
@@ -3804,8 +3803,7 @@ func TestLifecycleDecisionDoesNotAwaitForActiveAndFailedSameNameChecks(t *testin
 		Repository: "owner/repo", PullRequest: 17, SourceHeadSHA: "current-sha", TestedSHA: "tested-merge-sha",
 		Diagnosis: "transient-provider-timeout", RunID: "101", JobID: "987654321", JobName: "opencode-canary", ObservedAttempt: 1,
 	}
-	decision := decideRecoverableLifecycle(lifecycleGatePending, pr, "current-sha", "owner/repo",
-		retainedReviewEvidence{payload: map[string]any{ciRerunActionKey: action.payload()}}, false, "success", true)
+	decision := decideRecoverableLifecycle(recoverableLifecycleFacts{gate: lifecycleGatePending, pr: pr, headSHA: "current-sha", repository: "owner/repo", evidence: retainedReviewEvidence{payload: map[string]any{ciRerunActionKey: action.payload()}}, attemptStatus: "success", afterAgentAttempt: true})
 	if decision.action != lifecycleResume || !decision.ciRepairRequired {
 		t.Fatalf("receipt for active opencode-canary authorized waiting for the failed same-name check: %+v", decision)
 	}

@@ -50,7 +50,7 @@ func TestBlindReviewLookupFailureUsesGitHubRecovery(t *testing.T) {
 		opts:      runSessionOptions{currentHead: func(string) (string, error) { return client.Client.(*continuityGitHub).head(), nil }},
 	}
 	for _, status := range []string{"success", "failure"} {
-		got := newLifecycleObserver(s).decideLifecycleForAttempt(context.Background(), "", continuityBranch, "run", true, status, false, true, nil)
+		got := newLifecycleObserver(s).observeLifecycleForAttempt(context.Background(), lifecycleObservationRequest{Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: status, AfterAgentAttempt: true})
 		if got.Action != lifecycleAwait || got.Kind != lifecycleVerdictGitHubUnavailable {
 			t.Fatalf("%s lookup failure must enter bounded GitHub recovery: %+v", status, got)
 		}
@@ -179,7 +179,7 @@ func TestBlindReviewHeadReadFailureRequiresReconciliation(t *testing.T) {
 			return "", errors.New("cannot read HEAD")
 		}},
 	}
-	got := newLifecycleObserver(s).decideLifecycleForAttempt(context.Background(), "", continuityBranch, "run", true, "success", false, true, nil)
+	got := newLifecycleObserver(s).observeLifecycleForAttempt(context.Background(), lifecycleObservationRequest{Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
 	if got.Action != lifecycleResume || got.Evidence["gate"] != gatePRHeadChanged ||
 		got.Evidence["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
 		t.Fatalf("unreadable worktree must not authorize merge work: %+v", got)
