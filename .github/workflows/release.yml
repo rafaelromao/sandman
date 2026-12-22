@@ -106,6 +106,9 @@ jobs:
     needs: [candidate, publication-gate]
     permissions:
       contents: write
+      # Provenance signing only; no other job may request these two scopes.
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -132,6 +135,14 @@ jobs:
           version: v2.10.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Sign while the draft is private: a release without provenance stays unpublished.
+      - name: Attest build provenance
+        if: steps.prepare.outputs.complete != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
       - name: Publish complete release
         if: steps.prepare.outputs.complete != 'true'
         run: python3 scripts/publication_finalize.py
