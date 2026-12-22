@@ -123,6 +123,19 @@ func TestSomething(t *testing.T) {
 }
 ```
 
+## Test Runs stay out of the real repository
+
+`NewOrchestrator` takes its repository root from the working directory, and Go runs tests in the package directory. A test in `internal/batch` that starts a Run without its own repository therefore works in the checkout you are testing. Its files land in `internal/batch/.sandman`, and its worktree and branch are visible to every other checkout of that repository.
+
+Call `chdirTempRepo(t)` first in any `internal/batch` test that starts a Run. It creates a short temporary directory, makes it the working directory and initializes a Git repository with an `origin` remote. It changes the working directory, so do not use it in a parallel test. A test that passes every path itself can use a temporary directory without changing the working directory.
+
+`TestMain` in `internal/batch` guards this rule for the whole package:
+
+- Git commands started in the package directory find no repository (`GIT_CEILING_DIRECTORIES`), so a test cannot create a worktree or branch in the real one.
+- The package run fails and lists the files when a test adds or changes anything in `internal/batch/.sandman`. The list does not name the test: run suspects alone with `-run` to find it, then remove the files.
+
+`TestNoLeakToRealBatchesDir` is the equivalent check for `internal/cmd`.
+
 ## Parallel test safety
 
 Add `t.Parallel()` only when the test is isolated from process-global state and shared resources.

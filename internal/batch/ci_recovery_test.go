@@ -199,6 +199,8 @@ func TestCIRerunRecoveryRehydratesSchedulerOperationAndMissingCheckpoint(t *test
 }
 
 func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *testing.T) {
+	chdirTempRepo(t)
+
 	now := time.Date(2026, time.November, 23, 12, 0, 0, 0, time.UTC)
 	action := ciRerunEvidenceForDiagnosis("confirmed", "transient-provider-timeout")
 	action.SourceHeadSHA, action.TestedSHA, action.RunID, action.JobName = "head", "tested", "101", "opencode-canary"
