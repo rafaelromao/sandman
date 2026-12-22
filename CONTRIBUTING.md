@@ -178,7 +178,7 @@ internal/
   runid/                     # NewRunID, Kind, batch/run ID generation
   sandbox/                   # Sandbox interface + WorktreeSandbox and ContainerSandbox adapters
   scaffold/                  # sandman init scaffolding logic
-  shellenv/                  # Validated, single-quoted `sh -c` env-prefix builder
+  shellenv/                  # Environment values for `sh -c` commands, kept off command lines
   skill/                     # Sync function for embedded sandman skill
   testenv/                   # MkdirShort, ProcessAlive and canonical env-var helpers
 ```
