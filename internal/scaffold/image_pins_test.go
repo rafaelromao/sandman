@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+var noHostTools = func(string) (string, error) { return "", os.ErrNotExist }
+
 // dockerfileFor scaffolds preset with the given host tool versions and returns
 // the generated Dockerfile. Every release asset is confirmed to exist.
 func dockerfileFor(t *testing.T, opts Options, host map[string]string) string {
@@ -332,5 +334,32 @@ func TestBundlerPinSupportsTheSelectedRuby(t *testing.T) {
 		if got := bundlerVersionForRuby(ruby); got != want {
 			t.Errorf("ruby %s: bundler %s, want %s", ruby, got, want)
 		}
+	}
+}
+
+func TestEveryPresetPinsTheBaseImageByDigest(t *testing.T) {
+	from := regexp.MustCompile(`(?m)^# Base image: debian:bookworm-slim\nFROM debian@sha256:[0-9a-f]{64}$`)
+	for _, preset := range KnownBuildToolsPresets {
+		t.Run(preset, func(t *testing.T) {
+			dir := t.TempDir()
+			ca := newTestCA(t, "Corp Root")
+			opts := Options{BuildTools: preset, CACerts: []string{writeTestFile(t, ca.pem)}}
+			if err := (&Scaffolder{HostVersion: noHostTools}).Scaffold(dir, opts, &fakePrompter{confirm: true}); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, ".sandman", "Dockerfile")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !from.Match(data) || strings.Count(string(data), "\nFROM ") != 1 {
+				t.Fatalf("base image is not pinned by digest under its tag:\n%s", data)
+			}
+			// The tag comment ends the metadata block without hiding any of it.
+			meta, found, err := readDockerfileMetadata(path)
+			if err != nil || !found || meta.Analyzers == "" || len(meta.CACerts) != 1 {
+				t.Fatalf("metadata no longer reads back: %+v, %v, %v", meta, found, err)
+			}
+		})
 	}
 }

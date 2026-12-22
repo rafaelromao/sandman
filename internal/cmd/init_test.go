@@ -433,7 +433,7 @@ func TestInit_GenericBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
+	if !strings.Contains(dockerfile, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, initMiseInstall) {
@@ -583,7 +583,7 @@ func TestInit_PythonBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "RUN pip3 install uv=="+scaffold.DefaultUVVersion+"\n") {
 		t.Fatalf("Dockerfile missing uv install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
+	if !strings.Contains(dockerfile, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, initMiseInstall) {
@@ -652,7 +652,7 @@ func TestInit_ElixirBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "RUN mix local.rebar --force") {
 		t.Fatalf("Dockerfile missing rebar3 install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
+	if !strings.Contains(dockerfile, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, initMiseInstall) {
@@ -971,7 +971,7 @@ func TestInit_RubyBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "RUN gem install bundler -v 4.1.2\n") {
 		t.Fatalf("Dockerfile missing bundler install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
+	if !strings.Contains(dockerfile, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, initMiseInstall) {

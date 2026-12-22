@@ -542,7 +542,7 @@ func TestScaffold_GenericPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "FROM debian:bookworm-slim") {
+	if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 	}
 	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
@@ -1851,7 +1851,7 @@ func TestScaffold_AllAgentPresets_GenerateUsableFiles(t *testing.T) {
 			if want := agentInstallers[agent].InstallCommand(DefaultBuiltInAgentVersion(agent)); !strings.Contains(content, want) {
 				t.Fatalf("Dockerfile missing agent install %q, got:\n%s", want, content)
 			}
-			if !strings.Contains(content, "FROM debian:bookworm-slim") {
+			if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 				t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 			}
 			if !strings.Contains(content, pinnedMiseInstall) {
@@ -1948,7 +1948,7 @@ func TestScaffold_PythonPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "FROM debian:bookworm-slim") {
+	if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 	}
 	if !strings.Contains(content, "mise use -g --pin python@") {
@@ -3169,7 +3169,7 @@ func TestScaffold_JavaPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman build-tools: java",
 		"# sandman java-version: 21.0.2",
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		"RUN mise use -g --pin java@21.0.2",
 		pinnedMiseInstall,
 		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
@@ -3253,7 +3253,7 @@ func TestScaffold_ElixirPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman elixir-version: " + wantElixirVersion,
 		"# sandman erlang-version: " + wantOTP,
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		// Erlang/OTP compilation requires libncurses-dev; without it
 		// `mise use -g erlang` fails with "No curses library functions found".
 		"libncurses-dev",
@@ -3533,7 +3533,7 @@ func TestScaffold_RubyPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman build-tools: ruby",
 		"# sandman ruby-version: " + wantRubyVersion,
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@" + wantRubyVersion,
 		"RUN gem install bundler -v 4.1.2\n",
 		pinnedMiseInstall,

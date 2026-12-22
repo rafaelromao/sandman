@@ -214,7 +214,8 @@ type Options struct {
 // BuildToolsPreset describes a scaffold-time recipe for the container image.
 type BuildToolsPreset struct {
 	Name           string
-	BaseImage      string
+	BaseImage      string // tag, kept in the Dockerfile as a comment
+	BaseDigest     string // digest the image is built from; empty uses the tag
 	SharedPackages []string
 	ExtraPackages  []string
 	MiseVersion    string
@@ -265,57 +266,66 @@ var sharedPackages = []string{
 var builtInBuildToolsPresets = map[string]BuildToolsPreset{
 	defaultBuildToolsPreset: {
 		Name:           defaultBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	goBuildToolsPreset: {
 		Name:           goBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	dotnetBuildToolsPreset: {
 		Name:           dotnetBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	nodeBuildToolsPreset: {
 		Name:           nodeBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	pythonBuildToolsPreset: {
 		Name:           pythonBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	elixirBuildToolsPreset: {
 		Name:           elixirBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		ExtraPackages:  []string{"libncurses-dev"},
 		MiseVersion:    DefaultMISEVersion,
 	},
 	rubyBuildToolsPreset: {
 		Name:           rubyBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		ExtraPackages:  []string{"libffi-dev", "libssl-dev", "libyaml-dev", "zlib1g-dev"},
 		MiseVersion:    DefaultMISEVersion,
 	},
 	rustBuildToolsPreset: {
 		Name:           rustBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	javaBuildToolsPreset: {
 		Name:           javaBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
@@ -2524,7 +2534,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	}
 	fmt.Fprintf(&out, "%s\n", metadata)
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
-	fmt.Fprintf(&out, "FROM %s\n", preset.BaseImage)
+	out.WriteString(renderBaseImage(preset.BaseImage, preset.BaseDigest))
 	aptPackages := append([]string{}, preset.SharedPackages...)
 	aptPackages = append(aptPackages, preset.ExtraPackages...)
 	fmt.Fprintf(&out, "RUN apt-get update && apt-get install -y --no-install-recommends %s && rm -rf /var/lib/apt/lists/*\n", strings.Join(aptPackages, " "))

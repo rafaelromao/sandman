@@ -1,6 +1,26 @@
 package scaffold
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
+
+// The base image of every preset. The digest names Docker Hub's multi-architecture
+// index for the tag, so amd64 and arm64 builds both resolve from it.
+const (
+	bookwormSlimTag    = "debian:bookworm-slim"
+	bookwormSlimDigest = "sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
+)
+
+// renderBaseImage pins the image by digest, under a comment with the tag the
+// digest was read from.
+func renderBaseImage(tag, digest string) string {
+	if digest == "" {
+		return "FROM " + tag + "\n"
+	}
+	repository, _, _ := strings.Cut(tag, ":")
+	return "# Base image: " + tag + "\nFROM " + repository + "@" + digest + "\n"
+}
 
 // archChecksums are the SHA-256 checksums of one release's files for the image
 // architectures Sandman builds.
