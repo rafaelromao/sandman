@@ -133,7 +133,6 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 		{"diff", "--cached"},
 		{"diff", "HEAD~1", "HEAD"},
 		{"fetch", "origin"},
-		{"merge", "--ff-only", "origin/main"},
 		{"merge-base", "--is-ancestor", "HEAD~1", "HEAD"},
 		{"remote", "get-url", "origin"},
 		{"rev-parse", "--verify", "HEAD^{commit}"},
@@ -146,8 +145,11 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 		{"worktree", "remove", "--force", worktree},
 		{"checkout", "--detach"},
 		{"checkout", "-f", "main"},
-		{"reset", "--hard", "--no-recurse-submodules"},
 		{"rm", "--cached", "-r", "."},
+		{"reset", "--hard", "--no-recurse-submodules"},
+		// The merge comes last: it records another commit for the submodule,
+		// and Git looks for changes inside one only at its recorded commit.
+		{"merge", "--ff-only", "origin/main"},
 	} {
 		f.statDirty(t, i+2)
 		if startsGitIn(t, f.sm, func() error { return Command(f.repo, args...).Run() }) {

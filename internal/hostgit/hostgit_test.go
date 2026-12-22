@@ -43,7 +43,7 @@ func TestCommandAddsTheOptionsOfItsForm(t *testing.T) {
 		{args: []string{"-C", "sub", "-C", "dir", "status", "--porcelain"}, want: []string{"-C", "sub", "-C", "dir", "status", "--porcelain", "--ignore-submodules=dirty"}},
 		{args: []string{"diff", "a", "b"}, want: []string{"diff", "--ignore-submodules=dirty", "a", "b"}},
 		{args: []string{"checkout", "--detach"}, want: []string{"checkout", "--detach", "-q"}},
-		{args: []string{"checkout", "-f", "main"}, want: []string{"checkout", "-f", "-q", "main"}},
+		{args: []string{"checkout", "-f", "main"}, want: []string{"checkout", "-f", "main"}},
 		{args: []string{"rm", "--cached", "-r", "x"}, want: []string{"rm", "--cached", "-f", "-r", "x"}},
 		{args: []string{"worktree", "add", "-b", "x", "../x"}, want: []string{"worktree", "add", "--no-checkout", "-b", "x", "../x"}},
 		{args: []string{"merge", "--ff-only", "origin/main"}, want: []string{"merge", "--ff-only", "origin/main"}},

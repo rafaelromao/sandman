@@ -69,7 +69,7 @@ type form struct {
 //
 //   - checkout: its report of local changes checks each populated submodule
 //     by starting `git status` inside it, whatever submodule.recurse says. -q
-//     drops the report.
+//     drops the report. With -f there is none.
 //   - diff and status make the same check. With --ignore-submodules=dirty, a
 //     submodule checked out at another commit than the recorded one still
 //     shows as changed; changes inside it do not. A submodule.<name>.ignore or
@@ -85,7 +85,7 @@ type form struct {
 var forms = []form{
 	{args: []string{"branch"}},
 	{args: []string{"checkout", "--detach"}, options: []string{"-q"}},
-	{args: []string{"checkout", "-f"}, options: []string{"-q"}},
+	{args: []string{"checkout", "-f"}},
 	{args: []string{"config"}, startsNoHook: always},
 	{args: []string{"diff"}, options: []string{"--ignore-submodules=dirty"}},
 	{args: []string{"fetch"}},
