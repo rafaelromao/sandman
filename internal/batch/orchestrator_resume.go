@@ -265,7 +265,7 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch, gate string,
 		reason = "PR_HEAD_RECONCILE_REQUIRED"
 	}
 	event := events.Event{
-		Type:      "run.resumed",
+		Type:      events.TypeRunResumed,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     s.issueNumber,

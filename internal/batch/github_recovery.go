@@ -90,9 +90,9 @@ func selectedOrdinaryRetry(log events.EventLog, runID string) (ordinaryRetryStat
 			continue
 		}
 		switch event.Type {
-		case "run.capacity_queued":
+		case events.TypeRunCapacityQueued:
 			selected, pending = ordinaryRetryFromEvidence(event.Payload)
-		case "run.retry", "run.await", "run.started", "run.finished", "run.aborted", "run.cancelled":
+		case events.TypeRunRetry, events.TypeRunAwait, events.TypeRunStarted, events.TypeRunFinished, events.TypeRunAborted, events.TypeRunCancelled:
 			pending = false
 		}
 	}

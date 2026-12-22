@@ -320,7 +320,7 @@ func lastRunPerIssue(eventsList []events.Event, issues []int) map[int]events.Eve
 	}
 	lastRuns := make(map[int]events.Event, len(issues))
 	for _, e := range eventsList {
-		if e.Type != "run.started" && e.Type != "run.continued" {
+		if !e.StartsExecution() {
 			continue
 		}
 		if _, ok := wanted[e.Issue]; !ok {
@@ -336,7 +336,7 @@ func lastPromptOnlyRun(eventsList []events.Event) (events.Event, bool) {
 	var match events.Event
 	var found bool
 	for _, e := range eventsList {
-		if e.Type != "run.started" && e.Type != "run.continued" {
+		if !e.StartsExecution() {
 			continue
 		}
 		if e.Issue != 0 {

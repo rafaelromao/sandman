@@ -453,9 +453,9 @@ func (s *runSession) emitStarted(issue *github.Issue, branch, runID string) {
 	if s.batchID != "" {
 		payload["batch_id"] = s.batchID
 	}
-	eventType := "run.started"
+	eventType := events.TypeRunStarted
 	if s.mode == ModeContinue {
-		eventType = "run.continued"
+		eventType = events.TypeRunContinued
 	}
 	event := events.Event{
 		Type:      eventType,

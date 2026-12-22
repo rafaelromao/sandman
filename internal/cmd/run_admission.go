@@ -103,7 +103,7 @@ func newRunAdmission(live github.Client, warnings io.Writer, flagBase, configBas
 	}
 	if continuing {
 		for _, event := range log {
-			if (event.Type == "run.started" || event.Type == "run.continued") && event.Issue > 0 {
+			if event.StartsExecution() && event.Issue > 0 {
 				a.lastRuns[event.Issue] = event
 			}
 		}

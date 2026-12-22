@@ -1210,7 +1210,7 @@ func isSubjectRun(run portalRun) bool {
 // run.continued event, or "" when the row is not a continuation.
 func continuationPredecessor(run portalRun) string {
 	for _, event := range run.Events {
-		if event.Type != "run.continued" {
+		if event.Type != events.TypeRunContinued {
 			continue
 		}
 		if previous, ok := event.Payload["previous_run_id"].(string); ok {
@@ -1581,10 +1581,10 @@ func (v *portalRunsView) discoverActiveRuns(repoRoot string, eventsByRun map[str
 func (v *portalRunsView) reviewIssueNumberForBatch(eventsByRun map[string][]portalEvent, batchIDs ...string) int {
 	var best *portalEvent
 	bestRunID := ""
-	for runID, events := range eventsByRun {
-		for i := range events {
-			event := events[i]
-			if event.Type != "run.started" {
+	for runID, runEvents := range eventsByRun {
+		for i := range runEvents {
+			event := runEvents[i]
+			if event.Type != events.TypeRunStarted {
 				continue
 			}
 			review, ok := event.Payload["review"].(bool)
@@ -1761,7 +1761,7 @@ func (v *portalRunsView) latestBlockedEventForIssue(eventList []events.Event, is
 	var latest *events.Event
 	for i := range eventList {
 		event := eventList[i]
-		if event.Type != "run.blocked" || event.Issue != issueNumber {
+		if event.Type != events.TypeRunBlocked || event.Issue != issueNumber {
 			continue
 		}
 		if !v.eventBelongsToBatch(event.Timestamp, batchStart) {
@@ -1779,7 +1779,7 @@ func (v *portalRunsView) latestQueuedEventForIssue(eventList []events.Event, iss
 	var latest *events.Event
 	for i := range eventList {
 		event := eventList[i]
-		if event.Type != "run.queued" || event.Issue != issueNumber {
+		if event.Type != events.TypeRunQueued || event.Issue != issueNumber {
 			continue
 		}
 		if !v.eventBelongsToBatch(event.Timestamp, batchStart) {
@@ -2355,12 +2355,12 @@ func executionClockForPortal(runState events.RunState) (int64, *time.Time) {
 // Timestamp, ties broken by last-encountered order. Returns (0, "")
 // when no retries are present or when the most recent retry payload
 // omits the `reason` key.
-func attemptsAndLastRetryReasonFromEvents(events []portalEvent) (int, string) {
+func attemptsAndLastRetryReasonFromEvents(runEvents []portalEvent) (int, string) {
 	bestRetries := 0
 	latestRetryIdx := -1
 	latestTs := time.Time{}
-	for i, event := range events {
-		if event.Type != "run.retry" {
+	for i, event := range runEvents {
+		if event.Type != events.TypeRunRetry {
 			continue
 		}
 		if attempt, ok := payloadInt(event.Payload, "attempt"); ok {
@@ -2380,7 +2380,7 @@ func attemptsAndLastRetryReasonFromEvents(events []portalEvent) (int, string) {
 	if latestRetryIdx == -1 {
 		return 0, ""
 	}
-	latest := events[latestRetryIdx]
+	latest := runEvents[latestRetryIdx]
 	if latest.Payload == nil {
 		return bestRetries, ""
 	}
@@ -2425,9 +2425,9 @@ func chipReasonForActiveInstance(instance portalActiveRun) string {
 	return ""
 }
 
-func (v *portalRunsView) startedPayload(events []portalEvent) map[string]any {
-	for _, e := range events {
-		if e.Type == "run.started" {
+func (v *portalRunsView) startedPayload(runEvents []portalEvent) map[string]any {
+	for _, e := range runEvents {
+		if e.Type == events.TypeRunStarted {
 			return e.Payload
 		}
 	}
@@ -2641,9 +2641,9 @@ func (v *portalRunsView) reviewPRNumber(payload map[string]any) int {
 // prNumberFromEvent extracts the PR number from the run.started event
 // in the given events slice. Returns 0 if no run.started event is found
 // or if the payload does not contain pr_number.
-func (v *portalRunsView) prNumberFromEvent(events []portalEvent) int {
-	for _, e := range events {
-		if e.Type == "run.started" {
+func (v *portalRunsView) prNumberFromEvent(runEvents []portalEvent) int {
+	for _, e := range runEvents {
+		if e.Type == events.TypeRunStarted {
 			return v.reviewPRNumber(e.Payload)
 		}
 	}

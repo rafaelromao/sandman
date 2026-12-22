@@ -139,7 +139,7 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 	delete(extras, partialLedgerKey)
 	payload := mergeRetainedAwaitEvidence(previous, extras)
 	payload["await"], payload["branch"], payload["base_branch"], payload["batch_id"] = true, row.Branches[row.IssueNumber], row.BaseBranch, row.BatchID
-	if err := e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload}); err != nil {
+	if err := e.deps.eventLog.Log(events.Event{Type: events.TypeRunAwait, Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload}); err != nil {
 		return err
 	}
 	e.issueStatusLabels(row).holdTransition(ctx, row.IssueNumber, continuityHoldPayload(previous), continuityHoldPayload(payload))
@@ -340,7 +340,7 @@ func logCapacityQueuedContinuationAt(log events.EventLog, timestamp time.Time, r
 		}
 	}
 	return log.Log(events.Event{
-		Type:      "run.capacity_queued",
+		Type:      events.TypeRunCapacityQueued,
 		Timestamp: timestamp,
 		RunID:     runID,
 		Issue:     issue,

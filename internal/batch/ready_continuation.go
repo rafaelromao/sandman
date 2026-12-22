@@ -513,7 +513,7 @@ func ApplyReadyContinuations(req *Request, ready []ReadyContinuation, layout pat
 
 func changesRunLifecycle(eventType string) bool {
 	switch eventType {
-	case "run.started", "run.continued", "run.queued", "run.capacity_queued", "run.blocked", "run.await", "run.resumed", "run.retry", "run.finished", "run.aborted", "run.cancelled":
+	case events.TypeRunStarted, events.TypeRunContinued, events.TypeRunQueued, events.TypeRunCapacityQueued, events.TypeRunBlocked, events.TypeRunAwait, events.TypeRunResumed, events.TypeRunRetry, events.TypeRunFinished, events.TypeRunAborted, events.TypeRunCancelled:
 		return true
 	default:
 		return false
