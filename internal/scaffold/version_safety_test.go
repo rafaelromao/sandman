@@ -275,3 +275,53 @@ func TestScaffoldReducesHostileNodeHintToItsVersion(t *testing.T) {
 		t.Fatalf("hostile Node hint was not reduced to its version:\n%s", data)
 	}
 }
+
+// The Node and Rust pass-through accept a whole version only. Rust accepts a
+// rustup toolchain name, <channel>[-<date>][-<host>], with a digit somewhere.
+func TestNodeAndRustPassThroughAcceptOnlyAWholeVersion(t *testing.T) {
+	for _, tc := range []struct {
+		resolver versionResolver
+		selector string
+		want     bool
+	}{
+		{nodeResolver, "20", true},
+		{nodeResolver, "20.1", true},
+		{nodeResolver, "20.1.2", true},
+		{nodeResolver, "20 && id", false},
+		{nodeResolver, "x20", false},
+		{nodeResolver, "20.1.2.3", false},
+		{rustResolver, "1.77.0", true},
+		{rustResolver, "nightly-2024-01-01", true},
+		{rustResolver, "1.78.0-beta.2", true},
+		{rustResolver, "1.77.0-x86_64-unknown-linux-gnu", true},
+		{rustResolver, "1.77.0 && id", false},
+		{rustResolver, "1.77.0;id", false},
+		{rustResolver, "1.77.0 x", false},
+		{rustResolver, "foo1", false},
+		{rustResolver, "rust-1.77.0", false},
+		{rustResolver, "1.2.3.4", false},
+		{rustResolver, "stable-msvc", false},
+	} {
+		if got := tc.resolver.passThroughValid(tc.selector); got != tc.want {
+			t.Errorf("%s passThroughValid(%q) = %v, want %v", tc.resolver.label, tc.selector, got, tc.want)
+		}
+	}
+}
+
+// A Rust hint mise cannot resolve is no longer copied into the recipe unless
+// it is a toolchain name.
+func TestScaffoldRefusesRustHintThatIsNotAToolchainName(t *testing.T) {
+	installFakeMise(t, miseUnavailable)
+	repo := t.TempDir()
+	value := "1.77.0 && id"
+	if err := os.WriteFile(filepath.Join(repo, ".rust-version"), []byte(value+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := scaffoldWithoutHost(repo, "rust")
+	if err == nil || !strings.Contains(err.Error(), "resolve rust version "+strconv.Quote(value)) {
+		t.Fatalf("Scaffold error = %v, want the Rust resolver to refuse %q", err, value)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, ".sandman", "Dockerfile")); !os.IsNotExist(statErr) {
+		t.Fatalf(".sandman/Dockerfile exists after a refused Rust hint (stat: %v)", statErr)
+	}
+}
