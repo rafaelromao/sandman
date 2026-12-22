@@ -1,6 +1,7 @@
 package socketpath
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -74,6 +75,20 @@ func TestPath_FitsTheLimitForTheLargestUserID(t *testing.T) {
 
 // An existing directory is trusted only when it is a real directory that
 // belongs to the current user and that nobody else can enter.
+func TestDirectoryUID_ReadsTheUserBackFromTheAddress(t *testing.T) {
+	h := testHost(t)
+	for _, uid := range []int{0, 501, math.MaxInt32} {
+		if got, ok := h.directoryUID(h.addressFor(uid, longPath(t))); !ok || got != uid {
+			t.Errorf("uid %d: got %d, %v", uid, got, ok)
+		}
+	}
+	for _, dir := range []string{"sandman-", "sandman--1", "sandman-501x", "sandman-99999999999999999999", "other-501"} {
+		if got, ok := h.directoryUID(filepath.Join(h.sharedDir, dir, "a.sock")); ok {
+			t.Errorf("%s: taken for the directory of user %d", dir, got)
+		}
+	}
+}
+
 func TestListen_RefusesUntrustedDirectory(t *testing.T) {
 	cases := map[string]struct {
 		prepare func(t *testing.T, dir string)

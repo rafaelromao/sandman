@@ -66,9 +66,9 @@ func (h host) directoryUID(address string) (int, bool) {
 	if !ok || filepath.Dir(dir) != h.sharedDir {
 		return 0, false
 	}
-	uid, err := strconv.ParseUint(digits, 10, 32)
-	if err != nil {
+	uid, err := strconv.Atoi(digits)
+	if err != nil || uid < 0 {
 		return 0, false
 	}
-	return int(uid), true
+	return uid, true
 }
