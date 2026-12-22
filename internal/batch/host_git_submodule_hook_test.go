@@ -124,8 +124,7 @@ func TestReconcileWorktreeToPRHeadRunsNoSubmoduleHook(t *testing.T) {
 
 // Uncommitted changes inside a submodule do not keep a worktree from being
 // reconciled to its pull request's head, and stay as they were. A submodule at
-// another commit than the recorded one still does, and so does a pull request
-// that would overwrite the submodule, where Git would delete them.
+// another commit than the recorded one still does.
 func TestReconcileWorktreeToPRHead_SubmoduleChanges(t *testing.T) {
 	t.Run("uncommitted changes inside", func(t *testing.T) {
 		workDir := testenv.MkdirShort(t, "sm-pr-head-submodule-")
@@ -162,46 +161,15 @@ func TestReconcileWorktreeToPRHead_SubmoduleChanges(t *testing.T) {
 			t.Fatalf("reconcile = moved %v, %v; want it refused for uncommitted changes", moved, err)
 		}
 	})
-
-	t.Run("overwritten by the pull request", func(t *testing.T) {
-		workDir := testenv.MkdirShort(t, "sm-pr-head-submodule-")
-		initGitRepo(t, workDir)
-		sub := plantSubmoduleHook(t, workDir, false)
-		sm := filepath.Dir(sub.file)
-		remoteHead := pushNewerPRHead(t, workDir, func() {
-			runGit(t, workDir, "rm", "-q", "-f", "sm")
-			if err := os.WriteFile(sm, []byte("from the pull request\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			runGit(t, workDir, "add", "sm")
-		})
-		runGit(t, workDir, "submodule", "update", "--init", "sm")
-		untracked := filepath.Join(sm, "untracked.txt")
-		if err := os.WriteFile(untracked, []byte("agent changes\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		_, moved, err := reconcileWorktreeToPRHead(context.Background(), workDir, gateTestBranch, 592, remoteHead)
-		if err == nil || !strings.Contains(err.Error(), `submodule "sm"`) || moved {
-			t.Errorf("reconcile = moved %v, %v; want it refused because the submodule would be overwritten", moved, err)
-		}
-		if got, err := os.ReadFile(untracked); err != nil || string(got) != "agent changes\n" {
-			t.Errorf("untracked file in the submodule = %q, %v; want it kept", got, err)
-		}
-	})
 }
 
 // pushNewerPRHead checks out gateTestBranch in workDir, pushes a commit the
-// checkout does not have, and returns that commit. Each change stages part of
-// it.
-func pushNewerPRHead(t *testing.T, workDir string, changes ...func()) string {
+// checkout does not have, and returns that commit.
+func pushNewerPRHead(t *testing.T, workDir string) string {
 	t.Helper()
 	runGit(t, workDir, "checkout", "-q", "-b", gateTestBranch)
 	runGit(t, workDir, "push", "-q", "-u", "origin", gateTestBranch)
 	oldHead := runGit(t, workDir, "rev-parse", "HEAD")[:40]
-	for _, change := range changes {
-		change()
-	}
 	runGit(t, workDir, "commit", "-q", "--allow-empty", "-m", "remote-head")
 	remoteHead := runGit(t, workDir, "rev-parse", "HEAD")[:40]
 	runGit(t, workDir, "push", "-q", "origin", gateTestBranch)

@@ -485,17 +485,17 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			warn("the local branch has diverged from origin")
 			return nil
 		}
-		submodule, err := OverwrittenSubmodule(context.Background(), holders[0], remoteHash)
-		if err != nil {
-			return fmt.Errorf("sync base branch %q: check for overwritten submodules: %w", sourceBranch, err)
-		}
-		if submodule != "" {
-			warn(fmt.Sprintf("the update would overwrite the submodule %q", submodule))
-			return nil
-		}
-		if out, err := runGitCommand(holders[0], "merge", "--ff-only", remoteRef); err != nil {
+		merge := hostgit.Command(holders[0], "merge", "--ff-only", remoteRef)
+		merge.Env = append(merge.Environ(), "LC_ALL=C")
+		if out, err := merge.CombinedOutput(); err != nil {
 			currentHash, revErr := gitRevParse(holders[0], "--verify", "HEAD")
 			if revErr == nil && currentHash == remoteHash {
+				return nil
+			}
+			// The status above does not show an untracked file inside a
+			// submodule, but Git refuses to overwrite one.
+			if revErr == nil && currentHash == localHash && strings.Contains(string(out), "untracked working tree files would be") {
+				warn("untracked files are in the way of the update")
 				return nil
 			}
 			status, statusErr := checkedOutWorktreeStatus(holders[0])

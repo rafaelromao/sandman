@@ -132,10 +132,9 @@ and sets `gc.worktreePruneExpire=never`. A guard test fails
 on any other `exec.Command("git", ...)` in production code, and on a
 `--recurse-submodules`, `--ignore-submodules` or `--no-quiet` argument, which
 would override those settings.
-Because a clean `git status` therefore says nothing about work inside a
-submodule, code that moves a checkout someone may be using to another commit
-first asks `sandbox.OverwrittenSubmodule` whether Git would delete a
-submodule's files.
+A clean `git status` from `hostgit` therefore says nothing about uncommitted
+work inside a submodule. Git deletes that work when a checkout moves to a commit
+that puts other files in the submodule's place, which is an accepted loss.
 
 The already-resolved Decision oracle (`internal/batch/oracles.go`) runs a work
 item's `go test -run` acceptance-criteria bullets only through

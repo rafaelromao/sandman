@@ -78,13 +78,13 @@ func allowFileSubmodules(t *testing.T) {
 	t.Setenv("GIT_CONFIG_VALUE_0", "always")
 }
 
-// addSubmodule commits a submodule at path in repo.
-func addSubmodule(t *testing.T, repo, path string) {
+// addSubmodule commits a submodule at sm in repo.
+func addSubmodule(t *testing.T, repo string) {
 	t.Helper()
 	upstream := t.TempDir()
 	initGitRepo(t, upstream)
 	commitGitFile(t, upstream, "sub.txt", "sub\n", "sub file")
-	runGit(t, repo, "submodule", "add", upstream, path)
+	runGit(t, repo, "submodule", "add", upstream, "sm")
 	runGit(t, repo, "commit", "-m", "add submodule")
 }
 
@@ -125,7 +125,7 @@ func TestSyncBaseBranchRunsNoSubmoduleHook(t *testing.T) {
 				smPath = filepath.Join(localDir, "emb")
 				runGit(t, localDir, "clone", "-q", filepath.Join(seedDir, "emb"), smPath)
 			} else {
-				seedDir, localDir = cloneWithSubmodule(t, "sm")
+				seedDir, localDir = cloneWithSubmodule(t)
 				smPath = filepath.Join(localDir, "sm")
 			}
 			if tc.ignoreNone {
@@ -146,8 +146,8 @@ func TestSyncBaseBranchRunsNoSubmoduleHook(t *testing.T) {
 }
 
 // Uncommitted changes inside a submodule do not keep a checked-out base branch
-// from fast-forwarding, and the fast-forward leaves them alone, even when it
-// removes the submodule.
+// from fast-forwarding, and the fast-forward leaves them alone, also when it
+// only removes the submodule.
 func TestSyncBaseBranchIgnoresUncommittedChangesInsideASubmodule(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -157,7 +157,7 @@ func TestSyncBaseBranchIgnoresUncommittedChangesInsideASubmodule(t *testing.T) {
 		{name: "origin removes the submodule", removeSubmodule: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			seedDir, localDir := cloneWithSubmodule(t, "sm")
+			seedDir, localDir := cloneWithSubmodule(t)
 			sm := filepath.Join(localDir, "sm")
 			writeGitFile(t, sm, "sub.txt", "user changes\n")
 			writeGitFile(t, sm, "untracked.txt", "user file\n")
@@ -188,10 +188,42 @@ func TestSyncBaseBranchIgnoresUncommittedChangesInsideASubmodule(t *testing.T) {
 	}
 }
 
+// Git refuses a fast-forward that puts a file over an untracked file, which can
+// be one inside a submodule the update removes. The base branch then stays
+// where it is with a warning, as for any other work in the way, and the run
+// goes on.
+func TestSyncBaseBranchLeavesBaseWhenAnUntrackedFileInASubmoduleIsInTheWayAndWarns(t *testing.T) {
+	seedDir, localDir := cloneWithSubmodule(t)
+	notes := filepath.Join(localDir, "sm", "notes.txt")
+	writeGitFile(t, filepath.Dir(notes), "notes.txt", "user file\n")
+	runGit(t, seedDir, "rm", "-q", "-f", "sm")
+	if err := os.MkdirAll(filepath.Join(seedDir, "sm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commitGitFile(t, seedDir, "sm/notes.txt", "from origin\n", "replace submodule")
+	runGit(t, seedDir, "push", "origin", "main")
+	before := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD"))
+
+	var warning strings.Builder
+	if err := SyncBaseBranchWithLog(localDir, "main", &warning); err != nil {
+		t.Fatalf("sync base branch: %v", err)
+	}
+
+	if got := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD")); got != before {
+		t.Errorf("checked-out base HEAD moved from %s to %s", before, got)
+	}
+	if got, err := os.ReadFile(notes); err != nil || string(got) != "user file\n" {
+		t.Errorf("notes.txt in the submodule = %q, %v; want the user's file kept", got, err)
+	}
+	if !strings.Contains(warning.String(), "origin/main") {
+		t.Errorf("warning = %q, want it to say that origin/main will be used", warning.String())
+	}
+}
+
 // A submodule checked out at another commit than the recorded one still makes
 // a checked-out base branch dirty.
 func TestSyncBaseBranchLeavesBaseWithSubmoduleAtAnotherCommitAndWarns(t *testing.T) {
-	seedDir, localDir := cloneWithSubmodule(t, "sm")
+	seedDir, localDir := cloneWithSubmodule(t)
 	sm := filepath.Join(localDir, "sm")
 	runGit(t, sm, "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "--allow-empty", "-m", "user commit")
 	commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
@@ -211,99 +243,14 @@ func TestSyncBaseBranchLeavesBaseWithSubmoduleAtAnotherCommitAndWarns(t *testing
 	}
 }
 
-// Git deletes a submodule's working tree, or a directory in it, when a
-// fast-forward puts a file in its place, and says nothing about the user's
-// work there. Sandman no longer looks for that work, so it leaves the base
-// branch where it is instead.
-func TestSyncBaseBranchLeavesBaseWhenOriginOverwritesASubmoduleAndWarns(t *testing.T) {
-	replaceWithFile := func(path string) func(t *testing.T, seedDir string) {
-		return func(t *testing.T, seedDir string) {
-			if err := os.MkdirAll(filepath.Dir(filepath.Join(seedDir, path)), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeGitFile(t, seedDir, path, "from origin\n")
-			runGit(t, seedDir, "add", path)
-		}
-	}
-	for _, tc := range []struct {
-		name    string
-		replace func(t *testing.T, seedDir string)
-	}{
-		{name: "file at the submodule path", replace: replaceWithFile("libs/sm")},
-		{name: "symlink at the submodule path", replace: func(t *testing.T, seedDir string) {
-			if err := os.MkdirAll(filepath.Join(seedDir, "libs"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink("elsewhere", filepath.Join(seedDir, "libs", "sm")); err != nil {
-				t.Fatal(err)
-			}
-			runGit(t, seedDir, "add", "libs/sm")
-		}},
-		{name: "file at a parent directory", replace: replaceWithFile("libs")},
-		{name: "file inside the submodule path", replace: replaceWithFile("libs/sm/notes")},
-		{name: "file at the submodule path in another case", replace: replaceWithFile("libs/SM")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			seedDir, localDir := cloneWithSubmodule(t, "libs/sm")
-			notes := filepath.Join(localDir, "libs", "sm", "notes")
-			if err := os.Mkdir(notes, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeGitFile(t, notes, "untracked.txt", "user file\n")
-			runGit(t, seedDir, "rm", "-q", "-r", "-f", "libs")
-			if err := os.RemoveAll(filepath.Join(seedDir, "libs")); err != nil {
-				t.Fatal(err)
-			}
-			tc.replace(t, seedDir)
-			runGit(t, seedDir, "commit", "-m", "replace submodule")
-			runGit(t, seedDir, "push", "origin", "main")
-			before := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD"))
-
-			var warning strings.Builder
-			if err := SyncBaseBranchWithLog(localDir, "main", &warning); err != nil {
-				t.Fatalf("sync base branch: %v", err)
-			}
-
-			if got, err := os.ReadFile(filepath.Join(notes, "untracked.txt")); err != nil || string(got) != "user file\n" {
-				t.Errorf("the user's file in the submodule = %q, %v; want it kept", got, err)
-			}
-			if got := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD")); got != before {
-				t.Errorf("checked-out base HEAD moved from %s to %s", before, got)
-			}
-			if !strings.Contains(warning.String(), "libs/sm") || !strings.Contains(warning.String(), "origin/main") {
-				t.Errorf("warning = %q, want it to name the submodule and origin/main", warning.String())
-			}
-		})
-	}
-}
-
-// A submodule that was never populated holds no work to lose.
-func TestSyncBaseBranchFastForwardsOverAnUnpopulatedSubmodule(t *testing.T) {
-	seedDir, localDir := cloneWithSubmodule(t, "sm")
-	runGit(t, localDir, "submodule", "deinit", "-f", "sm")
-	runGit(t, seedDir, "rm", "-q", "-f", "sm")
-	commitGitFile(t, seedDir, "sm", "from origin\n", "replace submodule")
-	runGit(t, seedDir, "push", "origin", "main")
-
-	var warning strings.Builder
-	if err := SyncBaseBranchWithLog(localDir, "main", &warning); err != nil {
-		t.Fatalf("sync base branch: %v", err)
-	}
-
-	if got, err := os.ReadFile(filepath.Join(localDir, "sm")); err != nil || string(got) != "from origin\n" {
-		t.Errorf("sm = %q, %v; want the file from origin; warning: %q", got, err, warning.String())
-	}
-}
-
 // cloneWithSubmodule returns a repository whose pushed main has a submodule at
-// path, and a clone of its remote with main checked out and the submodule
-// populated.
-func cloneWithSubmodule(t *testing.T, path string) (seedDir, localDir string) {
+// sm, and a clone of its remote with main checked out and sm populated.
+func cloneWithSubmodule(t *testing.T) (seedDir, localDir string) {
 	t.Helper()
 	allowFileSubmodules(t)
 	seedDir = t.TempDir()
 	remoteDir := initGitRepoWithRemote(t, seedDir)
-	addSubmodule(t, seedDir, path)
+	addSubmodule(t, seedDir)
 	runGit(t, seedDir, "push", "origin", "main")
 	localDir = t.TempDir()
 	runGit(t, localDir, "clone", "--recurse-submodules", "-b", "main", remoteDir, ".")
@@ -350,7 +297,7 @@ func TestDetachingHEADRunsNoSubmoduleHook(t *testing.T) {
 				if embedded {
 					smPath = addEmbeddedRepository(t, repo)
 				} else {
-					addSubmodule(t, repo, "sm")
+					addSubmodule(t, repo)
 				}
 				runGit(t, repo, "switch", "-c", branch)
 				sm := plantSubmoduleHook(t, smPath)

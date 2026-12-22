@@ -196,6 +196,21 @@ or multiply checked-out base, or a base that is ahead of or diverged from origin
 is left unchanged with a warning; Sandman never rewrites a checked-out base or
 resets a diverged local branch to origin.
 
+Uncommitted changes inside a submodule do not count as dirty, so they do not stop
+the update; a submodule checked out at another commit than the recorded one does.
+The changes normally stay as they are, also when the update removes the
+submodule. **The update deletes them, without a warning, when the incoming commits
+put other files in the submodule's place**, as plain `git merge --ff-only` does:
+
+- a file or symbolic link at the submodule's path or at one of its parent
+  directories deletes everything in the submodule's directory;
+- a file inside the submodule's old path deletes a directory of the same name there.
+  A file of the same name stops the update with a warning instead.
+
+The same loss is possible when Sandman moves a Run's worktree to its pull
+request's head.
+Commit and push work inside a submodule before you start a Run.
+
 ### Prompt templates
 
 Sandman's prompt lifecycle has four steps:

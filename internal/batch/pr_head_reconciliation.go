@@ -8,7 +8,6 @@ import (
 
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/hostgit"
-	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 const gatePRHeadChanged = "pull-request-head-changed"
@@ -50,10 +49,12 @@ func (s *runSession) livePRHeadForLifecycle(ctx context.Context, workDir, branch
 }
 
 // reconcileWorktreeToPRHead advances a clean issue worktree to the exact live
-// PR head. It refuses branch changes, dirty trees, overwritten submodules,
-// non-matching remote heads, and non-fast-forward updates so a lifecycle
-// re-entry never overwrites agent work or silently switches to a different
-// revision.
+// PR head. It refuses branch changes, dirty trees, non-matching remote heads,
+// and non-fast-forward updates so a lifecycle re-entry never overwrites agent
+// work or silently switches to a different revision. The exception is
+// uncommitted work inside a submodule: hostgit's status does not look there,
+// and Git deletes it when the PR head puts other files in the submodule's
+// place.
 func reconcileWorktreeToPRHead(ctx context.Context, workDir, branch string, prNumber int, prHead string) (string, bool, error) {
 	workDir = strings.TrimSpace(workDir)
 	branch = strings.TrimSpace(branch)
@@ -99,13 +100,6 @@ func reconcileWorktreeToPRHead(ctx context.Context, workDir, branch string, prNu
 	}
 	if !strings.EqualFold(fetchedHead, prHead) {
 		return currentHead, false, fmt.Errorf("fetched branch head %s does not match live pull-request head %s", fetchedHead, prHead)
-	}
-	submodule, err := sandbox.OverwrittenSubmodule(ctx, workDir, prHead)
-	if err != nil {
-		return currentHead, false, fmt.Errorf("check for overwritten submodules: %w", err)
-	}
-	if submodule != "" {
-		return currentHead, false, fmt.Errorf("pull-request head would overwrite the submodule %q", submodule)
 	}
 	if _, err := runGitAt(ctx, workDir, "merge", "--ff-only", "--no-edit", prHead); err != nil {
 		return currentHead, false, fmt.Errorf("fast-forward worktree to pull-request head: %w", err)
