@@ -5,10 +5,11 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
 // StrandedWorktreeInfo describes a worktree that does not match its expected branch.
@@ -345,8 +346,7 @@ type worktreeEntry struct {
 }
 
 func listWorktrees(repoPath string) ([]worktreeEntry, error) {
-	cmd := exec.Command("git", "worktree", "list", "--porcelain")
-	cmd.Dir = repoPath
+	cmd := hostgit.Command(repoPath, "worktree", "list", "--porcelain")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

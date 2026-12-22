@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/sandbox"
 	"github.com/spf13/cobra"
@@ -74,8 +74,7 @@ func (r *realGitRunner) deleteBranch(branch, worktreePath string) error {
 			return fmt.Errorf("stat worktree: %w", err)
 		}
 	}
-	delCmd := exec.Command("git", "branch", "-D", branch)
-	delCmd.Dir = r.repoPath
+	delCmd := hostgit.Command(r.repoPath, "branch", "-D", branch)
 	if out, err := delCmd.CombinedOutput(); err != nil {
 		if isBranchNotFoundError(err, out) {
 			return nil

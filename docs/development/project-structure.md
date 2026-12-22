@@ -22,6 +22,7 @@ Sandman is a Go CLI with most application code under `internal/`, public documen
 | `internal/cmd/` | Cobra command construction and command-level orchestration |
 | `internal/batch/` | Batch execution, dependency ordering, and agent run lifecycle |
 | `internal/sandbox/` | Worktree and container sandbox implementations |
+| `internal/hostgit/` | The hardened constructor for every Git command Sandman runs on the host |
 | `internal/events/` | Append-only event log and projected run state |
 | `internal/config/` | Config model, config file store, and built-in agent presets |
 | `internal/github/` | GitHub access through the `gh` CLI boundary |

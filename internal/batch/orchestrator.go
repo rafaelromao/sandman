@@ -21,6 +21,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/runid"
@@ -240,8 +241,7 @@ func isRetryMarker(line string) bool {
 }
 
 func gitTopLevel(repoPath string) (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	cmd.Dir = repoPath
+	cmd := hostgit.Command(repoPath, "rev-parse", "--show-toplevel")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%w\n%s", err, out)
@@ -2497,6 +2497,7 @@ func (o *Orchestrator) resolveSandboxExecutionPolicy(ctx context.Context, cfg *c
 		startOpts.SSH = true
 	}
 	startOpts.RemoteScheme = rm
+	startOpts.WorktreeDir = paths.NewLayout(cfg, repoRoot).WorktreeDir
 	if sandboxMode == "podman" {
 		startOpts.HostPorts = slices.Clone(cfg.SandboxHostPorts)
 	}
@@ -4618,8 +4619,7 @@ func (s *runSession) reconcileWorktreeBranch(wt sandbox.Sandbox, branch string) 
 		fmt.Fprintf(s.deps.errorLog, "warning: reconcile worktree branch: branch %q was deleted; next run will recreate it\n", branch)
 		return
 	}
-	cmd := exec.Command("git", "-C", workDir, "checkout", "-f", branch)
-	cmd.Dir = wt.RepoPath()
+	cmd := hostgit.Command(wt.RepoPath(), "-C", workDir, "checkout", "-f", branch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(s.deps.errorLog, "warning: reconcile worktree branch: git checkout -f %s: %v\n%s\n", branch, err, out)
 		return
@@ -5045,8 +5045,7 @@ func closeOpenPRForBranch(ctx context.Context, branch string, ghClient github.Cl
 func ClearIssueArtifacts(issueNumber int, branch string, worktreeDir string, eventLog events.EventLog, logWriter io.Writer, baseBranch string, strandedReconcile *bool, batchesIndexPath string, repoRoot string) {
 	wtPath := filepath.Join(worktreeDir, branch)
 	git := func(args ...string) *exec.Cmd {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoRoot
+		cmd := hostgit.Command(repoRoot, args...)
 		return cmd
 	}
 
@@ -5137,8 +5136,7 @@ func recoverBranchDeleteFromMainRepo(logWriter io.Writer, repoRoot, branch, work
 		return
 	}
 	if info, stranded := sandbox.StrandedWorktree(repoRoot, absBase, branch); stranded {
-		delCmd := exec.Command("git", "branch", "-D", branch)
-		delCmd.Dir = info.Path
+		delCmd := hostgit.Command(info.Path, "branch", "-D", branch)
 		if out, err := delCmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(logWriter, "warning: delete branch %s from stranded worktree %s: %v: %s\n", branch, info.Path, err, out)
 		}
@@ -5169,14 +5167,12 @@ func recoverBranchDeleteFromMainRepo(logWriter io.Writer, repoRoot, branch, work
 		fmt.Fprintf(logWriter, "warning: drop refs/heads/%s: main repo HEAD is %q, not the target branch — refusing to detach (foreign worktree holder race?)\n", branch, headRef)
 		return
 	}
-	detach := exec.Command("git", "checkout", "--detach")
-	detach.Dir = repoRoot
+	detach := hostgit.Command(repoRoot, "checkout", "--detach")
 	if out, err := detach.CombinedOutput(); err != nil {
 		fmt.Fprintf(logWriter, "warning: detach HEAD in main repo: %v: %s\n", err, out)
 		return
 	}
-	drop := exec.Command("git", "branch", "-D", branch)
-	drop.Dir = repoRoot
+	drop := hostgit.Command(repoRoot, "branch", "-D", branch)
 	if out, err := drop.CombinedOutput(); err != nil {
 		fmt.Fprintf(logWriter, "warning: drop branch refs/heads/%s in main repo via 'git branch -D': %v: %s\n", branch, err, out)
 	}
@@ -5342,7 +5338,7 @@ func (r *gitIdentityResolver) resolveGitIdentityValue(configPath, key string) (s
 // with no error so callers can fall through to the next source.
 func (r *gitIdentityResolver) gitConfigValue(args ...string) (string, error) {
 	cmdArgs := append([]string{"-C", r.repoPath, "config"}, args...)
-	cmd := exec.Command("git", cmdArgs...)
+	cmd := hostgit.Command("", cmdArgs...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -5358,7 +5354,7 @@ func (r *gitIdentityResolver) gitConfigValue(args ...string) (string, error) {
 // stdout. Any non-zero exit is returned as an error.
 func (r *gitIdentityResolver) setGitConfigValue(args ...string) error {
 	cmdArgs := append([]string{"-C", r.repoPath, "config"}, args...)
-	cmd := exec.Command("git", cmdArgs...)
+	cmd := hostgit.Command("", cmdArgs...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git %s: %w\n%s", strings.Join(cmdArgs, " "), err, out)
