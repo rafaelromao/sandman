@@ -149,11 +149,11 @@ Cause: `init` uses a host version only when the image generated for it can build
 
 - A `--tool-version` or a repository version hint (such as `go.mod` or `.nvmrc`) takes precedence over the host.
 - The host version is below the floor for its toolchain (for example Rust before 1.31, .NET before 6.0, Node before 18), or is a pre-release or an unrecognized format.
-- The host RTK's Linux archive, or the Elixir/OTP build records mise needs, cannot be confirmed: the release is not published, or this machine is offline.
+- The checksums of the host mise, RTK or PMD release, or the Elixir/OTP build records mise needs, cannot be read: the release is not published, this machine is offline, or GitHub's hourly limit for requests without a sign-in is used up. Running `init` again later can then pick the host version.
 - The host mise is older than the one bundled with your Sandman release.
 - The tool is Python, Ruby or Java, which never follow the host.
 
-First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image.
+First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image. For mise, RTK and PMD the install step also contains the SHA-256 of each release file, which must change with the version; see [Confirming a release](../usage/scaffolding.md#confirming-a-release).
 
 ## Portal shows unknown rows after upgrading Sandman
 

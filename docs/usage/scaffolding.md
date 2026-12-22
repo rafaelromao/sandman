@@ -112,7 +112,10 @@ package manager:
   file and checked against a SHA-256 in the Dockerfile before it is unpacked. mise
   and RTK have one checksum for amd64 and one for arm64, chosen by the image's
   architecture. A mismatch, a failed download or any other architecture stops the
-  build at that step.
+  build at that step. Sandman records the checksums of the versions it bundles;
+  for a [host version](#host-versions), `init` reads them from GitHub and writes
+  them into the Dockerfile. If you edit one of these versions by hand, change its
+  URLs and checksums too.
 - **uv** (`python` preset) and **Bundler** (`ruby` preset) are installed at an
   exact version. Bundler's depends on the Ruby version, because Bundler 4 needs
   Ruby 3.2 or later.
@@ -202,11 +205,11 @@ the resulting image.
 | Rust | Yes | 1.31 or later |
 | .NET SDK | Yes | 6.0 or later |
 | Elixir and OTP | Yes | the pair passes the [Elixir and OTP](#elixir-and-otp) checks |
-| RTK | Yes | supports `rtk hook opencode`, is 1.3.0 or later, and its Linux archive is [confirmed to exist](#confirming-a-release-exists) |
-| mise | Yes | not older than the bundled mise |
+| RTK | Yes | supports `rtk hook opencode`, is 1.3.0 or later, and its [checksums are published](#confirming-a-release) |
+| mise | Yes | not older than the bundled mise, and its [checksums are published](#confirming-a-release) |
 | OpenCode | Yes | an OpenCode v2 host pins its version; an unsupported major fails `init`, and an OpenCode v1 host only warns and uses the fallback pin (see [OpenCode](agent-compatibility.md#opencode)) |
 | Claude Code | Yes | major version 2, 2.1.277 or later |
-| Analyzers | Patch releases | on the bundled major/minor line; see [Analyzers](#analyzers) |
+| Analyzers | Patch releases | on the bundled major/minor line, and for PMD its [checksums are published](#confirming-a-release); see [Analyzers](#analyzers) |
 | Python, Ruby, Java | No | never; see [Python, Ruby and Java](#python-ruby-and-java) |
 
 Why each floor exists:
@@ -247,30 +250,28 @@ hold:
 A distribution's Erlang (Ubuntu 22.04 ships OTP 24, Debian 12 OTP 25) is
 therefore not offered; a matching major version alone is never enough.
 
-### Confirming a release exists
+### Confirming a release
 
-RTK and the Elixir/OTP pair are used only when the release they depend on is
-confirmed to exist, because a version that runs on the host may have no
-published build for the image. For RTK that is the Linux archive
-(`rtk-x86_64-unknown-linux-musl.tar.gz` for that release); a release without it
-keeps the bundled pin.
+A version that runs on the host may have no published build for the image, so
+`init` looks these up before it uses them:
 
-Each lookup is one bounded request (5 seconds, redirects not followed, no
-archive downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
-published asset really gets confirms it:
+- **mise, RTK and PMD.** `init` reads the release from GitHub's API
+  (`api.github.com`, without signing in) and needs a SHA-256 for every file the
+  Dockerfile downloads: the amd64 and the arm64 archive for mise and RTK, the zip
+  for PMD. It writes those checksums into the Dockerfile, so the build checks a
+  host version the same way as a bundled one.
+- **Elixir and OTP.** `init` reads the build catalogs of `builds.hex.pm` and needs
+  a record with a SHA-256 for both.
 
-- From GitHub, a `HEAD` answered by a redirect to its release storage (an
-  `https` URL on `githubusercontent.com` under `/github-production-release-asset`).
-- From `builds.hex.pm`, a `GET` of the build catalog (at most 4 MiB) that
-  contains the record with a SHA-256 checksum.
+Each lookup is one bounded request (5 seconds, at most 4 MiB, redirects not
+followed, no archive downloaded). A missing release or checksum, a redirect, an
+HTML page, any status other than `200` and a timeout all mean "not confirmed", and
+`init` keeps the bundled pin. So does a machine that is offline, or one that has
+used up GitHub's 60 unauthenticated API requests an hour, which machines behind
+the same address share. If the host version equals the bundled pin, no lookup
+happens.
 
-A `404`, a login redirect, a `304`, an HTML page, a record without a checksum,
-any other status, a timeout and a host without a rule are all "not confirmed".
-If the host version equals the bundled pin, no lookup happens. When a lookup
-fails, for example offline, the version cannot be confirmed and `init` keeps the
-bundled pin.
-
-mise, OpenCode, Claude Code and the analyzers are not looked up: `init` pins them
+OpenCode, Claude Code and the other analyzers are not looked up: `init` pins them
 from what the tool reports, so a host build that was never released is not
 detected.
 

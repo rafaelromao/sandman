@@ -58,16 +58,18 @@ SANDMAN_LOCAL_AI_POLICY="$HOME/.config/opencode/lean-tools/lib/native-policy.mjs
 This host-specific check requires Node, RTK and that plugin; it is not part of
 the default test suite or the sandbox-image test.
 
-To check that the lookups `sandman init` uses to confirm a host RTK archive or
-Elixir/OTP build records still match the real servers (they contact `github.com`
-and `builds.hex.pm`; the default tests never reach the network):
+To check that the lookup `sandman init` uses to confirm Elixir/OTP build records
+still matches the real server (it contacts `builds.hex.pm`; the default tests
+never reach the network):
 
 ```bash
 SANDMAN_TEST_RELEASE_ASSETS=1 go test ./internal/scaffold -run '^TestReleaseAssetLookupsAgainstTheRealServers$' -count=1 -v
 ```
 
-`TestImagePinsMatchTheRealServers`, behind the same variable, compares the pinned
-download checksums and the base image digest with GitHub and Docker Hub. See
+`TestImagePinsMatchTheRealServers`, behind the same variable, does this for the
+lookup that reads mise, RTK and PMD checksums from GitHub: it compares the answers
+with the checksums recorded for the bundled versions, and the base image digest
+with Docker Hub. See
 [Refreshing the scaffolded image pins](releasing.md#refreshing-the-scaffolded-image-pins).
 
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
