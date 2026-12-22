@@ -51,10 +51,11 @@ func (c *cliPrompter) Select(msg string, options []string) (string, error) {
 type InitOption func(*initConfig)
 
 type initConfig struct {
-	hostVersion     func(tool string) (string, error)
-	assetAvailable  func(url string) (bool, error)
-	hostAgentOnPath func(binary string) bool
-	labelEnsurer    labelEnsurer
+	hostVersion      func(tool string) (string, error)
+	assetAvailable   func(url string) (bool, error)
+	releaseChecksums func(urls []string) ([]string, error)
+	hostAgentOnPath  func(binary string) bool
+	labelEnsurer     labelEnsurer
 }
 
 // labelEnsurer is the only GitHub capability init needs: creating a missing
@@ -80,6 +81,12 @@ func WithHostVersion(probe func(tool string) (string, error)) InitOption {
 // (see Dependencies.AssetAvailable). A nil probe keeps the real lookup.
 func WithAssetAvailable(probe func(url string) (bool, error)) InitOption {
 	return func(c *initConfig) { c.assetAvailable = probe }
+}
+
+// WithReleaseChecksums replaces how init reads the checksums published for a
+// release (see Dependencies.ReleaseChecksums). A nil lookup keeps the real one.
+func WithReleaseChecksums(lookup func(urls []string) ([]string, error)) InitOption {
+	return func(c *initConfig) { c.releaseChecksums = lookup }
 }
 
 // WithHostAgentOnPath replaces how init looks for built-in agent CLIs on the
@@ -128,7 +135,7 @@ func NewInitCmd(opts ...InitOption) *cobra.Command {
 				return err
 			}
 
-			s := &scaffold.Scaffolder{HostVersion: cfg.hostVersion, AssetAvailable: cfg.assetAvailable, HostAgentOnPath: cfg.hostAgentOnPath}
+			s := &scaffold.Scaffolder{HostVersion: cfg.hostVersion, AssetAvailable: cfg.assetAvailable, ReleaseChecksums: cfg.releaseChecksums, HostAgentOnPath: cfg.hostAgentOnPath}
 			prompter := &cliPrompter{
 				in:  bufio.NewReader(cmd.InOrStdin()),
 				out: cmd.OutOrStdout(),

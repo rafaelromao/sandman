@@ -47,10 +47,15 @@ type Dependencies struct {
 	// the output never depends on what the machine has installed.
 	HostVersion func(tool string) (string, error)
 	// AssetAvailable reports whether a release asset exists at a URL, so
-	// `sandman init` pins a host RTK or Elixir/OTP pair only when the archive
-	// its Dockerfile downloads is confirmed. Nil asks the real servers; tests
+	// `sandman init` pins a host Elixir/OTP pair only when the builds its
+	// Dockerfile installs are confirmed. Nil asks the real server; tests
 	// inject a deterministic one so nothing reaches the network.
 	AssetAvailable func(url string) (bool, error)
+	// ReleaseChecksums returns the SHA-256 checksum published for each file of
+	// a GitHub release, so `sandman init` pins a host mise, RTK or PMD only
+	// with the checksums its Dockerfile verifies. Nil asks GitHub; tests
+	// inject a deterministic one so nothing reaches the network.
+	ReleaseChecksums func(urls []string) ([]string, error)
 	// HostAgentOnPath reports whether a built-in agent's CLI is on this
 	// machine's PATH, so `sandman init` without --install-agents installs it
 	// in the image. Nil looks on the real PATH; tests inject a deterministic
@@ -81,7 +86,7 @@ execution, and event logging for automated coding workflows.`,
 		return MarkUsage(err)
 	})
 
-	initOpts := []InitOption{WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable), WithHostAgentOnPath(deps.HostAgentOnPath)}
+	initOpts := []InitOption{WithHostVersion(deps.HostVersion), WithAssetAvailable(deps.AssetAvailable), WithReleaseChecksums(deps.ReleaseChecksums), WithHostAgentOnPath(deps.HostAgentOnPath)}
 	if ensurer, ok := deps.GitHubClient.(labelEnsurer); ok {
 		initOpts = append(initOpts, WithLabelEnsurer(ensurer))
 	}

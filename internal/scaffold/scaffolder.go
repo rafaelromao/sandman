@@ -73,15 +73,7 @@ func (s *Scaffolder) hostSharedVersion(tool, fallback string) string {
 	if tool == "mise" && !versionAtLeast(version, strings.TrimPrefix(fallback, "v")) {
 		return fallback
 	}
-	pinned := "v" + version
-	// The hook check proves the host RTK can run the hook, not that a release
-	// archive exists for the Linux image: a build from source or a new version
-	// may have no published asset. The bundled pin is known good, so it is
-	// never looked up.
-	if tool == "rtk" && pinned != fallback && !s.assetAvailable(rtkArchiveURL(pinned)) {
-		return fallback
-	}
-	return pinned
+	return "v" + version
 }
 
 const defaultBuildToolsPreset = "generic"
@@ -214,7 +206,8 @@ type Options struct {
 // BuildToolsPreset describes a scaffold-time recipe for the container image.
 type BuildToolsPreset struct {
 	Name           string
-	BaseImage      string
+	BaseImage      string // tag, kept in the Dockerfile as a comment
+	BaseDigest     string // digest the image is built from
 	SharedPackages []string
 	ExtraPackages  []string
 	MiseVersion    string
@@ -265,57 +258,66 @@ var sharedPackages = []string{
 var builtInBuildToolsPresets = map[string]BuildToolsPreset{
 	defaultBuildToolsPreset: {
 		Name:           defaultBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	goBuildToolsPreset: {
 		Name:           goBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	dotnetBuildToolsPreset: {
 		Name:           dotnetBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	nodeBuildToolsPreset: {
 		Name:           nodeBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	pythonBuildToolsPreset: {
 		Name:           pythonBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	elixirBuildToolsPreset: {
 		Name:           elixirBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		ExtraPackages:  []string{"libncurses-dev"},
 		MiseVersion:    DefaultMISEVersion,
 	},
 	rubyBuildToolsPreset: {
 		Name:           rubyBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		ExtraPackages:  []string{"libffi-dev", "libssl-dev", "libyaml-dev", "zlib1g-dev"},
 		MiseVersion:    DefaultMISEVersion,
 	},
 	rustBuildToolsPreset: {
 		Name:           rustBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
 	javaBuildToolsPreset: {
 		Name:           javaBuildToolsPreset,
-		BaseImage:      "debian:bookworm-slim",
+		BaseImage:      bookwormSlimTag,
+		BaseDigest:     bookwormSlimDigest,
 		SharedPackages: sharedPackages,
 		MiseVersion:    DefaultMISEVersion,
 	},
@@ -430,8 +432,10 @@ var agentInstallers = map[string]agentInstaller{
 }
 
 var bundledGoVersionCatalog = map[string]string{
-	"latest":      "1.26.3",
-	"1.25":        "1.25.13",
+	"latest":      "1.27.5",
+	"1.27":        "1.27.5",
+	"1.26":        "1.26.12",
+	"1.25":        "1.25.14",
 	"1.24":        "1.24.13",
 	"prefix:1.20": "1.20.14",
 }
@@ -649,10 +653,15 @@ type Scaffolder struct {
 	// Nil looks the binary up on the real PATH.
 	HostAgentOnPath func(binary string) bool
 	// AssetAvailable reports whether a release asset exists at a URL. A host
-	// tool version is used only when the asset the Dockerfile would download
-	// for it is confirmed; an error or false keeps the bundled pin. Nil asks
+	// Elixir/OTP pair is used only when the builds the Dockerfile would install
+	// for it are confirmed; an error or false keeps the bundled pin. Nil asks
 	// the real server with one bounded request.
 	AssetAvailable func(url string) (bool, error)
+	// ReleaseChecksums returns the SHA-256 checksum GitHub publishes for each of
+	// the given files of one release. A host mise, RTK or PMD is used only when
+	// every file the Dockerfile downloads for it has one; an error keeps the
+	// bundled pin. Nil asks GitHub with one bounded request.
+	ReleaseChecksums func(urls []string) ([]string, error)
 }
 
 // resolveGitignore returns the configured GitignoreRuleWriter, falling
@@ -2498,12 +2507,14 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	if preset.Name == javaBuildToolsPreset {
 		fmt.Fprintf(&out, "# sandman java-version: %s\n", javaVersion)
 	}
-	fmt.Fprintf(&out, "# sandman mise-version: %s\n", preset.MiseVersion)
+	mise := s.pinRelease(miseRelease, preset.MiseVersion)
+	fmt.Fprintf(&out, "# sandman mise-version: %s\n", mise.version)
 	rtkVersion := preset.RTKVersion
 	if rtkVersion == "" {
 		rtkVersion = DefaultRTKVersion
 	}
-	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtkVersion)
+	rtk := s.pinRelease(rtkRelease, rtkVersion)
+	fmt.Fprintf(&out, "# sandman rtk-version: %s\n", rtk.version)
 	analyzers := analyzerList(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
 	metadata := renderAnalyzerMetadataLine(preset.Name, goVersion, nodeVersion, dotnetVersion, rustVersion)
 	install := renderAnalyzerInstallCommands(preset.Name, goVersion, nodeVersion, dotnetVersion)
@@ -2513,20 +2524,25 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 			continue
 		}
 		version := s.hostAnalyzerVersion(name, fallback)
+		if name == "pmd" {
+			// A checksum belongs to one version, so this step is rendered for the
+			// pinned release rather than edited.
+			pmd := s.pinRelease(pmdRelease, version)
+			version = pmd.version
+			install = renderPMDInstall(version, pmd.files.amd64, imageDirs)
+		} else {
+			install = strings.ReplaceAll(install, fallback, version)
+		}
 		metadata = strings.ReplaceAll(metadata, analyzer, name+"@"+version)
-		install = strings.ReplaceAll(install, fallback, version)
 	}
 	fmt.Fprintf(&out, "%s\n", metadata)
 	out.WriteString(renderCACertMetadataLine(caFingerprints))
-	fmt.Fprintf(&out, "FROM %s\n", preset.BaseImage)
+	out.WriteString(renderBaseImage(preset.BaseImage, preset.BaseDigest))
 	aptPackages := append([]string{}, preset.SharedPackages...)
 	aptPackages = append(aptPackages, preset.ExtraPackages...)
 	fmt.Fprintf(&out, "RUN apt-get update && apt-get install -y --no-install-recommends %s && rm -rf /var/lib/apt/lists/*\n", strings.Join(aptPackages, " "))
 	out.WriteString(renderCACertInstall(caFingerprints))
-	// Download to a file so a failed download fails this step: Debian's sh has
-	// no pipefail, and `curl | sh` caches an empty layer that only surfaces as
-	// `mise: not found` at the first step using mise.
-	fmt.Fprintf(&out, "RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=%s MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version\n", preset.MiseVersion)
+	out.WriteString(renderMiseInstall(mise.files, imageDirs))
 	out.WriteString("ENV MISE_GLOBAL_CONFIG_FILE=\"/etc/mise/config.toml\"\n")
 	out.WriteString("ENV MISE_CONFIG_DIR=\"/etc/mise\"\n")
 	out.WriteString("ENV MISE_DATA_DIR=\"/usr/local/share/mise\"\n")
@@ -2564,7 +2580,7 @@ func (s *Scaffolder) renderBuildToolsDockerfile(preset BuildToolsPreset, install
 	for _, install := range installs {
 		out.WriteString(renderAgentInstallCommand(install.name, install.version))
 	}
-	out.WriteString(renderRTKInstallCommand(rtkVersion))
+	out.WriteString(renderRTKInstall(rtk.files, imageDirs))
 	return out.String()
 }
 
@@ -2900,8 +2916,6 @@ func renderAnalyzerInstallCommands(preset, goVersion, nodeVersion, dotnetVersion
 			"RUN ln -sf \"$(dirname \"$(mise which ruby)\")/flog\" /usr/local/bin/flog\n"
 	case rustBuildToolsPreset:
 		return ""
-	case javaBuildToolsPreset:
-		return fmt.Sprintf("RUN curl -fsSL https://github.com/pmd/pmd/releases/download/pmd_releases%%2F%s/pmd-dist-%s-bin.zip -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", DefaultPMDVersion, DefaultPMDVersion, DefaultPMDVersion)
 	default:
 		return ""
 	}
@@ -2931,7 +2945,7 @@ func renderPythonInstallCommand(version string) string {
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf(`RUN --mount=type=secret,id=github_token if [ -s /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; export MISE_GITHUB_TOKEN="$GITHUB_TOKEN"; fi; mise use -g --pin python@%s
 `, version))
-	out.WriteString("RUN pip3 install uv\n")
+	out.WriteString("RUN pip3 install uv==" + DefaultUVVersion + "\n")
 	out.WriteString("RUN ln -sf \"$(dirname \"$(mise which python3)\")/uv\" /usr/local/bin/uv\n")
 	return out.String()
 }
@@ -2984,7 +2998,7 @@ func renderElixirInstallCommand(elixirVersion, otpVersion string) string {
 func renderRubyInstallCommand(version string) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@%s\n", version)
-	out.WriteString("RUN gem install bundler\n")
+	out.WriteString("RUN gem install bundler -v " + bundlerVersionForRuby(version) + "\n")
 	return out.String()
 }
 
@@ -3021,10 +3035,6 @@ func agentInstallName(agent string) string {
 		return agent
 	}
 	return installer.InstallName()
-}
-
-func renderRTKInstallCommand(version string) string {
-	return fmt.Sprintf("RUN curl -fsSL %s | tar -xz -C /usr/local/bin\n", rtkArchiveURL(version))
 }
 
 func (s *Scaffolder) formatInitSummary(presetName string, installs []agentInstall, goVersion, dotnetVersion, nodeVersion, pythonVersion, elixirVersion, erlangVersion, rubyVersion, rustVersion, javaVersion string, scaffoldedFiles []string, skillFolderPath string) string {
