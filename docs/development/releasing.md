@@ -90,20 +90,22 @@ a release still has exactly the five files above. `scripts/install.sh` neither
 needs nor checks it, and works the same for releases with and without one.
 
 After each release, download an archive and `checksums.txt`, and check both. This
-needs GitHub CLI 2.68.0 or later:
+needs GitHub CLI 2.68.0 or later. On macOS, replace `sha256sum` with `shasum -a 256`:
 
 ```bash
 TAG=vX.Y.Z
 ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
 SHA=$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha) || SHA=
-gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
-for FILE in "$ARCHIVE" checksums.txt; do
-  gh attestation verify "$FILE" \
+check_provenance() {
+  gh attestation verify "$1" \
     --repo rafaelromao/sandman \
     --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
     --source-ref refs/heads/main \
-    --source-digest "${SHA:?}" || break
-done
+    --source-digest "${SHA:?}"
+}
+gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt &&
+  check_provenance "$ARCHIVE" && check_provenance checksums.txt &&
+  grep -F "  ${ARCHIVE}" checksums.txt | sha256sum -c -
 ```
 
 - `--source-ref` is `refs/heads/main`, not the tag, because the Release workflow
@@ -113,8 +115,8 @@ done
   ignores an empty value, so `SHA` is cleared when the lookup fails and `${SHA:?}`
   then stops the check.
 - `gh attestation verify` checks a file's content, not its name. The entries in
-  `checksums.txt` tie each archive name and version to its content, so also
-  [check the archive against it](../get-started/install.md#manual-checksum-verification).
+  `checksums.txt` tie each archive name and version to its content, so the last
+  command compares the archive with its entry.
 
 To install one release with that release's own installer, pin the installer URL to
 the tag instead of `main`:

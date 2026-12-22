@@ -36,23 +36,29 @@ a signed record of the repository, workflow and commit that built the file.
 
 To check it, sign in to the [GitHub CLI](https://cli.github.com) (2.68.0 or later)
 and set `TAG` to the release tag. For another platform, replace `linux_amd64` with
-`linux_arm64`, `darwin_amd64` or `darwin_arm64`:
+`linux_arm64`, `darwin_amd64` or `darwin_arm64`. On macOS, also replace `sha256sum`
+with `shasum -a 256`:
 
 ```bash
 TAG=vX.Y.Z
 ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
-gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
-gh attestation verify "$ARCHIVE" \
-  --repo rafaelromao/sandman \
-  --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
-  --source-ref refs/heads/main
+check_provenance() {
+  gh attestation verify "$1" \
+    --repo rafaelromao/sandman \
+    --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
+    --source-ref refs/heads/main
+}
+gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt &&
+  check_provenance "$ARCHIVE" && check_provenance checksums.txt &&
+  grep -F "  ${ARCHIVE}" checksums.txt | sha256sum -c - &&
+  tar -xzf "$ARCHIVE" sandman &&
+  mkdir -p "${HOME}/.local/bin" &&
+  install -m 755 sandman "${HOME}/.local/bin/sandman"
 ```
 
-`gh attestation verify` checks the file's content, not its name or version. To
-confirm those too, run the same command on `checksums.txt`. Then
-follow [Manual checksum verification](docs/get-started/install.md#manual-checksum-verification)
-to check the archive against it and install from that archive. The installer
-downloads its own copy.
+Each step runs only if the one before it passed. The checksum step is there because
+`gh attestation verify` checks a file's content, not its name or version. This
+installs the archive you checked; the installer downloads its own copy.
 
 ## Quick Start
 
