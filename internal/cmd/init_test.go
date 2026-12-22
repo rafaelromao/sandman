@@ -580,7 +580,7 @@ func TestInit_PythonBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "mise use -g --pin python@") {
 		t.Fatalf("Dockerfile missing pinned python install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "RUN pip3 install uv") {
+	if !strings.Contains(dockerfile, "RUN pip3 install uv=="+scaffold.DefaultUVVersion+"\n") {
 		t.Fatalf("Dockerfile missing uv install, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
@@ -797,7 +797,7 @@ func TestInit_DefaultsToPythonPresetForPythonRepo(t *testing.T) {
 	if !strings.Contains(dockerfile, "mise use -g --pin python@") {
 		t.Fatalf("Dockerfile missing pinned python install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "RUN pip3 install uv") {
+	if !strings.Contains(dockerfile, "RUN pip3 install uv=="+scaffold.DefaultUVVersion+"\n") {
 		t.Fatalf("Dockerfile missing uv install, got:\n%s", dockerfile)
 	}
 }
@@ -968,7 +968,7 @@ func TestInit_RubyBuildToolsScaffoldsPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(dockerfile, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@") {
 		t.Fatalf("Dockerfile missing pinned ruby install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "RUN gem install bundler") {
+	if !strings.Contains(dockerfile, "RUN gem install bundler -v 4.1.2\n") {
 		t.Fatalf("Dockerfile missing bundler install, got:\n%s", dockerfile)
 	}
 	if !strings.Contains(dockerfile, "FROM debian:bookworm-slim") {
@@ -1032,7 +1032,7 @@ func TestInit_DefaultsToRubyPresetForRubyRepo(t *testing.T) {
 	if !strings.Contains(dockerfile, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@") {
 		t.Fatalf("Dockerfile missing pinned ruby install, got:\n%s", dockerfile)
 	}
-	if !strings.Contains(dockerfile, "RUN gem install bundler") {
+	if !strings.Contains(dockerfile, "RUN gem install bundler -v 4.1.2\n") {
 		t.Fatalf("Dockerfile missing bundler install, got:\n%s", dockerfile)
 	}
 }

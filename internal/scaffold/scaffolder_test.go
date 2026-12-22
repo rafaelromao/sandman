@@ -1954,7 +1954,7 @@ func TestScaffold_PythonPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "mise use -g --pin python@") {
 		t.Fatalf("Dockerfile missing pinned python install, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN pip3 install uv") {
+	if !strings.Contains(content, "RUN pip3 install uv=="+DefaultUVVersion+"\n") {
 		t.Fatalf("Dockerfile missing uv install, got:\n%s", content)
 	}
 	if !strings.Contains(content, "RUN ln -sf \"$(dirname \"$(mise which python3)\")/uv\" /usr/local/bin/uv") {
@@ -2014,7 +2014,7 @@ func TestScaffold_AllAgentPresets_GeneratePythonPresetFiles(t *testing.T) {
 			if !strings.Contains(content, "mise use -g --pin python@"+wantPythonVersion) {
 				t.Fatalf("Dockerfile missing pinned python install %q, got:\n%s", wantPythonVersion, content)
 			}
-			if !strings.Contains(content, "RUN pip3 install uv") {
+			if !strings.Contains(content, "RUN pip3 install uv=="+DefaultUVVersion+"\n") {
 				t.Fatalf("Dockerfile missing uv install, got:\n%s", content)
 			}
 		})
@@ -3135,7 +3135,7 @@ func TestScaffold_RenderRubyInstallCommand(t *testing.T) {
 	got := renderRubyInstallCommand("3.2.2")
 	for _, want := range []string{
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@3.2.2",
-		"RUN gem install bundler",
+		"RUN gem install bundler -v 4.1.2\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("renderRubyInstallCommand missing %q, got:\n%s", want, got)
@@ -3535,7 +3535,7 @@ func TestScaffold_RubyPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman installed-agents: opencode",
 		"FROM debian:bookworm-slim",
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@" + wantRubyVersion,
-		"RUN gem install bundler",
+		"RUN gem install bundler -v 4.1.2\n",
 		pinnedMiseInstall,
 		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
 	} {
@@ -3592,7 +3592,7 @@ func TestScaffold_RubyPresetAllAgentsGenerateFiles(t *testing.T) {
 			if !strings.Contains(content, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@"+wantRubyVersion) {
 				t.Errorf("Dockerfile missing pinned ruby install %q, got:\n%s", wantRubyVersion, content)
 			}
-			if !strings.Contains(content, "RUN gem install bundler") {
+			if !strings.Contains(content, "RUN gem install bundler -v 4.1.2\n") {
 				t.Errorf("Dockerfile missing bundler install, got:\n%s", content)
 			}
 		})

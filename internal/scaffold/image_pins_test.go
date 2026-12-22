@@ -304,3 +304,33 @@ func TestVerifiedPMDInstallRunsOnlyACheckedZip(t *testing.T) {
 		})
 	}
 }
+
+// pip and gem install the newest release unless the version is exact.
+func TestPythonAndRubyCompanionsAreInstalledAtAnExactVersion(t *testing.T) {
+	if content := dockerfileFor(t, Options{BuildTools: "python"}, nil); !strings.Contains(content, "RUN pip3 install uv=="+DefaultUVVersion+"\n") {
+		t.Errorf("uv is not pinned:\n%s", content)
+	}
+	for _, tc := range []struct{ selector, bundler string }{
+		{"latest", "4.1.2"},
+		{"3.2", "4.1.2"},
+		{"3.1", "2.6.9"},
+	} {
+		content := dockerfileFor(t, Options{BuildTools: "ruby", ToolVersion: tc.selector}, nil)
+		if !strings.Contains(content, "RUN gem install bundler -v "+tc.bundler+"\n") {
+			t.Errorf("ruby %s: want bundler %s:\n%s", tc.selector, tc.bundler, content)
+		}
+	}
+}
+
+// The minimums are the `required_ruby_version` each Bundler release declares.
+func TestBundlerPinSupportsTheSelectedRuby(t *testing.T) {
+	for ruby, want := range map[string]string{
+		"4.0.1": "4.1.2", "3.4.5": "4.1.2", "3.2": "4.1.2", "3.2.0": "4.1.2",
+		"3.1.7": "2.6.9", "3.0.7": "2.5.23", "2.7.8": "2.4.22", "2.6.0": "2.4.22",
+		"2.5.9": "2.3.27", "2.3.0": "2.3.27",
+	} {
+		if got := bundlerVersionForRuby(ruby); got != want {
+			t.Errorf("ruby %s: bundler %s, want %s", ruby, got, want)
+		}
+	}
+}

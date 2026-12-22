@@ -2934,7 +2934,7 @@ func renderPythonInstallCommand(version string) string {
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf(`RUN --mount=type=secret,id=github_token if [ -s /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; export MISE_GITHUB_TOKEN="$GITHUB_TOKEN"; fi; mise use -g --pin python@%s
 `, version))
-	out.WriteString("RUN pip3 install uv\n")
+	out.WriteString("RUN pip3 install uv==" + DefaultUVVersion + "\n")
 	out.WriteString("RUN ln -sf \"$(dirname \"$(mise which python3)\")/uv\" /usr/local/bin/uv\n")
 	return out.String()
 }
@@ -2987,7 +2987,7 @@ func renderElixirInstallCommand(elixirVersion, otpVersion string) string {
 func renderRubyInstallCommand(version string) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@%s\n", version)
-	out.WriteString("RUN gem install bundler\n")
+	out.WriteString("RUN gem install bundler -v " + bundlerVersionForRuby(version) + "\n")
 	return out.String()
 }
 

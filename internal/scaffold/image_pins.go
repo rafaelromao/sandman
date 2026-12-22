@@ -121,3 +121,29 @@ func renderPMDInstallCommand(version string) string {
 	}
 	return fmt.Sprintf("RUN curl -fsSL %s -o /tmp/pmd.zip && unzip -q /tmp/pmd.zip -d /opt && ln -s /opt/pmd-bin-%s/bin/pmd /usr/local/bin/pmd && rm /tmp/pmd.zip\n", pmdArchiveURL(version), version)
 }
+
+// DefaultUVVersion is the uv release installed next to Python. It needs Python
+// 3.8 or later; every bundled Python is newer.
+const DefaultUVVersion = "0.14.0"
+
+// bundlerReleases are the Bundler pins, newest first, each with the oldest Ruby
+// its gem declares. mise compiles a Ruby it has no precompiled build for, so an
+// older Ruby still needs a Bundler that supports it.
+var bundlerReleases = []struct{ minRuby, version string }{
+	{"3.2.0", "4.1.2"},
+	{"3.1.0", "2.6.9"},
+	{"3.0.0", "2.5.23"},
+	{"2.6.0", "2.4.22"},
+	{"2.3.0", "2.3.27"},
+}
+
+// bundlerVersionForRuby returns the Bundler release to install on a Ruby version.
+// A Ruby older than every entry gets the last one, and its build fails there.
+func bundlerVersionForRuby(ruby string) string {
+	for _, release := range bundlerReleases {
+		if versionAtLeast(ruby, release.minRuby) {
+			return release.version
+		}
+	}
+	return bundlerReleases[len(bundlerReleases)-1].version
+}
