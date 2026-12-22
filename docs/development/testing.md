@@ -1107,9 +1107,10 @@ introduced.
 
 Python toolchain image builds mount an optional `github_token` build secret for
 mise downloads and artifact-attestation verification. Image builders share the
-same argument helper, which offers the token only to a Dockerfile with a
-`--mount=type=secret,id=github_token` flag; builds of every other recipe never
-receive it. Token values never become build arguments or image ENV.
+same argument helper, which offers the token only to a Dockerfile that mounts
+the `github_token` secret, as `--mount=type=secret,id=github_token` does; builds
+of every other recipe never receive it. Token values never become build
+arguments or image ENV.
 The release runner supplies `MISE_GITHUB_TOKEN` independently of fake GitHub CLI
 credentials. Local builds without a token still work subject to GitHub API limits.
 Regular Linux CI tests the generated install instruction with a fake installer,

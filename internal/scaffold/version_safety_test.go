@@ -235,6 +235,7 @@ func TestScaffoldRefusesUnsafeToolchainVersionForEveryPreset(t *testing.T) {
 		// hint missing from the bundled catalog can.
 		{"go/line-break", "go", ".go-version", "1.23.99", miseAnswers("1.23.99" + lineBreak), "Go", "1.23.99" + lineBreak},
 		{"node/line-break", "node", ".nvmrc", "21.7.3", miseAnswers("21.7.3" + lineBreak), "Node", "21.7.3" + lineBreak},
+		{"node/space", "node", ".nvmrc", "21.7.3", miseAnswers("21.7.3 x"), "Node", "21.7.3 x"},
 		{"node/semicolon", "node", ".nvmrc", "21.7.3", miseAnswers("21.7.3;id"), "Node", "21.7.3;id"},
 		{"python/line-break", "python", ".python-version", "3.11.99", miseAnswers("3.11.99" + lineBreak), "Python", "3.11.99" + lineBreak},
 		{"elixir/line-break", "elixir", ".elixir_version", "1.17.99", miseAnswers("1.17.99" + lineBreak), "Elixir", "1.17.99" + lineBreak},
