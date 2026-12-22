@@ -152,9 +152,12 @@ func TestSyncBaseBranchRunsNoRepositoryHookOrFsmonitor(t *testing.T) {
 // plantIncludedConfigHook defines a marker-writing hook in a file that the
 // repository's configuration includes only under condition, which does not
 // hold in the main checkout. Git reads that file in a linked worktree a
-// command creates, where the condition can hold. It returns the directory the
-// marker appears in.
-func plantIncludedConfigHook(t *testing.T, repo, condition string) string {
+// command creates, where the condition can hold. With throughSymlink the
+// include names the file as link/../agent-hooks.cfg, where link is a symbolic
+// link into a subdirectory: Git opens that path uncleaned, so it reaches a
+// file the cleaned path does not. It returns the directory the marker
+// appears in.
+func plantIncludedConfigHook(t *testing.T, repo, condition string, throughSymlink bool) string {
 	t.Helper()
 	markers := t.TempDir()
 	hook := filepath.Join(t.TempDir(), "included-hook")
@@ -163,10 +166,21 @@ func plantIncludedConfigHook(t *testing.T, repo, condition string) string {
 	for _, event := range repositoryHooks {
 		content += "\tevent = " + event + "\n"
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".git", "agent-hooks.cfg"), []byte(content), 0o644); err != nil {
+	gitDir := filepath.Join(repo, ".git")
+	dir, includePath := gitDir, "agent-hooks.cfg"
+	if throughSymlink {
+		dir, includePath = filepath.Join(gitDir, "included"), "link/../agent-hooks.cfg"
+		if err := os.MkdirAll(filepath.Join(dir, "deep"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("included", "deep"), filepath.Join(gitDir, "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent-hooks.cfg"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, repo, "config", "includeIf."+condition+".path", "agent-hooks.cfg")
+	runGit(t, repo, "config", "includeIf."+condition+".path", includePath)
 	return markers
 }
 
@@ -194,15 +208,18 @@ func TestWorktreeSandboxStartRunsNoHookFromAConditionalInclude(t *testing.T) {
 		name           string
 		condition      string
 		existingBranch bool
+		throughSymlink bool
 	}{
 		{name: "new branch, onbranch include", condition: "onbranch:3139-*"},
 		{name: "new branch, linked worktree gitdir include", condition: "gitdir:**/worktrees/**"},
+		{name: "new branch, gitdir include through a symbolic link", condition: "gitdir:**/worktrees/**", throughSymlink: true},
 		{name: "existing branch reattached, onbranch include", condition: "onbranch:3139-*", existingBranch: true},
+		{name: "existing branch reattached, onbranch include through a symbolic link", condition: "onbranch:3139-*", existingBranch: true, throughSymlink: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
 			initGitRepoWithRemote(t, repo)
-			markers := plantIncludedConfigHook(t, repo, tc.condition)
+			markers := plantIncludedConfigHook(t, repo, tc.condition, tc.throughSymlink)
 			add := func(path string) []string { return []string{"-b", "3139-control", path, "main"} }
 			if tc.existingBranch {
 				runGit(t, repo, "branch", "3139-hooks", "main")
@@ -230,29 +247,39 @@ func TestWorktreeSandboxStartRunsNoHookFromAConditionalInclude(t *testing.T) {
 // With the main checkout on another branch, the base branch is fast-forwarded
 // in a temporary linked worktree, where an onbranch include for it holds.
 func TestSyncBaseBranchRunsNoHookFromAConditionalInclude(t *testing.T) {
-	seedDir := t.TempDir()
-	remoteDir := initGitRepoWithRemote(t, seedDir)
-	commitGitFile(t, seedDir, "tracked.txt", "before\n", "initial tracked file")
-	runGit(t, seedDir, "push", "origin", "main")
+	for _, tc := range []struct {
+		name           string
+		throughSymlink bool
+	}{
+		{name: "relative include"},
+		{name: "include through a symbolic link", throughSymlink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedDir := t.TempDir()
+			remoteDir := initGitRepoWithRemote(t, seedDir)
+			commitGitFile(t, seedDir, "tracked.txt", "before\n", "initial tracked file")
+			runGit(t, seedDir, "push", "origin", "main")
 
-	localDir := t.TempDir()
-	runGit(t, localDir, "clone", "-b", "main", remoteDir, ".")
-	runGit(t, localDir, "switch", "-c", "other")
-	commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
-	runGit(t, seedDir, "push", "origin", "main")
-	markers := plantIncludedConfigHook(t, localDir, "onbranch:main")
-	requirePlainWorktreeAddRunsIncludedHook(t, localDir, markers, func(path string) []string { return []string{path, "main"} })
+			localDir := t.TempDir()
+			runGit(t, localDir, "clone", "-b", "main", remoteDir, ".")
+			runGit(t, localDir, "switch", "-c", "other")
+			commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
+			runGit(t, seedDir, "push", "origin", "main")
+			markers := plantIncludedConfigHook(t, localDir, "onbranch:main", tc.throughSymlink)
+			requirePlainWorktreeAddRunsIncludedHook(t, localDir, markers, func(path string) []string { return []string{path, "main"} })
 
-	if err := SyncBaseBranchWithLog(localDir, "main", io.Discard); err != nil {
-		t.Fatalf("sync base branch: %v", err)
+			if err := SyncBaseBranchWithLog(localDir, "main", io.Discard); err != nil {
+				t.Fatalf("sync base branch: %v", err)
+			}
+
+			localMain := strings.TrimSpace(runGit(t, localDir, "rev-parse", "refs/heads/main"))
+			originMain := strings.TrimSpace(runGit(t, localDir, "rev-parse", "refs/remotes/origin/main"))
+			if localMain != originMain {
+				t.Fatalf("main = %s, want origin/main %s: the sync did not fast-forward", localMain, originMain)
+			}
+			assertNoRepositoryCommandRan(t, markers)
+		})
 	}
-
-	localMain := strings.TrimSpace(runGit(t, localDir, "rev-parse", "refs/heads/main"))
-	originMain := strings.TrimSpace(runGit(t, localDir, "rev-parse", "refs/remotes/origin/main"))
-	if localMain != originMain {
-		t.Fatalf("main = %s, want origin/main %s: the sync did not fast-forward", localMain, originMain)
-	}
-	assertNoRepositoryCommandRan(t, markers)
 }
 
 // Sandman's own Git commands do not recurse into submodules, whose own

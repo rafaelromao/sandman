@@ -239,18 +239,68 @@ func TestCommandDisablesHooksFromEveryIncludedFile(t *testing.T) {
 }
 
 // A hook that a conditional include defines for the new linked worktree runs
-// under plain `git worktree add`, and not under hostgit.
+// under plain `git worktree add`, and not under hostgit, however the include
+// spells the file's path. Git builds that path without cleaning it, so the
+// system follows a symbolic link before each "..".
 func TestCommandRunsNoHookFromAConditionalInclude(t *testing.T) {
-	for _, condition := range []string{"onbranch:feature/**", "gitdir:**/worktrees/**"} {
-		t.Run(condition, func(t *testing.T) {
+	const gitdir = "gitdir:**/worktrees/**"
+	for _, tc := range []struct {
+		name      string
+		condition string
+		// plant writes content where the include will find it and returns
+		// the path the include names.
+		plant func(t *testing.T, repo, home, content string) string
+	}{
+		{name: "relative, onbranch", condition: "onbranch:feature/**", plant: func(t *testing.T, repo, _, content string) string {
+			writeFile(t, filepath.Join(repo, ".git", "agent.cfg"), content)
+			return "agent.cfg"
+		}},
+		{name: "relative, linked worktree gitdir", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			writeFile(t, filepath.Join(repo, ".git", "agent.cfg"), content)
+			return "agent.cfg"
+		}},
+		{name: "relative through a symbolic link", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			writeFile(t, filepath.Join(linkParent(t, filepath.Join(repo, ".git")), "agent.cfg"), content)
+			return "link/../agent.cfg"
+		}},
+		{name: "nested relative in a file reached through a symbolic link", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			parent := linkParent(t, filepath.Join(repo, ".git"))
+			writeFile(t, filepath.Join(parent, "outer.cfg"), "[include]\n\tpath = agent.cfg\n")
+			writeFile(t, filepath.Join(parent, "agent.cfg"), content)
+			return "link/../outer.cfg"
+		}},
+		{name: "home directory through a symbolic link", condition: gitdir, plant: func(t *testing.T, _, home, content string) string {
+			writeFile(t, filepath.Join(linkParent(t, home), "agent.cfg"), content)
+			return "~/link/../agent.cfg"
+		}},
+		{name: "absolute through a symbolic link", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			writeFile(t, filepath.Join(linkParent(t, filepath.Join(repo, ".git")), "agent.cfg"), content)
+			return filepath.Join(repo, ".git") + "/link/../agent.cfg"
+		}},
+		{name: "Git's installation prefix", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			target := filepath.Join(repo, ".git", "agent.cfg")
+			writeFile(t, target, content)
+			// ".." stops at the root, so enough of them reach it from any
+			// prefix, and the target's absolute path continues from there.
+			return "%(prefix)/" + strings.Repeat("../", 64) + strings.TrimPrefix(target, "/")
+		}},
+		{name: "optional marker taken literally", condition: gitdir, plant: func(t *testing.T, repo, _, content string) string {
+			writeFile(t, filepath.Join(repo, ".git", ":(optional)agent.cfg"), content)
+			return ":(optional)agent.cfg"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 			repo := t.TempDir()
 			markers := t.TempDir()
 			git(t, repo, "init", "-q", "-b", "main")
 			git(t, repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
 			hook := filepath.Join(t.TempDir(), "hook")
 			writeMarkerScript(t, hook, filepath.Join(markers, "included-hook"), 0)
-			writeFile(t, filepath.Join(repo, ".git", "agent.cfg"), "[hook \"agent\"]\n\tcommand = "+hook+"\n\tevent = post-checkout\n\tevent = reference-transaction\n")
-			git(t, repo, "config", "includeIf."+condition+".path", "agent.cfg")
+			content := "[hook \"agent\"]\n\tcommand = " + hook + "\n\tevent = post-checkout\n\tevent = reference-transaction\n"
+			git(t, repo, "config", "includeIf."+tc.condition+".path", tc.plant(t, repo, home, content))
 
 			plain := exec.Command("git", "worktree", "add", "-q", "-b", "feature/plain", filepath.Join(t.TempDir(), "plain"), "main")
 			plain.Dir = repo
@@ -269,6 +319,63 @@ func TestCommandRunsNoHookFromAConditionalInclude(t *testing.T) {
 				t.Error("hostgit's worktree add ran the hook a conditional include defines")
 			}
 		})
+	}
+}
+
+// linkParent makes dir/link a relative symbolic link to dir/included/deep and
+// returns dir/included, the directory "link/.." names. A cleaned "link/.."
+// names dir itself.
+func linkParent(t *testing.T, dir string) string {
+	t.Helper()
+	parent := filepath.Join(dir, "included")
+	if err := os.MkdirAll(filepath.Join(parent, "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("included", "deep"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
+// Git counts depth along each chain of includes. A file first reached at the
+// depth limit is reached again closer to the repository's configuration,
+// where Git can read what it includes.
+func TestCommandDisablesHooksOfAFileReachedAgainCloserToTheConfiguration(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	gitDir := filepath.Join(repo, ".git")
+	for n := 1; n < maxIncludeDepth; n++ {
+		next := "chain" + strconv.Itoa(n+1) + ".cfg"
+		if n+1 == maxIncludeDepth {
+			next = "target.cfg"
+		}
+		writeFile(t, filepath.Join(gitDir, "chain"+strconv.Itoa(n)+".cfg"), "[include]\n\tpath = "+next+"\n")
+	}
+	writeFile(t, filepath.Join(gitDir, "target.cfg"), "[include]\n\tpath = deep.cfg\n")
+	writeFile(t, filepath.Join(gitDir, "deep.cfg"), "[hook \"deep\"]\n\tcommand = true\n")
+	git(t, repo, "config", "includeIf.gitdir:/nowhere/.path", "chain1.cfg")
+	git(t, repo, "config", "includeIf.onbranch:feature/**.path", "target.cfg")
+
+	got := disabledHookNames(Command(repo, "worktree", "add", "-b", "feature/x", "../x", "main").Args)
+	if !slices.Equal(got, []string{"deep"}) {
+		t.Fatalf("disabled hooks = %q, want [deep]", got)
+	}
+}
+
+// When hostgit cannot tell which file a relative include names, it cannot
+// know the hooks defined there, so the command fails without running.
+func TestCommandRefusesToRunWhenAnIncludeCannotBeLocated(t *testing.T) {
+	lookup := &hookLookup{baseErr: errors.New("no repository location")}
+	_, err := lookup.resolve(include{declaring: ".git/config", path: "agent.cfg"})
+	if err == nil {
+		t.Fatal("resolve of a relative include with no known base returned no error")
+	}
+	cmd := finish(exec.Command("git", "status"), t.TempDir(), err)
+	if runErr := cmd.Run(); !errors.Is(runErr, err) {
+		t.Fatalf("Run = %v, want the lookup error %v", runErr, err)
+	}
+	if cmd.Process != nil {
+		t.Fatal("the command started")
 	}
 }
 

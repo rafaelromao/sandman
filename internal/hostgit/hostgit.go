@@ -9,9 +9,9 @@ package hostgit
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strings"
 )
@@ -52,20 +52,27 @@ const hookDisabledEnv = "SANDMAN_HOSTGIT_HOOK_ENABLED"
 // Git 2.54 also runs hooks defined in configuration (hook.<name>.command),
 // which core.hooksPath does not cover and which Git can disable only by name.
 // Command therefore reads the hook names configured for dir when it is called
-// and disables each one with hook.<name>.enabled=false.
+// and disables each one with hook.<name>.enabled=false. When it cannot tell
+// which file an include names, it cannot know the hooks defined there, so the
+// command it returns fails to start with that error.
 func Command(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", hardenedArgs(configuredHookNames(context.Background(), dir, args), args)...)
-	return finish(cmd, dir)
+	names, err := configuredHookNames(context.Background(), dir, args)
+	cmd := exec.Command("git", hardenedArgs(names, args)...)
+	return finish(cmd, dir, err)
 }
 
 // CommandContext is Command with exec.CommandContext's cancellation.
 func CommandContext(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", hardenedArgs(configuredHookNames(ctx, dir, args), args)...)
-	return finish(cmd, dir)
+	names, err := configuredHookNames(ctx, dir, args)
+	cmd := exec.CommandContext(ctx, "git", hardenedArgs(names, args)...)
+	return finish(cmd, dir, err)
 }
 
-func finish(cmd *exec.Cmd, dir string) *exec.Cmd {
+func finish(cmd *exec.Cmd, dir string, lookupErr error) *exec.Cmd {
 	cmd.Dir = dir
+	if lookupErr != nil && cmd.Err == nil {
+		cmd.Err = lookupErr
+	}
 	for _, arg := range cmd.Args {
 		if strings.HasPrefix(arg, "--config-env=") {
 			cmd.Env = append(cmd.Environ(), hookDisabledEnv+"=false")
@@ -102,36 +109,48 @@ const maxIncludeDepth = 10
 // file the repository's own configuration includes, whatever its condition.
 // An include in the operator's global or system configuration is followed
 // only as Git follows it.
-func configuredHookNames(ctx context.Context, dir string, args []string) []string {
+func configuredHookNames(ctx context.Context, dir string, args []string) ([]string, error) {
 	prefix := append([]string(nil), hardening...)
 	i := 0
 	for ; i+1 < len(args) && args[i] == "-C"; i += 2 {
 		prefix = append(prefix, args[i], args[i+1])
 	}
 	if startsNoHook(args[i:]) {
-		return nil
+		return nil, nil
 	}
-	lookup := &hookLookup{ctx: ctx, dir: dir, prefix: prefix, seen: map[string]bool{}, visited: map[string]bool{}}
+	lookup := &hookLookup{
+		ctx:      ctx,
+		dir:      dir,
+		prefix:   prefix,
+		seen:     map[string]bool{},
+		reached:  map[string]int{},
+		files:    map[string][]include{},
+		expanded: map[string]string{},
+	}
 	lookup.follow(lookup.read(""), 1)
-	return lookup.names
+	return lookup.names, lookup.err
 }
 
 // hookLookup collects hook names across a command's configuration files.
 type hookLookup struct {
-	ctx     context.Context
-	dir     string
-	prefix  []string // hardening plus the command's leading -C options
-	names   []string
-	seen    map[string]bool
-	visited map[string]bool
-	base    string // the directory relative origins are resolved against, once known
+	ctx      context.Context
+	dir      string
+	prefix   []string // hardening plus the command's leading -C options
+	names    []string
+	seen     map[string]bool
+	reached  map[string]int       // the shallowest depth each include target was followed at
+	files    map[string][]include // the include directives each target declares
+	expanded map[string]string    // Git's expansion of each ~ and %(prefix)/ path
+	base     string               // the directory relative origins are resolved against, once known
+	baseErr  error
+	err      error
 }
 
-// include is an include directive: the file that declares it, as Git reports
-// its origin, and the path it names.
+// include is an include directive: the path of the file that declares it, as
+// Git names that file (empty when it is not a file), and the path it names.
 type include struct {
-	origin string
-	path   string
+	declaring string
+	path      string
 }
 
 // read records the hook names in file, or in the command's configuration when
@@ -146,6 +165,8 @@ func (l *hookLookup) read(file string) []include {
 	query = append(query, "--get-regexp", lookupKeys)
 	cmd := exec.CommandContext(l.ctx, "git", query...)
 	cmd.Dir = l.dir
+	// A missing or unreadable file exits 1 with no entries; Git skips such an
+	// include too.
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -163,105 +184,155 @@ func (l *hookLookup) read(file string) []include {
 			}
 			continue
 		}
-		if file != "" || scope == "local" || scope == "worktree" {
-			includes = append(includes, include{origin: origin, path: value})
+		switch {
+		case file != "":
+			includes = append(includes, include{declaring: file, path: value})
+		case scope == "local" || scope == "worktree":
+			declaring, isFile := strings.CutPrefix(origin, "file:")
+			if !isFile {
+				declaring = ""
+			}
+			includes = append(includes, include{declaring: declaring, path: value})
 		}
 	}
 	return includes
 }
 
-// follow reads each include target once, down to Git's depth limit.
+// follow reads each include target down to Git's depth limit. A target first
+// reached deep is followed again when reached at a shallower depth, where
+// Git can follow more of what it includes.
 func (l *hookLookup) follow(includes []include, depth int) {
 	if depth > maxIncludeDepth {
 		return
 	}
 	for _, inc := range includes {
-		target := l.resolve(inc)
-		if target == "" || l.visited[target] {
+		if l.err != nil {
+			return
+		}
+		target, err := l.resolve(inc)
+		if err != nil {
+			l.err = err
+			return
+		}
+		if target == "" {
 			continue
 		}
-		l.visited[target] = true
-		l.follow(l.read(target), depth+1)
+		if at, ok := l.reached[target]; ok && at <= depth {
+			continue
+		}
+		l.reached[target] = depth
+		nested, ok := l.files[target]
+		if !ok {
+			nested = l.read(target)
+			l.files[target] = nested
+		}
+		l.follow(nested, depth+1)
 	}
 }
 
-// resolve returns the absolute path Git reads for an include directive: ~ is
-// a home directory, and a relative path is relative to the declaring file.
-func (l *hookLookup) resolve(inc include) string {
+// resolve returns the path Git opens for an include directive, spelled as Git
+// builds it in handle_path_include and absolute. Git never cleans that path:
+// the system follows each symbolic link before a "..", so a cleaned path can
+// name another file. Git expands %(prefix)/, ~ and ~user, takes any other
+// path literally, :(optional) included, and appends a relative path to the
+// declaring file's directory.
+//
+// It returns "" for a path Git cannot open, because Git cannot expand it or
+// a relative path comes from no file. Git then refuses the configuration or
+// skips the include, and reads no hook from it. It returns an error only when
+// it cannot tell which file a relative path names.
+func (l *hookLookup) resolve(inc include) (string, error) {
 	path := inc.path
-	if path == "" {
-		return ""
+	if strings.HasPrefix(path, "~") || strings.HasPrefix(path, "%(prefix)/") {
+		path = l.expand(path)
 	}
-	if strings.HasPrefix(path, "~") {
-		user, rest, _ := strings.Cut(path[1:], "/")
-		home, err := homeDir(user)
-		if err != nil {
-			return ""
-		}
-		return filepath.Join(home, rest)
+	if path == "" {
+		return "", nil
 	}
 	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
+		return path, nil
 	}
-	declaring, ok := strings.CutPrefix(inc.origin, "file:")
-	if !ok {
-		return ""
+	declaring := inc.declaring
+	if declaring == "" {
+		return "", nil
 	}
 	if !filepath.IsAbs(declaring) {
-		declaring = filepath.Join(l.originBase(), declaring)
+		base, err := l.originBase()
+		if err != nil {
+			return "", fmt.Errorf("hostgit: cannot tell which file the include %q in %s names, so the hooks it may define cannot be disabled: %w", inc.path, declaring, err)
+		}
+		declaring = base + "/" + declaring
 	}
-	return filepath.Join(filepath.Dir(declaring), path)
+	return declaring[:strings.LastIndexAny(declaring, "/"+string(filepath.Separator))+1] + path, nil
 }
 
-// originBase returns the directory Git reports relative origins against: the
-// working tree's top level after Git moves there, or else the Git directory.
-func (l *hookLookup) originBase() string {
-	if l.base != "" {
-		return l.base
+// expand returns Git's own expansion of a path that starts with ~ or
+// %(prefix)/, so the home directory and Git's installation prefix are the
+// ones Git uses. It returns "" when Git cannot expand it.
+func (l *hookLookup) expand(path string) string {
+	if expanded, ok := l.expanded[path]; ok {
+		return expanded
 	}
+	cmd := exec.CommandContext(l.ctx, "git", "config", "-z", "--file", os.DevNull, "--type=path", "--default", path, "--get", "sandman.include")
+	cmd.Dir = l.dir
+	out, err := cmd.Output()
+	expanded := ""
+	if err == nil {
+		expanded = strings.TrimSuffix(string(out), "\x00")
+	}
+	l.expanded[path] = expanded
+	return expanded
+}
+
+// originBase returns the absolute directory a relative origin is relative to:
+// where Git runs once it has found the repository, the working tree's top
+// level or else the Git directory. Like the include paths, it is not cleaned.
+func (l *hookLookup) originBase() (string, error) {
+	if l.base == "" && l.baseErr == nil {
+		l.base, l.baseErr = l.findOriginBase()
+	}
+	return l.base, l.baseErr
+}
+
+func (l *hookLookup) findOriginBase() (string, error) {
 	effective := l.dir
-	if effective == "" {
-		effective, _ = os.Getwd()
+	if !filepath.IsAbs(effective) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		effective = joinDir(wd, effective)
 	}
 	for j := len(hardening); j+1 < len(l.prefix); j += 2 {
 		effective = joinDir(effective, l.prefix[j+1])
 	}
-	l.base = effective
 	query := append(append([]string(nil), l.prefix...), "rev-parse", "--is-inside-work-tree", "--show-cdup", "--absolute-git-dir")
 	cmd := exec.CommandContext(l.ctx, "git", query...)
 	cmd.Dir = l.dir
 	out, err := cmd.Output()
 	if err != nil {
-		return l.base
+		return "", err
 	}
 	lines := strings.Split(string(out), "\n")
 	switch {
 	case len(lines) > 1 && lines[0] == "true":
-		l.base = filepath.Join(effective, lines[1])
-	case len(lines) > 1 && lines[0] == "false":
-		l.base = lines[1]
+		return effective + "/" + lines[1], nil
+	case len(lines) > 1 && lines[0] == "false" && filepath.IsAbs(lines[1]):
+		return lines[1], nil
 	}
-	return l.base
+	return "", fmt.Errorf("unexpected git rev-parse output %q", out)
 }
 
+// joinDir returns the directory `cd next` reaches from dir, without cleaning
+// it. Git leaves the directory unchanged for an empty -C.
 func joinDir(dir, next string) string {
-	if filepath.IsAbs(next) {
+	switch {
+	case next == "":
+		return dir
+	case filepath.IsAbs(next):
 		return next
 	}
-	return filepath.Join(dir, next)
-}
-
-// homeDir returns the home directory of name, or of the current user when name
-// is empty, as Git expands ~ and ~name.
-func homeDir(name string) (string, error) {
-	if name == "" {
-		return os.UserHomeDir()
-	}
-	u, err := user.Lookup(name)
-	if err != nil {
-		return "", err
-	}
-	return u.HomeDir, nil
+	return dir + "/" + next
 }
 
 // hookName returns the hook a hook.<name>.command or hook.<name>.event key

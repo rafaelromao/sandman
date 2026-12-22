@@ -116,7 +116,8 @@ still write `.git/config` and each worktree's `config.worktree`, so every Git
 command Sandman runs on the host is built by `internal/hostgit`, which disables
 hook files, each hook defined in configuration (by name, read just before the
 command from its configuration and from every file the repository's
-configuration includes, whatever the condition) and fsmonitor, turns off
+configuration includes, whatever the condition, opened by the uncleaned path
+Git builds for it) and fsmonitor, turns off
 submodule recursion (`submodule.recurse=false`, `fetch.recurseSubmodules=false`)
 and sets `gc.worktreePruneExpire=never`. A guard test fails
 on any other `exec.Command("git", ...)` in production code, and on a
