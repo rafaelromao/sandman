@@ -106,7 +106,7 @@ jobs:
     needs: [candidate, publication-gate]
     permissions:
       contents: write
-      # Provenance signing only; no other job may request these two scopes.
+      # Only this job signs provenance; keep these two scopes out of the other jobs here.
       id-token: write
       attestations: write
     runs-on: ubuntu-latest

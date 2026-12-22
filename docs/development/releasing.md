@@ -89,27 +89,31 @@ GitHub stores the attestation with the repository. It is not a release asset, so
 a release still has exactly the five files above. `scripts/install.sh` neither
 needs nor checks it, and works the same for releases with and without one.
 
-After each release, download an archive and `checksums.txt`, and check both:
+After each release, download an archive and `checksums.txt`, and check both. This
+needs GitHub CLI 2.68.0 or later:
 
 ```bash
 TAG=vX.Y.Z
 ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
+SHA=$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha)
 gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
 for FILE in "$ARCHIVE" checksums.txt; do
   gh attestation verify "$FILE" \
     --repo rafaelromao/sandman \
     --signer-workflow rafaelromao/sandman/.github/workflows/release.yml \
     --source-ref refs/heads/main \
-    --source-digest "$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha)"
+    --source-digest "${SHA:?}" || break
 done
 ```
 
 - `--source-ref` is `refs/heads/main`, not the tag, because the Release workflow
   runs on `main`. Without this flag, an edited `release.yml` on any other branch
   would also pass.
-- `--source-digest` ties the files to the commit that the tag names now.
+- `--source-digest` ties the files to the commit that the tag names now. `gh`
+  ignores an empty value, so `${SHA:?}` stops the check if the lookup failed.
 - A signature covers a file's content, not its name. The entries in
-  `checksums.txt` tie each archive name and version to its content.
+  `checksums.txt` tie each archive name and version to its content, so also
+  [check the archive against it](../get-started/install.md#manual-checksum-verification).
 
 To install one release with that release's own installer, pin the installer URL to
 the tag instead of `main`:
@@ -121,10 +125,8 @@ curl -fsSL "https://raw.githubusercontent.com/rafaelromao/sandman/${TAG}/scripts
 
 ### Maintainer follow-up: protect release tags
 
-No tag ruleset is active: on 2026-12-22 the rulesets API listed one ruleset, for
-branches. Until a maintainer adds one, anyone with write access can move or delete
-a release tag. In the repository settings, under Rules / Rulesets, create a tag
-ruleset:
+No tag ruleset protects release tags yet, so anyone with write access can move or
+delete one. In the repository settings, under Rules / Rulesets, create a tag ruleset:
 
 1. Set enforcement to Active and target the tags `v*`.
 2. Turn on **Restrict updates** and **Restrict deletions**, with no bypass actors.
@@ -241,7 +243,7 @@ provenance for the packaged files. Finalization downloads every asset and
 verifies exactly the four platform archives against `checksums.txt`, and that
 `checksums.txt` is the signed file, before making
 the draft public. A failed validation creates no tag/release; failed packaging,
-upload or signing leaves a draft, never a complete public release. Existing tags must resolve
+upload, signing or finalization leaves a draft, never a complete public release. Existing tags must resolve
 to the candidate SHA. Tags are never moved and assets are never overwritten.
 Publication runs serialize without cancelling validation. Later main commits do
 not change the candidate's SHA; strict up-to-date PR protection handles concurrent
@@ -250,17 +252,22 @@ merges before admission (see testing.md for live enforcement verification).
 Rerun the failed Release run, or dispatch Release at the same main release commit.
 A fully published release at that immutable tag is a no-op. An empty draft can be
 retried. A partially uploaded draft fails closed: inspect the failed run, confirm
-the tag SHA, then remove only that draft's partial assets and rerun. The same applies
-when signing fails, for example during a Sigstore or GitHub outage: the draft is
-complete but private. The rerun builds and signs new archives; an attestation left
-from the failed run covers files that were never published. A rerun uses the workflow
-and scripts of the candidate commit, so it cannot pick up a repair. If the job fails
-the same way each time, leave the draft private, repair `main` and publish the next
-version. That needs a release-bearing commit such as `fix:`, because `ci:` and
-`build:` commits do not cause a release. Never delete
+the tag SHA, then remove only that draft's partial assets and rerun. Never delete
 or replace assets of an already public release. Do not dispatch a later unrelated
 main commit expecting it to publish an earlier version; rerun the original run.
 If a tag points elsewhere, stop and investigate rather than force-update it.
 The manual recovery operation must retain the same reviewed source and rerun all
 validation. GitHub Actions logs retain the run ID/attempt and SHA of each required
 job; regression/native artifacts retain scenario, platform and tool evidence.
+
+When signing or finalization fails, for example during a Sigstore or GitHub outage,
+the draft is private but already holds all five files. Remove all five from that draft,
+then rerun: the rerun builds, signs and uploads new ones. If finalization failed, the
+earlier attestation stays in the repository, but it covers files that were never
+published. If finalization reports `unsigned checksums`, `checksums.txt` in the draft is
+not the file that was signed. Find out who changed the draft before you remove anything.
+
+A rerun uses the workflow and scripts of the candidate commit, so it cannot pick up a
+repair. If the job fails the same way each time, leave the draft private, repair `main`
+and publish the next version. That needs a release-bearing commit such as `fix:`,
+because `ci:` and `build:` commits do not cause a release.

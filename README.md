@@ -31,10 +31,12 @@ curl -fsSL "https://raw.githubusercontent.com/rafaelromao/sandman/${TAG}/scripts
 
 The installer checks the archive against `checksums.txt` from the same release.
 This shows that the download is intact, not who built it. Releases after
-`v1.0.0-rc.3` also have signed build provenance for each archive and for
-`checksums.txt`. Check it with the [GitHub CLI](https://cli.github.com). For
-another platform, replace `linux_amd64` with `linux_arm64`, `darwin_amd64` or
-`darwin_arm64`:
+`v1.0.0-rc.3` also have build provenance for each archive and for `checksums.txt`:
+a signed record of the repository, workflow and commit that built the file.
+
+To check it, sign in to the [GitHub CLI](https://cli.github.com) (2.68.0 or later)
+and set `TAG` to the release tag. For another platform, replace `linux_amd64` with
+`linux_arm64`, `darwin_amd64` or `darwin_arm64`:
 
 ```bash
 TAG=vX.Y.Z
@@ -47,9 +49,10 @@ gh attestation verify "$ARCHIVE" \
 ```
 
 The signature covers the file's content, not its name or version. To confirm
-those too, run the same `gh attestation verify` command on `checksums.txt`, then
-[check the archive against it](docs/get-started/install.md#manual-checksum-verification).
-Install from the archive you verified, because the installer downloads its own copy.
+those too, run the same `gh attestation verify` command on `checksums.txt`. Then
+follow [Manual checksum verification](docs/get-started/install.md#manual-checksum-verification)
+to check the archive against it and install from that archive. The installer
+downloads its own copy.
 
 ## Quick Start
 
