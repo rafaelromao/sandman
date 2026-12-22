@@ -218,12 +218,7 @@ func (s *ContainerSandbox) agentExecArgs(pgidFile, guardDir, command string, env
 
 // Exec runs a command inside the container, writing stdout and stderr to the given writers.
 func (s *ContainerSandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
-	return s.ExecWithStart(ctx, command, stdout, stderr, func() {})
-}
-
-// ExecWithStart notifies the caller once the local launcher has spawned.
-func (s *ContainerSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
-	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, started)
+	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, nil)
 }
 
 // ExecWithEnv runs command inside the container with env; see EnvExecutor.

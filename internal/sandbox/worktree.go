@@ -771,12 +771,7 @@ func IsGitDir(path string) bool {
 
 // Exec runs a command in the worktree, writing stdout and stderr to the given writers.
 func (s *WorktreeSandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
-	return s.ExecWithStart(ctx, command, stdout, stderr, func() {})
-}
-
-// ExecWithStart notifies the caller once the local launcher has spawned.
-func (s *WorktreeSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
-	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, started)
+	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, nil)
 }
 
 // ExecWithEnv runs command in the worktree with env; see EnvExecutor.

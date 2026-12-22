@@ -57,6 +57,8 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 		stateDir: stateDir,
 		branch:   branch,
 	}}
+	agent := config.BuiltInAgentPresets["claude"].Agent("claude")
+	agent.Env["DEMO_TOKEN"] = "invented-token"
 	store := &fakeConfigStore{config: &config.Config{
 		DefaultAgent:     "claude",
 		Agent:            "claude",
@@ -64,7 +66,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 		WorktreeDir:      ".sandman/worktrees",
 		CleanupWorktrees: func() *bool { value := false; return &value }(),
 		Git:              config.GitConfig{BaseBranch: "main"},
-		AgentProviders:   map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")},
+		AgentProviders:   map[string]config.Agent{"claude": agent},
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(dir, ".sandman", "events.jsonl")}
 	var waits []time.Duration
@@ -142,7 +144,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 	}
 	for launch := 1; launch <= 2; launch++ {
 		env := readFakeClaudeFile(t, stateDir, "launch-"+string(rune('0'+launch))+".env")
-		for _, want := range []string{"IS_SANDBOX=1\n", "DISABLE_AUTOUPDATER=1\n", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n", "PWD=" + worktree + "\n"} {
+		for _, want := range []string{"IS_SANDBOX=1\n", "DISABLE_AUTOUPDATER=1\n", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n", "DEMO_TOKEN=invented-token\n", "PWD=" + worktree + "\n"} {
 			if !strings.Contains(env, want) {
 				t.Fatalf("launch %d environment = %q, want %q", launch, env, want)
 			}
@@ -161,6 +163,9 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 		if !strings.Contains(string(runLog), want) {
 			t.Fatalf("run.log = %q, want rendered %q", runLog, want)
 		}
+	}
+	if recorded, err := os.ReadFile(eventLog.Path); err != nil || strings.Contains(string(recorded)+string(runLog)+errorLog.String(), "invented-token") {
+		t.Fatalf("a configured environment value is in the event log, the run log or the error log (read error: %v)", err)
 	}
 	if strings.Contains(string(runLog), `"type":"result"`) {
 		t.Fatalf("run.log = %q, want rendered records instead of raw stream-json", runLog)
@@ -194,8 +199,8 @@ mkdir -p "$state_dir"
 n=$(( $(cat "$state_dir/count" 2>/dev/null || echo 0) + 1 ))
 printf '%s\n' "$n" > "$state_dir/count"
 for arg in "$@"; do printf '%s\0' "$arg"; done > "$state_dir/launch-$n.args"
-printf 'IS_SANDBOX=%s\nDISABLE_AUTOUPDATER=%s\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=%s\nPWD=%s\n' \
-  "${IS_SANDBOX:-}" "${DISABLE_AUTOUPDATER:-}" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" "$(pwd -P)" > "$state_dir/launch-$n.env"
+printf 'IS_SANDBOX=%s\nDISABLE_AUTOUPDATER=%s\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=%s\nDEMO_TOKEN=%s\nPWD=%s\n' \
+  "${IS_SANDBOX:-}" "${DISABLE_AUTOUPDATER:-}" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" "${DEMO_TOKEN:-}" "$(pwd -P)" > "$state_dir/launch-$n.env"
 cp .sandman/task.md "$state_dir/launch-$n.task"
 cat > "$state_dir/launch-$n.stdin"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"6f1c2a4e-0b7d-4c1a-9a55-2f0e8d3b7c11"}'

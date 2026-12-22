@@ -221,11 +221,11 @@ func TestRunBatch_OpenCodeClaudeAgentModelPassesTheTokenByNameOnly(t *testing.T)
 	if !h.sb.execCalled {
 		t.Fatal("expected the agent command to run")
 	}
-	if !strings.Contains(h.sb.execCommand, "IS_SANDBOX") {
-		t.Fatalf("rendered agent command = %q, want the borrowed owner's env on the launch", h.sb.execCommand)
+	if h.sb.execEnv["IS_SANDBOX"] != "1" {
+		t.Fatalf("launch environment = %v, want the borrowed owner's env on the launch", h.sb.execEnv)
 	}
-	if strings.Contains(h.sb.execCommand, borrowedSentinel) {
-		t.Fatalf("rendered agent command carries the token value: %s", h.sb.execCommand)
+	if rendered := fmt.Sprintf("%s %v", h.sb.execCommand, h.sb.execEnv); strings.Contains(rendered, borrowedSentinel) {
+		t.Fatalf("rendered agent command or its environment carries the token value: %s", rendered)
 	}
 	scanned := 0
 	err := filepath.WalkDir(filepath.Join(h.dir, ".sandman"), func(path string, d os.DirEntry, err error) error {

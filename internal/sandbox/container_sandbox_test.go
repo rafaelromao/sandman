@@ -986,7 +986,7 @@ func killCancellationFixture(t *testing.T, marker string) {
 }
 
 // An abort before the process starts spawns nothing and is reported as such.
-func TestExecWithStart_SpawnsNothingAfterAnAbort(t *testing.T) {
+func TestExecWithEnv_SpawnsNothingAfterAnAbort(t *testing.T) {
 	repoPath, worktreePath := testContainerSandboxPaths(t)
 	ctr := &fakeContainer{id: "abc123"}
 	container := NewContainerSandbox(&fakeWorktreeForContainer{workDir: worktreePath}, ctr, "docker", repoPath)
@@ -997,9 +997,7 @@ func TestExecWithStart_SpawnsNothingAfterAnAbort(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, launcher := range map[string]interface {
-		ExecWithStart(context.Context, string, io.Writer, io.Writer, func()) error
-	}{"container": container, "worktree": worktree} {
+	for name, launcher := range map[string]EnvExecutor{"container": container, "worktree": worktree} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -1015,7 +1013,7 @@ func TestExecWithStart_SpawnsNothingAfterAnAbort(t *testing.T) {
 			}
 			started := false
 
-			err := launcher.ExecWithStart(ctx, "true", io.Discard, io.Discard, func() { started = true })
+			err := launcher.ExecWithEnv(ctx, "true", map[string]string{"DEMO": "x"}, io.Discard, io.Discard, func() { started = true })
 
 			if !errors.Is(err, ErrExecNotStarted) || !errors.Is(err, context.Canceled) || started {
 				t.Fatalf("err = %v, started = %t", err, started)
