@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/rafaelromao/sandman/internal/atomicfs"
 	"github.com/rafaelromao/sandman/internal/config"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/shellenv"
 )
@@ -108,6 +110,9 @@ func (s *WorktreeSandbox) Start(opts SandboxStart) error {
 		expectedRef := "refs/heads/" + s.branch
 		if currentRef == expectedRef {
 			if !s.override {
+				if err := s.finishInterruptedCheckout(); err != nil {
+					return err
+				}
 				return s.configureGitIdentity()
 			}
 			overrideRecreate = true
@@ -161,11 +166,11 @@ func (s *WorktreeSandbox) Start(opts SandboxStart) error {
 				}
 			}
 			if s.workDirExists() {
-				if out, err := runWorktreeMutation(s.repoPath, "add", "-f", s.workDir, s.branch); err != nil {
+				if out, err := addGitWorktree(s.repoPath, s.workDir, "-f", s.workDir, s.branch); err != nil {
 					return fmt.Errorf("git worktree add (reattach): %w\n%s", err, out)
 				}
 			} else {
-				if out, err := runWorktreeMutation(s.repoPath, "add", s.workDir, s.branch); err != nil {
+				if out, err := addGitWorktree(s.repoPath, s.workDir, s.workDir, s.branch); err != nil {
 					return fmt.Errorf("git worktree add (recreate): %w\n%s", err, out)
 				}
 			}
@@ -186,8 +191,7 @@ overrideCleanup:
 		}
 
 		if strandedPath != "" {
-			delCmd := exec.Command("git", "branch", "-D", s.branch)
-			delCmd.Dir = strandedPath
+			delCmd := hostgit.Command(strandedPath, "branch", "-D", s.branch)
 			if out, err := delCmd.CombinedOutput(); err == nil {
 				strandedPath = ""
 			} else if !isBranchCheckedOutError(out) {
@@ -274,8 +278,7 @@ overrideCleanup:
 			if headErr == nil && headRef == "refs/heads/"+s.branch {
 				return fmt.Errorf(`branch %q already exists — delete it with "git branch -D %s" and re-run`, s.branch, s.branch)
 			}
-			delCmd := exec.Command("git", "branch", "-D", s.branch)
-			delCmd.Dir = s.repoPath
+			delCmd := hostgit.Command(s.repoPath, "branch", "-D", s.branch)
 			if out, err := delCmd.CombinedOutput(); err != nil {
 				return fmt.Errorf(`delete stale branch %q: %w\n%s`, s.branch, err, out)
 			}
@@ -312,8 +315,7 @@ overrideCleanup:
 		// not "checked out" in the parent when we add the worktree.
 		headRef, err := CurrentBranchRef(s.repoPath)
 		if err == nil && headRef == "refs/heads/"+s.branch {
-			detachCmd := exec.Command("git", "checkout", "--detach")
-			detachCmd.Dir = s.repoPath
+			detachCmd := hostgit.Command(s.repoPath, "checkout", "--detach")
 			if out, err := detachCmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("detach HEAD in main repo to release %s: %w\n%s", s.branch, err, out)
 			}
@@ -326,7 +328,7 @@ overrideCleanup:
 		}
 		addArgs = []string{"-b", s.branch, s.workDir, startPoint}
 	}
-	if out, err := runWorktreeMutation(s.repoPath, "add", addArgs...); err != nil {
+	if out, err := addGitWorktree(s.repoPath, s.workDir, addArgs...); err != nil {
 		return fmt.Errorf("git worktree add: %w\n%s", err, out)
 	}
 	return s.configureGitIdentity()
@@ -488,9 +490,21 @@ func SyncBaseBranchWithLog(repoPath, sourceBranch string, warningLog io.Writer) 
 			warn("the local branch has diverged from origin")
 			return nil
 		}
-		if out, err := runGitCommand(holders[0], "merge", "--ff-only", remoteRef); err != nil {
+		merge := hostgit.Command(holders[0], "merge", "--ff-only", remoteRef)
+		merge.Env = append(merge.Environ(), "LC_ALL=C")
+		if out, err := merge.CombinedOutput(); err != nil {
 			currentHash, revErr := gitRevParse(holders[0], "--verify", "HEAD")
 			if revErr == nil && currentHash == remoteHash {
+				return nil
+			}
+			if errors.Is(err, hostgit.ErrMergeAutostash) {
+				warn(err.Error())
+				return nil
+			}
+			// The status above does not show an untracked file inside a
+			// submodule, but Git refuses to overwrite one.
+			if revErr == nil && currentHash == localHash && strings.Contains(string(out), "untracked working tree files would be") {
+				warn("untracked files are in the way of the update")
 				return nil
 			}
 			status, statusErr := checkedOutWorktreeStatus(holders[0])
@@ -572,7 +586,7 @@ func fastForwardUnheldBaseBranch(repoPath, sourceBranch, remoteRef string) error
 	if err != nil {
 		return fmt.Errorf("create temporary worktree path: %w", err)
 	}
-	if out, err := runWorktreeMutation(repoPath, "add", tempDir, sourceBranch); err != nil {
+	if out, err := addGitWorktree(repoPath, tempDir, tempDir, sourceBranch); err != nil {
 		_ = os.Remove(tempDir)
 		return fmt.Errorf("check out base branch for fast-forward: %w\n%s", err, out)
 	}
@@ -629,8 +643,7 @@ func gitStatusLostWorktree(output []byte, checkout string) bool {
 }
 
 func gitMergeBaseIsAncestor(dir, a, b string) (bool, error) {
-	cmd := exec.Command("git", "merge-base", "--is-ancestor", a, b)
-	cmd.Dir = dir
+	cmd := hostgit.Command(dir, "merge-base", "--is-ancestor", a, b)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -651,21 +664,73 @@ func GitMergeBaseIsAncestor(dir, a, b string) (bool, error) {
 }
 
 func runGitCommand(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
+	cmd := hostgit.Command(dir, args...)
 	return cmd.CombinedOutput()
 }
 
 // RemoveGitWorktree removes the specified worktree without racing Sandman's
 // worktree creation in other processes or linked checkouts of the same repo.
 func RemoveGitWorktree(repoPath, path string) ([]byte, error) {
-	return runWorktreeMutation(repoPath, "remove", "--force", path)
+	return withWorktreeRegistryLock(repoPath, syscall.LOCK_EX, func() ([]byte, error) {
+		return removeRegisteredWorktree(repoPath, path)
+	})
 }
 
-func runWorktreeMutation(repoPath, operation string, args ...string) ([]byte, error) {
+func removeRegisteredWorktree(repoPath, path string) ([]byte, error) {
+	return runGitCommand(repoPath, "worktree", "remove", "--force", path)
+}
+
+// addGitWorktree runs `git worktree add <args>`, which creates the worktree at
+// path, and checks its branch out there. hostgit keeps `git worktree add` from
+// doing the checkout itself: Git would run it in the new worktree, whose
+// configuration can define hooks that the repository's does not. Like Git, it
+// removes the worktree when the checkout fails.
+func addGitWorktree(repoPath, path string, args ...string) ([]byte, error) {
 	return withWorktreeRegistryLock(repoPath, syscall.LOCK_EX, func() ([]byte, error) {
-		return runGitCommand(repoPath, append([]string{"worktree", operation}, args...)...)
+		out, err := runGitCommand(repoPath, append([]string{"worktree", "add"}, args...)...)
+		if err != nil {
+			return out, err
+		}
+		checkoutOut, err := checkOutWholeWorktree(repoPath, path)
+		out = append(out, checkoutOut...)
+		if err == nil {
+			return out, nil
+		}
+		if removeOut, removeErr := removeRegisteredWorktree(repoPath, path); removeErr != nil {
+			return append(out, removeOut...), errors.Join(err, fmt.Errorf("remove the worktree without a checkout: %w", removeErr))
+		}
+		return out, err
 	})
+}
+
+// checkOutWholeWorktree writes the index and every file of the commit HEAD
+// names in the worktree at path, which can be relative to repoPath.
+func checkOutWholeWorktree(repoPath, path string) ([]byte, error) {
+	return runGitCommand(repoPath, "-C", path, "reset", "--hard", "--no-recurse-submodules")
+}
+
+// finishInterruptedCheckout checks the branch out in a worktree that a run
+// stopped inside addGitWorktree left registered, with no index and no file
+// besides its .git.
+func (s *WorktreeSandbox) finishInterruptedCheckout() error {
+	entries, err := os.ReadDir(s.workDir)
+	if err != nil {
+		return fmt.Errorf("read worktree directory: %w", err)
+	}
+	if len(entries) > 1 {
+		return nil
+	}
+	index, err := gitRevParse(s.workDir, "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return fmt.Errorf("locate worktree index: %w", err)
+	}
+	if _, err := os.Lstat(index); !os.IsNotExist(err) {
+		return err
+	}
+	if out, err := checkOutWholeWorktree(s.repoPath, s.workDir); err != nil {
+		return fmt.Errorf("finish the interrupted checkout of %s: %w\n%s", s.branch, err, out)
+	}
+	return nil
 }
 
 func withWorktreeRegistryLock(repoPath string, mode int, run func() ([]byte, error)) ([]byte, error) {
@@ -697,14 +762,15 @@ func withWorktreeRegistryLock(repoPath string, mode int, run func() ([]byte, err
 // a linked worktree. Retry only the affected reads, never a mutating command.
 func readWorktreeGit(dir string, retryable func(string) bool, args ...string) ([]byte, error) {
 	read := func() ([]byte, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
+		cmd := hostgit.Command(dir, args...)
 		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		return cmd.CombinedOutput()
 	}
 	out, err := read()
 	if err != nil {
-		for _, line := range strings.Split(string(out), "\n") {
+		// hostgit reads the configured hooks first. When that read loses the
+		// registry, the diagnostic is in the error.
+		for _, line := range strings.Split(string(out)+"\n"+err.Error(), "\n") {
 			if retryable(strings.TrimSpace(line)) {
 				return read()
 			}
@@ -953,8 +1019,7 @@ func defaultReconcileStrandedBranch(repoPath, worktreeBase, branch, sourceBranch
 	if headRef != "refs/heads/"+branch {
 		return fmt.Errorf("drop branch refs/heads/%s: main repo HEAD is %q, not the target branch — refusing to detach (foreign worktree holder race?)", branch, headRef)
 	}
-	detachCmd := exec.Command("git", "checkout", "--detach")
-	detachCmd.Dir = repoPath
+	detachCmd := hostgit.Command(repoPath, "checkout", "--detach")
 	if out, err := detachCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("detach HEAD in main repo: %w\n%s", err, out)
 	}
@@ -963,8 +1028,7 @@ func defaultReconcileStrandedBranch(repoPath, worktreeBase, branch, sourceBranch
 	// ref-drop. This closes the TOCTOU window where a sibling
 	// worktree could check out the branch between the parent's
 	// detach and a raw update-ref.
-	delCmd := exec.Command("git", "branch", "-D", branch)
-	delCmd.Dir = repoPath
+	delCmd := hostgit.Command(repoPath, "branch", "-D", branch)
 	if out, err := delCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("drop branch refs/heads/%s in main repo via 'git branch -D': %w\n%s", branch, err, out)
 	}
@@ -1177,8 +1241,7 @@ func ReleaseBranchInWorktree(path string) error {
 		}
 		return fmt.Errorf("stat worktree %q: %w", path, err)
 	}
-	detachCmd := exec.Command("git", "checkout", "--detach")
-	detachCmd.Dir = path
+	detachCmd := hostgit.Command(path, "checkout", "--detach")
 	if out, err := detachCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("detach HEAD in worktree %q: %w\n%s", path, err, out)
 	}
