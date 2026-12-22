@@ -120,19 +120,22 @@ removes its own directory from `PATH` before invoking Git, so guards nest.
 mounts `.git/hooks` and `.sandman` read-only over it and the worktree directory
 (`StartOptions.WorktreeDir`) writable over `.sandman`. Container agents can
 still write `.git/config` and each worktree's `config.worktree`, so every Git
-command Sandman runs on the host is built by `internal/hostgit`, which disables
-hook files, each hook defined in configuration (by name, read just before the
-command from its configuration and from every file the repository's
-configuration includes, whatever the condition, opened by the uncleaned path
-Git builds for it) and fsmonitor, turns off
-submodule recursion (`submodule.recurse=false`, `fetch.recurseSubmodules=false`)
-and the check of submodules for uncommitted changes (`--ignore-submodules=dirty`
-after `status` and the diff commands, `-q` after `checkout` and `switch`)
-and sets `gc.worktreePruneExpire=never`. A guard test fails
-on any other `exec.Command("git", ...)` in production code, and on a
-`--recurse-submodules`, `--ignore-submodules` or `--no-quiet` argument, which
-would override those settings.
-A clean `git status` from `hostgit` therefore says nothing about uncommitted
+command Sandman runs on the host is built by `internal/hostgit`. It disables hook
+files, fsmonitor and each hook defined in configuration (by name, listed by Git
+just before the command), and sets `gc.worktreePruneExpire=never`. Those names
+come from the repository and worktree the command runs in, so the command must
+start no Git process that could run a hook anywhere else. The `forms` table in
+`hostgit` lists every command Sandman runs, with the options that ensure this
+(such as `--no-checkout` for `worktree add` and `--ignore-submodules=dirty` for
+`status`), and any other command fails to start. To run a new one, show what it
+starts, then add it to the table and to
+`TestFormsStartNoGitProcessInASubmodule`. A guard test fails on any other
+`exec.Command("git", ...)` in production code, and on an argument that would
+override one of those options, such as `--recurse-submodules`.
+
+Two of these commands behave differently from plain Git. `git worktree add`
+leaves the new worktree empty; use `addGitWorktree` in `internal/sandbox`, which
+also checks the branch out. A clean `git status` says nothing about uncommitted
 work inside a submodule. Git deletes that work when a checkout moves to a commit
 that puts other files in the submodule's place, which is an accepted loss.
 

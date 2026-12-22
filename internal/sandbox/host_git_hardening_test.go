@@ -200,8 +200,48 @@ func plantIncludedConfigHook(t *testing.T, repo, condition string, throughSymlin
 	if err := os.WriteFile(filepath.Join(dir, "agent-hooks.cfg"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, repo, "config", "includeIf."+condition+".path", includePath)
+	if condition != "" {
+		runGit(t, repo, "config", "includeIf."+condition+".path", includePath)
+	}
 	return markers
+}
+
+// setCoreWorktree and setCoreBare change the directory Git runs in, which the
+// path it gives for the repository's configuration is relative to.
+func setCoreWorktree(t *testing.T, repo string) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(repo, ".git", "elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "config", "core.worktree", "elsewhere")
+}
+
+func setCoreBare(t *testing.T, repo string) {
+	t.Helper()
+	runGit(t, repo, "config", "core.bare", "true")
+}
+
+// includeFromCopiedWorktreeConfig includes the planted file from the main
+// checkout's config.worktree. `git worktree add` copies that file to
+// .git/worktrees/<name>, and only from there does the path name the file.
+func includeFromCopiedWorktreeConfig(t *testing.T, repo string) {
+	t.Helper()
+	runGit(t, repo, "config", "extensions.worktreeConfig", "true")
+	writeGitFile(t, filepath.Join(repo, ".git"), "config.worktree", "[include]\n\tpath = ../../agent-hooks.cfg\n")
+}
+
+// includeFromCopiedSparseCheckout does the same through info/sparse-checkout,
+// which `git worktree add` also copies.
+func includeFromCopiedSparseCheckout(t *testing.T, repo string) {
+	t.Helper()
+	runGit(t, repo, "config", "extensions.worktreeConfig", "true")
+	runGit(t, repo, "config", "core.sparseCheckout", "true")
+	info := filepath.Join(repo, ".git", "info")
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(repo, ".git"), "config.worktree", "[include]\n\tpath = info/sparse-checkout\n")
+	writeGitFile(t, info, "sparse-checkout", "[include]\n\tpath = ../../../agent-hooks.cfg\n")
 }
 
 // requirePlainWorktreeAddRunsIncludedHook shows that plain `git worktree add`
@@ -229,12 +269,20 @@ func TestWorktreeSandboxStartRunsNoHookFromAConditionalInclude(t *testing.T) {
 		condition      string
 		existingBranch bool
 		throughSymlink bool
+		configure      func(t *testing.T, repo string)
 	}{
 		{name: "new branch, onbranch include", condition: "onbranch:3139-*"},
 		{name: "new branch, linked worktree gitdir include", condition: "gitdir:**/worktrees/**"},
 		{name: "new branch, gitdir include through a symbolic link", condition: "gitdir:**/worktrees/**", throughSymlink: true},
 		{name: "existing branch reattached, onbranch include", condition: "onbranch:3139-*", existingBranch: true},
 		{name: "existing branch reattached, onbranch include through a symbolic link", condition: "onbranch:3139-*", existingBranch: true, throughSymlink: true},
+		{name: "new branch, core.worktree elsewhere", condition: "gitdir:**/worktrees/**", configure: setCoreWorktree},
+		{name: "existing branch reattached, core.worktree elsewhere", condition: "gitdir:**/worktrees/**", existingBranch: true, configure: setCoreWorktree},
+		{name: "new branch, core.bare", condition: "gitdir:**/worktrees/**", configure: setCoreBare},
+		{name: "existing branch reattached, core.bare", condition: "gitdir:**/worktrees/**", existingBranch: true, configure: setCoreBare},
+		{name: "new branch, include in the copied config.worktree", configure: includeFromCopiedWorktreeConfig},
+		{name: "existing branch reattached, include in the copied config.worktree", existingBranch: true, configure: includeFromCopiedWorktreeConfig},
+		{name: "new branch, include in the copied sparse-checkout file", configure: includeFromCopiedSparseCheckout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -244,6 +292,9 @@ func TestWorktreeSandboxStartRunsNoHookFromAConditionalInclude(t *testing.T) {
 			if tc.existingBranch {
 				runGit(t, repo, "branch", "3139-hooks", "main")
 				add = func(path string) []string { return []string{path, "3139-hooks"} }
+			}
+			if tc.configure != nil {
+				tc.configure(t, repo)
 			}
 			requirePlainWorktreeAddRunsIncludedHook(t, repo, markers, add)
 
@@ -269,10 +320,15 @@ func TestWorktreeSandboxStartRunsNoHookFromAConditionalInclude(t *testing.T) {
 func TestSyncBaseBranchRunsNoHookFromAConditionalInclude(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
+		condition      string
 		throughSymlink bool
+		configure      func(t *testing.T, repo string)
 	}{
-		{name: "relative include"},
-		{name: "include through a symbolic link", throughSymlink: true},
+		{name: "relative include", condition: "onbranch:main"},
+		{name: "include through a symbolic link", condition: "onbranch:main", throughSymlink: true},
+		{name: "core.worktree elsewhere", condition: "gitdir:**/worktrees/**", configure: setCoreWorktree},
+		{name: "core.bare", condition: "gitdir:**/worktrees/**", configure: setCoreBare},
+		{name: "include in the copied config.worktree", configure: includeFromCopiedWorktreeConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seedDir := t.TempDir()
@@ -285,7 +341,10 @@ func TestSyncBaseBranchRunsNoHookFromAConditionalInclude(t *testing.T) {
 			runGit(t, localDir, "switch", "-c", "other")
 			commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
 			runGit(t, seedDir, "push", "origin", "main")
-			markers := plantIncludedConfigHook(t, localDir, "onbranch:main", tc.throughSymlink)
+			markers := plantIncludedConfigHook(t, localDir, tc.condition, tc.throughSymlink)
+			if tc.configure != nil {
+				tc.configure(t, localDir)
+			}
 			requirePlainWorktreeAddRunsIncludedHook(t, localDir, markers, func(path string) []string { return []string{path, "main"} })
 
 			if err := SyncBaseBranchWithLog(localDir, "main", io.Discard); err != nil {

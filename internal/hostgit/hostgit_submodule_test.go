@@ -1,6 +1,7 @@
 package hostgit
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestCommandDoesNotRecurseIntoSubmodules(t *testing.T) {
 		git(t, f.repo, "checkout", "-q", "main")
 		f.clearMarkers(t)
 
-		if out, err := Command(f.repo, "checkout", "-q", "--detach", "HEAD~1").CombinedOutput(); err != nil {
+		if out, err := Command(f.repo, "checkout", "--detach", "HEAD~1").CombinedOutput(); err != nil {
 			t.Fatalf("hostgit checkout: %v\n%s", err, out)
 		}
 		f.assertNoSubmoduleHookRan(t)
@@ -48,8 +49,8 @@ func TestCommandDoesNotRecurseIntoSubmodules(t *testing.T) {
 }
 
 // Git checks each populated submodule for uncommitted changes by starting
-// `git status` inside it, whatever submodule.recurse says, from `status`, the
-// diff family, and `checkout` or `switch` when they report local changes.
+// `git status` inside it, whatever submodule.recurse says: from `status`,
+// `diff`, `rm`, and `checkout` when it reports local changes.
 // That process writes the submodule's index and runs post-index-change there.
 // hostgit stops the check, even where the repository asks for it.
 func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
@@ -59,9 +60,8 @@ func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
 	}{
 		{args: []string{"status", "--porcelain"}},
 		{args: []string{"diff", "--quiet", "HEAD"}},
-		{args: []string{"diff-index", "--quiet", "HEAD"}},
 		{args: []string{"checkout", "--detach"}, restore: []string{"checkout", "-q", "main"}},
-		{args: []string{"switch", "--detach", "main"}, restore: []string{"switch", "-q", "main"}},
+		{args: []string{"rm", "--cached", "sm"}, restore: []string{"reset", "-q"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			f := newSubmoduleFixture(t)
@@ -80,10 +80,131 @@ func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
 			f.clearMarkers(t)
 			f.statDirty(t, 2)
 
-			_ = Command(f.repo, tc.args...).Run()
+			cmd := Command(f.repo, tc.args...)
+			_ = cmd.Run()
+			if cmd.Process == nil {
+				t.Fatalf("hostgit did not start the command: %v", cmd.Err)
+			}
 			f.assertNoSubmoduleHookRan(t)
 		})
 	}
+}
+
+// Every command Sandman runs on the host runs here against a repository whose
+// configuration asks Git to enter its submodule wherever it can. No Git
+// process may work in the submodule.
+func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
+	f := newSubmoduleFixture(t)
+	for _, setting := range [][]string{
+		{"submodule.recurse", "true"},
+		{"fetch.recurseSubmodules", "true"},
+		{"submodule.sm.fetchRecurseSubmodules", "true"},
+		{"submodule.sm.ignore", "none"},
+		{"diff.ignoreSubmodules", "none"},
+		{"diff.submodule", "diff"},
+		{"status.submoduleSummary", "true"},
+	} {
+		git(t, f.repo, "config", setting[0], setting[1])
+	}
+	git(t, f.upstreamSub, "commit", "-q", "--allow-empty", "-m", "sub third")
+	upstreamSM := filepath.Join(f.upstream, "sm")
+	git(t, upstreamSM, "pull", "-q", "origin", "main")
+	git(t, f.upstream, "commit", "-q", "-am", "record sub third")
+	git(t, f.repo, "update-ref", "refs/unwanted", "HEAD")
+	git(t, f.repo, "branch", "unwanted")
+	worktree := filepath.Join(t.TempDir(), "worktree")
+
+	f.statDirty(t, 1)
+	if !startsGitIn(t, f.sm, func() error {
+		plain := exec.Command("git", "status", "--porcelain")
+		plain.Dir = f.repo
+		return plain.Run()
+	}) {
+		t.Fatal("plain git status started no Git process in the submodule, so the test cannot show that hostgit starts none")
+	}
+	f.clearMarkers(t)
+
+	exercised := map[string]bool{}
+	for i, args := range [][]string{
+		{"branch", "wanted", "HEAD~1"},
+		{"branch", "-D", "unwanted"},
+		{"config", "--get", "submodule.recurse"},
+		{"diff"},
+		{"diff", "--cached"},
+		{"diff", "HEAD~1", "HEAD"},
+		{"fetch", "origin"},
+		{"merge", "--ff-only", "origin/main"},
+		{"merge-base", "--is-ancestor", "HEAD~1", "HEAD"},
+		{"remote", "get-url", "origin"},
+		{"rev-parse", "--verify", "HEAD^{commit}"},
+		{"status", "--porcelain", "--untracked-files=all"},
+		{"symbolic-ref", "--quiet", "HEAD"},
+		{"update-ref", "-d", "refs/unwanted"},
+		{"worktree", "add", "-b", "linked", worktree, "HEAD"},
+		{"-C", worktree, "reset", "--hard", "--no-recurse-submodules"},
+		{"worktree", "list", "--porcelain"},
+		{"worktree", "remove", "--force", worktree},
+		{"checkout", "--detach"},
+		{"checkout", "-f", "main"},
+		{"reset", "--hard", "--no-recurse-submodules"},
+		{"rm", "--cached", "-r", "."},
+	} {
+		f.statDirty(t, i+2)
+		if startsGitIn(t, f.sm, func() error { return Command(f.repo, args...).Run() }) {
+			t.Errorf("git %s started a Git process in the submodule", strings.Join(args, " "))
+		}
+		for _, form := range forms {
+			if strings.Contains(" "+strings.Join(args, " ")+" ", " "+strings.Join(form.args, " ")+" ") {
+				exercised[strings.Join(form.args, " ")] = true
+			}
+		}
+	}
+	f.assertNoSubmoduleHookRan(t)
+	for _, form := range forms {
+		if name := strings.Join(form.args, " "); !exercised[name] {
+			t.Errorf("no case runs the form %q", name)
+		}
+	}
+}
+
+// startsGitIn runs the command and reports whether it started a Git process
+// whose repository is the one checked out at worktree.
+func startsGitIn(t *testing.T, worktree string, run func() error) bool {
+	t.Helper()
+	traces := t.TempDir()
+	t.Setenv("GIT_TRACE2_EVENT", traces)
+	if err := run(); err != nil {
+		t.Fatalf("traced command: %v", err)
+	}
+	real, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(traces, "*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("Git wrote no trace: %v", err)
+	}
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(string(content)) {
+			var event struct {
+				Event    string `json:"event"`
+				Repo     int    `json:"repo"`
+				Worktree string `json:"worktree"`
+			}
+			if err := json.Unmarshal([]byte(line), &event); err != nil {
+				t.Fatalf("trace line %q: %v", line, err)
+			}
+			// Repository 1 is the one the process itself runs in.
+			if event.Event == "def_repo" && event.Repo == 1 && event.Worktree == real {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Stopping the check hides only changes inside a submodule: a submodule
@@ -114,7 +235,7 @@ func hostgitStatus(t *testing.T, repo string) string {
 // marker-writing hook in its own configuration. The superproject has two
 // commits that record different submodule commits.
 type submoduleFixture struct {
-	repo, sm, upstreamSub, markers string
+	repo, sm, upstream, upstreamSub, markers string
 }
 
 func newSubmoduleFixture(t *testing.T) submoduleFixture {
@@ -138,7 +259,7 @@ func newSubmoduleFixture(t *testing.T) submoduleFixture {
 	repo := filepath.Join(t.TempDir(), "repo")
 	git(t, filepath.Dir(repo), "clone", "-q", "--recurse-submodules", upstream, repo)
 
-	f := submoduleFixture{repo: repo, sm: filepath.Join(repo, "sm"), upstreamSub: upstreamSub, markers: t.TempDir()}
+	f := submoduleFixture{repo: repo, sm: filepath.Join(repo, "sm"), upstream: upstream, upstreamSub: upstreamSub, markers: t.TempDir()}
 	hook := filepath.Join(t.TempDir(), "hook")
 	writeMarkerScript(t, hook, filepath.Join(f.markers, "submodule-hook"), 0)
 	git(t, f.sm, "config", "hook.sub.command", hook)

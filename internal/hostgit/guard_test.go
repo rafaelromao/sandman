@@ -33,7 +33,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 // gitignored directory such as .sandman/worktrees is not production code.
 func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	root := t.TempDir()
-	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n\nvar _ = []string{\"status\", \"--ignore-submodules=none\", \"--no-quiet\"}\n"
+	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n\nvar _ = []string{\"status\", \"--ignore-submodules=none\", \"--no-quiet\", \"--submodule=log\", \"--no-force\", \"--checkout\"}\n"
 	for _, rel := range []string{
 		"internal/pkg/a.go",
 		"internal/pkg/a_test.go",
@@ -52,10 +52,14 @@ func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	}
 	got := productionRawGitCommands(t, root, "")
 	a := filepath.FromSlash("internal/pkg/a.go")
+	const overrides = ", which overrides an option hostgit adds to keep Git out of submodules and other worktrees"
 	want := []string{
 		a + ":7 passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false",
-		a + ":9 passes --ignore-submodules=none, which overrides the option hostgit adds to stop the submodule check",
-		a + ":9 passes --no-quiet, which overrides the option hostgit adds to stop the submodule check",
+		a + ":9 passes --ignore-submodules=none" + overrides,
+		a + ":9 passes --no-quiet" + overrides,
+		a + ":9 passes --submodule=log" + overrides,
+		a + ":9 passes --no-force" + overrides,
+		a + ":9 passes --checkout" + overrides,
 		a + ":5 builds a git command without hostgit.Command or hostgit.CommandContext",
 	}
 	if !slices.Equal(got, want) {
@@ -63,8 +67,8 @@ func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	}
 }
 
-// productionRawGitCommands reports the raw git commands and the
-// --recurse-submodules arguments in the production Go files under root's
+// productionRawGitCommands reports the raw git commands and the flags that
+// override hostgit's in the production Go files under root's
 // internal and cmd directories, other than self. Like the go tool, it skips
 // testdata and directories whose names start with . or _.
 func productionRawGitCommands(t *testing.T, root, self string) []string {
@@ -98,9 +102,8 @@ func productionRawGitCommands(t *testing.T, root, self string) []string {
 
 // rawGitCommands reports each exec.Command("git", ...) and
 // exec.CommandContext(ctx, "git", ...) call in the file at path, and each
-// string that starts with --recurse-submodules or --ignore-submodules, or is
-// --no-quiet: such a flag overrides the configuration and options hostgit
-// sets to keep Sandman's commands out of submodules.
+// string that is a flag overriding the configuration and options hostgit sets
+// to keep Sandman's commands out of submodules and other worktrees.
 func rawGitCommands(t *testing.T, root, path string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -117,8 +120,9 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 			switch {
 			case strings.HasPrefix(value, "--recurse-submodules"):
 				found = append(found, at+" passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false")
-			case strings.HasPrefix(value, "--ignore-submodules"), value == "--no-quiet":
-				found = append(found, at+" passes "+value+", which overrides the option hostgit adds to stop the submodule check")
+			case strings.HasPrefix(value, "--ignore-submodules"), strings.HasPrefix(value, "--submodule="),
+				value == "--submodule", value == "--no-quiet", value == "--no-force", value == "--checkout":
+				found = append(found, at+" passes "+value+", which overrides an option hostgit adds to keep Git out of submodules and other worktrees")
 			}
 		}
 		return true

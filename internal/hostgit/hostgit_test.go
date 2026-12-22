@@ -18,6 +18,7 @@ var wantHardening = []string{
 	"-c", "gc.worktreePruneExpire=never",
 	"-c", "submodule.recurse=false",
 	"-c", "fetch.recurseSubmodules=false",
+	"-c", "diff.submodule=short",
 }
 
 func TestCommandPrefixesHardeningOptions(t *testing.T) {
@@ -32,29 +33,74 @@ func TestCommandPrefixesHardeningOptions(t *testing.T) {
 	}
 }
 
-// A subcommand that would check each submodule for uncommitted changes gets
-// the option that stops the check, right after the subcommand.
-func TestCommandStopsTheSubmoduleCheck(t *testing.T) {
+// The options that keep a command out of submodules and other worktrees come
+// right after the arguments that select its form, before the caller's own.
+func TestCommandAddsTheOptionsOfItsForm(t *testing.T) {
 	for _, tc := range []struct {
 		args, want []string
 	}{
-		{args: []string{"status", "--porcelain"}, want: []string{"status", "--ignore-submodules=dirty", "--porcelain"}},
-		{args: []string{"-C", "sub", "status"}, want: []string{"-C", "sub", "status", "--ignore-submodules=dirty"}},
-		{args: []string{"diff", "--quiet", "HEAD"}, want: []string{"diff", "--ignore-submodules=dirty", "--quiet", "HEAD"}},
-		{args: []string{"diff-index", "HEAD"}, want: []string{"diff-index", "--ignore-submodules=dirty", "HEAD"}},
-		{args: []string{"diff-files"}, want: []string{"diff-files", "--ignore-submodules=dirty"}},
-		{args: []string{"checkout", "--detach"}, want: []string{"checkout", "-q", "--detach"}},
-		{args: []string{"switch", "--detach", "main"}, want: []string{"switch", "-q", "--detach", "main"}},
+		{args: []string{"status", "--porcelain", "-uall"}, want: []string{"status", "--porcelain", "--ignore-submodules=dirty", "-uall"}},
+		{args: []string{"-C", "sub", "-C", "dir", "status", "--porcelain"}, want: []string{"-C", "sub", "-C", "dir", "status", "--porcelain", "--ignore-submodules=dirty"}},
+		{args: []string{"diff", "a", "b"}, want: []string{"diff", "--ignore-submodules=dirty", "a", "b"}},
+		{args: []string{"checkout", "--detach"}, want: []string{"checkout", "--detach", "-q"}},
+		{args: []string{"checkout", "-f", "main"}, want: []string{"checkout", "-f", "-q", "main"}},
+		{args: []string{"rm", "--cached", "-r", "x"}, want: []string{"rm", "--cached", "-f", "-r", "x"}},
+		{args: []string{"worktree", "add", "-b", "x", "../x"}, want: []string{"worktree", "add", "--no-checkout", "-b", "x", "../x"}},
 		{args: []string{"merge", "--ff-only", "origin/main"}, want: []string{"merge", "--ff-only", "origin/main"}},
 		{args: []string{"branch", "-D", "status"}, want: []string{"branch", "-D", "status"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			got := hardenedArgs(nil, tc.args)
-			want := append(append([]string(nil), wantHardening...), tc.want...)
-			if !slices.Equal(got, want) {
-				t.Fatalf("args = %q, want %q", got, want)
+			cmd := Command(t.TempDir(), tc.args...)
+			want := slices.Concat([]string{"git"}, wantHardening, tc.want)
+			if !slices.Equal(cmd.Args, want) {
+				t.Fatalf("Args = %q, want %q", cmd.Args, want)
 			}
 		})
+	}
+}
+
+// Nobody has shown that a command in no form stays in its own repository, so
+// it does not start.
+func TestCommandRefusesACommandInNoForm(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	for _, args := range [][]string{
+		{"gc"},
+		{"status"},
+		{"-C", ".", "status", "--long"},
+		{"worktree", "remove", "../x"},
+		{"-c", "core.hooksPath=.git/hooks", "status", "--porcelain"},
+		{},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			for name, cmd := range map[string]*exec.Cmd{
+				"Command":        Command(repo, args...),
+				"CommandContext": CommandContext(t.Context(), repo, args...),
+			} {
+				if err := cmd.Run(); err == nil || !strings.Contains(err.Error(), "hostgit") {
+					t.Errorf("%s: Run = %v, want hostgit's refusal", name, err)
+				}
+				if cmd.Process != nil {
+					t.Errorf("%s: the command started", name)
+				}
+			}
+		})
+	}
+}
+
+// Without the hook names hostgit cannot disable the hooks, so the command
+// does not start. Its error carries Git's own explanation.
+func TestCommandRefusesToRunWhenTheHookNamesCannotBeRead(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(repo, ".git", "config"), "[core\n")
+
+	cmd := Command(repo, "status", "--porcelain")
+	if err := cmd.Run(); err == nil || !strings.Contains(err.Error(), "\nfatal: bad config line 1") {
+		t.Fatalf("Run = %v, want Git's error on a line of its own", err)
+	}
+	if cmd.Process != nil {
+		t.Fatal("the command started")
 	}
 }
 
@@ -94,9 +140,9 @@ func TestCommandDisablesEachHookDefinedInConfiguration(t *testing.T) {
 	}
 
 	for name, cmd := range map[string]*exec.Cmd{
-		"dir":       Command(repo, "status"),
-		"-C option": Command("", "-C", repo, "status"),
-		"context":   CommandContext(t.Context(), repo, "status"),
+		"dir":       Command(repo, "status", "--porcelain"),
+		"-C option": Command("", "-C", repo, "status", "--porcelain"),
+		"context":   CommandContext(t.Context(), repo, "status", "--porcelain"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := cmd.Args[1+len(wantHardening) : 1+len(wantHardening)+len(want)]
@@ -109,13 +155,103 @@ func TestCommandDisablesEachHookDefinedInConfiguration(t *testing.T) {
 		})
 	}
 
-	for name, cmd := range map[string]*exec.Cmd{
-		"outside a repository": Command(t.TempDir(), "status"),
-		"read-only subcommand": Command(repo, "rev-parse", "HEAD"),
+	if cmd := Command(t.TempDir(), "status", "--porcelain"); cmd.Err != nil || cmd.Env != nil {
+		t.Errorf("outside a repository: error %v, environment set %v; want neither", cmd.Err, cmd.Env != nil)
+	}
+}
+
+// A command that only reads refs, paths or configuration starts no hook and
+// needs no lookup. One that names an object can start `git fetch`, and
+// symbolic-ref with a second name writes the ref.
+func TestCommandReadsHookNamesOnlyWhenAHookCanStart(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "config", "hook.agent.command", "true")
+	for _, tc := range []struct {
+		args   []string
+		lookup bool
+	}{
+		{args: []string{"config", "--get", "user.name"}},
+		{args: []string{"remote", "get-url", "origin"}},
+		{args: []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}},
+		{args: []string{"rev-parse", "HEAD"}},
+		{args: []string{"rev-parse", "--verify", "refs/heads/main"}},
+		{args: []string{"symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"}},
+		{args: []string{"worktree", "list", "--porcelain"}},
+		{args: []string{"rev-parse", "--verify", "refs/heads/main^{commit}"}, lookup: true},
+		{args: []string{"rev-parse", "HEAD~1"}, lookup: true},
+		{args: []string{"rev-parse", "refs/heads/main@{1}"}, lookup: true},
+		{args: []string{"rev-parse", "refs/heads/main:file"}, lookup: true},
+		{args: []string{"rev-parse", "abc123"}, lookup: true},
+		{args: []string{"symbolic-ref", "--quiet", "HEAD", "refs/heads/x"}, lookup: true},
+		{args: []string{"merge-base", "--is-ancestor", "HEAD", "HEAD"}, lookup: true},
+		{args: []string{"update-ref", "-d", "refs/x"}, lookup: true},
+		{args: []string{"fetch", "origin"}, lookup: true},
 	} {
-		if got := cmd.Args[1+len(wantHardening)]; got == want[0] || cmd.Env != nil {
-			t.Errorf("%s: option %q, environment set %v; want neither", name, got, cmd.Env != nil)
-		}
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			got := slices.Contains(Command(repo, tc.args...).Args, "--config-env=hook.agent.enabled=SANDMAN_HOSTGIT_HOOK_ENABLED")
+			if got != tc.lookup {
+				t.Fatalf("disables the configured hook: %v, want %v", got, tc.lookup)
+			}
+		})
+	}
+}
+
+// In a partial clone Git fetches a missing object by starting `git fetch`,
+// which runs reference-transaction hooks. An agent can turn any repository
+// into one in .git/config.
+func TestCommandRunsNoHookWhenGitFetchesAMissingObject(t *testing.T) {
+	for _, form := range [][]string{
+		{"merge-base", "--is-ancestor", "MISSING", "HEAD"},
+		{"rev-parse", "--verify", "MISSING^{commit}"},
+		{"rev-parse", "refs/remotes/origin/missing^{commit}"},
+	} {
+		t.Run(strings.Join(form, " "), func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			root := t.TempDir()
+			upstream, repo := filepath.Join(root, "upstream"), filepath.Join(root, "repo")
+			git(t, root, "init", "-q", "-b", "main", upstream)
+			git(t, upstream, "config", "user.name", "t")
+			git(t, upstream, "config", "user.email", "t@example.invalid")
+			git(t, upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
+			git(t, upstream, "config", "uploadpack.allowFilter", "true")
+			git(t, upstream, "commit", "-q", "--allow-empty", "-m", "shared")
+			git(t, root, "clone", "-q", "file://"+upstream, repo)
+			git(t, repo, "config", "core.repositoryformatversion", "1")
+			git(t, repo, "config", "extensions.partialClone", "origin")
+			git(t, repo, "config", "remote.origin.promisor", "true")
+			marker, hook := filepath.Join(root, "marker"), filepath.Join(root, "hook")
+			writeMarkerScript(t, hook, marker, 0)
+			git(t, repo, "config", "hook.agent.command", hook)
+			git(t, repo, "config", "hook.agent.event", "reference-transaction")
+			// namingAMissingCommit returns the form's arguments for a commit
+			// only the upstream has.
+			namingAMissingCommit := func() []string {
+				git(t, upstream, "commit", "-q", "--allow-empty", "-m", "only upstream")
+				missing := gitOutput(t, upstream, "rev-parse", "HEAD")
+				writeFile(t, filepath.Join(repo, ".git", "refs", "remotes", "origin", "missing"), missing+"\n")
+				args := slices.Clone(form)
+				for i := range args {
+					args[i] = strings.Replace(args[i], "MISSING", missing, 1)
+				}
+				return args
+			}
+
+			plain := exec.Command("git", namingAMissingCommit()...)
+			plain.Dir = repo
+			_ = plain.Run() // merge-base exits 1: the commit is no ancestor
+			if err := os.Remove(marker); err != nil {
+				t.Fatalf("plain git did not run the hook, so the test cannot show it is disabled: %v", err)
+			}
+			args := namingAMissingCommit()
+			_ = Command(repo, args...).Run()
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("hostgit's command ran the hook")
+			}
+			if missing := gitOutput(t, upstream, "rev-parse", "HEAD"); gitOutput(t, repo, "cat-file", "-t", missing) != "commit" {
+				t.Error("hostgit's command did not fetch the missing commit")
+			}
+		})
 	}
 }
 
@@ -152,7 +288,7 @@ func TestCommandRunsNoRepositoryHookOrFsmonitor(t *testing.T) {
 		cmd.Dir = repo
 		return cmd
 	}
-	ran := runRepositoryCommands(t, repo, planted, markers, "plain", plain)
+	ran := runRepositoryCommands(t, repo, planted, markers, plain)
 	for _, want := range []string{"default-post-checkout", "configured-post-checkout", "fsmonitor"} {
 		if !slices.Contains(ran, want) {
 			t.Fatalf("plain git ran %q, want %s too: the test cannot show it is disabled", ran, want)
@@ -163,15 +299,15 @@ func TestCommandRunsNoRepositoryHookOrFsmonitor(t *testing.T) {
 	}
 
 	hardened := func(args ...string) *exec.Cmd { return Command(repo, args...) }
-	for _, name := range runRepositoryCommands(t, repo, planted, markers, "hardened", hardened) {
+	for _, name := range runRepositoryCommands(t, repo, planted, markers, hardened) {
 		t.Errorf("repository command ran: %s", name)
 	}
 }
 
-// runRepositoryCommands checks out a branch and reads the status, first with
+// runRepositoryCommands detaches HEAD and reads the status, first with
 // the default hooks directory and then with core.hooksPath set to planted, and
 // returns the markers the repository's commands left, clearing them.
-func runRepositoryCommands(t *testing.T, repo, planted, markers, prefix string, command func(args ...string) *exec.Cmd) []string {
+func runRepositoryCommands(t *testing.T, repo, planted, markers string, command func(args ...string) *exec.Cmd) []string {
 	t.Helper()
 	run := func(args ...string) {
 		t.Helper()
@@ -182,10 +318,10 @@ func runRepositoryCommands(t *testing.T, repo, planted, markers, prefix string, 
 	unset := exec.Command("git", "config", "--unset-all", "core.hooksPath")
 	unset.Dir = repo
 	_ = unset.Run() // exits 5 when it is not set
-	run("checkout", "-q", "-b", prefix+"-default-hooks")
+	run("checkout", "--detach")
 	run("status", "--porcelain")
 	git(t, repo, "config", "core.hooksPath", planted)
-	run("checkout", "-q", "-b", prefix+"-configured-hooks")
+	run("checkout", "--detach")
 	run("status", "--porcelain")
 
 	entries, err := os.ReadDir(markers)
@@ -221,53 +357,11 @@ func writeMarkerScript(t *testing.T, path, marker string, status int) {
 	}
 }
 
-// Git reads an include file only where its condition holds, and the Git
-// processes a command starts can run where it holds while the command's own
-// directory does not: `worktree add -b feature/x` checks out the new branch in
-// a new linked worktree. So hostgit disables the hooks of every file the
-// repository's configuration includes, whatever its condition, following
-// nested includes and resolving their paths as Git does.
-func TestCommandDisablesHooksFromEveryIncludedFile(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	repo := t.TempDir()
-	git(t, repo, "init", "-q", "-b", "main")
-	sub := filepath.Join(repo, "sub")
-	writeFile(t, filepath.Join(sub, "file.txt"), "")
-	writeFile(t, filepath.Join(repo, "cfg", "branch.cfg"), "[hook \"onbranch\"]\n\tcommand = true\n[includeIf \"gitdir:/nowhere/\"]\n\tpath = nested.cfg\n")
-	writeFile(t, filepath.Join(repo, "cfg", "nested.cfg"), "[hook \"nested\"]\n\tevent = post-checkout\n")
-	writeFile(t, filepath.Join(home, "home.cfg"), "[hook \"home\"]\n\tcommand = true\n")
-	elsewhere := filepath.Join(t.TempDir(), "worktrees.cfg")
-	writeFile(t, elsewhere, "[hook \"worktrees\"]\n\tcommand = true\n")
-	git(t, repo, "config", "includeIf.onbranch:feature/**.path", "../cfg/branch.cfg")
-	git(t, repo, "config", "includeIf.gitdir:/nowhere/.path", "~/home.cfg")
-	git(t, repo, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere)
-	// The operator's own configuration is not the agent's to write, so an
-	// include it names but whose condition does not hold is left alone.
-	writeFile(t, filepath.Join(home, ".gitconfig"), "[includeIf \"gitdir:/nowhere/\"]\n\tpath = ~/global.cfg\n")
-	writeFile(t, filepath.Join(home, "global.cfg"), "[hook \"global\"]\n\tcommand = true\n")
-	want := []string{"home", "nested", "onbranch", "worktrees"}
-
-	for name, cmd := range map[string]*exec.Cmd{
-		"repository root":               Command(repo, "worktree", "add", "-b", "feature/x", "../x", "main"),
-		"subdirectory":                  Command(sub, "status"),
-		"-C option from a subdirectory": Command(repo, "-C", "sub", "status"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := disabledHookNames(cmd.Args)
-			slices.Sort(got)
-			if !slices.Equal(got, want) {
-				t.Fatalf("disabled hooks = %q, want %q", got, want)
-			}
-		})
-	}
-}
-
-// A hook that a conditional include defines for the new linked worktree runs
-// under plain `git worktree add`, and not under hostgit, however the include
-// spells the file's path. Git builds that path without cleaning it, so the
-// system follows a symbolic link before each "..".
+// Plain `git worktree add` checks the branch out in the new worktree, where a
+// conditional include can define a hook that the repository's configuration
+// does not. hostgit's starts nothing there, and its reset in the new worktree
+// disables the hook, however the include spells the file's path: Git itself
+// resolves it.
 func TestCommandRunsNoHookFromAConditionalInclude(t *testing.T) {
 	const gitdir = "gitdir:**/worktrees/**"
 	for _, tc := range []struct {
@@ -337,12 +431,19 @@ func TestCommandRunsNoHookFromAConditionalInclude(t *testing.T) {
 				t.Fatalf("plain git did not run the included hook, so the test cannot show it is disabled: %v", err)
 			}
 
-			hardened := Command(repo, "worktree", "add", "-q", "-b", "feature/hardened", filepath.Join(t.TempDir(), "hardened"), "main")
-			if out, err := hardened.CombinedOutput(); err != nil {
+			hardened := filepath.Join(t.TempDir(), "hardened")
+			if out, err := Command(repo, "worktree", "add", "-q", "-b", "feature/hardened", hardened, "main").CombinedOutput(); err != nil {
 				t.Fatalf("hostgit worktree add: %v\n%s", err, out)
 			}
+			checkout := Command(repo, "-C", hardened, "reset", "--hard", "--no-recurse-submodules")
+			if out, err := checkout.CombinedOutput(); err != nil {
+				t.Fatalf("hostgit reset: %v\n%s", err, out)
+			}
 			if _, err := os.Stat(filepath.Join(markers, "included-hook")); err == nil {
-				t.Error("hostgit's worktree add ran the hook a conditional include defines")
+				t.Error("hostgit ran the hook a conditional include defines")
+			}
+			if got := disabledHookNames(checkout.Args); !slices.Equal(got, []string{"agent"}) {
+				t.Errorf("reset in the new worktree disables %q, want the included hook", got)
 			}
 		})
 	}
@@ -361,48 +462,6 @@ func linkParent(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return parent
-}
-
-// Git counts depth along each chain of includes. A file first reached at the
-// depth limit is reached again closer to the repository's configuration,
-// where Git can read what it includes.
-func TestCommandDisablesHooksOfAFileReachedAgainCloserToTheConfiguration(t *testing.T) {
-	repo := t.TempDir()
-	git(t, repo, "init", "-q", "-b", "main")
-	gitDir := filepath.Join(repo, ".git")
-	for n := 1; n < maxIncludeDepth; n++ {
-		next := "chain" + strconv.Itoa(n+1) + ".cfg"
-		if n+1 == maxIncludeDepth {
-			next = "target.cfg"
-		}
-		writeFile(t, filepath.Join(gitDir, "chain"+strconv.Itoa(n)+".cfg"), "[include]\n\tpath = "+next+"\n")
-	}
-	writeFile(t, filepath.Join(gitDir, "target.cfg"), "[include]\n\tpath = deep.cfg\n")
-	writeFile(t, filepath.Join(gitDir, "deep.cfg"), "[hook \"deep\"]\n\tcommand = true\n")
-	git(t, repo, "config", "includeIf.gitdir:/nowhere/.path", "chain1.cfg")
-	git(t, repo, "config", "includeIf.onbranch:feature/**.path", "target.cfg")
-
-	got := disabledHookNames(Command(repo, "worktree", "add", "-b", "feature/x", "../x", "main").Args)
-	if !slices.Equal(got, []string{"deep"}) {
-		t.Fatalf("disabled hooks = %q, want [deep]", got)
-	}
-}
-
-// When hostgit cannot tell which file a relative include names, it cannot
-// know the hooks defined there, so the command fails without running.
-func TestCommandRefusesToRunWhenAnIncludeCannotBeLocated(t *testing.T) {
-	lookup := &hookLookup{baseErr: errors.New("no repository location")}
-	_, err := lookup.resolve(include{declaring: ".git/config", path: "agent.cfg"})
-	if err == nil {
-		t.Fatal("resolve of a relative include with no known base returned no error")
-	}
-	cmd := finish(exec.Command("git", "status"), t.TempDir(), err)
-	if runErr := cmd.Run(); !errors.Is(runErr, err) {
-		t.Fatalf("Run = %v, want the lookup error %v", runErr, err)
-	}
-	if cmd.Process != nil {
-		t.Fatal("the command started")
-	}
 }
 
 // disabledHookNames returns the hook names the --config-env options in args

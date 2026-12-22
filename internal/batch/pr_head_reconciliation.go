@@ -79,7 +79,7 @@ func reconcileWorktreeToPRHead(ctx context.Context, workDir, branch string, prNu
 		return currentHead, false, nil
 	}
 
-	status, err := runGitAt(ctx, workDir, "status", "--porcelain=v1", "--untracked-files=all")
+	status, err := runGitAt(ctx, workDir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return currentHead, false, fmt.Errorf("inspect worktree changes: %w", err)
 	}
