@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -353,9 +354,29 @@ func TestScaffold_SharedPackagesIncludeFonts(t *testing.T) {
 	}
 }
 
-// pinnedMiseInstall is the fail-fast mise install every preset renders.
-var pinnedMiseInstall = "RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=" + DefaultMISEVersion +
-	" MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version"
+// pinnedMiseInstall and pinnedRTKInstall are the verified installs of the
+// bundled releases every preset renders, spelled out in full: the text is what
+// the image build runs.
+const pinnedMiseInstall = `RUN case "$(dpkg --print-architecture)" in \
+      amd64) url=https://github.com/jdx/mise/releases/download/v2026.5.8/mise-v2026.5.8-linux-x64.tar.gz; sha256=19e56db5286f7fae879f13c43a6f2aa9bf80a959b3bfb71eff8ee001fe2532d6 ;; \
+      arm64) url=https://github.com/jdx/mise/releases/download/v2026.5.8/mise-v2026.5.8-linux-arm64.tar.gz; sha256=7759e0a149481b1e757653964aa04f72cd29c48f9aee0a44fe7f2bd1a027535e ;; \
+      *) echo "sandman: no mise build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL "$url" -o /tmp/mise.tar.gz && \
+    echo "$sha256  /tmp/mise.tar.gz" | sha256sum -c - && \
+    tar --no-same-owner --strip-components=2 -xzf /tmp/mise.tar.gz -C /usr/local/bin mise/bin/mise && \
+    rm -f /tmp/mise.tar.gz && \
+    /usr/local/bin/mise --version`
+
+const pinnedRTKInstall = `RUN case "$(dpkg --print-architecture)" in \
+      amd64) url=https://github.com/rtk-ai/rtk/releases/download/v1.3.0/rtk-x86_64-unknown-linux-musl.tar.gz; sha256=cdef84131115926a1a9c42aa4ec24cdadfac430d757f90424d3c07876aa83163 ;; \
+      arm64) url=https://github.com/rtk-ai/rtk/releases/download/v1.3.0/rtk-aarch64-unknown-linux-musl.tar.gz; sha256=82c3f2e3e60dc11f7e2c55656ca262fd52108ebe521f5cd3cae90c6a17691dc9 ;; \
+      *) echo "sandman: no rtk build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL "$url" -o /tmp/rtk.tar.gz && \
+    echo "$sha256  /tmp/rtk.tar.gz" | sha256sum -c - && \
+    tar --no-same-owner -xzf /tmp/rtk.tar.gz -C /usr/local/bin && \
+    rm -f /tmp/rtk.tar.gz`
 
 // A failed mise download must fail its own build step. Piping curl into sh
 // under Debian's dash exits 0 on an empty download, and the cached layer then
@@ -383,14 +404,17 @@ func TestScaffold_AllPresetsInstallMiseFailFast(t *testing.T) {
 			if !strings.Contains(content, pinnedMiseInstall+"\n") {
 				t.Fatalf("Dockerfile missing fail-fast mise install, got:\n%s", content)
 			}
-			for _, line := range strings.Split(content, "\n") {
-				if strings.HasPrefix(line, "RUN curl") && (strings.Contains(line, "| sh") || strings.Contains(line, "| bash")) {
-					t.Fatalf("Dockerfile pipes a download into a shell: %s", line)
+			for _, instruction := range dockerfileInstructions(content) {
+				if strings.Contains(instruction, "curl ") && pipedToShell.MatchString(instruction) {
+					t.Fatalf("Dockerfile pipes a download into a shell: %s", instruction)
 				}
 			}
 		})
 	}
 }
+
+// pipedToShell matches a pipe into sh or bash, but not into sha256sum.
+var pipedToShell = regexp.MustCompile(`\|\s*(ba)?sh(\s|$)`)
 
 func TestScaffold_AllPresetsIncludeRTK(t *testing.T) {
 	for _, preset := range []string{"generic", "go", "dotnet", "node", "python", "elixir"} {
@@ -408,8 +432,7 @@ func TestScaffold_AllPresetsIncludeRTK(t *testing.T) {
 				t.Fatalf("read Dockerfile: %v", err)
 			}
 			content := string(data)
-			want := "RUN curl -fsSL https://github.com/rtk-ai/rtk/releases/download/" + DefaultRTKVersion + "/rtk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin"
-			if !strings.Contains(content, want) {
+			if !strings.Contains(content, pinnedRTKInstall+"\n") {
 				t.Fatalf("Dockerfile missing RTK install, got:\n%s", content)
 			}
 		})
@@ -523,7 +546,7 @@ func TestScaffold_GenericPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "FROM debian:bookworm-slim") {
+	if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 	}
 	if !strings.Contains(content, "RUN npm install -g @opencode/cli@"+DefaultBuiltInAgentVersion("opencode")) {
@@ -1832,7 +1855,7 @@ func TestScaffold_AllAgentPresets_GenerateUsableFiles(t *testing.T) {
 			if want := agentInstallers[agent].InstallCommand(DefaultBuiltInAgentVersion(agent)); !strings.Contains(content, want) {
 				t.Fatalf("Dockerfile missing agent install %q, got:\n%s", want, content)
 			}
-			if !strings.Contains(content, "FROM debian:bookworm-slim") {
+			if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 				t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 			}
 			if !strings.Contains(content, pinnedMiseInstall) {
@@ -1929,13 +1952,13 @@ func TestScaffold_PythonPresetWritesPinnedDockerfile(t *testing.T) {
 	if !strings.Contains(content, "# sandman installed-agents: opencode") {
 		t.Fatalf("Dockerfile missing installed-agents metadata, got:\n%s", content)
 	}
-	if !strings.Contains(content, "FROM debian:bookworm-slim") {
+	if !strings.Contains(content, "\n# Base image: debian:bookworm-slim\nFROM debian@sha256:") {
 		t.Fatalf("Dockerfile missing Debian base image, got:\n%s", content)
 	}
 	if !strings.Contains(content, "mise use -g --pin python@") {
 		t.Fatalf("Dockerfile missing pinned python install, got:\n%s", content)
 	}
-	if !strings.Contains(content, "RUN pip3 install uv") {
+	if !strings.Contains(content, "RUN pip3 install uv=="+DefaultUVVersion+"\n") {
 		t.Fatalf("Dockerfile missing uv install, got:\n%s", content)
 	}
 	if !strings.Contains(content, "RUN ln -sf \"$(dirname \"$(mise which python3)\")/uv\" /usr/local/bin/uv") {
@@ -1995,7 +2018,7 @@ func TestScaffold_AllAgentPresets_GeneratePythonPresetFiles(t *testing.T) {
 			if !strings.Contains(content, "mise use -g --pin python@"+wantPythonVersion) {
 				t.Fatalf("Dockerfile missing pinned python install %q, got:\n%s", wantPythonVersion, content)
 			}
-			if !strings.Contains(content, "RUN pip3 install uv") {
+			if !strings.Contains(content, "RUN pip3 install uv=="+DefaultUVVersion+"\n") {
 				t.Fatalf("Dockerfile missing uv install, got:\n%s", content)
 			}
 		})
@@ -3116,7 +3139,7 @@ func TestScaffold_RenderRubyInstallCommand(t *testing.T) {
 	got := renderRubyInstallCommand("3.2.2")
 	for _, want := range []string{
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@3.2.2",
-		"RUN gem install bundler",
+		"RUN gem install bundler -v 4.1.2\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("renderRubyInstallCommand missing %q, got:\n%s", want, got)
@@ -3150,7 +3173,7 @@ func TestScaffold_JavaPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman build-tools: java",
 		"# sandman java-version: 21.0.2",
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		"RUN mise use -g --pin java@21.0.2",
 		pinnedMiseInstall,
 		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
@@ -3234,7 +3257,7 @@ func TestScaffold_ElixirPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman elixir-version: " + wantElixirVersion,
 		"# sandman erlang-version: " + wantOTP,
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		// Erlang/OTP compilation requires libncurses-dev; without it
 		// `mise use -g erlang` fails with "No curses library functions found".
 		"libncurses-dev",
@@ -3514,9 +3537,9 @@ func TestScaffold_RubyPresetWritesPinnedDockerfile(t *testing.T) {
 		"# sandman build-tools: ruby",
 		"# sandman ruby-version: " + wantRubyVersion,
 		"# sandman installed-agents: opencode",
-		"FROM debian:bookworm-slim",
+		"\n# Base image: debian:bookworm-slim\nFROM debian@sha256:",
 		"RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@" + wantRubyVersion,
-		"RUN gem install bundler",
+		"RUN gem install bundler -v 4.1.2\n",
 		pinnedMiseInstall,
 		"RUN npm install -g @opencode/cli@" + DefaultBuiltInAgentVersion("opencode"),
 	} {
@@ -3573,7 +3596,7 @@ func TestScaffold_RubyPresetAllAgentsGenerateFiles(t *testing.T) {
 			if !strings.Contains(content, "RUN MISE_RUBY_COMPILE=false mise use -g --pin ruby@"+wantRubyVersion) {
 				t.Errorf("Dockerfile missing pinned ruby install %q, got:\n%s", wantRubyVersion, content)
 			}
-			if !strings.Contains(content, "RUN gem install bundler") {
+			if !strings.Contains(content, "RUN gem install bundler -v 4.1.2\n") {
 				t.Errorf("Dockerfile missing bundler install, got:\n%s", content)
 			}
 		})
@@ -4037,5 +4060,8 @@ func TestMain(m *testing.M) {
 	productionAssetProbe := defaultAssetProbe
 	defaultAssetProbe = func(string) (bool, error) { return false, errors.New("test env: asset lookup unavailable") }
 	defer func() { defaultAssetProbe = productionAssetProbe }()
+	productionReleaseChecksums := defaultReleaseChecksums
+	defaultReleaseChecksums = func([]string) ([]string, error) { return nil, errors.New("test env: release lookup unavailable") }
+	defer func() { defaultReleaseChecksums = productionReleaseChecksums }()
 	m.Run()
 }

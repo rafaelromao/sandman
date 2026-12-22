@@ -60,10 +60,13 @@ expected "node"`. Language versions are resolved again too: pass
 `--tool-version` to keep a specific one.
 
 Alternatively, as the minimal upgrade of only RTK in a customized Dockerfile,
-update both the `# sandman rtk-version:` header and the RTK release URL to
-`v1.3.0` and leave everything else alone. Rebuild the image from the updated
-Dockerfile before using it; an existing image keeps its old binary. The generated
-download currently selects the x86_64 Linux musl archive.
+replace the `# sandman rtk-version:` header and the RTK install step with the ones
+from a new Dockerfile, then leave everything else alone. To get a new Dockerfile
+without touching yours, run `sandman init` in an empty directory. Rebuild the image
+from the updated Dockerfile before using it; an existing image keeps its old
+binary. The step picks the x86_64 or arm64 Linux musl archive to match the image
+and holds a checksum for each, so change the version, both URLs and both checksums
+together.
 
 ## Trusted CA certificates
 
@@ -76,7 +79,7 @@ sandman init --ca-cert none
 ```
 
 - **`<path>`** reads a PEM file holding one or more certificates. Each certificate is stored as `.sandman/certs/<fingerprint>.crt`.
-- **`auto`** probes the HTTPS hosts the image build downloads from (`mise.run`, `github.com`, `registry.npmjs.org`), honoring `HTTPS_PROXY`, and trusts any root that this host trusts but that is not a public root of the operating system. On macOS the public set is the system root keychain; on Linux it is the distro's Mozilla bundle. Without a public set, `auto` trusts a root only when every probed host shares it; that heuristic can pick a public root, so check the root it prints. It prints each captured root, or `no TLS interception detected` and leaves the trusted set unchanged. When this host cannot verify those hosts either, it fails and asks for `--ca-cert <path>`.
+- **`auto`** probes `mise.run`, `github.com` and `registry.npmjs.org` over HTTPS, honoring `HTTPS_PROXY`, and trusts any root that this host trusts but that is not a public root of the operating system. On macOS the public set is the system root keychain; on Linux it is the distro's Mozilla bundle. Without a public set, `auto` trusts a root only when every probed host shares it; that heuristic can pick a public root, so check the root it prints. It prints each captured root, or `no TLS interception detected` and leaves the trusted set unchanged. When this host cannot verify those hosts either, it fails and asks for `--ca-cert <path>`.
 - **`none`** removes every trusted certificate. It cannot be combined with other values.
 
 Paths and `auto` can be combined; together they replace the trusted set. The regenerated Dockerfile copies `.sandman/certs/` into the image, runs `update-ca-certificates` right after the `apt-get` step, and points `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, and `CURL_CA_BUNDLE` at the system bundle so curl, mise, npm, Python, and the agent CLIs all trust it. A `# sandman ca-certs:` header records the fingerprints; a run fails before building when `.sandman/certs/` no longer matches it, asking you to rerun `sandman init`.
@@ -99,7 +102,30 @@ The `build_tools` config value controls the toolchain installed into the scaffol
 | `rust` | Rust/Cargo projects | Rust via mise |
 | `java` | Maven/Gradle projects | Java via mise |
 
-Every preset starts from `debian:bookworm-slim` and includes the shared baseline packages: bash, build tools, certificates, curl, file, `fontconfig`, `fonts-liberation`, `gh`, git, jq, Node/npm, OpenSSH client, Python/pip, ripgrep, unzip, xz-utils, and yq.
+Every preset starts from `debian:bookworm-slim`, pinned by digest with the tag in a comment above `FROM`, and includes the shared baseline packages: bash, build tools, certificates, curl, file, `fontconfig`, `fonts-liberation`, `gh`, git, jq, Node/npm, OpenSSH client, Python/pip, ripgrep, unzip, xz-utils, and yq.
+
+### Pinned and verified downloads
+
+The Dockerfile names exact versions, and checks what it downloads outside a
+package manager:
+
+- **mise, RTK and PMD** (`java` preset): the release archive is downloaded to a
+  file and checked against a SHA-256 in the Dockerfile before it is unpacked. mise
+  and RTK have one checksum for amd64 and one for arm64, chosen by the image's
+  architecture. A mismatch, a failed download or any other architecture stops the
+  build at that step. Sandman records the checksums of the versions it bundles;
+  for a [host version](#host-versions), `init` reads them from GitHub and writes
+  them into the Dockerfile. If you edit one of these versions by hand, change its
+  URLs and checksums too.
+- **uv** (`python` preset) and **Bundler** (`ruby` preset) are installed at an
+  exact version. Bundler's depends on the Ruby version, because Bundler 4 needs
+  Ruby 3.2 or later.
+- **The base image** is pinned by its multi-architecture digest, so a rebuild
+  starts from the same image until you change the digest. `apt-get` still installs
+  Debian's current packages.
+
+The `elixir` preset installs Hex and Rebar with `mix local.hex` and
+`mix local.rebar`, which choose the release for the installed Elixir.
 
 ## Auto-detection
 
@@ -180,11 +206,11 @@ the resulting image.
 | Rust | Yes | 1.31 or later |
 | .NET SDK | Yes | 6.0 or later |
 | Elixir and OTP | Yes | the pair passes the [Elixir and OTP](#elixir-and-otp) checks |
-| RTK | Yes | supports `rtk hook opencode`, is 1.3.0 or later, and its Linux archive is [confirmed to exist](#confirming-a-release-exists) |
-| mise | Yes | not older than the bundled mise |
+| RTK | Yes | supports `rtk hook opencode`, is 1.3.0 or later, and its [checksums are published](#confirming-a-release) |
+| mise | Yes | not older than the bundled mise, and its [checksums are published](#confirming-a-release) |
 | OpenCode | Yes | an OpenCode v2 host pins its version; an unsupported major fails `init`, and an OpenCode v1 host only warns and uses the fallback pin (see [OpenCode](agent-compatibility.md#opencode)) |
 | Claude Code | Yes | major version 2, 2.1.277 or later |
-| Analyzers | Patch releases | on the bundled major/minor line; see [Analyzers](#analyzers) |
+| Analyzers | Patch releases | on the bundled major/minor line, and for PMD its [checksums are published](#confirming-a-release); see [Analyzers](#analyzers) |
 | Python, Ruby, Java | No | never; see [Python, Ruby and Java](#python-ruby-and-java) |
 
 Why each floor exists:
@@ -225,30 +251,28 @@ hold:
 A distribution's Erlang (Ubuntu 22.04 ships OTP 24, Debian 12 OTP 25) is
 therefore not offered; a matching major version alone is never enough.
 
-### Confirming a release exists
+### Confirming a release
 
-RTK and the Elixir/OTP pair are used only when the release they depend on is
-confirmed to exist, because a version that runs on the host may have no
-published build for the image. For RTK that is the Linux archive
-(`rtk-x86_64-unknown-linux-musl.tar.gz` for that release); a release without it
-keeps the bundled pin.
+A version that runs on the host may have no published build for the image, so
+`init` looks these up before it uses them:
 
-Each lookup is one bounded request (5 seconds, redirects not followed, no
-archive downloaded) to `github.com` or `builds.hex.pm`, and only the answer a
-published asset really gets confirms it:
+- **mise, RTK and PMD.** `init` reads the release from GitHub's API
+  (`api.github.com`, without signing in) and needs a SHA-256 for every file the
+  Dockerfile downloads: the amd64 and the arm64 archive for mise and RTK, the zip
+  for PMD. It writes those checksums into the Dockerfile, so the build checks a
+  host version the same way as a bundled one.
+- **Elixir and OTP.** `init` reads the build catalogs of `builds.hex.pm` and needs
+  a record with a SHA-256 for both.
 
-- From GitHub, a `HEAD` answered by a redirect to its release storage (an
-  `https` URL on `githubusercontent.com` under `/github-production-release-asset`).
-- From `builds.hex.pm`, a `GET` of the build catalog (at most 4 MiB) that
-  contains the record with a SHA-256 checksum.
+Each lookup is one bounded request (5 seconds, at most 4 MiB, redirects not
+followed, no archive downloaded). A missing release or checksum, a redirect, an
+HTML page, any status other than `200` and a timeout all mean "not confirmed", and
+`init` keeps the bundled pin. So does a machine that is offline, or one that has
+used up GitHub's 60 unauthenticated API requests an hour, which machines behind
+the same address share. If the host version equals the bundled pin, no lookup
+happens.
 
-A `404`, a login redirect, a `304`, an HTML page, a record without a checksum,
-any other status, a timeout and a host without a rule are all "not confirmed".
-If the host version equals the bundled pin, no lookup happens. When a lookup
-fails, for example offline, the version cannot be confirmed and `init` keeps the
-bundled pin.
-
-mise, OpenCode, Claude Code and the analyzers are not looked up: `init` pins them
+OpenCode, Claude Code and the other analyzers are not looked up: `init` pins them
 from what the tool reports, so a host build that was never released is not
 detected.
 

@@ -336,7 +336,7 @@ func TestOnlyThePythonRecipeIsOfferedTheBuildSecret(t *testing.T) {
 	s := &Scaffolder{}
 	for _, preset := range KnownBuildToolsPresets {
 		t.Run(preset, func(t *testing.T) {
-			p := BuildToolsPreset{Name: preset, BaseImage: "debian:bookworm-slim", SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
+			p := BuildToolsPreset{Name: preset, BaseImage: bookwormSlimTag, BaseDigest: bookwormSlimDigest, SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
 			recipe := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: DefaultBuiltInAgentVersion("opencode")}}, "1.26.3", "10.0.100", "24.2.0", "3.13.3", "1.20.2-otp-29", "29", "3.4.5", "1.96.1", "21.0.2", nil)
 			path := filepath.Join(t.TempDir(), "Dockerfile")
 			if err := os.WriteFile(path, []byte(recipe), 0644); err != nil {
