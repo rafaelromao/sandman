@@ -12,12 +12,16 @@ from publication_candidate import candidate
 from publication_finalize import verify
 from publication_gate import validate
 
-# Python drops assert statements under -O, and a gate must refuse there too.
+# Python drops assert statements under -O. These scripts must refuse there too.
 INTERPRETER_FLAGS = ((), ('-O',))
 
 
 def run_script(name, flags, inputs, cwd=None):
-    """Run a script as the release workflow does. It sees only the given release inputs, not CI's own."""
+    """Run a script with the given interpreter flags and release inputs.
+
+    CI sets most of the same variables, so the inherited ones are removed first. So is
+    PYTHONOPTIMIZE, which would turn the run without flags into an optimized one.
+    """
     inherited = {key: value for key, value in os.environ.items()
                  if not key.startswith(('GITHUB_', 'RELEASE_', 'NEEDS_JSON', 'PYTHONOPTIMIZE'))}
     return subprocess.run([sys.executable, *flags, str(Path(__file__).with_name(name))],
@@ -40,11 +44,12 @@ class PublicationTests(unittest.TestCase):
         self.needs['candidate']['outputs'] = dict(sha='a' * 40, tag='v1.0.0-rc.7')
 
     def assert_refused(self, result, error):
-        self.assertNotEqual(result.returncode, 0, 'the gate accepted the input')
+        self.assertNotEqual(result.returncode, 0, 'the script accepted the input')
         self.assertEqual(result.stderr.splitlines()[-1], error)
 
-    def run_gate(self, flags, context, needs):
-        inputs = dict(changed(self.context, context), NEEDS_JSON=json.dumps(changed(self.needs, needs)))
+    def run_gate(self, flags, context_changes, needs_changes):
+        inputs = dict(changed(self.context, context_changes),
+                      NEEDS_JSON=json.dumps(changed(self.needs, needs_changes)))
         return run_script('publication_gate.py', flags, inputs)
 
     def test_gate_accepts_validated_events(self):
@@ -54,7 +59,9 @@ class PublicationTests(unittest.TestCase):
                     result = self.run_gate(flags, dict(GITHUB_EVENT_NAME=event), {})
                     self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_gate_refuses_each_condition_on_its_own(self):
+    def test_gate_refuses_when_any_single_condition_fails(self):
+        # Each input breaks one condition and is consistent otherwise, so that no other
+        # check can refuse it.
         cases = (
             ('ValueError: incomplete validation', {}, dict(regression=dict(result='failure'))),
             ('ValueError: invalid SHA', dict(GITHUB_SHA='A' * 40, GITHUB_WORKFLOW_SHA='A' * 40),
@@ -64,8 +71,6 @@ class PublicationTests(unittest.TestCase):
             ('ValueError: invalid event', dict(GITHUB_EVENT_NAME='pull_request'), {}),
             ('ValueError: invalid provenance', dict(GITHUB_WORKFLOW_REF='spoofed-status'), {}),
             ('ValueError: stale workflow source', dict(GITHUB_WORKFLOW_SHA='b' * 40), {}),
-            ('ValueError: missing validation', {}, dict(quality=None)),
-            ('ValueError: missing validation', {}, dict(regression=None)),
             ('ValueError: missing validation', {}, dict(native=None)),
             ('ValueError: missing validation', {}, dict(unknown=dict(result='success'))),
             ('ValueError: source mismatch', {},
@@ -89,11 +94,6 @@ class PublicationTests(unittest.TestCase):
                 with self.subTest(error=error, context=context, needs=needs, flags=flags):
                     self.assert_refused(self.run_gate(flags, context, needs), error)
 
-    def test_validated_path(self):
-        validate(self.needs, self.context)
-        self.context['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
-        validate(self.needs, self.context)
-
     def test_incomplete_jobs(self):
         for name in self.needs:
             for state in ('failure', 'cancelled', 'skipped', '', 'in_progress'):
@@ -106,23 +106,6 @@ class PublicationTests(unittest.TestCase):
             del needs[name]
             with self.assertRaisesRegex(ValueError, '^missing validation$'):
                 validate(needs, self.context)
-
-    def test_mismatched_source(self):
-        self.needs['candidate']['outputs']['sha'] = 'b' * 40
-        with self.assertRaisesRegex(ValueError, '^source mismatch$'):
-            validate(self.needs, self.context)
-
-    def test_stale_and_invalid_provenance(self):
-        for key, value, message in (
-            ('GITHUB_WORKFLOW_SHA', 'b' * 40, 'stale workflow source'),
-            ('GITHUB_WORKFLOW_REF', 'spoofed-status', 'invalid provenance'),
-            ('GITHUB_EVENT_NAME', 'pull_request', 'invalid event'),
-            ('GITHUB_REF', 'refs/heads/release-please--branches--main', 'invalid ref'),
-            ('GITHUB_REPOSITORY', 'attacker/sandman', 'invalid repository'),
-        ):
-            context = dict(self.context, **{key: value})
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f'^{message}$'):
-                validate(self.needs, context)
 
     def test_candidate(self):
         self.assertEqual(candidate({'.': '1.0.0-rc.7'}, {'.': '1.0.0-rc.6'}), 'v1.0.0-rc.7')
@@ -153,7 +136,7 @@ class PublicationTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(output, f'tag={tag}\nsha={"a" * 40}\n')
 
-    def test_candidate_refuses_each_condition_on_its_own(self):
+    def test_candidate_refuses_when_any_single_condition_fails(self):
         source = dict(GITHUB_SHA='a' * 40)
         for error, inputs, version in (
             ('ValueError: checkout does not match GITHUB_SHA', dict(GITHUB_SHA='b' * 40), '1.0.0-rc.7'),
@@ -251,11 +234,13 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls[-1], 'release edit v1.0.0-rc.7 --draft=false --prerelease=true')
 
-    def test_finalization_refuses_each_condition_on_its_own(self):
+    def test_finalization_refuses_when_any_single_condition_fails(self):
         built = self.release_assets(b'built')
         signed = built['checksums.txt']
         first = signed.splitlines(keepends=True)[0]
         repeated, shortened = signed + first, signed.replace(first, b'')
+        # Unless the signature is the point, the signed file matches the draft, so that no
+        # other check can refuse it.
         for error, signed_file, changes in (
             ('ValueError: duplicate checksum', repeated, {'checksums.txt': repeated}),
             ('ValueError: incomplete artifacts', shortened, {'checksums.txt': shortened}),
