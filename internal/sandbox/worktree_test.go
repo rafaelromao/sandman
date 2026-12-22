@@ -1047,7 +1047,10 @@ func TestWorktreeSandbox_ExecInteractive_IsProcessGroupLeader(t *testing.T) {
 	})
 
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	command := fmt.Sprintf("echo $$ > %s; sleep 30", shellenv.Quote(pidFile))
+	// Publish the readiness marker only after the PID has been written.
+	// Opening the final path for redirection can expose an empty file.
+	pendingPIDFile := shellenv.Quote(pidFile + ".tmp")
+	command := fmt.Sprintf("echo $$ > %s && mv %s %s && sleep 30", pendingPIDFile, pendingPIDFile, shellenv.Quote(pidFile))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
