@@ -127,6 +127,20 @@ Manual fallback, for a hand-maintained Dockerfile:
 - A `.dockerignore` or `.containerignore` that excludes `.sandman/` breaks both the manual `COPY` and `--ca-cert`.
 - To run without the image while you fix it, use a worktree run, which uses the agent CLI installed on the host: `sandman run <issue> --sandbox worktree`. The `claude` preset also needs `--dangerously-skip-permissions` there; see [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
 
+## Podman builds the sandbox image for the wrong architecture
+
+Symptom: the build prints `WARNING: image platform (linux/amd64) does not match the expected platform (linux/arm64)` (or the reverse), and the image is very slow or its tools crash, for example with `fatal error: lfstack.push`.
+
+Cause: `.sandman/Dockerfile` pins the base image by a digest that covers every architecture. When Podman has already stored that base image for another architecture, for example after a `podman build --platform linux/amd64` of any project based on it, it can pick the stored one although it does not match this machine.
+
+First thing to try: name this machine's platform in the `FROM` line of `.sandman/Dockerfile`. The next run rebuilds the image:
+
+```dockerfile
+FROM --platform=linux/arm64 debian@sha256:<digest already in the file>
+```
+
+`sandman init` regenerates `.sandman/Dockerfile`, so re-apply this after a re-init. Removing the stored image of the other architecture with `podman rmi <image id>` also works; `podman images --digests` lists both with the same digest.
+
 ## `sandman init` pinned a different version than the one on this machine
 
 Symptom: the generated `.sandman/Dockerfile` pins a bundled version, such as `# sandman rtk-version: v1.3.0` or an older `# sandman node-version:`, although another version is installed on this machine, and the interactive picker does not offer `host`.
