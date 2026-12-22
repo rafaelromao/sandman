@@ -168,7 +168,7 @@ func TestInstallScriptRequiresAMatchingChecksum(t *testing.T) {
 			f.remove("download/v1.2.3/checksums.txt")
 		}, "could not download checksums.txt"},
 		{"no checksum tool", func(f *installerFixture) {
-			f.limitPathTo("cat", "grep", "rm", "sh", "tee")
+			f.limitPathTo("cat", "grep", "rm", "tee")
 		}, "sha256sum or shasum is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,8 +217,8 @@ func TestInstallScriptCutShortRunsNothing(t *testing.T) {
 
 	var cuts []int
 	for index := range complete {
-		// A cut inside an earlier line leaves an unfinished function, as a cut
-		// at its end does. The last line is where the installer starts.
+		// A cut inside an earlier line leaves an unfinished function or, between
+		// functions, part of a name. The last line is where the installer starts.
 		if index >= lastLine || complete[index] == '\n' {
 			cuts = append(cuts, index)
 		}
@@ -291,7 +291,7 @@ func TestInstallScriptAcceptsReleaseTags(t *testing.T) {
 	if gate := `re.fullmatch(r'v\d+\.\d+\.\d+(?:-rc\.\d+)?', `; !strings.Contains(readRepositoryFile(t, "publication_gate.py"), gate) {
 		t.Errorf("publication_gate.py no longer checks release tags with %s", gate)
 	}
-	// The first three are the published tags.
+	// The first three were published before the installer checked versions.
 	for _, tag := range []string{"v1.0.0-rc.1", "v1.0.0-rc.2", "v1.0.0-rc.3", "v1.0.0-rc.12", "v1.0.0", "v10.20.30"} {
 		t.Run(tag, func(t *testing.T) {
 			fixture := newInstallerFixture(t)
@@ -346,7 +346,8 @@ func TestInstallScriptRefusesVersionsThatAreNotReleaseTags(t *testing.T) {
 
 // installerFixture runs install.sh the way the documentation does, piped into
 // sh, against releases on disk. It replaces curl and uname, so a run needs no
-// network and always sees Linux on amd64, and it records the commands that run.
+// network and always sees Linux on amd64. It records each use of curl, uname,
+// mktemp, tar, mkdir and install.
 type installerFixture struct {
 	t          *testing.T
 	root       string
