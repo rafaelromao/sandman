@@ -203,9 +203,17 @@ func (s *ContainerSandbox) newAgentPGIDFile() string {
 // group every agent process inherits. The runtime must run it directly:
 // nested in another `sh -c`, dash and busybox fork it, and the child's $$
 // names no group, so an abort would leave the agent running.
-func (s *ContainerSandbox) agentExecArgs(pgidFile, guardDir, command string) []string {
+//
+// environ holds NAME=value entries of the runtime CLI's own environment. Only
+// their names become arguments (`--env NAME`): the CLI resolves the values.
+func (s *ContainerSandbox) agentExecArgs(pgidFile, guardDir, command string, environ []string) []string {
 	script := "echo $$ > " + shellenv.Quote(pgidFile) + "; " + guardedAgentShellCommand(guardDir)
-	return []string{"exec", "-it", "-w", s.containerWorkDir(), s.container.ID(), "sh", "-c", script, "_", command}
+	args := []string{"exec", "-it"}
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		args = append(args, "--env", name)
+	}
+	return append(args, "-w", s.containerWorkDir(), s.container.ID(), "sh", "-c", script, "_", command)
 }
 
 // Exec runs a command inside the container, writing stdout and stderr to the given writers.
@@ -215,6 +223,11 @@ func (s *ContainerSandbox) Exec(ctx context.Context, command string, stdout, std
 
 // ExecWithStart notifies the caller once the local launcher has spawned.
 func (s *ContainerSandbox) ExecWithStart(ctx context.Context, command string, stdout, stderr io.Writer, started func()) error {
+	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, started)
+}
+
+// ExecWithEnv runs command inside the container with env; see EnvExecutor.
+func (s *ContainerSandbox) ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, started func()) error {
 	// Gate checks may restore host-visible worktree paths between retries.
 	// Reapply container paths before every command so a later agent attempt
 	// still resolves the worktree's .git pointer inside the container.
@@ -225,8 +238,13 @@ func (s *ContainerSandbox) ExecWithStart(ctx context.Context, command string, st
 	if err != nil {
 		return fmt.Errorf("%w: prepare agent Git guard: %w", ErrExecNotStarted, err)
 	}
+	command, environ, err := shellenv.Forward(env, command)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrExecNotStarted, err)
+	}
 	pgidFile := s.newAgentPGIDFile()
-	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command)...)
+	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command, environ)...)
+	cmd.Env = append(cmd.Environ(), environ...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -239,7 +257,9 @@ func (s *ContainerSandbox) ExecWithStart(ctx context.Context, command string, st
 	}
 	s.cmd = cmd
 	s.processWrapper = newProcessWrapper(cmd)
-	started()
+	if started != nil {
+		started()
+	}
 
 	// Capture KillAgentFn by value to avoid a race with test teardown that
 	// restores the global after the test function returns but while the
@@ -268,7 +288,7 @@ func (s *ContainerSandbox) ExecInteractive(ctx context.Context, command string) 
 		return fmt.Errorf("prepare agent Git guard: %w", err)
 	}
 	pgidFile := s.newAgentPGIDFile()
-	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command)...)
+	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command, nil)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

@@ -26,4 +26,7 @@ type EnvExecutor interface {
 	ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, started func()) error
 }
 
-var _ EnvExecutor = (*WorktreeSandbox)(nil)
+var (
+	_ EnvExecutor = (*WorktreeSandbox)(nil)
+	_ EnvExecutor = (*ContainerSandbox)(nil)
+)
