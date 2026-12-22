@@ -12,12 +12,16 @@ def verify(directory, version):
     entries = {}
     for line in (directory / 'checksums.txt').read_text().splitlines():
         digest, filename = line.split()
-        assert filename not in entries, 'duplicate checksum'
+        if filename in entries:
+            raise ValueError('duplicate checksum')
         entries[filename] = digest
-    assert set(entries) == expected, 'incomplete artifacts'
-    assert {p.name for p in directory.iterdir()} == expected | {'checksums.txt'}, 'unexpected assets'
+    if set(entries) != expected:
+        raise ValueError('incomplete artifacts')
+    if {p.name for p in directory.iterdir()} != expected | {'checksums.txt'}:
+        raise ValueError('unexpected assets')
     for name, digest in entries.items():
-        assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, 'invalid checksum'
+        if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
+            raise ValueError('invalid checksum')
 
 
 if __name__ == '__main__':
@@ -27,5 +31,6 @@ if __name__ == '__main__':
         verify(Path(temporary), tag.removeprefix('v'))
         # The publish job signed dist/. An identical checksum file, which pins every
         # archive, means that each published asset has provenance.
-        assert (Path(temporary) / 'checksums.txt').read_bytes() == Path('dist/checksums.txt').read_bytes(), 'unsigned checksums'
+        if (Path(temporary) / 'checksums.txt').read_bytes() != Path('dist/checksums.txt').read_bytes():
+            raise ValueError('unsigned checksums')
     subprocess.run(['gh', 'release', 'edit', tag, '--draft=false', '--prerelease=' + str('-rc.' in tag).lower()], check=True)
