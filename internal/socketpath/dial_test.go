@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -158,5 +159,42 @@ func TestDial_ReportsMissingDaemonAsConnectionFailure(t *testing.T) {
 		if _, err := Dial(context.Background(), target, time.Second); err == nil || errors.Is(err, ErrUntrustedPeer) {
 			t.Fatalf("Dial(%q) error = %v, want a connection failure", target, err)
 		}
+	}
+}
+
+// The per-user directory of a root client is not the one of the user whose
+// repository it works in, so it also looks where that user's daemon binds.
+func TestClientPath_RootFindsDaemonOfTheRunFolderOwner(t *testing.T) {
+	owner := os.Geteuid()
+	if owner == 0 {
+		t.Skip("needs a run folder that does not belong to root")
+	}
+	cases := map[string]func(logical string) string{
+		"current release": func(logical string) string { return addressFor(owner, logical) },
+		"older release":   olderAddress,
+	}
+	for name, addressOf := range cases {
+		t.Run(name, func(t *testing.T) {
+			shared := useSharedDir(t)
+			runDir := filepath.Join(shared, strings.Repeat("long-path-segment-", 6))
+			if err := os.Mkdir(runDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			logical := filepath.Join(runDir, "batch.sock")
+			address := addressOf(logical)
+			if err := os.MkdirAll(filepath.Dir(address), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			listenAt(t, address)
+
+			runAs(t, 0)
+			if got := ClientPath(logical); got != address {
+				t.Errorf("ClientPath() as root = %q, want %q", got, address)
+			}
+			runAs(t, owner+1)
+			if got := ClientPath(logical); got != Path(logical) {
+				t.Errorf("ClientPath() as another user = %q, want its own address %q", got, Path(logical))
+			}
+		})
 	}
 }

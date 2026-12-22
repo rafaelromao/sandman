@@ -71,23 +71,52 @@ func checkPeer(address string, conn *net.UnixConn) error {
 }
 
 // ClientPath returns the address where a client reaches the daemon socket for
-// a logical path. That is the address Path returns, except while the daemon
-// that answers was started by an older release: those bound long paths directly
-// in the shared directory, and such a daemon keeps running through an upgrade.
-// A stale or foreign entry at either address never hides a daemon that answers
-// at the other.
+// a logical path: the address Path returns, unless a daemon answers only
+// elsewhere. For a long path that happens in two cases:
 //
-// The older address can go once no supported release binds it.
+//   - An older release started the daemon. Those bound long paths directly in
+//     the shared directory, and such a daemon keeps running through an upgrade.
+//     This case can go once no supported release binds that address.
+//   - The client is root and the daemon belongs to the owner of the run folder,
+//     whose per-user directory is another one.
+//
+// Either way the socket must belong to a user whose daemon is expected. A
+// stale or foreign entry at one address never hides a daemon that answers at
+// another.
 func ClientPath(logicalPath string) string {
 	address := Path(logicalPath)
 	if address == logicalPath {
 		return address
 	}
-	older := olderAddress(logicalPath)
-	if !isSocketOf(effectiveUID(), older) || answers(address) || !answers(older) {
+	var others []string
+	for _, uid := range daemonUsers(logicalPath) {
+		for _, other := range []string{addressFor(uid, logicalPath), olderAddress(logicalPath)} {
+			if other != address && isSocketOf(uid, other) {
+				others = append(others, other)
+			}
+		}
+	}
+	if len(others) == 0 || answers(address) {
 		return address
 	}
-	return older
+	for _, other := range others {
+		if answers(other) {
+			return other
+		}
+	}
+	return address
+}
+
+// daemonUsers returns the users whose daemon may serve a logical path: the
+// current user and, for root, the owner of the folder the path is in.
+func daemonUsers(logicalPath string) []int {
+	users := []int{effectiveUID()}
+	if users[0] == 0 {
+		if info, err := os.Stat(filepath.Dir(logicalPath)); err == nil && ownerUID(info) > 0 {
+			users = append(users, ownerUID(info))
+		}
+	}
+	return users
 }
 
 // olderAddress is where releases without per-user directories bound a long
