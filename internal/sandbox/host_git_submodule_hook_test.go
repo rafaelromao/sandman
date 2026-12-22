@@ -154,6 +154,8 @@ func TestSyncBaseBranchLeavesBaseWithAMergeAutostashAndWarns(t *testing.T) {
 	commitGitFile(t, seedDir, "tracked.txt", "after\n", "update tracked file")
 	runGit(t, seedDir, "push", "origin", "main")
 	before := strings.TrimSpace(runGit(t, localDir, "rev-parse", "HEAD"))
+	runGit(t, localDir, "config", "user.email", "test@test.com")
+	runGit(t, localDir, "config", "user.name", "Test")
 	index := strings.TrimSpace(runGit(t, localDir, "commit-tree", "-p", "HEAD", "-m", "index", "HEAD^{tree}"))
 	stash := strings.TrimSpace(runGit(t, localDir, "commit-tree", "-p", "HEAD", "-p", index, "-m", "autostash", "HEAD^{tree}"))
 	leaveAutostash := func() {

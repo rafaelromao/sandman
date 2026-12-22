@@ -354,6 +354,7 @@ func newSubmoduleFixture(t *testing.T) submoduleFixture {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	writeFile(t, filepath.Join(home, ".gitconfig"), "[protocol \"file\"]\n\tallow = always\n[user]\n\temail = t@example.invalid\n\tname = t\n")
 	upstreamSub := t.TempDir()
 	git(t, upstreamSub, "init", "-q", "-b", "main")
