@@ -42,6 +42,14 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 - Confirm `keychain_auth: false` on the active agent preset. **Keychain auth is explicitly rejected in container mode** — see [Agent Compatibility > Container auth model](../usage/agent-compatibility.md#container-auth-model).
 - `scaffold metadata drift: Dockerfile installed-agents [...] does not include agent "claude"` means the run's agent is not installed in the image. Re-run `sandman init --install-agents opencode,claude` (list every agent the image should install), or add the agent's install line and list it in the `# sandman installed-agents:` header (see [Scaffolding > Agents in the image](../usage/scaffolding.md#agents-in-the-image)).
 
+## A run stops with `SANDMAN_AGENT_ENV_…: parameter not set`
+
+The agent never started. The run log shows this line from the shell, with the name of one of the agent's variables after `SANDMAN_AGENT_ENV_`; some shells print `parameter null or not set`.
+
+Sandman passes the variables of an agent, those in `agents.<preset>.env` and those the preset sets itself, through the process environment, and to a container by name only. Something between Sandman and the agent removed them, usually a `docker` or `podman` wrapper that clears its environment, such as a script that calls `sudo docker`.
+
+Let the wrapper keep the variables whose names start with `SANDMAN_AGENT_ENV_`, or make the container runtime work without the wrapper. See [Container mode refuses to start](#container-mode-refuses-to-start) for the runtime checks.
+
 ## Claude Code runs fail in containers
 
 - `--dangerously-skip-permissions cannot be used with root/sudo privileges`: podman runs the agent as root. The `claude` preset exports `IS_SANDBOX=1` for this check; if your Claude Code version still refuses, switch to the pre-approved-tools command in [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
