@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +111,46 @@ class PublicationTests(unittest.TestCase):
             (directory / names[0]).unlink()
             with self.assertRaises(AssertionError):
                 verify(directory, '1.0.0')
+
+    def finalize(self, tmp, signed, published):
+        """Run finalization over a draft whose assets are the given files."""
+        workspace, draft = Path(tmp) / 'workspace', Path(tmp) / 'draft'
+        (workspace / 'dist').mkdir(parents=True)
+        draft.mkdir()
+        (workspace / 'dist' / 'checksums.txt').write_bytes(signed)
+        for name, content in published.items():
+            (draft / name).write_bytes(content)
+        gh = Path(tmp) / 'gh'
+        gh.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$1 $2" in\n"release download") cp "$DRAFT"/* "$5";;\nesac\n')
+        gh.chmod(0o755)
+        calls = Path(tmp) / 'calls'
+        environment = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], RELEASE_TAG='v1.0.0-rc.7',
+                           DRAFT=str(draft), CALLS=str(calls))
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name('publication_finalize.py'))],
+                                cwd=workspace, env=environment, capture_output=True, text=True)
+        return result, calls.read_text().splitlines()
+
+    @staticmethod
+    def release_assets(content):
+        """Four archives and the checksum file that matches them."""
+        assets = {f'sandman_1.0.0-rc.7_{platform}.tar.gz': content for platform in
+                  ('linux_amd64', 'linux_arm64', 'darwin_amd64', 'darwin_arm64')}
+        digest = hashlib.sha256(content).hexdigest()
+        return dict(assets, **{'checksums.txt': ''.join(f'{digest}  {name}\n' for name in assets).encode()})
+
+    def test_finalization_publishes_only_the_signed_checksums(self):
+        built = self.release_assets(b'built')
+        publish = 'release edit v1.0.0-rc.7 --draft=false --prerelease=true'
+        with self.subTest('signed'), tempfile.TemporaryDirectory() as tmp:
+            result, calls = self.finalize(tmp, built['checksums.txt'], built)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls[-1], publish)
+        # Replaced assets that still match each other were never signed.
+        with self.subTest('replaced'), tempfile.TemporaryDirectory() as tmp:
+            result, calls = self.finalize(tmp, built['checksums.txt'], self.release_assets(b'replaced'))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unsigned checksums', result.stderr)
+            self.assertNotIn(publish, calls)
 
 
 if __name__ == '__main__':
