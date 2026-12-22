@@ -27,11 +27,11 @@ Each batch has two socket types:
 
 The daemon creates one command server (`run.sock`) **per AgentRun** inside each run folder. The command server dispatches to the orchestrator's per-issue cancel API, which maps an external abort request to a specific `AgentRun`.
 
-`RunSocketPath()` (`internal/daemon/runfs.go:240`) returns the effective per-run socket path — the logical path verbatim for short paths, and a deterministic short `/tmp` filesystem path (`/tmp/sandman-<hash>.sock`) when the logical path exceeds the host `sun_path` limit. External tools must use `RunSocketPath()` rather than computing the path themselves; the resolver is the single source of truth on every host (issue #2441).
+`RunSocketPath()` (`internal/daemon/runfs.go:240`) returns the effective per-run socket path — the logical path verbatim for short paths, and a deterministic short path in the current user's private socket directory (`/tmp/sandman-<uid>/<hash>.sock`, issue #3159) when the logical path exceeds the host `sun_path` limit. While a daemon that an older release started still answers at that release's address, `/tmp/sandman-<hash>.sock`, it returns that one. External tools must use `RunSocketPath()` rather than computing the path themselves; the resolver is the single source of truth on every host (issue #2441).
 
 ### Why per-run sockets
 
-**External abort tools address runs by path.** An external tool (e.g., a human operator or automation script) that wants to abort a specific AgentRun without affecting siblings needs a stable, path-based handle. With `run.sock` inside each run folder, the tool connects to the path returned by `RunSocketPath()` — for short repos the path is `<batch>/runs/<runID>/run.sock`; for long repos it is the deterministic short `/tmp` filesystem path. The address encodes the run identity and is the same on every host.
+**External abort tools address runs by path.** An external tool (e.g., a human operator or automation script) that wants to abort a specific AgentRun without affecting siblings needs a stable, path-based handle. With `run.sock` inside each run folder, the tool connects to the path returned by `RunSocketPath()` — for short repos the path is `<batch>/runs/<runID>/run.sock`; for long repos it is the deterministic short `/tmp` filesystem path. The address encodes the run identity and, for long repos, the user who runs Sandman. The rule is the same on every host.
 
 **One command server per AgentRun.** The command server is created per-AgentRun inside its run folder and dispatches to the orchestrator's per-issue cancel API (the `IssueCommander` seam), which maps an external cancel to a single `AgentRun`.
 
@@ -53,7 +53,7 @@ The `run.sock` accepts JSON command requests. The first supported command is:
 {"action": "abort", "issue": <issue-number>}
 ```
 
-Each `CommandServer` (one per AgentRun, bound at the path returned by `CommandSocketPath()`) dispatches this to the `IssueCommander` interface on the orchestrator, which cancels the context for that specific `AgentRun` without affecting siblings. For typical repos `CommandSocketPath()` returns `<batch>/runs/<runID>/run.sock`; when the logical path exceeds the host `sun_path` limit, the resolver returns a deterministic short `/tmp` filesystem path derived from the full logical path. Every consumer (bind, dial, `os.Stat`, liveness probes, attach, portal discovery) sees the same effective path on every host — there is no platform-specific fallback (issue #2441).
+Each `CommandServer` (one per AgentRun, bound at the path returned by `CommandSocketPath()`) dispatches this to the `IssueCommander` interface on the orchestrator, which cancels the context for that specific `AgentRun` without affecting siblings. For typical repos `CommandSocketPath()` returns `<batch>/runs/<runID>/run.sock`; when the logical path exceeds the host `sun_path` limit, the resolver returns a deterministic short path under `/tmp`, derived from the user id and the full logical path. Every consumer (bind, dial, `os.Stat`, liveness probes, attach, portal discovery) sees the same effective path on every host — there is no platform-specific fallback (issue #2441).
 
 ### Schema changes
 

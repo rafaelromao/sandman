@@ -197,6 +197,14 @@ Interrupted or failed e2e runs leave worktrees, orphaned batch directories, and 
 - Confirm any firewall allows the chosen port (default 5000).
 - See [Portal > Expose the portal on another interface](../usage/portal.md#expose-the-portal-on-another-interface).
 
+## `socket directory /tmp/sandman-<uid> ...` when a run or review daemon starts
+
+When the path of a run's socket is too long for the operating system, Sandman binds it in `/tmp/sandman-<uid>/`, where `<uid>` is your user id. Anyone can create a directory in `/tmp`, so Sandman uses an existing one only if it is a real directory that belongs to you and that nobody else can enter.
+
+- `is open to other users`: look at what is in the directory. If it holds only sockets, run `chmod 700 /tmp/sandman-<uid>`.
+- `is not a directory`: remove the file or symbolic link.
+- `belongs to another user`: only its owner or an administrator can remove it. Until then, move the repository to a shorter path, so that its sockets fit inside `.sandman/`.
+
 ## Sandbox container image changes don't take effect
 
 Smoke tests skip the expensive real-agent cases unless `SANDMAN_RUN_SMOKE_E2E=1` is set. When enabled, they build a per-provider / per-buildTools image on demand. Set `SANDMAN_SMOKE_PREFETCH=1` to enable the optional upfront prewarm fan-out; subsequent test invocations reuse the cached image unless the cache is cleared.
