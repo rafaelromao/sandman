@@ -95,7 +95,7 @@ needs GitHub CLI 2.68.0 or later:
 ```bash
 TAG=vX.Y.Z
 ARCHIVE="sandman_${TAG#v}_linux_amd64.tar.gz"
-SHA=$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha)
+SHA=$(gh api "repos/rafaelromao/sandman/commits/${TAG}" --jq .sha) || SHA=
 gh release download "$TAG" --repo rafaelromao/sandman --pattern "$ARCHIVE" --pattern checksums.txt
 for FILE in "$ARCHIVE" checksums.txt; do
   gh attestation verify "$FILE" \
@@ -110,8 +110,9 @@ done
   runs on `main`. Without this flag, an edited `release.yml` on any other branch
   would also pass.
 - `--source-digest` ties the files to the commit that the tag names now. `gh`
-  ignores an empty value, so `${SHA:?}` stops the check if the lookup failed.
-- A signature covers a file's content, not its name. The entries in
+  ignores an empty value, so `SHA` is cleared when the lookup fails and `${SHA:?}`
+  then stops the check.
+- `gh attestation verify` checks a file's content, not its name. The entries in
   `checksums.txt` tie each archive name and version to its content, so also
   [check the archive against it](../get-started/install.md#manual-checksum-verification).
 

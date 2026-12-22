@@ -48,8 +48,8 @@ gh attestation verify "$ARCHIVE" \
   --source-ref refs/heads/main
 ```
 
-The signature covers the file's content, not its name or version. To confirm
-those too, run the same `gh attestation verify` command on `checksums.txt`. Then
+`gh attestation verify` checks the file's content, not its name or version. To
+confirm those too, run the same command on `checksums.txt`. Then
 follow [Manual checksum verification](docs/get-started/install.md#manual-checksum-verification)
 to check the archive against it and install from that archive. The installer
 downloads its own copy.
