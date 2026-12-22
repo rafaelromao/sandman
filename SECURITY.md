@@ -79,13 +79,7 @@ A Git process that a command starts in another worktree or in a submodule, or af
 
 A fetch also starts Git in a repository that this one borrows objects from (`objects/info/alternates`) and in one that a remote names by its path. Those two processes only list refs and send objects, which runs no hook in current Git versions.
 
-**Accepted limitation:** a hook that becomes visible only while a command runs can still run on the host, in a Git process that command starts. It can become visible because an agent changes the configuration at that moment, or because the command itself switches to a branch or writes a file that the configuration includes, which an agent can prepare in advance. Git has no option that stops every such process. The known ones are:
-
-- the `git fetch` of a missing object during a checkout in a partial clone;
-- the `git stash` that saves or applies an existing merge autostash;
-- the `git gc` that a fetch can leave running in the background.
-
-Sandman's maintainer accepted this, because an agent that can prepare it can already name a filter driver in `.git/config`, which the same checkouts run.
+**Accepted limitation:** any hook that becomes visible while a host Git command is already running can still run on the host, in a Git process that command starts. A hook can become visible because an agent changes the configuration at that moment, or because the command itself switches to a branch or writes a file that the configuration includes, which an agent can prepare in advance. Git has no option that stops every such process. Examples are the `git fetch` of a missing object during a checkout in a partial clone, the `git stash` that saves or applies an existing merge autostash, and the `git gc` that a fetch can leave running in the background. Sandman's maintainer accepted this for every case that fits the rule, because an agent that can prepare one can already name a filter driver in `.git/config`, which the same checkouts run.
 
 Sandman's commands still honor the rest of the repository configuration, such as external diff and filter drivers, credential helpers, `core.sshCommand`, `gc.recentObjectsHook` and remote URLs. Each of these can name a program that Git runs. Git commands you run yourself honor all of it, including hooks and an fsmonitor an agent set. Before you run Git in a repository that an untrusted container agent used, check that `.git` is the directory you expect, then check `.git/config`, `.git/hooks/`, `.git/modules/*/config`, `.git/modules/*/hooks/` and each `.git/worktrees/*/config.worktree`.
 

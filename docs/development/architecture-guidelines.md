@@ -132,8 +132,8 @@ other command fails to start. To run a new one, show what it starts, then add it
 to the table and to `TestFormsStartNoGitProcessInASubmodule`. A guard test fails
 on any other `exec.Command("git", ...)` in production code, and on an argument
 that would override one of those options, such as `--recurse-submodules`. Git has
-no option for a few such processes; `SECURITY.md` lists them as an accepted
-limitation.
+no option for some of these processes. `SECURITY.md` states the accepted
+limitation: any hook that becomes visible while the command is already running.
 
 Two of these commands behave differently from plain Git. `git worktree add`
 leaves the new worktree empty; use `addGitWorktree` in `internal/sandbox`, which
