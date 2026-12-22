@@ -58,7 +58,8 @@ func readOpenCodeJob(t *testing.T) openCodeJob {
 
 // splitTopLevel splits a GitHub expression on operator ("&&" or "||") where it
 // appears outside parentheses and single-quoted strings, collapsing whitespace
-// in each operand. A quoted quote ('') toggles twice and so stays quoted.
+// in each operand. A doubled quote inside a string toggles twice, so the
+// string stays quoted.
 func splitTopLevel(expression, operator string) []string {
 	var operands []string
 	depth, quoted, start := 0, false, 0
