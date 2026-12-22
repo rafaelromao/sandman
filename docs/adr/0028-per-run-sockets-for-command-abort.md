@@ -29,9 +29,17 @@ The daemon creates one command server (`run.sock`) **per AgentRun** inside each 
 
 `RunSocketPath()` (`internal/daemon/runfs.go:240`) returns the effective per-run socket path — the logical path verbatim for short paths, and a deterministic short `/tmp` filesystem path (`/tmp/sandman-<hash>.sock`) when the logical path exceeds the host `sun_path` limit. External tools must use `RunSocketPath()` rather than computing the path themselves; the resolver is the single source of truth on every host (issue #2441).
 
+> **Later change (annotated 2026-12-22, #3159):** The short address for a long logical path is now
+> `/tmp/sandman-<uid>/<hash>.sock`, in a directory that only that user can enter. While a daemon that
+> an older release started still answers at `/tmp/sandman-<hash>.sock`, `RunSocketPath()` returns that
+> address.
+
 ### Why per-run sockets
 
 **External abort tools address runs by path.** An external tool (e.g., a human operator or automation script) that wants to abort a specific AgentRun without affecting siblings needs a stable, path-based handle. With `run.sock` inside each run folder, the tool connects to the path returned by `RunSocketPath()` — for short repos the path is `<batch>/runs/<runID>/run.sock`; for long repos it is the deterministic short `/tmp` filesystem path. The address encodes the run identity and is the same on every host.
+
+> **Later change (annotated 2026-12-22, #3159):** For long repos the address also encodes the user who
+> runs Sandman. The rule that derives it is still the same on every host.
 
 **One command server per AgentRun.** The command server is created per-AgentRun inside its run folder and dispatches to the orchestrator's per-issue cancel API (the `IssueCommander` seam), which maps an external cancel to a single `AgentRun`.
 
@@ -54,6 +62,11 @@ The `run.sock` accepts JSON command requests. The first supported command is:
 ```
 
 Each `CommandServer` (one per AgentRun, bound at the path returned by `CommandSocketPath()`) dispatches this to the `IssueCommander` interface on the orchestrator, which cancels the context for that specific `AgentRun` without affecting siblings. For typical repos `CommandSocketPath()` returns `<batch>/runs/<runID>/run.sock`; when the logical path exceeds the host `sun_path` limit, the resolver returns a deterministic short `/tmp` filesystem path derived from the full logical path. Every consumer (bind, dial, `os.Stat`, liveness probes, attach, portal discovery) sees the same effective path on every host — there is no platform-specific fallback (issue #2441).
+
+> **Later change (annotated 2026-12-22, #3159):** The short path is now derived from the user id and
+> the full logical path. Clients get their address from `RunSocketPath()`. It differs from the bind
+> address of `CommandSocketPath()` only for a daemon that an older release started, or when the client
+> is root and the daemon is not.
 
 ### Schema changes
 

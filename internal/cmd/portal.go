@@ -23,6 +23,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/spf13/cobra"
 )
 
@@ -425,7 +426,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 	}
 
 	// For batch-level sockets (batch.sock), resolve to the per-run folder.
-	cmdSock := daemon.CommandSocketPath(runDir)
+	cmdSock := paths.RunLocation{Dir: runDir}.SocketPath()
 	if _, err := os.Stat(cmdSock); err != nil {
 		// If the command socket isn't at the batch level, check the per-run folder.
 		if run.RunID != "" && run.BatchKey != "" {
@@ -439,7 +440,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 			// the `+N` suffix. `run.RunID` is now the canonical per-row
 			// id in all cases, so use it directly.
 			perRunDir := filepath.Join(runDir, "runs", perRunID)
-			perRunSock := daemon.CommandSocketPath(perRunDir)
+			perRunSock := paths.RunLocation{Dir: perRunDir}.SocketPath()
 			if _, statErr := os.Stat(perRunSock); statErr == nil {
 				// SA4006 flagged the old runDir reassignment; cmdSock is the
 				// authoritative value used by the remaining abort path.
@@ -469,8 +470,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 	dialCtx, cancel := context.WithTimeout(ctx, portalAbortTimeout)
 	defer cancel()
 
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(dialCtx, "unix", cmdSock)
+	conn, err := socketpath.Dial(dialCtx, cmdSock, 0)
 	if err != nil {
 		return &portalAbortError{status: http.StatusBadGateway, message: fmt.Sprintf("could not connect to the agent daemon for run %q", runKey)}
 	}

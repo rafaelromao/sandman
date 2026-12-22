@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/runid"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 // abortSpy records AbortIssue invocations the per-run command socket
@@ -50,36 +50,38 @@ func (s *abortSpy) Snapshot() []int {
 }
 
 // startAbortCommandServer mimics daemon.CommandServer on the per-run
-// socket: it accepts one connection, decodes the JSON abort request,
+// socket: like the real server it keeps accepting, so a liveness probe that
+// connects and leaves does not use it up. It serves one JSON abort request,
 // forwards it to the spy, and writes back daemon.CommandResponse{ok}.
 // Closing done signals the goroutine completed a round trip. The
 // listener is registered for cleanup via t.Cleanup; the test does
 // not need to close it.
 func startAbortCommandServer(t *testing.T, sockPath string, spy *abortSpy) {
 	t.Helper()
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := socketpath.Listen(sockPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{}, 1)
 	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var req struct {
+				Action string `json:"action"`
+				Issue  int    `json:"issue"`
+			}
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				_ = conn.Close()
+				continue
+			}
+			_ = spy.AbortIssue(req.Issue)
+			_ = json.NewEncoder(conn).Encode(daemon.CommandResponse{Status: "ok"})
+			_ = conn.Close()
+			done <- struct{}{}
 			return
-		}
-		defer conn.Close()
-		var req struct {
-			Action string `json:"action"`
-			Issue  int    `json:"issue"`
-		}
-		if err := json.NewDecoder(conn).Decode(&req); err != nil {
-			return
-		}
-		_ = spy.AbortIssue(req.Issue)
-		_ = json.NewEncoder(conn).Encode(daemon.CommandResponse{Status: "ok"})
-		select {
-		case done <- struct{}{}:
-		default:
 		}
 	}()
 	t.Cleanup(func() {
@@ -199,7 +201,11 @@ func portalAbortBatchKindsFixture(t *testing.T, opts portalAbortBatchKindsOpts) 
 		}
 	}
 
-	createUnixRunSocket(t, daemon.BatchSocketPath(batchDir))
+	batchSock := daemon.BatchSocketPath(batchDir)
+	if opts.olderRelease {
+		batchSock = olderReleaseAddress(filepath.Join(batchDir, "batch.sock"))
+	}
+	createUnixRunSocket(t, batchSock)
 	idx := &batchindex.Index{Version: batchindex.IndexVersion, Batches: []batchindex.Batch{
 		{ID: opts.batchKey, Path: batchDir, Kind: opts.idxKind, Status: batchindex.StatusActive, CreatedAt: time.Now(), Issues: opts.issues, PR: opts.pr},
 	}}
@@ -245,6 +251,9 @@ type portalAbortBatchKindsOpts struct {
 	review         bool
 	batchManifest  *daemon.BatchManifest
 	perRowManifest *batchindex.RunManifest
+	// olderRelease binds batch.sock where releases without per-user socket
+	// directories bound a long path.
+	olderRelease bool
 }
 
 // TestPortal_AbortEndpoint_SingleIssueRunRow_ResolvesPerRunSocket is
@@ -456,6 +465,17 @@ func TestPortal_AbortEndpoint_ContinueIssueRunRow_ResolvesPerRunSocket(t *testin
 // row's RunDir. Foreground awaits remain active long enough for this portal
 // path to be exercised after the initial agent session has ended.
 func TestPortal_AbortEndpoint_NonCanonicalIssueRunRow_ResolvesOwnPerRunSocket(t *testing.T) {
+	testAbortNonCanonicalRowOnLongPath(t, false)
+}
+
+// The Portal still aborts a run whose daemon an older release started before
+// an upgrade, on a path long enough for that release to bind it under /tmp.
+func TestPortal_AbortEndpoint_ReachesDaemonOfAnOlderReleaseOnLongPath(t *testing.T) {
+	testAbortNonCanonicalRowOnLongPath(t, true)
+}
+
+func testAbortNonCanonicalRowOnLongPath(t *testing.T, olderRelease bool) {
+	t.Helper()
 	if !portalAbortSupported() {
 		t.Skip("abort unsupported on this platform")
 	}
@@ -481,6 +501,7 @@ func TestPortal_AbortEndpoint_NonCanonicalIssueRunRow_ResolvesOwnPerRunSocket(t 
 		issues:        []int{42, 43},
 		issueNumber:   43,
 		branch:        "43",
+		olderRelease:  olderRelease,
 		batchManifest: &batchManifest,
 	})
 	if err := daemon.WriteRunManifest(filepath.Join(repoRoot, ".sandman", "batches", batchDirName), canonicalRunID, batchindex.RunManifest{
@@ -497,6 +518,9 @@ func TestPortal_AbortEndpoint_NonCanonicalIssueRunRow_ResolvesOwnPerRunSocket(t 
 
 	perRunDir := filepath.Join(repoRoot, ".sandman", "batches", batchDirName, "runs", targetRunID)
 	perRunSock := daemon.CommandSocketPath(perRunDir)
+	if olderRelease {
+		perRunSock = olderReleaseAddress(filepath.Join(perRunDir, "run.sock"))
+	}
 	if !strings.HasPrefix(perRunSock, "/tmp/sandman-") {
 		t.Fatalf("long command socket = %q, want short mapped path", perRunSock)
 	}
