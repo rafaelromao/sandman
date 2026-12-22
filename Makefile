@@ -29,6 +29,12 @@ LDFLAGS := -ldflags '-X main.version=$(VERSION)'
 STATICCHECK_VERSION := v0.7.0
 STATICCHECK_TOOLCHAIN := go1.26.0
 
+# gofmt's output differs between Go releases, so format with the gofmt of the
+# toolchain in .go-version, as CI installs it, whichever Go is on PATH. go
+# ignores GOTOOLCHAIN when modules are off, and keeps an inherited GOROOT when
+# it does not switch. A failed selection must not fall back to another gofmt.
+PINNED_GOFMT = goroot="$$(GOROOT= GO111MODULE=on GOTOOLCHAIN="go$$(cat .go-version)" go env GOROOT)" && "$$goroot/bin/gofmt"
+
 # Explicit browser inventory is shared by the exclusive CI selectors and tested
 # against Chromium-backed test functions in scripts/release_workflow_test.go.
 PORTAL_BROWSER_TESTS := ^($(shell paste -sd '|' scripts/portal_browser_tests.txt))$$
@@ -38,10 +44,10 @@ check: fmt-check build-check vet staticcheck contracts test
 
 fmt:
 	@echo "Formatting Go code..."
-	gofmt -w .
+	$(PINNED_GOFMT) -w .
 
 fmt-check:
-	@files="$$(gofmt -l .)" || exit $$?; if [ -n "$$files" ]; then printf "%s\n" "$$files"; exit 1; fi
+	@files="$$($(PINNED_GOFMT) -l .)" || exit $$?; if [ -n "$$files" ]; then printf "%s\n" "$$files"; exit 1; fi
 
 # Shared, non-mutating PR validation commands. Browser scenarios have one owner.
 build-check:
