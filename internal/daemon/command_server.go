@@ -101,15 +101,9 @@ func (s *CommandServer) Start() error {
 	if err := os.Chmod(s.dir, 0o700); err != nil {
 		return fmt.Errorf("chmod run dir: %w", err)
 	}
-	sockPath := CommandSocketPath(s.dir)
-	_ = os.Remove(sockPath)
-	listener, err := net.Listen("unix", sockPath)
+	listener, err := socketpath.Listen(CommandSocketPath(s.dir))
 	if err != nil {
 		return fmt.Errorf("create command socket: %w", err)
-	}
-	if err := os.Chmod(sockPath, 0o600); err != nil {
-		listener.Close()
-		return fmt.Errorf("chmod command socket: %w", err)
 	}
 	s.listener = listener
 	go s.acceptLoop()

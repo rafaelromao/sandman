@@ -53,15 +53,9 @@ func (s *ControlSocket) Start() error {
 		return fmt.Errorf("chmod run dir: %w", err)
 	}
 
-	sockPath := s.Path()
-	_ = os.Remove(sockPath)
-	listener, err := net.Listen("unix", sockPath)
+	listener, err := socketpath.Listen(s.Path())
 	if err != nil {
 		return fmt.Errorf("create control socket: %w", err)
-	}
-	if err := os.Chmod(sockPath, 0o600); err != nil {
-		listener.Close()
-		return fmt.Errorf("chmod control socket: %w", err)
 	}
 	s.listener = listener
 

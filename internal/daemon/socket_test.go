@@ -660,3 +660,38 @@ func TestFindDeadRunBatches_MultipleDeadBatches(t *testing.T) {
 		}
 	}
 }
+
+// A stale entry that cannot be removed is reported as such by both servers,
+// instead of surfacing later as an unexplained bind failure.
+func TestSocketServers_StartReportsStaleEntryThatCannotBeRemoved(t *testing.T) {
+	servers := map[string]func(dir string) (socket string, start func() error){
+		"control socket": func(dir string) (string, func() error) {
+			return "batch.sock", NewControlSocket(dir, NewBroadcaster()).Start
+		},
+		"command server": func(dir string) (string, func() error) {
+			return "run.sock", NewCommandServer(dir, nil).Start
+		},
+	}
+	for name, server := range servers {
+		t.Run(name, func(t *testing.T) {
+			dir := testenv.MkdirShort(t, "sm-daemon-")
+			socket, start := server(dir)
+			// os.Remove refuses a directory that is not empty.
+			stale := filepath.Join(dir, socket)
+			if err := os.MkdirAll(filepath.Join(stale, "kept"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			err := start()
+			if err == nil {
+				t.Fatal("Start() succeeded although the stale entry could not be removed")
+			}
+			if !strings.Contains(err.Error(), "remove stale socket") || !strings.Contains(err.Error(), stale) {
+				t.Fatalf("Start() error = %q, want it to report the removal of %s", err, stale)
+			}
+			if _, statErr := os.Stat(filepath.Join(stale, "kept")); statErr != nil {
+				t.Fatalf("the entry was changed: %v", statErr)
+			}
+		})
+	}
+}
