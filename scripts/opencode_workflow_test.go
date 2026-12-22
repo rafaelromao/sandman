@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ const commentAuthorGate = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'
 type openCodeStep struct {
 	Uses string            `yaml:"uses"`
 	With map[string]string `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
 }
 
 type openCodeJob struct {
@@ -120,6 +122,23 @@ func TestOpenCodeWorkflowPassesOnlyInputsTheActionDefines(t *testing.T) {
 	}
 	if step.With["model"] != "opencode/big-pickle" {
 		t.Errorf("model = %q, want opencode/big-pickle", step.With["model"])
+	}
+}
+
+func TestOpenCodeWorkflowExposesOnlyTheModelProviderSecret(t *testing.T) {
+	// The opencode provider of the configured opencode/ model reads this key.
+	want := map[string]string{"OPENCODE_API_KEY": "${{ secrets.OPENCODE_API_KEY }}"}
+	if env := openCodeActionStep(t, readOpenCodeJob(t)).Env; !reflect.DeepEqual(env, want) {
+		t.Errorf("opencode step env = %v, want only %v", env, want)
+	}
+	data, err := os.ReadFile("../.github/workflows/opencode.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range regexp.MustCompile(`secrets\.\w+`).FindAllString(string(data), -1) {
+		if secret != "secrets.OPENCODE_API_KEY" {
+			t.Errorf("opencode.yml references %s", secret)
+		}
 	}
 }
 
