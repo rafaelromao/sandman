@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 func TestLocations_EffectiveSocketsKeepArtifactDirectories(t *testing.T) {
@@ -19,7 +21,7 @@ func TestLocations_EffectiveSocketsKeepArtifactDirectories(t *testing.T) {
 		if !strings.HasPrefix(socket, "/tmp/sandman-") {
 			t.Fatalf("not shortened: %q", socket)
 		}
-		listener, err := net.Listen("unix", socket)
+		listener, err := socketpath.Listen(socket)
 		if err != nil {
 			t.Fatal(err)
 		}

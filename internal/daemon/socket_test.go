@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net"
 	"os"
@@ -658,5 +660,68 @@ func TestFindDeadRunBatches_MultipleDeadBatches(t *testing.T) {
 		if b.RunDir == live {
 			t.Errorf("live batch %q should not appear in dead batches", live)
 		}
+	}
+}
+
+// A stale entry that cannot be removed is reported as such by both servers,
+// instead of surfacing later as an unexplained bind failure.
+func TestSocketServers_StartReportsStaleEntryThatCannotBeRemoved(t *testing.T) {
+	servers := map[string]func(dir string) (socket string, start func() error){
+		"control socket": func(dir string) (string, func() error) {
+			return "batch.sock", NewControlSocket(dir, NewBroadcaster()).Start
+		},
+		"command server": func(dir string) (string, func() error) {
+			return "run.sock", NewCommandServer(dir, nil).Start
+		},
+	}
+	for name, server := range servers {
+		t.Run(name, func(t *testing.T) {
+			dir := testenv.MkdirShort(t, "sm-daemon-")
+			socket, start := server(dir)
+			// os.Remove refuses a directory that is not empty.
+			stale := filepath.Join(dir, socket)
+			if err := os.MkdirAll(filepath.Join(stale, "kept"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			err := start()
+			if err == nil {
+				t.Fatal("Start() succeeded although the stale entry could not be removed")
+			}
+			if !strings.Contains(err.Error(), "remove stale socket") || !strings.Contains(err.Error(), stale) {
+				t.Fatalf("Start() error = %q, want it to report the removal of %s", err, stale)
+			}
+			if _, statErr := os.Stat(filepath.Join(stale, "kept")); statErr != nil {
+				t.Fatalf("the entry was changed: %v", statErr)
+			}
+		})
+	}
+}
+
+// A daemon started by a release that bound long paths directly under /tmp
+// keeps running through an upgrade. Its batch must still count as active, or
+// recovery would record its live runs as aborted and cleanup would remove
+// their files.
+func TestIsRunActive_LongPathFindsDaemonOfAnOlderRelease(t *testing.T) {
+	dir := longSocketDir(t)
+	hash := sha256.Sum256([]byte(filepath.Join(dir, "batch.sock")))
+	listener, err := net.Listen("unix", "/tmp/sandman-"+hex.EncodeToString(hash[:12])+".sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	if !IsRunActive(dir) {
+		t.Fatal("IsRunActive() = false for a batch whose daemon listens on the address older releases used")
+	}
+}
+
+// Whatever accepts on the batch's socket, the batch is not proven dead when
+// the peer is refused. Recovery, cleanup and archiving act on a dead batch, so
+// a refusal must not read as one.
+func TestIsRunActive_RefusedPeerIsNotDead(t *testing.T) {
+	batchDir := filepath.Dir(testenv.ForeignSocket(t, "batch.sock", ""))
+	if !IsRunActive(batchDir) {
+		t.Fatal("IsRunActive() = false for a batch whose socket accepts connections")
 	}
 }

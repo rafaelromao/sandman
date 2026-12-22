@@ -1,10 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +14,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 // IsRunActive reports whether a batch directory is currently owned by a live
@@ -40,10 +41,13 @@ func IsRunActive(batchPath string) bool {
 	return false
 }
 
+// isConnectableSocket reports whether anything accepts on the socket. A peer
+// that Dial refuses still counts: callers recover, clean and archive batches
+// that have none, and a refusal does not prove that the daemon is gone.
 func isConnectableSocket(sockPath string) bool {
-	conn, err := net.DialTimeout("unix", sockPath, 100*time.Millisecond)
+	conn, err := socketpath.Dial(context.Background(), sockPath, 100*time.Millisecond)
 	if err != nil {
-		return false
+		return errors.Is(err, socketpath.ErrUntrustedPeer)
 	}
 	_ = conn.Close()
 	return true

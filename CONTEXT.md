@@ -580,7 +580,7 @@ _Avoid_: bot log, agent log, comment log.
 _See_: Saved Run Log.
 
 **Command Server**:
- A Unix domain socket at `<batch>/runs/<runID>/run.sock` that accepts one-shot JSON command requests from outside the daemon process. First supported command is `{"action":"abort","issue":<n>}`, dispatched to the orchestrator's per-issue cancel API. Created per-AgentRun when the orchestrator's per-row execution path starts, removed when the run completes. When the filesystem socket path exceeds the Unix `sun_path` limit, it uses the deterministic short filesystem socket `/tmp/sandman-<sha256-prefix>.sock` (never an abstract socket) so long paths still work; see `docs/architecture/disk-layout.md` §Out-of-layout. Distinct from the **Control Socket**, which streams daemon output to **Attach** clients.
+ A Unix domain socket at `<batch>/runs/<runID>/run.sock` that accepts one-shot JSON command requests from outside the daemon process. First supported command is `{"action":"abort","issue":<n>}`, dispatched to the orchestrator's per-issue cancel API. Created per-AgentRun when the orchestrator's per-row execution path starts, removed when the run completes. When the filesystem socket path exceeds the Unix `sun_path` limit, it uses the deterministic short filesystem socket `/tmp/sandman-<uid>/<sha256-prefix>.sock`, in a directory only that user can enter (never an abstract socket) so long paths still work; see `docs/architecture/disk-layout.md` §Out-of-layout. Distinct from the **Control Socket**, which streams daemon output to **Attach** clients.
 _Avoid_: management socket, IPC socket.
 
 **Issue Commander**:

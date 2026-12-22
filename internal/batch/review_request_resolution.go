@@ -3,13 +3,13 @@ package batch
 import (
 	"context"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 type expiredReviewResolution struct {
@@ -185,7 +185,7 @@ func reviewDaemonAccepting(socketPath string) bool {
 	if strings.TrimSpace(socketPath) == "" {
 		return false
 	}
-	connection, err := net.DialTimeout("unix", socketPath, 100*time.Millisecond)
+	connection, err := socketpath.Dial(context.Background(), socketPath, 100*time.Millisecond)
 	if err != nil {
 		return false
 	}

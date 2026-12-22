@@ -151,7 +151,9 @@ Process coordination uses Unix domain sockets. Socket changes should keep owners
 
 - The process that creates a socket should own its lifecycle.
 - Cleanup should tolerate already-removed sockets.
-- Long socket paths map to a deterministic short filesystem socket under `/tmp` (`internal/socketpath`), never to an abstract socket; see [Disk layout](../architecture/disk-layout.md).
+- Production code opens Unix sockets only through `internal/socketpath`, and a test enforces it. A daemon binds with `Listen`. A client finds the address with `ClientPath` (or a `SocketPath` method in `internal/paths`) and connects with `Dial`, which refuses a daemon of another user on Linux and macOS.
+- `Dial` fails with `ErrUntrustedPeer` when it refuses a peer. Never read that as a dead daemon where the answer leads to recovery, cleanup or archiving.
+- Long socket paths map to a deterministic short filesystem socket in a private directory per user under `/tmp`, never to an abstract socket; see [Disk layout](../architecture/disk-layout.md).
 - Tests that bind sockets should use short temp paths; see [Test Infrastructure](test-infrastructure.md#short-unix-socket-paths).
 
 ## Check blast radius before central changes

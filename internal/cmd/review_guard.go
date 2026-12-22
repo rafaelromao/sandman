@@ -1,8 +1,8 @@
 package cmd
 
 import (
+	"context"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +68,7 @@ func requireReviewDaemon(reviewCommand, sandmanDir string) error {
 	if !strings.Contains(reviewCommand, "/sandman") {
 		return nil
 	}
-	conn, err := net.DialTimeout("unix", socketpath.Path(ReviewSocketPath(sandmanDir)), reviewDaemonDialTimeout)
+	conn, err := socketpath.Dial(context.Background(), socketpath.ClientPath(ReviewSocketPath(sandmanDir)), reviewDaemonDialTimeout)
 	if err != nil {
 		return errors.New(reviewGuardMessage)
 	}
