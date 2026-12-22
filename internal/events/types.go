@@ -60,8 +60,8 @@ const (
 	TypeCIShortageRerunIntent = "ci.shortage_recovery.rerun_intent"
 	// TypeCIShortageRerunOutcome: what GitHub answered to an intent.
 	TypeCIShortageRerunOutcome = "ci.shortage_recovery.rerun_outcome"
-	// TypeCIShortageBindingRetired: the pull request's base changed, so the
-	// window of the old base no longer counts.
+	// TypeCIShortageBindingRetired: the pull request's base or CI identity
+	// changed, so the window opened for the old one no longer counts.
 	TypeCIShortageBindingRetired = "ci.shortage_recovery.binding_retired"
 )
 

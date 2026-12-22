@@ -140,8 +140,8 @@ func (a *runAdmission) classifyContinuation(number int, r *admissionRow) {
 		return
 	}
 	r.priorRun = true
-	branch, _ := payloadString(last.Payload, "branch")
-	saved, _ := payloadString(last.Payload, "base_branch")
+	branch, _ := events.PayloadString(last.Payload, "branch")
+	saved, _ := events.PayloadString(last.Payload, "base_branch")
 	r.branch, r.savedBase = strings.TrimSpace(branch), strings.TrimSpace(saved)
 	switch {
 	case r.branch == "":

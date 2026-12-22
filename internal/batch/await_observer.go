@@ -161,10 +161,10 @@ func continuityLedgerChanged(previous, observed map[string]any) bool {
 func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]any {
 	payload := cloneLifecycleExtras(observed)
 	for _, operation := range []string{"ci_wait", "review_request"} {
-		if operation == "ci_wait" && payloadBoolValue(observed, ciWaitSupersededKey) {
+		if operation == "ci_wait" && events.PayloadFlag(observed, ciWaitSupersededKey) {
 			continue
 		}
-		if operation == "ci_wait" && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+		if operation == "ci_wait" && events.PayloadFlag(observed, daemon.CICompletedDuringReviewKey) {
 			delete(payload, operation)
 			continue
 		}
@@ -190,7 +190,7 @@ func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]an
 }
 
 func awaitOperationChanged(previous, observed map[string]any) bool {
-	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, ciWaitSupersededKey) {
+	if _, retainedCI := previous["ci_wait"]; retainedCI && events.PayloadFlag(observed, ciWaitSupersededKey) {
 		if _, replacementCI := observed["ci_wait"]; !replacementCI {
 			return true
 		}
@@ -207,12 +207,12 @@ func awaitOperationChanged(previous, observed map[string]any) bool {
 	if previousRecovering || observedRecovering {
 		return previousRecovering != observedRecovering || previousRecovery != observedRecovery
 	}
-	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+	if _, retainedCI := previous["ci_wait"]; retainedCI && events.PayloadFlag(observed, daemon.CICompletedDuringReviewKey) {
 		return true
 	}
 	if diagnostic, expired := deferredReviewDiagnostic(observed); expired {
 		oldDiagnostic, wasExpired := deferredReviewDiagnostic(previous)
-		if !wasExpired || payloadBoolValue(oldDiagnostic, liveReviewResolverKey) != payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		if !wasExpired || events.PayloadFlag(oldDiagnostic, liveReviewResolverKey) != events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 			return true
 		}
 	}

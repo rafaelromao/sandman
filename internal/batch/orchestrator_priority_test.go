@@ -710,7 +710,7 @@ func testManagedApprovalAdmission(t *testing.T, initialCI bool) {
 		before, after := awaits[0], awaits[1]
 		oldReview, _ := before.Payload["review_request"].(map[string]any)
 		newReview, _ := after.Payload["review_request"].(map[string]any)
-		if after.RunID != before.RunID || !payloadBoolValue(after.Payload, daemon.CICompletedDuringReviewKey) ||
+		if after.RunID != before.RunID || !events.PayloadFlag(after.Payload, daemon.CICompletedDuringReviewKey) ||
 			after.Payload["ci_wait"] != nil || oldReview["trigger_id"] == nil || oldReview["trigger_id"] != newReview["trigger_id"] {
 			t.Fatalf("CI completion did not persist the same request without the CI deadline: before=%+v after=%+v", before, after)
 		}

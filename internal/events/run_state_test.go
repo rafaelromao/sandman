@@ -495,7 +495,7 @@ func TestPayloadInt_CoercesAcceptedShapes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := payloadInt(tc.payload, tc.key)
+			got, ok := PayloadInt(tc.payload, tc.key)
 			if ok != tc.wantOK {
 				t.Fatalf("payloadInt ok = %v, want %v", ok, tc.wantOK)
 			}
@@ -896,16 +896,16 @@ func TestProjectRunStates_RetainsRetryEvents(t *testing.T) {
 	if !run.Retries[1].Timestamp.Equal(secondRetryAt) {
 		t.Fatalf("Retries[1].Timestamp = %s, want %s", run.Retries[1].Timestamp, secondRetryAt)
 	}
-	if got, _ := payloadInt(run.Retries[0].Payload, "attempt"); got != 2 {
+	if got, _ := PayloadInt(run.Retries[0].Payload, "attempt"); got != 2 {
 		t.Fatalf("Retries[0].Payload attempt = %d, want 2", got)
 	}
-	if got, _ := payloadString(run.Retries[0].Payload, "reason"); got != "agent-stalled" {
+	if got, _ := PayloadString(run.Retries[0].Payload, "reason"); got != "agent-stalled" {
 		t.Fatalf("Retries[0].Payload reason = %q, want %q", got, "agent-stalled")
 	}
-	if got, _ := payloadInt(run.Retries[1].Payload, "attempt"); got != 3 {
+	if got, _ := PayloadInt(run.Retries[1].Payload, "attempt"); got != 3 {
 		t.Fatalf("Retries[1].Payload attempt = %d, want 3", got)
 	}
-	if got, _ := payloadString(run.Retries[1].Payload, "reason"); got != "build-failed" {
+	if got, _ := PayloadString(run.Retries[1].Payload, "reason"); got != "build-failed" {
 		t.Fatalf("Retries[1].Payload reason = %q, want %q", got, "build-failed")
 	}
 }

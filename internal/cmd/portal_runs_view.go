@@ -2328,7 +2328,7 @@ func (v *portalRunsView) runFromState(repoRoot string, runState events.RunState,
 // resolved in favor of the orchestrator's count.
 func (v *portalRunsView) attemptsForRun(runState events.RunState) int {
 	if runState.Finished != nil {
-		if done, ok := payloadInt(runState.Finished.Payload, "retries_done"); ok {
+		if done, ok := events.ParsePayloadInt(runState.Finished.Payload, "retries_done"); ok {
 			return done
 		}
 	}
@@ -2363,7 +2363,7 @@ func attemptsAndLastRetryReasonFromEvents(runEvents []portalEvent) (int, string)
 		if event.Type != events.TypeRunRetry {
 			continue
 		}
-		if attempt, ok := payloadInt(event.Payload, "attempt"); ok {
+		if attempt, ok := events.ParsePayloadInt(event.Payload, "attempt"); ok {
 			retries := attempt - 1
 			if retries < 0 {
 				retries = 0
@@ -2634,7 +2634,7 @@ func reviewOrphanIssueLabel(runID string, prNumber int) string {
 // reviewPRNumber reads the pr_number field from a payload, tolerating the
 // JSON-decoded float64 representation that the event log uses.
 func (v *portalRunsView) reviewPRNumber(payload map[string]any) int {
-	n, _ := payloadInt(payload, "pr_number")
+	n, _ := events.ParsePayloadInt(payload, "pr_number")
 	return n
 }
 
@@ -2653,7 +2653,7 @@ func (v *portalRunsView) prNumberFromEvent(runEvents []portalEvent) int {
 // reviewIssueNumber reads the issue_number field from a review run's
 // payload. Returns 0 when the field is absent (older event logs).
 func (v *portalRunsView) reviewIssueNumber(payload map[string]any) int {
-	n, _ := payloadInt(payload, "issue_number")
+	n, _ := events.ParsePayloadInt(payload, "issue_number")
 	return n
 }
 
@@ -3042,7 +3042,7 @@ func portalLastOutputAt(logPath string, startedAt time.Time) time.Time {
 }
 
 func payloadIntValue(value any) (int, bool) {
-	return payloadInt(map[string]any{"value": value}, "value")
+	return events.ParsePayloadInt(map[string]any{"value": value}, "value")
 }
 
 func (v *portalRunsView) cleanPortalText(text string) string {
