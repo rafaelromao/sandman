@@ -156,6 +156,16 @@ into an argument vector or refuses it, and its comment is the accepted line
 grammar, including the flag allowlist. Keep both rules when adding a sandbox
 kind or widening the grammar.
 
+Configured agent `env` values may be secrets, so `AgentRun` never writes them
+into a command: it hands them to `sandbox.EnvExecutor`, which every sandbox kind
+offers. `shellenv.Forward` puts each value into the process environment under a
+`SANDMAN_AGENT_ENV_*` helper name, a container runtime gets those names with
+`exec --env NAME`, and the innermost shell exports the configured names from the
+helpers and removes them before the agent starts. That export has to stay last:
+a value set under its own name is overwritten by a login profile or the shell's
+startup, and a configured `HOME` or `PATH` would change the runtime CLI on the
+host. A sandbox without the capability refuses a launch that has values.
+
 ## Preserve atomic filesystem writes
 
 Sandman stores state in flat files under `.sandman/`. Writers should use atomic replacement patterns: write a temp file, flush it as appropriate, then rename it into place.

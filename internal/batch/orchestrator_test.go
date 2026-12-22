@@ -475,7 +475,7 @@ type fakeSandboxFactory struct {
 }
 
 func (f *fakeSandboxFactory) NewSandbox(repoPath, worktreeBase, branch, sourceBranch string, container sandbox.Container) sandbox.Sandbox {
-	return f.sandbox
+	return envFakeSandbox{f.sandbox}
 }
 
 type sandboxFactoryFunc func(repoPath, worktreeBase, branch, sourceBranch string, container sandbox.Container) sandbox.Sandbox
