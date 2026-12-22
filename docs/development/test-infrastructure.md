@@ -134,7 +134,7 @@ Call `chdirTempRepo(t)` first in any `internal/batch` test that starts a Run. It
 - Git commands started in the package directory find no repository (`GIT_CEILING_DIRECTORIES`), so a test cannot create a worktree or branch in the real one.
 - The package run fails and lists the files when a test adds or changes anything in `internal/batch/.sandman`. The list does not name the test: run suspects alone with `-run` to find it, then remove the files.
 
-`TestNoLeakToRealBatchesDir` is the equivalent check for `internal/cmd`.
+`TestNoLeakToRealBatchesDir` is a narrower check for `internal/cmd`: it only detects new entries in `internal/cmd/.sandman/batches`, and it does not hide the real repository from Git.
 
 ## Parallel test safety
 
