@@ -24,13 +24,17 @@ var ErrUntrustedPeer = errors.New("untrusted socket peer")
 // the expected user; any other error means that nothing accepted the
 // connection. A timeout of zero means no limit besides ctx.
 func Dial(ctx context.Context, address string, timeout time.Duration) (*net.UnixConn, error) {
+	return thisHost().dial(ctx, address, timeout)
+}
+
+func (h host) dial(ctx context.Context, address string, timeout time.Duration) (*net.UnixConn, error) {
 	dialer := net.Dialer{Timeout: timeout}
 	conn, err := dialer.DialContext(ctx, "unix", address)
 	if err != nil {
 		return nil, err
 	}
 	unixConn := conn.(*net.UnixConn)
-	if err := checkPeer(address, unixConn); err != nil {
+	if err := h.checkPeer(address, unixConn); err != nil {
 		_ = unixConn.Close()
 		return nil, err
 	}
@@ -42,9 +46,12 @@ func Dial(ctx context.Context, address string, timeout time.Duration) (*net.Unix
 //
 // Elsewhere root may reach any user's daemon, as file modes allow: `sudo
 // sandman` in a user's repository, or root in a container that shares it.
-// Anyone else can only connect to a daemon's socket (mode 0600) as the same
-// kernel user, so a mapped user id reads as the client's own id here.
-func checkPeer(address string, conn *net.UnixConn) error {
+// That includes the address of an older release, whose owner ClientPath checked
+// just before: if that daemon stops in between, root could reach a socket that
+// another user puts in its place. Anyone else can only connect to a daemon's
+// socket (mode 0600) as the same kernel user, so a mapped user id reads as the
+// client's own id here.
+func (h host) checkPeer(address string, conn *net.UnixConn) error {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUntrustedPeer, err)
@@ -62,9 +69,8 @@ func checkPeer(address string, conn *net.UnixConn) error {
 	if peerErr != nil {
 		return fmt.Errorf("%w: read the user of the process at %s: %v", ErrUntrustedPeer, address, peerErr)
 	}
-	user := effectiveUID()
-	owner, inUserDir := directoryUID(address)
-	if (inUserDir && peer != owner) || (user != 0 && peer != user) {
+	owner, inUserDir := h.directoryUID(address)
+	if (inUserDir && peer != owner) || (h.uid != 0 && peer != h.uid) {
 		return fmt.Errorf("%w: the process at %s belongs to another user", ErrUntrustedPeer, address)
 	}
 	return nil
@@ -82,36 +88,59 @@ func checkPeer(address string, conn *net.UnixConn) error {
 //
 // Either way the socket must belong to a user whose daemon is expected. A
 // stale or foreign entry at one address never hides a daemon that answers at
-// another.
-func ClientPath(logicalPath string) string {
-	address := Path(logicalPath)
+// another. When none answers but one is refused, ClientPath returns that one,
+// so that Dial reports the refusal instead of a daemon that is not there.
+func ClientPath(logicalPath string) string { return thisHost().clientPath(logicalPath) }
+
+func (h host) clientPath(logicalPath string) string {
+	address := h.path(logicalPath)
 	if address == logicalPath {
 		return address
 	}
-	var others []string
-	for _, uid := range daemonUsers(logicalPath) {
-		for _, other := range []string{addressFor(uid, logicalPath), olderAddress(logicalPath)} {
+	candidates := []string{address}
+	for _, uid := range h.daemonUsers(logicalPath) {
+		for _, other := range []string{h.addressFor(uid, logicalPath), h.olderAddress(logicalPath)} {
 			if other != address && isSocketOf(uid, other) {
-				others = append(others, other)
+				candidates = append(candidates, other)
 			}
 		}
 	}
-	if len(others) == 0 || answers(address) {
+	if len(candidates) == 1 {
 		return address
 	}
-	for _, other := range others {
-		if answers(other) {
-			return other
+	return firstReachable(candidates, func(candidate string) error {
+		conn, err := h.dial(context.Background(), candidate, probeTimeout)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err
+	})
+}
+
+// firstReachable returns the first address where a daemon answers, else the
+// first where one was refused, else the first address.
+func firstReachable(addresses []string, try func(address string) error) string {
+	refused := ""
+	for _, address := range addresses {
+		err := try(address)
+		if err == nil {
+			return address
+		}
+		if refused == "" && errors.Is(err, ErrUntrustedPeer) {
+			refused = address
 		}
 	}
-	return address
+	if refused != "" {
+		return refused
+	}
+	return addresses[0]
 }
 
 // daemonUsers returns the users whose daemon may serve a logical path: the
 // current user and, for root, the owner of the folder the path is in.
-func daemonUsers(logicalPath string) []int {
-	users := []int{effectiveUID()}
-	if users[0] == 0 {
+func (h host) daemonUsers(logicalPath string) []int {
+	users := []int{h.uid}
+	if h.uid == 0 {
 		if info, err := os.Stat(filepath.Dir(logicalPath)); err == nil && ownerUID(info) > 0 {
 			users = append(users, ownerUID(info))
 		}
@@ -121,17 +150,8 @@ func daemonUsers(logicalPath string) []int {
 
 // olderAddress is where releases without per-user directories bound a long
 // path.
-func olderAddress(logicalPath string) string {
-	return filepath.Join(sharedDir, "sandman-"+digest(logicalPath)+".sock")
-}
-
-func answers(address string) bool {
-	conn, err := Dial(context.Background(), address, probeTimeout)
-	if err != nil {
-		return false
-	}
-	_ = conn.Close()
-	return true
+func (h host) olderAddress(logicalPath string) string {
+	return filepath.Join(h.sharedDir, "sandman-"+digest(logicalPath)+".sock")
 }
 
 // isSocketOf reports whether address is a socket, not a link to one, that

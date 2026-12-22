@@ -20,29 +20,32 @@ func longPath(t *testing.T) string {
 	return logical
 }
 
-// useSharedDir points the package at a private stand-in for /tmp, so a test
-// never touches the real per-user directory of whoever runs it.
-func useSharedDir(t *testing.T) string {
+// testHost is the current user on a host with a private stand-in for /tmp, so
+// a test never touches the real per-user directory of whoever runs it.
+func testHost(t *testing.T) host {
 	t.Helper()
-	previous := sharedDir
-	t.Cleanup(func() { sharedDir = previous })
-	sharedDir = testenv.MkdirShort(t, "sm-sock-")
-	return sharedDir
+	return host{sharedDir: testenv.MkdirShort(t, "sm-daemon-"), uid: os.Geteuid()}
+}
+
+// as is the same host seen by a process of another user.
+func (h host) as(uid int) host {
+	h.uid = uid
+	return h
 }
 
 func TestListen_LongPathUsesPrivatePerUserDirectory(t *testing.T) {
-	shared := useSharedDir(t)
+	h := testHost(t)
 	logical := longPath(t)
 
-	listener, err := Listen(logical)
+	listener, err := h.listen(logical)
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer listener.Close()
 
-	address := Path(logical)
+	address := h.path(logical)
 	dir := filepath.Dir(address)
-	if want := filepath.Join(shared, "sandman-"+strconv.Itoa(os.Geteuid())); dir != want {
+	if want := filepath.Join(h.sharedDir, "sandman-"+strconv.Itoa(os.Geteuid())); dir != want {
 		t.Fatalf("socket directory = %q, want %q", dir, want)
 	}
 	info, err := os.Lstat(dir)
@@ -64,7 +67,7 @@ func TestListen_LongPathUsesPrivatePerUserDirectory(t *testing.T) {
 // The user id has at most ten digits, so the address fits on every host
 // whoever runs the daemon.
 func TestPath_FitsTheLimitForTheLargestUserID(t *testing.T) {
-	if got := len(addressFor(1<<32-1, longPath(t))); got > SunPathLimit {
+	if got := len(thisHost().addressFor(1<<32-1, longPath(t))); got > SunPathLimit {
 		t.Fatalf("address length = %d, want at most %d", got, SunPathLimit)
 	}
 }
@@ -89,7 +92,7 @@ func TestListen_RefusesUntrustedDirectory(t *testing.T) {
 		},
 		"symbolic link": {
 			prepare: func(t *testing.T, dir string) {
-				if err := os.Symlink(testenv.MkdirShort(t, "sm-sock-"), dir); err != nil {
+				if err := os.Symlink(testenv.MkdirShort(t, "sm-daemon-"), dir); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -116,25 +119,25 @@ func TestListen_RefusesUntrustedDirectory(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			useSharedDir(t)
+			h := testHost(t)
 			if name == "another owner" {
-				runAs(t, os.Geteuid()+1)
+				h = h.as(os.Geteuid() + 1)
 			}
 			logical := longPath(t)
-			dir := filepath.Dir(Path(logical))
+			dir := filepath.Dir(h.path(logical))
 			tc.prepare(t, dir)
 			before, err := os.Lstat(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			listener, err := Listen(logical)
+			listener, err := h.listen(logical)
 			if err == nil {
 				listener.Close()
-				t.Fatal("Listen() trusted the directory")
+				t.Fatal("listen() trusted the directory")
 			}
 			if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("Listen() error = %q, want it to name %s and say %q", err, dir, tc.want)
+				t.Errorf("listen() error = %q, want it to name %s and say %q", err, dir, tc.want)
 			}
 			after, err := os.Lstat(dir)
 			if err != nil {
@@ -147,25 +150,17 @@ func TestListen_RefusesUntrustedDirectory(t *testing.T) {
 	}
 }
 
-// runAs makes the package believe that the process runs as uid.
-func runAs(t *testing.T, uid int) {
-	t.Helper()
-	previous := effectiveUID
-	t.Cleanup(func() { effectiveUID = previous })
-	effectiveUID = func() int { return uid }
-}
-
 // A socket path inside another user's directory is refused before anything is
 // created there.
 func TestListen_RefusesAnotherUsersDirectory(t *testing.T) {
-	useSharedDir(t)
-	address := addressFor(os.Geteuid()+1, longPath(t))
+	h := testHost(t)
+	address := h.addressFor(h.uid+1, longPath(t))
 
-	if listener, err := Listen(address); err == nil {
+	if listener, err := h.listen(address); err == nil {
 		listener.Close()
-		t.Fatal("Listen() bound a socket in another user's directory")
+		t.Fatal("listen() bound a socket in another user's directory")
 	}
 	if _, err := os.Lstat(filepath.Dir(address)); !os.IsNotExist(err) {
-		t.Fatalf("Listen() created another user's directory: %v", err)
+		t.Fatalf("listen() created another user's directory: %v", err)
 	}
 }

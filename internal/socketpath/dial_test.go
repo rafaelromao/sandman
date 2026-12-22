@@ -3,9 +3,11 @@ package socketpath
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ func leaveStale(t *testing.T, address string) {
 func TestClientPath_ChoosesTheAddressWhereADaemonAnswers(t *testing.T) {
 	cases := map[string]struct {
 		prepare   func(t *testing.T, current, older string)
+		stranger  bool // the client is not the user who owns the sockets
 		wantOlder bool
 	}{
 		"no daemon": {
@@ -69,32 +72,33 @@ func TestClientPath_ChoosesTheAddressWhereADaemonAnswers(t *testing.T) {
 			},
 		},
 		"another user's socket at the older address": {
-			prepare: func(t *testing.T, _, older string) {
-				listenAt(t, older)
-				runAs(t, os.Geteuid()+1)
-			},
+			prepare:  func(t *testing.T, _, older string) { listenAt(t, older) },
+			stranger: true,
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			useSharedDir(t)
+			h := testHost(t)
 			logical := longPath(t)
 			// Create the per-user directory the way a daemon does.
-			listener, err := Listen(logical)
+			listener, err := h.listen(logical)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_ = listener.Close()
-			older := olderAddress(logical)
+			older := h.olderAddress(logical)
 
-			tc.prepare(t, Path(logical), older)
+			tc.prepare(t, h.path(logical), older)
+			if tc.stranger {
+				h = h.as(h.uid + 1)
+			}
 
-			want := Path(logical)
+			want := h.path(logical)
 			if tc.wantOlder {
 				want = older
 			}
-			if got := ClientPath(logical); got != want {
-				t.Fatalf("ClientPath() = %q, want %q", got, want)
+			if got := h.clientPath(logical); got != want {
+				t.Fatalf("clientPath() = %q, want %q", got, want)
 			}
 		})
 	}
@@ -126,25 +130,25 @@ func TestDial_RefusesPeerOfAnotherUser(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			address := filepath.Join(useSharedDir(t), "daemon.sock")
+			h := testHost(t).as(tc.client)
+			address := filepath.Join(h.sharedDir, "daemon.sock")
 			if tc.directory >= 0 {
-				address = addressFor(tc.directory, longPath(t))
+				address = h.addressFor(tc.directory, longPath(t))
 				if err := os.Mkdir(filepath.Dir(address), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			listenAt(t, address)
-			runAs(t, tc.client)
 
-			conn, err := Dial(context.Background(), address, time.Second)
+			conn, err := h.dial(context.Background(), address, time.Second)
 			if err == nil {
 				conn.Close()
 			}
 			if tc.refused && !errors.Is(err, ErrUntrustedPeer) {
-				t.Fatalf("Dial() error = %v, want ErrUntrustedPeer", err)
+				t.Fatalf("dial() error = %v, want ErrUntrustedPeer", err)
 			}
 			if !tc.refused && err != nil {
-				t.Fatalf("Dial() error = %v, want a connection", err)
+				t.Fatalf("dial() error = %v, want a connection", err)
 			}
 		})
 	}
@@ -152,12 +156,13 @@ func TestDial_RefusesPeerOfAnotherUser(t *testing.T) {
 
 // A failed connection is not a refusal: callers treat the two differently.
 func TestDial_ReportsMissingDaemonAsConnectionFailure(t *testing.T) {
-	address := filepath.Join(useSharedDir(t), "daemon.sock")
+	h := testHost(t)
+	address := filepath.Join(h.sharedDir, "daemon.sock")
 	leaveStale(t, address)
 
 	for _, target := range []string{address, address + ".missing"} {
-		if _, err := Dial(context.Background(), target, time.Second); err == nil || errors.Is(err, ErrUntrustedPeer) {
-			t.Fatalf("Dial(%q) error = %v, want a connection failure", target, err)
+		if _, err := h.dial(context.Background(), target, time.Second); err == nil || errors.Is(err, ErrUntrustedPeer) {
+			t.Fatalf("dial(%q) error = %v, want a connection failure", target, err)
 		}
 	}
 }
@@ -169,31 +174,94 @@ func TestClientPath_RootFindsDaemonOfTheRunFolderOwner(t *testing.T) {
 	if owner == 0 {
 		t.Skip("needs a run folder that does not belong to root")
 	}
-	cases := map[string]func(logical string) string{
-		"current release": func(logical string) string { return addressFor(owner, logical) },
-		"older release":   olderAddress,
+	cases := map[string]func(h host, logical string) string{
+		"current release": host.path,
+		"older release":   host.olderAddress,
 	}
 	for name, addressOf := range cases {
 		t.Run(name, func(t *testing.T) {
-			shared := useSharedDir(t)
-			runDir := filepath.Join(shared, strings.Repeat("long-path-segment-", 6))
+			h := testHost(t)
+			runDir := filepath.Join(h.sharedDir, strings.Repeat("long-path-segment-", 6))
 			if err := os.Mkdir(runDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			logical := filepath.Join(runDir, "batch.sock")
-			address := addressOf(logical)
+			address := addressOf(h, logical)
 			if err := os.MkdirAll(filepath.Dir(address), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			listenAt(t, address)
 
-			runAs(t, 0)
-			if got := ClientPath(logical); got != address {
-				t.Errorf("ClientPath() as root = %q, want %q", got, address)
+			if got := h.as(0).clientPath(logical); got != address {
+				t.Errorf("clientPath() as root = %q, want %q", got, address)
 			}
-			runAs(t, owner+1)
-			if got := ClientPath(logical); got != Path(logical) {
-				t.Errorf("ClientPath() as another user = %q, want its own address %q", got, Path(logical))
+			other := h.as(owner + 1)
+			if got := other.clientPath(logical); got != other.path(logical) {
+				t.Errorf("clientPath() as another user = %q, want its own address %q", got, other.path(logical))
+			}
+		})
+	}
+}
+
+// Root passes the peer check at the older address whoever listens there, so
+// only the owner of the socket decides whether to look at it.
+func TestClientPath_RootIgnoresOlderSocketOfAStranger(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a socket that does not belong to root")
+	}
+	h := testHost(t).as(0)
+	logical := longPath(t) // no such run folder, so its owner is unknown
+	listenAt(t, h.olderAddress(logical))
+
+	if got, want := h.clientPath(logical), h.path(logical); got != want {
+		t.Fatalf("clientPath() = %q, want %q", got, want)
+	}
+}
+
+// A socket that someone else serves at the current address does not hide the
+// daemon that an older release started.
+func TestClientPath_ForeignDaemonDoesNotHideAnOlderDaemon(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a run folder that does not belong to root")
+	}
+	h := testHost(t).as(0)
+	runDir := filepath.Join(h.sharedDir, strings.Repeat("long-path-segment-", 6))
+	logical := filepath.Join(runDir, "batch.sock")
+	for _, dir := range []string{runDir, filepath.Dir(h.path(logical))} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listenAt(t, h.path(logical))
+	listenAt(t, h.olderAddress(logical))
+
+	if got, want := h.clientPath(logical), h.olderAddress(logical); got != want {
+		t.Fatalf("clientPath() = %q, want %q", got, want)
+	}
+}
+
+// A refusal must reach the caller of Dial. Falling back to an address where
+// nothing listens would make a daemon that is there look dead.
+func TestFirstReachable_PrefersRefusedPeerToNoDaemon(t *testing.T) {
+	gone, refusal := errors.New("connection refused"), fmt.Errorf("%w: test", ErrUntrustedPeer)
+	cases := map[string]struct {
+		results []error
+		want    int
+	}{
+		"first answers":            {results: []error{nil, nil}, want: 0},
+		"answer after a refusal":   {results: []error{refusal, nil}, want: 1},
+		"refusal after no daemon":  {results: []error{gone, refusal}, want: 1},
+		"first of two refusals":    {results: []error{gone, refusal, refusal}, want: 1},
+		"no daemon at any address": {results: []error{gone, gone}, want: 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			addresses := []string{"0", "1", "2"}[:len(tc.results)]
+			got := firstReachable(addresses, func(address string) error {
+				return tc.results[slices.Index(addresses, address)]
+			})
+			if want := addresses[tc.want]; got != want {
+				t.Fatalf("firstReachable() = %s, want %s", got, want)
 			}
 		})
 	}

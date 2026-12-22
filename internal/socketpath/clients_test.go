@@ -22,7 +22,10 @@ func TestProductionCodeOpensUnixSocketsOnlyThroughThisPackage(t *testing.T) {
 				return err
 			}
 			if entry.IsDir() {
-				if slices.Contains(exempt, filepath.ToSlash(path)) {
+				// Tests of other packages can check out this repository
+				// below a hidden .sandman directory while this one runs.
+				hidden := path != root && strings.HasPrefix(entry.Name(), ".")
+				if hidden || slices.Contains(exempt, filepath.ToSlash(path)) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -37,7 +40,7 @@ func TestProductionCodeOpensUnixSocketsOnlyThroughThisPackage(t *testing.T) {
 				return err
 			}
 			ast.Inspect(file, func(node ast.Node) bool {
-				if opensUnixSocket(node) {
+				if namesUnixSocket(node) {
 					t.Errorf("%s opens a Unix socket directly; use socketpath.Dial or socketpath.Listen", set.Position(node.Pos()))
 				}
 				return true
@@ -53,15 +56,39 @@ func TestProductionCodeOpensUnixSocketsOnlyThroughThisPackage(t *testing.T) {
 	}
 }
 
-func opensUnixSocket(node ast.Node) bool {
+// namesUnixSocket reports whether the node names a Unix network, in whatever
+// way the name reaches a dialer, or a function that opens only such sockets.
+func namesUnixSocket(node ast.Node) bool {
 	switch node := node.(type) {
-	case *ast.CallExpr:
-		return slices.ContainsFunc(node.Args, func(arg ast.Expr) bool {
-			literal, ok := arg.(*ast.BasicLit)
-			return ok && slices.Contains([]string{`"unix"`, `"unixgram"`, `"unixpacket"`}, literal.Value)
-		})
+	case *ast.BasicLit:
+		return slices.Contains([]string{`"unix"`, `"unixgram"`, `"unixpacket"`}, node.Value)
 	case *ast.SelectorExpr:
 		return slices.Contains([]string{"DialUnix", "ListenUnix", "ListenUnixgram"}, node.Sel.Name)
 	}
 	return false
+}
+
+func TestNamesUnixSocket_FindsEveryWayToOpenOne(t *testing.T) {
+	cases := map[string]bool{
+		`net.Dial("unix", path)`:                             true,
+		`dialer.DialContext(ctx, "unix", path)`:              true,
+		`net.ListenUnix(network, address)`:                   true,
+		`func() { network := "unix"; net.Dial(network, p) }`: true,
+		`net.Dial("tcp", address)`:                           false,
+		`socketpath.Dial(ctx, address, 0)`:                   false,
+	}
+	for source, want := range cases {
+		expr, err := parser.ParseExpr(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		ast.Inspect(expr, func(node ast.Node) bool {
+			found = found || namesUnixSocket(node)
+			return true
+		})
+		if found != want {
+			t.Errorf("%s: found = %t, want %t", source, found, want)
+		}
+	}
 }

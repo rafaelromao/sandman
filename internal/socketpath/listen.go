@@ -13,10 +13,12 @@ import (
 // Listen binds the daemon socket for path, a logical path or an address that
 // Path returned, and restricts it to the current user. It replaces a stale
 // socket left at the address by a daemon that did not stop cleanly.
-func Listen(path string) (net.Listener, error) {
-	address := Path(path)
-	if uid, ok := directoryUID(address); ok {
-		if err := prepareUserDir(filepath.Dir(address), uid); err != nil {
+func Listen(path string) (net.Listener, error) { return thisHost().listen(path) }
+
+func (h host) listen(path string) (net.Listener, error) {
+	address := h.path(path)
+	if uid, ok := h.directoryUID(address); ok {
+		if err := h.prepareUserDir(filepath.Dir(address), uid); err != nil {
 			return nil, err
 		}
 	}
@@ -38,8 +40,8 @@ func Listen(path string) (net.Listener, error) {
 // one already there is safe to use. The directory has a predictable name in a
 // directory every user can write to, so an existing one is never repaired or
 // replaced: whoever made it may already have put something in it.
-func prepareUserDir(dir string, uid int) error {
-	if uid != effectiveUID() {
+func (h host) prepareUserDir(dir string, uid int) error {
+	if uid != h.uid {
 		return fmt.Errorf("socket directory %s belongs to another user", dir)
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {

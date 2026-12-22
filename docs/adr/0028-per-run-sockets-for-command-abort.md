@@ -53,7 +53,7 @@ The `run.sock` accepts JSON command requests. The first supported command is:
 {"action": "abort", "issue": <issue-number>}
 ```
 
-Each `CommandServer` (one per AgentRun, bound at the path returned by `CommandSocketPath()`) dispatches this to the `IssueCommander` interface on the orchestrator, which cancels the context for that specific `AgentRun` without affecting siblings. For typical repos `CommandSocketPath()` returns `<batch>/runs/<runID>/run.sock`; when the logical path exceeds the host `sun_path` limit, the resolver returns a deterministic short path under `/tmp`, derived from the user id and the full logical path. Every consumer (bind, dial, `os.Stat`, liveness probes, attach, portal discovery) sees the same effective path on every host — there is no platform-specific fallback (issue #2441).
+Each `CommandServer` (one per AgentRun, bound at the path returned by `CommandSocketPath()`) dispatches this to the `IssueCommander` interface on the orchestrator, which cancels the context for that specific `AgentRun` without affecting siblings. For typical repos `CommandSocketPath()` returns `<batch>/runs/<runID>/run.sock`; when the logical path exceeds the host `sun_path` limit, the resolver returns a deterministic short path under `/tmp`, derived from the user id and the full logical path. The rule is the same on every host — there is no platform-specific fallback (issue #2441). Clients get the address from `RunSocketPath()`, which differs from the bind address only for a daemon that an older release started, or when the client is root and the daemon is not (issue #3159).
 
 ### Schema changes
 
