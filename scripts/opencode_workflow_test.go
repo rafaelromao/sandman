@@ -15,6 +15,8 @@ import (
 // organization members and collaborators can start a comment-triggered agent.
 const commentAuthorGate = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`
 
+const openCodeWorkflowPath = "../.github/workflows/opencode.yml"
+
 type openCodeStep struct {
 	Uses string            `yaml:"uses"`
 	With map[string]string `yaml:"with"`
@@ -37,7 +39,7 @@ type openCodeWorkflow struct {
 
 func readOpenCodeWorkflow(t *testing.T) openCodeWorkflow {
 	t.Helper()
-	data, err := os.ReadFile("../.github/workflows/opencode.yml")
+	data, err := os.ReadFile(openCodeWorkflowPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,20 +105,26 @@ func TestSplitTopLevel(t *testing.T) {
 
 func TestOpenCodeWorkflowRunsOnlyForTrustedCommenters(t *testing.T) {
 	job := readOpenCodeJob(t)
-	// One disjunct whose conjuncts include the gate: no trigger path skips it.
+	// One disjunct of exactly two conjuncts, the gate and the triggers: no
+	// trigger path skips the gate.
 	disjuncts := splitTopLevel(job.If, "||")
-	if len(disjuncts) != 1 || !slices.Contains(splitTopLevel(disjuncts[0], "&&"), commentAuthorGate) {
-		t.Fatalf("opencode job if must AND %s with every trigger; got %q", commentAuthorGate, job.If)
+	if len(disjuncts) != 1 {
+		t.Fatalf("opencode job if must be the gate ANDed with the triggers; got %q", job.If)
 	}
-	for _, trigger := range []string{
+	conjuncts := splitTopLevel(disjuncts[0], "&&")
+	gate := slices.Index(conjuncts, commentAuthorGate)
+	if len(conjuncts) != 2 || gate < 0 {
+		t.Fatalf("opencode job if must AND %s with the triggers; got %q", commentAuthorGate, conjuncts)
+	}
+	triggers := strings.TrimSuffix(strings.TrimPrefix(conjuncts[1-gate], "("), ")")
+	want := []string{
 		"contains(github.event.comment.body, ' /oc')",
 		"startsWith(github.event.comment.body, '/oc')",
 		"contains(github.event.comment.body, ' /opencode')",
 		"startsWith(github.event.comment.body, '/opencode')",
-	} {
-		if !strings.Contains(job.If, trigger) {
-			t.Errorf("opencode job if lost trigger %s", trigger)
-		}
+	}
+	if got := splitTopLevel(triggers, "||"); !reflect.DeepEqual(got, want) {
+		t.Errorf("opencode triggers = %q, want %q", got, want)
 	}
 }
 
@@ -141,13 +149,18 @@ func TestOpenCodeWorkflowExposesOnlyTheModelProviderSecret(t *testing.T) {
 	if env := openCodeActionStep(t, readOpenCodeJob(t)).Env; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode step env = %v, want only %v", env, want)
 	}
-	data, err := os.ReadFile("../.github/workflows/opencode.yml")
+	data, err := os.ReadFile(openCodeWorkflowPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range regexp.MustCompile(`secrets\.\w+`).FindAllString(string(data), -1) {
-		if secret != "secrets.OPENCODE_API_KEY" {
-			t.Errorf("opencode.yml references %s", secret)
+	// Any other use of the secrets context, such as secrets['X'] or
+	// toJSON(secrets), matches as a bare "secrets" and fails.
+	secret := regexp.MustCompile(`\bsecrets\b(\.\w+)?`)
+	for _, expression := range regexp.MustCompile(`\$\{\{[^}]*\}\}`).FindAllString(string(data), -1) {
+		for _, reference := range secret.FindAllString(expression, -1) {
+			if reference != "secrets.OPENCODE_API_KEY" {
+				t.Errorf("opencode.yml uses %s in %s", reference, expression)
+			}
 		}
 	}
 }

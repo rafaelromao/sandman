@@ -12,7 +12,7 @@ permissions:
 jobs:
   opencode:
     # Only the repo owner, org members and collaborators can trigger OpenCode.
-    # Comment events run with access to secrets even on PRs from forks.
+    # Issue comments run with access to secrets, even on PRs from forks.
     if: |
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && (
         contains(github.event.comment.body, ' /oc') ||
