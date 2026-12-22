@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,8 +92,10 @@ func TestCommandDoesNotCheckSubmodulesForChanges(t *testing.T) {
 }
 
 // Every command Sandman runs on the host runs here against a repository whose
-// configuration asks Git to enter its submodule wherever it can. No Git
-// process may work in the submodule.
+// configuration asks Git to enter its submodule, and to start other work,
+// wherever it can. No Git process may work in the submodule. Only fetch and
+// worktree add may start another Git process at all, because they do it
+// without having changed the checkout or the branch it is on.
 func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 	f := newSubmoduleFixture(t)
 	for _, setting := range [][]string{
@@ -103,6 +106,9 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 		{"diff.ignoreSubmodules", "none"},
 		{"diff.submodule", "diff"},
 		{"status.submoduleSummary", "true"},
+		{"merge.autoStash", "true"},
+		{"merge.stat", "true"},
+		{"maintenance.auto", "true"},
 	} {
 		git(t, f.repo, "config", setting[0], setting[1])
 	}
@@ -115,15 +121,14 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 	worktree := filepath.Join(t.TempDir(), "worktree")
 
 	f.statDirty(t, 1)
-	if !startsGitIn(t, f.sm, func() error {
-		plain := exec.Command("git", "status", "--porcelain")
-		plain.Dir = f.repo
-		return plain.Run()
-	}) {
+	plain := exec.Command("git", "status", "--porcelain")
+	plain.Dir = f.repo
+	if !slices.Contains(tracedGitWorktrees(t, plain), realPath(t, f.sm)) {
 		t.Fatal("plain git status started no Git process in the submodule, so the test cannot show that hostgit starts none")
 	}
 	f.clearMarkers(t)
 
+	gitmodules := filepath.Join(f.repo, ".gitmodules")
 	exercised := map[string]bool{}
 	for i, args := range [][]string{
 		{"branch", "wanted", "HEAD~1"},
@@ -152,8 +157,17 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 		{"merge", "--ff-only", "origin/main"},
 	} {
 		f.statDirty(t, i+2)
-		if startsGitIn(t, f.sm, func() error { return Command(f.repo, args...).Run() }) {
+		if args[0] == "merge" {
+			// A changed file, which merge.autoStash would stash.
+			writeFile(t, gitmodules, readFile(t, gitmodules)+"# changed\n")
+		}
+		worktrees := tracedGitWorktrees(t, Command(f.repo, args...))
+		if slices.Contains(worktrees, realPath(t, f.sm)) {
 			t.Errorf("git %s started a Git process in the submodule", strings.Join(args, " "))
+		}
+		name := strings.Join(args, " ")
+		if len(worktrees) != 1 && args[0] != "fetch" && !strings.HasPrefix(name, "worktree add ") {
+			t.Errorf("git %s started %d more Git processes", name, len(worktrees)-1)
 		}
 		for _, form := range forms {
 			if strings.Contains(" "+strings.Join(args, " ")+" ", " "+strings.Join(form.args, " ")+" ") {
@@ -169,29 +183,23 @@ func TestFormsStartNoGitProcessInASubmodule(t *testing.T) {
 	}
 }
 
-// startsGitIn runs the command and reports whether it started a Git process
-// whose repository is the one checked out at worktree.
-func startsGitIn(t *testing.T, worktree string, run func() error) bool {
+// tracedGitWorktrees runs cmd and returns the worktree of each Git process it
+// was made of, its own included. A process outside a worktree gives "".
+func tracedGitWorktrees(t *testing.T, cmd *exec.Cmd) []string {
 	t.Helper()
 	traces := t.TempDir()
-	t.Setenv("GIT_TRACE2_EVENT", traces)
-	if err := run(); err != nil {
-		t.Fatalf("traced command: %v", err)
-	}
-	real, err := filepath.EvalSymlinks(worktree)
-	if err != nil {
-		t.Fatal(err)
+	cmd.Env = append(cmd.Environ(), "GIT_TRACE2_EVENT="+traces)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("traced %q: %v\n%s", cmd.Args, err, out)
 	}
 	files, err := filepath.Glob(filepath.Join(traces, "*"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("Git wrote no trace: %v", err)
 	}
+	var worktrees []string
 	for _, file := range files {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for line := range strings.Lines(string(content)) {
+		worktree := ""
+		for line := range strings.Lines(readFile(t, file)) {
 			var event struct {
 				Event    string `json:"event"`
 				Repo     int    `json:"repo"`
@@ -201,12 +209,31 @@ func startsGitIn(t *testing.T, worktree string, run func() error) bool {
 				t.Fatalf("trace line %q: %v", line, err)
 			}
 			// Repository 1 is the one the process itself runs in.
-			if event.Event == "def_repo" && event.Repo == 1 && event.Worktree == real {
-				return true
+			if event.Event == "def_repo" && event.Repo == 1 {
+				worktree = event.Worktree
 			}
 		}
+		worktrees = append(worktrees, worktree)
 	}
-	return false
+	return worktrees
+}
+
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }
 
 // Stopping the check hides only changes inside a submodule: a submodule

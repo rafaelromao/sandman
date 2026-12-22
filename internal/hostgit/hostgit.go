@@ -6,10 +6,14 @@
 // as a hook or an fsmonitor. Every host-side git command goes through Command
 // or CommandContext; a guard test rejects any other construction.
 //
-// Git can disable a hook defined in configuration only by its name, and a
-// command's hook names come from the configuration of the repository and
-// worktree it runs in. So hostgit builds only the commands in forms, which
-// start no Git process that could run a hook anywhere else.
+// Git can disable a hook defined in configuration only by its name. hostgit
+// reads the names just before a command, from the configuration of the
+// repository and worktree the command runs in. They are the wrong ones for a
+// Git process the command starts somewhere else, or after it has switched
+// branches or written files, which can bring in other configuration. So
+// hostgit builds only the commands in forms, with the options that keep them
+// from starting such a process. Git has no option for a few of them;
+// SECURITY.md states that limitation.
 package hostgit
 
 import (
@@ -24,8 +28,7 @@ import (
 
 // hardening is placed before the subcommand of every host git command.
 // Command-line configuration overrides every configuration file, and Git
-// passes it on to the Git processes it starts in the same repository, such as
-// an automatic gc. It does not pass it on to one it starts in a submodule.
+// passes it on to the Git processes it starts, such as an automatic gc.
 //
 //   - core.hooksPath=/dev/null: Git finds no hook file, wherever the
 //     repository's configuration points.
@@ -52,9 +55,12 @@ var hardening = []string{
 // form is a command Sandman runs on the host, given by its leading arguments.
 type form struct {
 	args []string
-	// options are placed right after args. They stop what the command would
-	// otherwise start in a submodule or in another worktree. A later option
-	// can override them, so a guard test rejects the ones that do.
+	// config is placed before args, after hardening.
+	config []string
+	// options are placed right after args. With config they stop what the
+	// command would otherwise start in a submodule, in another worktree, or
+	// after changing the checkout. A later option can override them, so a
+	// guard test rejects the ones that do.
 	options []string
 	// startsNoHook reports whether the command, given the arguments after
 	// args, only reads what needs no hook and no missing object, so its hook
@@ -64,16 +70,22 @@ type form struct {
 }
 
 // forms lists every command Sandman runs on the host. Before adding one, show
-// that it starts no Git process inside a submodule or in another worktree;
-// TestFormsStartNoGitProcessInASubmodule covers the first.
+// that it starts no Git process inside a submodule, in another worktree, or
+// after it has switched branches or written files.
+// TestFormsStartNoGitProcessInASubmodule covers the first and the last.
 //
 //   - checkout: its report of local changes checks each populated submodule
-//     by starting `git status` inside it, whatever submodule.recurse says. -q
-//     drops the report. With -f there is none.
+//     by starting `git status` inside it, whatever submodule.recurse says.
+//     Its report on the branch's upstream reads that commit, which can start
+//     a fetch once HEAD is on the branch. -q drops both.
 //   - diff and status make the same check. With --ignore-submodules=dirty, a
 //     submodule checked out at another commit than the recorded one still
 //     shows as changed; changes inside it do not. A submodule.<name>.ignore or
 //     diff.ignoreSubmodules setting does not override the option.
+//   - merge: after writing the files it starts maintenance, and its summary
+//     reads their old contents, which can start a fetch. An autostash starts
+//     `git status` inside each populated submodule. branch.<name>.mergeOptions
+//     overrides merge.stat and merge.autoStash, but not these options.
 //   - rm: without -f it starts `git status` inside each matching submodule.
 //     The caller checks what -f no longer does.
 //   - worktree add: it checks the branch out in the new worktree, whose
@@ -85,11 +97,11 @@ type form struct {
 var forms = []form{
 	{args: []string{"branch"}},
 	{args: []string{"checkout", "--detach"}, options: []string{"-q"}},
-	{args: []string{"checkout", "-f"}},
+	{args: []string{"checkout", "-f"}, options: []string{"-q"}},
 	{args: []string{"config"}, startsNoHook: always},
 	{args: []string{"diff"}, options: []string{"--ignore-submodules=dirty"}},
 	{args: []string{"fetch"}},
-	{args: []string{"merge", "--ff-only"}},
+	{args: []string{"merge", "--ff-only"}, config: []string{"-c", "maintenance.auto=false"}, options: []string{"--no-stat", "--no-autostash"}},
 	{args: []string{"merge-base", "--is-ancestor"}},
 	{args: []string{"remote", "get-url"}, startsNoHook: always},
 	{args: []string{"reset", "--hard", "--no-recurse-submodules"}},
@@ -192,7 +204,7 @@ func commandArgs(ctx context.Context, dir string, args []string) ([]string, erro
 	for _, name := range names {
 		out = append(out, "--config-env=hook."+name+".enabled="+hookDisabledEnv)
 	}
-	return slices.Concat(out, directories, f.args, f.options, rest), err
+	return slices.Concat(out, f.config, directories, f.args, f.options, rest), err
 }
 
 // configuredHookNames returns the names of the hooks defined in the

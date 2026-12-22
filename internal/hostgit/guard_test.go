@@ -33,7 +33,7 @@ func TestProductionCodeBuildsHostGitCommandsOnlyThroughHostgit(t *testing.T) {
 // gitignored directory such as .sandman/worktrees is not production code.
 func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 	root := t.TempDir()
-	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n\nvar _ = []string{\"status\", \"--ignore-submodules=none\", \"--no-quiet\", \"--submodule=log\", \"--no-force\", \"--checkout\"}\n"
+	raw := "package p\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"git\", \"status\")\n\nvar _ = []string{\"fetch\", \"--recurse-submodules=yes\"}\n\nvar _ = []string{\"status\", \"--ignore-submodules=none\", \"--no-quiet\", \"--submodule=log\", \"--no-force\", \"--checkout\", \"--stat\", \"--autostash\"}\n"
 	for _, rel := range []string{
 		"internal/pkg/a.go",
 		"internal/pkg/a_test.go",
@@ -60,6 +60,8 @@ func TestProductionRawGitCommandsSkipsWhatTheGoToolIgnores(t *testing.T) {
 		a + ":9 passes --submodule=log" + overrides,
 		a + ":9 passes --no-force" + overrides,
 		a + ":9 passes --checkout" + overrides,
+		a + ":9 passes --stat" + overrides,
+		a + ":9 passes --autostash" + overrides,
 		a + ":5 builds a git command without hostgit.Command or hostgit.CommandContext",
 	}
 	if !slices.Equal(got, want) {
@@ -121,7 +123,7 @@ func rawGitCommands(t *testing.T, root, path string) []string {
 			case strings.HasPrefix(value, "--recurse-submodules"):
 				found = append(found, at+" passes --recurse-submodules, which overrides hostgit's submodule.recurse=false and fetch.recurseSubmodules=false")
 			case strings.HasPrefix(value, "--ignore-submodules"), strings.HasPrefix(value, "--submodule="),
-				value == "--submodule", value == "--no-quiet", value == "--no-force", value == "--checkout":
+				slices.Contains([]string{"--submodule", "--no-quiet", "--no-force", "--checkout", "--stat", "--summary", "--autostash"}, value):
 				found = append(found, at+" passes "+value+", which overrides an option hostgit adds to keep Git out of submodules and other worktrees")
 			}
 		}
