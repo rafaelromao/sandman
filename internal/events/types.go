@@ -1,5 +1,7 @@
 package events
 
+import "strings"
+
 // Event types. The log is append-only and other tools read it, so an existing
 // value never changes. Code outside this package names a type through these
 // constants; a guard test rejects a literal.
@@ -62,3 +64,26 @@ const (
 	// window of the old base no longer counts.
 	TypeCIShortageBindingRetired = "ci.shortage_recovery.binding_retired"
 )
+
+// StartsExecution reports whether the event admits a Run to execution, freshly
+// or as a continuation. For a projected Run use RunState.HasStarted.
+func (e Event) StartsExecution() bool {
+	return e.Type == TypeRunStarted || e.Type == TypeRunContinued
+}
+
+// EndsExecution reports whether the event records a completed or stopped Run.
+// A blocked or queued placeholder also finishes a projected Run, but records
+// work that never ran, so it does not count.
+func (e Event) EndsExecution() bool {
+	switch e.Type {
+	case TypeRunFinished, TypeRunAborted, TypeRunCancelled:
+		return true
+	}
+	return false
+}
+
+// IsCIShortageRecovery reports whether the event belongs to runner-shortage
+// recovery, including a type a later version may add.
+func (e Event) IsCIShortageRecovery() bool {
+	return strings.HasPrefix(e.Type, "ci.shortage_recovery.")
+}

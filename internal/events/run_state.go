@@ -310,7 +310,7 @@ func (r RunState) IsTerminal() bool {
 // HasStarted reports actual execution admission, never an initial queue or an
 // artifact snapshot. It remains true through external and capacity waits.
 func (r RunState) HasStarted() bool {
-	return r.Started.Type == TypeRunStarted || r.Started.Type == TypeRunContinued
+	return r.Started.StartsExecution()
 }
 
 // ReadRunStates reads the authoritative event projection, keyed by RunID.
