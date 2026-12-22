@@ -503,7 +503,7 @@ func (r RunState) RetriesTotal() int {
 // finished-run payload (run.finished / run.aborted). At terminal time
 // it matches the active-row `LiveAttempt` value for the same run, so
 // the active row and the finished row render the same number for the
-// same run — `emitTerminal` in `internal/batch/orchestrator.go` writes
+// same run — `emitTerminal` in `internal/batch/run_session.go` writes
 // `retries_done` as `AgentRunResult.RetriesTotal - 1`, while
 // `LiveAttempt` returns the equivalent value computed from the live
 // `run.retry` stream. Returns 0 when the run has not finished yet, or
