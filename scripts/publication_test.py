@@ -130,6 +130,42 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             candidate({'.': '../wrong'}, {'.': '1.0.0'})
 
+    def run_candidate(self, flags, inputs, version='1.0.0-rc.7', previous='1.0.0-rc.6'):
+        """Select the candidate of a checkout at commit 'a' * 40; return the result and the job output."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            git = directory / 'git'
+            git.write_text('#!/bin/sh\ncase "$1" in\nrev-parse) echo "$HEAD_SHA";;\nshow) echo "$PREVIOUS";;\nesac\n')
+            git.chmod(0o755)
+            (directory / '.release-please-manifest.json').write_text(json.dumps({'.': version}))
+            output = directory / 'output'
+            output.touch()
+            result = run_script('publication_candidate.py', flags, dict(
+                inputs, PATH=tmp + ':' + os.environ['PATH'], HEAD_SHA='a' * 40,
+                PREVIOUS=json.dumps({'.': previous}), GITHUB_OUTPUT=str(output)), cwd=tmp)
+            return result, output.read_text()
+
+    def test_candidate_writes_the_checked_out_source(self):
+        for previous, tag in (('1.0.0-rc.6', 'v1.0.0-rc.7'), ('1.0.0-rc.7', '')):
+            for flags in INTERPRETER_FLAGS:
+                with self.subTest(previous=previous, flags=flags):
+                    result, output = self.run_candidate(flags, dict(GITHUB_SHA='a' * 40), previous=previous)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output, f'tag={tag}\nsha={"a" * 40}\n')
+
+    def test_candidate_refuses_each_condition_on_its_own(self):
+        source = dict(GITHUB_SHA='a' * 40)
+        for error, inputs, version in (
+            ('ValueError: checkout does not match GITHUB_SHA', dict(GITHUB_SHA='b' * 40), '1.0.0-rc.7'),
+            ("KeyError: 'GITHUB_SHA'", {}, '1.0.0-rc.7'),
+            ('ValueError: invalid release version', source, '../wrong'),
+        ):
+            for flags in INTERPRETER_FLAGS:
+                with self.subTest(error=error, flags=flags):
+                    result, output = self.run_candidate(flags, inputs, version)
+                    self.assert_refused(result, error)
+                    self.assertEqual(output, '')
+
     def test_prepare_never_overwrites_or_moves_tags(self):
         for case, tag_sha, draft, assets, succeeds in (
             ('new', 'a' * 40, None, [], True),
