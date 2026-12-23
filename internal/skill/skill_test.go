@@ -584,6 +584,42 @@ func TestSyncOverwritesManagedTreeWithoutPrompt(t *testing.T) {
 	}
 }
 
+// Managed installs from before the session-export helpers were retired carry
+// them on disk and in their manifest. A plain resync must replace that tree
+// without prompting and drop the helpers.
+func TestSyncRemovesRetiredSessionExportHelpers(t *testing.T) {
+	home := t.TempDir()
+	if err := Sync(SyncOptions{HomeDir: home}); err != nil {
+		t.Fatalf("seed skill: %v", err)
+	}
+
+	root := filepath.Join(home, ".agents", "skills", embeddedSkillRoot)
+	retired := []string{
+		"blind-review/spawn-opencode-v2.sh",
+		"blind-review/opencode-parent-v2.jq",
+		"blind-review/permission-v1.jq",
+		"blind-review/test_transport.py",
+	}
+	for _, rel := range retired {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte("retired helper\n"), 0o644); err != nil {
+			t.Fatalf("plant retired helper %s: %v", rel, err)
+		}
+	}
+	if err := writeManifest(root); err != nil {
+		t.Fatalf("record pre-retirement manifest: %v", err)
+	}
+
+	if err := Sync(SyncOptions{HomeDir: home}); err != nil {
+		t.Fatalf("resync skill: %v", err)
+	}
+
+	for _, rel := range retired {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Errorf("retired helper %s remains after resync, stat error = %v", rel, err)
+		}
+	}
+}
+
 func TestSyncTreatsLegacyManagedTreeAsUpgradeable(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, ".agents", "skills", embeddedSkillRoot)
