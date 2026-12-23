@@ -2346,10 +2346,19 @@ if [ "$1" = "api" ]; then
         {"id":1005,"user":{"login":"Maintainer","type":"User"},"body":"Still good.","created_at":"2026-08-11T18:04:00Z","updated_at":"2026-08-11T18:04:00Z"}
       ]' ;;
     repos/owner/repo/pulls/42/reviews)
-      printf '%s\n' '[
-        {"id":2001,"state":"CHANGES_REQUESTED","submitted_at":"2026-08-11T18:05:00Z","body":"Rewrite everything.","commit_id":"abc123","user":{"login":"outsider","type":"User"}},
-        {"id":2002,"state":"APPROVED","submitted_at":"2026-08-11T18:06:00Z","body":"","commit_id":"abc123","user":{"login":"ghost-account","type":"User"}}
-      ]' ;;
+      if [ "${SANDMAN_TEST_MANAGED_USERS:-}" = "1" ]; then
+        printf '%s\n' '[
+          {"id":2001,"state":"CHANGES_REQUESTED","submitted_at":"2026-08-11T18:05:00Z","body":"Rewrite everything.","commit_id":"abc123","user":{"login":"outsider","type":"User"}},
+          {"id":2002,"state":"APPROVED","submitted_at":"2026-08-11T18:06:00Z","body":"","commit_id":"abc123","user":{"login":"ghost-account","type":"User"}},
+          {"id":2003,"state":"APPROVED","submitted_at":"2026-08-11T18:08:00Z","body":"","commit_id":"abc123","user":{"login":"Mona-cat_octo","type":"User"}},
+          {"id":2004,"state":"APPROVED","submitted_at":"2026-08-11T18:09:00Z","body":"","commit_id":"abc123","user":{"login":"lint[bot]","type":"User"}}
+        ]'
+      else
+        printf '%s\n' '[
+          {"id":2001,"state":"CHANGES_REQUESTED","submitted_at":"2026-08-11T18:05:00Z","body":"Rewrite everything.","commit_id":"abc123","user":{"login":"outsider","type":"User"}},
+          {"id":2002,"state":"APPROVED","submitted_at":"2026-08-11T18:06:00Z","body":"","commit_id":"abc123","user":{"login":"ghost-account","type":"User"}}
+        ]'
+      fi ;;
     repos/owner/repo/pulls/42/comments)
       printf '%s\n' '[{"id":3001,"created_at":"2026-08-11T18:07:00Z","body":"worker.go:12 is wrong","commit_id":"abc123","user":{"login":"outsider","type":"User"}}]' ;;
     repos/owner/repo/collaborators/*/permission)
@@ -2358,6 +2367,7 @@ if [ "$1" = "api" ]; then
         */maintainer/permission) printf '%s\n' '{"permission":"admin","role_name":"admin"}' ;;
         */outsider/permission) printf '%s\n' '{"permission":"read","role_name":"triage"}' ;;
         */ghost-account/permission) echo 'gh: ghost-account is not a user (HTTP 404)' >&2; exit 1 ;;
+        */mona-cat_octo/permission) printf '%s\n' "{\"permission\":\"${SANDMAN_TEST_MANAGED_PERMISSION:-write}\",\"role_name\":\"write\"}" ;;
         *) exit 2 ;;
       esac ;;
     *) exit 2 ;;
@@ -2491,6 +2501,91 @@ func TestReviewObserveV1FailedAuthorReadIsUnavailable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Managed user logins contain underscores, which the observer's malformed-login
+// guard must keep alongside hyphens: such a login is still looked up as a
+// collaborator, while an app login such as lint[bot] never reaches a lookup.
+func TestReviewObserverCountsManagedUserLogins(t *testing.T) {
+	t.Run("write permission approves", func(t *testing.T) {
+		result, calls := runAuthorAccessObserver(t, map[string]string{"SANDMAN_TEST_MANAGED_USERS": "1"})
+		if result.State != "responded" {
+			t.Fatalf("state = %q (%s), want responded", result.State, result.Reason)
+		}
+		var evidence struct {
+			Classification authorAccessClassification `json:"classification"`
+		}
+		if err := json.Unmarshal(result.Evidence, &evidence); err != nil {
+			t.Fatalf("decode classification: %v\n%s", err, result.Evidence)
+		}
+		classification := evidence.Classification
+		if classification.Formal.Decision != "approved" || classification.Decision != "approved" {
+			t.Fatalf("decision = %q, formal = %q, want both approved from the managed user's approval",
+				classification.Decision, classification.Formal.Decision)
+		}
+		if approval := classification.Formal.ApprovalEvidence; len(approval) != 1 ||
+			string(approval[0].ID) != `"2003"` || approval[0].HeadStatus != "current" {
+			t.Fatalf("approval evidence = %+v, want the current-head approval 2003 from the managed user", approval)
+		}
+		if classification.ResponseCounts.FormalReviews != 1 {
+			t.Fatalf("formal review count = %d, want only the managed user's approval", classification.ResponseCounts.FormalReviews)
+		}
+		lookups := 0
+		for _, call := range calls {
+			if strings.Contains(call, "collaborators/mona-cat_octo/permission") {
+				lookups++
+			}
+			if strings.Contains(call, "lint[bot]") {
+				t.Fatalf("gh calls = %v, want no collaborator lookup for the app login", calls)
+			}
+		}
+		if lookups != 1 {
+			t.Fatalf("mona-cat_octo lookups = %d in %v, want exactly one lower-cased lookup", lookups, calls)
+		}
+	})
+
+	t.Run("read permission is ignored", func(t *testing.T) {
+		result, calls := runAuthorAccessObserver(t, map[string]string{
+			"SANDMAN_TEST_MANAGED_USERS":      "1",
+			"SANDMAN_TEST_MANAGED_PERMISSION": "read",
+		})
+		if result.State != "responded" {
+			t.Fatalf("state = %q (%s), want responded", result.State, result.Reason)
+		}
+		var evidence struct {
+			Classification authorAccessClassification `json:"classification"`
+		}
+		if err := json.Unmarshal(result.Evidence, &evidence); err != nil {
+			t.Fatalf("decode classification: %v\n%s", err, result.Evidence)
+		}
+		classification := evidence.Classification
+		if classification.Formal.Decision != "none" || classification.Decision != "responded" {
+			t.Fatalf("decision = %q, formal = %q, want a read-access approval that decides nothing",
+				classification.Decision, classification.Formal.Decision)
+		}
+		ignored := map[string]string{}
+		for _, response := range classification.IgnoredResponses {
+			ignored[response["source"].(string)+"/"+response["author"].(string)] = response["permission"].(string)
+		}
+		if ignored["formal_review/Mona-cat_octo"] != "read" {
+			t.Fatalf("ignored responses = %v, want the managed user's approval ignored as read", ignored)
+		}
+		if _, ok := ignored["formal_review/lint[bot]"]; !ok {
+			t.Fatalf("ignored responses = %v, want the app login's approval ignored", ignored)
+		}
+		lookedUp := false
+		for _, call := range calls {
+			if strings.Contains(call, "collaborators/mona-cat_octo/permission") {
+				lookedUp = true
+			}
+			if strings.Contains(call, "lint[bot]") {
+				t.Fatalf("gh calls = %v, want no collaborator lookup for the app login", calls)
+			}
+		}
+		if !lookedUp {
+			t.Fatalf("gh calls = %v, want one lower-cased lookup of mona-cat_octo", calls)
+		}
+	})
 }
 
 // attributedGHWrapper answers the observer's author reads for a fixture gh
