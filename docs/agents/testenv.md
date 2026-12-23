@@ -22,7 +22,7 @@ debugging session. The convention is `sm-<package>-`:
 | `internal/review`             | `sm-review-`    |
 | `internal/daemon`             | `sm-daemon-` (broadcasters, control sockets, command servers) |
 | `internal/cmd` (orchestrator) | `sm-orch-` (batch / orchestrator scenarios) |
-| `internal/cmd` (portal/abort) | `sm-portal-` / `sm-abort-` / `sm-stop-` |
+| `internal/portal` (portal/abort) | `sm-portal-` / `sm-abort-` / `sm-stop-` |
 | `internal/cmd` (auto)         | `sm-auto-`      |
 
 The `sm-` prefix keeps test directories visually distinct from
@@ -65,7 +65,7 @@ For tests that need platform-specific capabilities (peer-PID
 resolution, abstract sockets, etc.), use the existing capability
 gate rather than `runtime.GOOS != "linux"`:
 
-- `portalAbortSupported() bool` in `internal/cmd` returns true on
+- `portalAbortSupported() bool` in `internal/portal` returns true on
   linux + darwin, false elsewhere. Portal-abort tests gate on this
   function.
 - `shouldFallbackToAbstractSocket` and `nonLinuxPlatformError` in
