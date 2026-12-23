@@ -51,28 +51,39 @@ func isCredential(name, value string) bool {
 // malformed agents.<name>.pass_env entries. It reads the agents map as
 // written, before Load checks the config contract, so a file that has both
 // problems reports this one. No error repeats a value or a malformed entry,
-// because either can be the credential itself.
+// because either can be the credential itself. That includes the YAML library's
+// type errors, which quote the value, so a wrong shape is reported here.
 func validateAgentVariables(nodes map[string]yaml.Node) error {
 	for _, agent := range slices.Sorted(maps.Keys(nodes)) {
-		var vars struct {
-			Env     map[string]string `yaml:"env"`
-			PassEnv []string          `yaml:"pass_env"`
+		var settings struct {
+			Env     yaml.Node `yaml:"env"`
+			PassEnv yaml.Node `yaml:"pass_env"`
 		}
 		node := nodes[agent]
-		// What does not decode is reported by parseAgents; the entries that
-		// do are checked here regardless.
-		_ = node.Decode(&vars)
+		// An entry that is no mapping holds neither setting and is reported
+		// by parseAgents.
+		_ = node.Decode(&settings)
 
-		for _, name := range slices.Sorted(maps.Keys(vars.Env)) {
-			if isCredential(name, vars.Env[name]) {
+		// The variables that decode are checked even when another does not.
+		var env map[string]string
+		envErr := settings.Env.Decode(&env)
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			if isCredential(name, env[name]) {
 				return fmt.Errorf("%w: agents.%s.env.%s looks like one; %s", ErrCredentialInConfig, agent, name, credentialRemedy(agent, name))
 			}
 		}
-		for i, name := range vars.PassEnv {
+		if envErr != nil {
+			return fmt.Errorf("agents.%s.env must map each variable name, listed once, to one text value (line %d)", agent, settings.Env.Line)
+		}
+		var passEnv []string
+		if settings.PassEnv.Decode(&passEnv) != nil {
+			return fmt.Errorf("agents.%s.pass_env must be a list of variable names (line %d)", agent, settings.PassEnv.Line)
+		}
+		for i, name := range passEnv {
 			if shellenv.ValidateKey(name) != nil || hasCredentialPrefix(name) {
 				return fmt.Errorf("agents.%s.pass_env[%d] is not the name of an environment variable; list names only, never values", agent, i)
 			}
-			if _, ok := vars.Env[name]; ok {
+			if _, ok := env[name]; ok {
 				return fmt.Errorf("agents.%s sets %s in both env and pass_env; keep one of them", agent, name)
 			}
 		}

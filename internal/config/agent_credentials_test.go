@@ -88,6 +88,51 @@ func TestLoad_PassEnv(t *testing.T) {
 	})
 }
 
+// The YAML library's own type errors quote the start of a value, and all of a
+// short one, so a wrong shape needs an error of ours.
+func TestLoad_MalformedAgentVariablesAreNotRepeated(t *testing.T) {
+	for name, tt := range map[string]struct{ yaml, wantKey string }{
+		"pass_env is one value":         {"pass_env: sentinel", "agents.claude.pass_env"},
+		"pass_env is a mapping":         {"pass_env: {MY_TOKEN: sentinel}", "agents.claude.pass_env"},
+		"pass_env holds a mapping":      {"pass_env: [{MY_TOKEN: sentinel}]", "agents.claude.pass_env"},
+		"env is one value":              {"env: sentinel", "agents.claude.env"},
+		"env is a list":                 {"env: [MY_TOKEN=sentinel]", "agents.claude.env"},
+		"env holds a list":              {"env: {MY_SETTING: [sentinel]}", "agents.claude.env"},
+		"env is one value, removed key": {"env: sentinel\n    preset: claude", "agents.claude.env"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfigYAML(t, "agents:\n  claude:\n    "+tt.yaml+"\n"))
+			if err == nil {
+				t.Fatal("Load accepted the setting")
+			}
+			assertNoSentinel(t, err)
+			if !strings.Contains(err.Error(), tt.wantKey+" must ") {
+				t.Errorf("Load error = %q, want it to say what %s must be", err, tt.wantKey)
+			}
+			if errors.Is(err, ErrBreakingContract) {
+				t.Errorf("Load error = %q, must not invite init to replace the config", err)
+			}
+		})
+	}
+
+	t.Run("absent, null and aliased settings still load", func(t *testing.T) {
+		cfg, err := Load(writeConfigYAML(t, `agents:
+  opencode:
+    env: &shared
+      MY_SETTING: plain
+    pass_env:
+  claude:
+    env: *shared
+`))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got := cfg.Agents["claude"].Env["MY_SETTING"]; got != "plain" {
+			t.Errorf("aliased env MY_SETTING = %q, want plain", got)
+		}
+	})
+}
+
 func TestLoad_RefusesCredentialInConfig(t *testing.T) {
 	refused := []struct {
 		name, yaml, wantKey string
