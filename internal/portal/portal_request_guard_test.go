@@ -324,3 +324,19 @@ func TestPortalMutations_AcceptSameOriginAndCommandLineArchive(t *testing.T) {
 		}
 	}
 }
+
+// The archive endpoint builds paths from the run ID. An ID with path elements
+// can lead to a real run's folder, but no recorded run has that ID.
+func TestPortalMutations_ArchiveRejectsRunIDWithPathElements(t *testing.T) {
+	repoRoot, runID := writeArchivableIssueRun(t)
+	handler := waitForPortalHandler(t, newPortalHandler(repoRoot, withRunsLive(false)))
+	header := portalLegitimateMutationHeaders["same-origin page"]
+	crafted := "../runs/" + runID
+	resp := servePortalRequest(handler, http.MethodPost, "127.0.0.1:5000", "/api/runs/archive", header, `{"runId":"`+crafted+`"}`)
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("archive of %q: status %d, want 409; body %q", crafted, resp.Code, resp.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, ".sandman", "archive")); !os.IsNotExist(err) {
+		t.Fatalf("archive of %q moved something: %v", crafted, err)
+	}
+}

@@ -270,9 +270,13 @@ func (s *portalServer) archivePortalRun(runID string) (string, error) {
 	if stateErr != nil {
 		return batch.ID, &portalArchiveError{status: http.StatusInternalServerError, message: stateErr.Error()}
 	}
-	if !states[runID].IsTerminal() {
+	state := states[runID]
+	if !state.IsTerminal() {
 		return batch.ID, &portalArchiveError{status: http.StatusConflict, message: fmt.Sprintf("run %q is not in a terminal status", runID)}
 	}
+	// The request named a finished run of this repository. The event log's copy of
+	// that ID is the same text, and no path below is built from the request.
+	runID = state.RunID
 
 	if rec := idx.RunRecordFor(batch.ID, runID); rec != nil && rec.Status == batchindex.RunRecordStatusArchived && rec.ArchivePath != "" {
 		return batch.ID, &portalArchiveError{
