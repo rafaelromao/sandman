@@ -21,9 +21,6 @@ const (
 	ciRecoveryInterval               = 10 * time.Minute
 	ciRecoveryBound                  = 24 * time.Hour
 	ciRecoveryPrerequisiteKey        = "ci_recovery_prerequisite"
-	ciRecoveryStatusEvent            = "ci.recovery.status_check"
-	ciRecoveryIntentEvent            = "ci.recovery.rerun_intent"
-	ciRecoveryOutcomeEvent           = "ci.recovery.rerun_outcome"
 )
 
 var ciRecoverySpec = recoverySpec{
@@ -239,9 +236,9 @@ func rehydrateCIRerunIntent(log events.EventLog, runID string, recovery *ciRecov
 			continue
 		}
 		switch event.Type {
-		case "run.await":
+		case events.TypeRunAwait:
 			mutationAfterAwait = false
-		case ciRecoveryStatusEvent:
+		case events.TypeCIRecoveryStatusCheck:
 			window, valid := ciRecoverySpec.fromEvidence(event.Payload)
 			if !valid {
 				return fmt.Errorf("CI recovery status evidence is invalid")
@@ -249,7 +246,7 @@ func rehydrateCIRerunIntent(log events.EventLog, runID string, recovery *ciRecov
 			if window.StatusChecks > recovery.Window.StatusChecks {
 				recovery.Window = window
 			}
-		case ciRecoveryIntentEvent:
+		case events.TypeCIRecoveryRerunIntent:
 			raw, ok := event.Payload["mutation_intent"]
 			if !ok {
 				return fmt.Errorf("CI recovery mutation intent is missing")
@@ -270,7 +267,7 @@ func rehydrateCIRerunIntent(log events.EventLog, runID string, recovery *ciRecov
 			}
 			intent = &decoded
 			lastMutation, mutationAfterAwait = latest, true
-		case ciRecoveryOutcomeEvent:
+		case events.TypeCIRecoveryRerunOutcome:
 			if intent == nil || stringField(event.Payload["intent_id"]) != intent.ID {
 				return fmt.Errorf("CI recovery outcome does not match its mutation intent")
 			}
@@ -368,7 +365,7 @@ func confirmedCIRerunReceipt(log events.EventLog, runID string, issue int, branc
 				stringField(event.Payload["branch"]) != branch {
 				continue
 			}
-			if event.Type == "run.continued" {
+			if event.Type == events.TypeRunContinued {
 				if current == runID && stringField(event.Payload["previous_run_id"]) != current {
 					continued = true
 				}
@@ -387,14 +384,14 @@ func confirmedCIRerunReceipt(log events.EventLog, runID string, issue int, branc
 				}
 				lastAttempt = max(lastAttempt, action.ObservedAttempt-1)
 			}
-			if current == runID && event.Type == "run.await" && stringEvidence(event.Payload, "gate") == ciRecoveryGate {
+			if current == runID && event.Type == events.TypeRunAwait && stringEvidence(event.Payload, "gate") == ciRecoveryGate {
 				state, valid := ciRecoveryFromEvidence(event.Payload)
 				if !valid || state.Receipt.confirmsRecoveryFor(prerequisite) {
 					// This Run has already spent its window for the target.
 					return nil, continued, 0, nil
 				}
 			}
-			if event.Type == ciRecoveryIntentEvent {
+			if event.Type == events.TypeCIRecoveryRerunIntent {
 				state, valid := ciRecoveryFromEvidence(event.Payload)
 				if valid && state.MutationIntent != nil && state.Receipt.confirmsRecoveryFor(prerequisite) {
 					// A fresh window cannot repeat a predecessor's possibly
@@ -541,7 +538,7 @@ func (o *lifecycleObserver) observeCIRecovery(ctx context.Context, request lifec
 	if recovery.bound().Before(recovery.Window.NextAttempt) {
 		recovery.Window.NextAttempt = recovery.bound()
 	}
-	if err := o.logCIRecoveryEvent(request, *recovery, ciRecoveryStatusEvent, map[string]any{
+	if err := o.logCIRecoveryEvent(request, *recovery, events.TypeCIRecoveryStatusCheck, map[string]any{
 		"status_decision": statusDecision,
 	}); err != nil {
 		recovery.LastRerunOutcome = "status-evidence-write-failed"
@@ -720,7 +717,7 @@ func (o *lifecycleObserver) observeCIRecovery(ctx context.Context, request lifec
 	intentState.LastRerunJobID = selected.ID
 	intentState.LastWorkflowAttempt = attempt
 	intentState.LastRerunOutcome = "mutation-intent-recorded"
-	if err := o.logCIRecoveryEvent(request, intentState, ciRecoveryIntentEvent, map[string]any{
+	if err := o.logCIRecoveryEvent(request, intentState, events.TypeCIRecoveryRerunIntent, map[string]any{
 		"mutation_intent": intent,
 	}); err != nil {
 		recovery.LastRerunOutcome = "mutation-intent-write-failed"
@@ -763,7 +760,7 @@ func (o *lifecycleObserver) observeCIRecovery(ctx context.Context, request lifec
 			recovery.LastRerunOutcome = "post-and-readback-uncertain"
 		}
 	}
-	if err := o.logCIRecoveryEvent(request, *recovery, ciRecoveryOutcomeEvent, map[string]any{
+	if err := o.logCIRecoveryEvent(request, *recovery, events.TypeCIRecoveryRerunOutcome, map[string]any{
 		"intent_id": intent.ID, "rerun_outcome": recovery.LastRerunOutcome,
 		"workflow_attempt": recovery.LastWorkflowAttempt, "source_attempt": intent.WorkflowAttempt,
 	}); err != nil {
@@ -928,7 +925,7 @@ func (o *lifecycleObserver) reconcileCIRerunIntentWithJobs(request lifecycleObse
 		recovery.MutationIntent = nil
 		recovery.LastWorkflowAttempt = intent.WorkflowAttempt
 		recovery.LastRerunOutcome = "confirmed-after-restart"
-		if err := o.logCIRecoveryEvent(request, recovery, ciRecoveryOutcomeEvent, map[string]any{
+		if err := o.logCIRecoveryEvent(request, recovery, events.TypeCIRecoveryRerunOutcome, map[string]any{
 			"intent_id": intent.ID, "rerun_outcome": recovery.LastRerunOutcome,
 			"workflow_attempt": attempt, "source_attempt": intent.WorkflowAttempt,
 		}); err != nil {
@@ -960,7 +957,7 @@ func (o *lifecycleObserver) logCIRecoveryEvent(request lifecycleObservationReque
 		Type: eventType, Timestamp: o.runtimeNow(), RunID: request.RunID,
 		Issue: recovery.Issue, IssueRef: issueRef(recovery.Issue), Payload: payload,
 	}
-	if eventType == ciRecoveryIntentEvent || eventType == ciRecoveryStatusEvent {
+	if eventType == events.TypeCIRecoveryRerunIntent || eventType == events.TypeCIRecoveryStatusCheck {
 		if durable, ok := o.deps.eventLog.(interface{ LogDurable(events.Event) error }); ok {
 			return durable.LogDurable(event)
 		}

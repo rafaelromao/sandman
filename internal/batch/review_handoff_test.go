@@ -421,7 +421,7 @@ func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *test
 				verdict.status(), verdict.Evidence["reason"])
 		}
 		diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
-		if !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		if !events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 			t.Fatalf("refreshed resolver was not revalidated: %v", diagnostic)
 		}
 	})

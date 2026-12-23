@@ -25,11 +25,6 @@ const (
 	ciShortageRecoveryGate     = "ci-shortage-recovery"
 	ciShortageRecoveryReason   = "CI_RUNNER_SHORTAGE"
 	ciRerunRefusedReason       = "CI_RERUN_REFUSED"
-	ciShortageWindowEvent      = "ci.shortage_recovery.window_opened"
-	ciShortageStatusEvent      = "ci.shortage_recovery.status_check"
-	ciShortageIntentEvent      = "ci.shortage_recovery.rerun_intent"
-	ciShortageOutcomeEvent     = "ci.shortage_recovery.rerun_outcome"
-	ciShortageRetiredEvent     = "ci.shortage_recovery.binding_retired"
 )
 
 var ciShortageRecoverySpec = recoverySpec{
@@ -272,7 +267,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			if event.RunID != current || event.Payload == nil {
 				continue
 			}
-			if event.Type == "run.continued" {
+			if event.Type == events.TypeRunContinued {
 				if candidate := stringField(event.Payload["previous_run_id"]); candidate != "" && candidate != current {
 					if previous != "" && previous != candidate {
 						return ciShortageFold{}, fmt.Errorf("runner-shortage recovery has ambiguous continuation history")
@@ -286,24 +281,24 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			}
 			state, valid := ciShortageRecoveryFromEvidence(event.Payload)
 			if !valid {
-				if strings.HasPrefix(event.Type, "ci.shortage_recovery.") {
+				if event.IsCIShortageRecovery() {
 					return ciShortageFold{}, fmt.Errorf("runner-shortage recovery evidence is invalid")
 				}
 				continue
 			}
 			switch event.Type {
-			case ciShortageRetiredEvent:
+			case events.TypeCIShortageBindingRetired:
 				binding := state.Source.prBinding()
 				if event.Timestamp.After(retired[binding]) {
 					retired[binding] = event.Timestamp
 				}
-			case ciShortageIntentEvent:
+			case events.TypeCIShortageRerunIntent:
 				if state.Intent == nil || state.Intent.ID == "" {
 					return ciShortageFold{}, fmt.Errorf("runner-shortage rerun intent is invalid")
 				}
 				intents[state.Intent.ID] = len(runIntents)
 				runIntents = append(runIntents, *state.Intent)
-			case ciShortageOutcomeEvent:
+			case events.TypeCIShortageRerunOutcome:
 				id := stringField(event.Payload["intent_id"])
 				index, known := intents[id]
 				if !known {
@@ -316,7 +311,7 @@ func shortageRecoveryFold(log events.EventLog, runID string, pullRequest int, he
 			}
 			if (pullRequest == 0 || state.PullRequest == pullRequest) &&
 				(headSHA == "" || strings.EqualFold(strings.TrimSpace(state.HeadSHA), strings.TrimSpace(headSHA))) &&
-				event.Type != ciShortageRetiredEvent &&
+				event.Type != events.TypeCIShortageBindingRetired &&
 				!shortageBindingRetired(retired, state.Source.prBinding(), state.Window.WindowStarted) {
 				lastMatching = &state
 				lastMatchingAt = state.Window.WindowStarted
@@ -444,7 +439,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	state.Branch, state.Source = request.Branch, source
 	state.ShortageChecks = ciShortageCheckNames(candidate.ShortageJobs)
 	if !fold.open {
-		if err := o.logShortageEvent(request, state, ciShortageWindowEvent, nil); err != nil {
+		if err := o.logShortageEvent(request, state, events.TypeCIShortageWindowOpened, nil); err != nil {
 			return ciShortageUnavailable(o.continuityTable(), request.Branch, err)
 		}
 	}
@@ -488,7 +483,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		state.LastOutcome = "skipped-github-actions-outage"
 		// A skipped attempt counts toward the interval.
 		state.NotBeforeUnixSeconds = now.Add(ciShortageRecoverySpec.Interval).Unix()
-		if err := o.logShortageEvent(request, state, ciShortageStatusEvent, map[string]any{"status_decision": "skip"}); err != nil {
+		if err := o.logShortageEvent(request, state, events.TypeCIShortageStatusCheck, map[string]any{"status_decision": "skip"}); err != nil {
 			state.LastCause = "status evidence write failed: " + err.Error()
 		}
 		return o.ciShortageAwait(decided, state, now.Add(ciShortageRecoverySpec.Interval))
@@ -496,7 +491,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
-	if err := o.logShortageEvent(request, state, ciShortageStatusEvent, map[string]any{"status_decision": "attempt"}); err != nil {
+	if err := o.logShortageEvent(request, state, events.TypeCIShortageStatusCheck, map[string]any{"status_decision": "attempt"}); err != nil {
 		state.LastOutcome = "status-evidence-write-failed"
 		return o.ciShortageAwait(decided, state, now.Add(managedObservationInterval))
 	}
@@ -516,7 +511,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		RequestByUnixSeconds: requestBy.Unix() + 1}
 	state.Intent = &intent
 	state.LastOutcome = "mutation-intent-recorded"
-	if err := o.logShortageEvent(request, state, ciShortageIntentEvent, nil); err != nil {
+	if err := o.logShortageEvent(request, state, events.TypeCIShortageRerunIntent, nil); err != nil {
 		state.Intent = nil
 		state.LastOutcome = "mutation-intent-write-failed"
 		return o.ciShortageAwait(decided, state, now.Add(managedObservationInterval))
@@ -552,7 +547,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 		state.ReplacementObserved = o.runtimeNow().Unix()
 	}
 	state.Intent = &intent
-	if err := o.logShortageEvent(request, state, ciShortageOutcomeEvent, map[string]any{
+	if err := o.logShortageEvent(request, state, events.TypeCIShortageRerunOutcome, map[string]any{
 		"intent_id": intent.ID, "rerun_outcome": intent.Outcome,
 	}); err != nil {
 		state.LastCause = strings.TrimSpace(state.LastCause + "; outcome evidence write failed: " + err.Error())

@@ -34,6 +34,22 @@ The Staticcheck gate inherits the default checks and explicitly defers `U1000`
 and runs with Go `1.26.0` so newer local toolchains do not provide incompatible
 export data.
 
+`make fmt`, `make fmt-check` and the govulncheck step of `make security-check` use
+the toolchain in `.go-version`, the one CI installs, whichever newer Go is on
+`PATH`. `gofmt` output and the standard library that govulncheck judges change
+between Go releases, so a newer Go could flag or rewrite files that CI accepts, or
+report vulnerabilities that the pinned toolchain does not have. `build-check`,
+`vet`, `contracts` and `test` use the Go on `PATH`, or the `go.mod` toolchain when
+that Go is older.
+
+Go downloads the pinned toolchain the first time one of these commands needs it.
+If the toolchain is unavailable, for example offline, they fail instead of using
+another Go. The security check hides Go's own error; to see it, run:
+
+```bash
+GO111MODULE=on GOTOOLCHAIN="go$(cat .go-version)" go version
+```
+
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
 
 To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
@@ -206,14 +222,14 @@ Sandman publishes four GoReleaser targets that match the four Unix platforms Ope
 
 | Platform | Build + unit (race) | Podman-backed regression | Native Compatibility boundary |
 |----------|---------------------|--------------------------|-------------------------------|
-| Linux amd64 | `CI / build (ubuntu-latest)` + `CI / portal-continuity-browser` (PR + push to `main`) | `Full Regression - Linux` (release-please branch + dispatch) | `Native Compatibility (linux/amd64)` on `ubuntu-latest` |
+| Linux amd64 | `build (ubuntu-latest)` + `portal-continuity-browser` in the `CI` workflow (PR + push to `main`) | `Full Regression - Linux` (release-please branch + dispatch) | `Native Compatibility (linux/amd64)` on `ubuntu-latest` |
 | Linux arm64 | (no PR-time matrix entry today; covered by the released archive) | n/a | `Native Compatibility / (linux/arm64)` on `ubuntu-24.04-arm` (release-please branch + dispatch) |
 | macOS amd64 (Intel) | n/a (native release validation only) | n/a — release-please does not run Podman on macOS after #2459 | `Native Compatibility / (darwin/amd64)` on `macos-15-intel` (release-please branch + dispatch) |
 | macOS arm64 (Apple Silicon) | `Native Compatibility / build (macos-latest)` (release validation only) | n/a | `Native Compatibility / (darwin/arm64)` on `macos-15` (release-please branch + dispatch) |
 
 The ordinary `CI` workflow runs the default untagged suite on `ubuntu-latest`. The release-only Native Compatibility workflow runs the same build and race suite on `macos-latest`. It explicitly leaves `SANDMAN_TEST_PROVIDERS`, `SANDMAN_E2E_GATES`, `SANDMAN_RUN_SMOKE_E2E`, and `SANDMAN_RUN_AGENT_E2E` disabled, so pull requests do not run opt-in smoke or E2E scenarios.
 
-The required `CI / portal-continuity-browser` job provisions Node and Chromium on Linux and runs the actual-page Portal log continuity browser scenarios. Its separate required status keeps the browser gate visible in branch protection on pull requests and pushes to `main`.
+The required `portal-continuity-browser` job provisions Node and Chromium on Linux and runs the actual-page Portal log continuity browser scenarios. The [main ruleset](#verify-the-main-ruleset) requires its status separately, so a failed browser gate is visible by name and blocks the merge.
 
 Release Please branch updates add two release-validation workflows:
 
@@ -710,9 +726,9 @@ For stranded worktrees, see [`sandman stranded`](../usage/commands.md#sandman-st
 
 For hermetic `gh` shims, fast-mode blocking shims, short Unix-socket paths, canonical test env vars, parallel test rules, and portal live-run invariants, see [Test Infrastructure](test-infrastructure.md).
 
-## Quality gate and protection migration
+## Quality gate and main ruleset
 
-`CI / quality-gate` runs with `always()` after `opencode-canary`, `security`,
+`quality-gate` runs with `always()` after `opencode-canary`, `security`,
 `workflow-validation`, `static-analysis`, `contracts`, `build-linux`,
 `portal-continuity-browser`, `goreleaser`, and `semantic-pull-request`.
 Only success is accepted, except the intentional skipped title check on a main
@@ -733,39 +749,82 @@ Those tests execute the same `scripts/quality_gate.sh` used by Actions with
 failed, cancelled, skipped, absent, and unknown dependency results. Ordinary PR
 CI retains the opt-in provider/smoke/E2E exclusions and existing runtime guards.
 
-### Verify and apply active protection
+### Verify the main ruleset
 
-The JSON in `.github/rulesets/main.json` is desired policy, not evidence of
-active protection. On 2026-10-14 the connected GitHub API returned an empty
-repository ruleset list, and reading legacy main branch protection returned
-403 `Resource not accessible by integration`. Enforcement is therefore
-**unverified**, not established as absent or successfully applied.
+GitHub protects the default branch with the ruleset "Branch Protection" (id
+27134860). [`.github/rulesets/main.json`](../../.github/rulesets/main.json) is an
+export of it: the file records the live settings, and editing it changes nothing
+on GitHub.
 
-An authorized maintainer must perform the following migration:
+Last verified on 2026-12-22, with an administrator credential:
 
-1. Read both repository/organization rulesets and legacy protection for `main`
-   in GitHub Settings (Rules / Rulesets and Branches), or with an administrative
-   credential using `gh api repos/rafaelromao/sandman/rulesets`,
-   `gh api repos/rafaelromao/sandman/rules/branches/main`, and
-   `gh api repos/rafaelromao/sandman/branches/main/protection`. Record the active
-   rule IDs, enforcement, required context names and check-source integration,
-   bypass permissions, and any access limitations. A 403/404 is not verification.
-2. Observe a PR run and a main-push run of the new workflow. Confirm exact check
-   names from GitHub, the Linux build, packaging, and the aggregate result;
-   confirm title edits rerun validation and invalid titles block the gate.
-3. Add the observed `quality-gate` context to the existing active policy in the
-   UI, preserving every currently required context and restriction. Consult
-   the [checked-in ruleset](../../.github/rulesets/main.json) for required checks;
-   use the actual emitted check context (and Actions integration) shown by GitHub.
-   Do not overwrite existing protection by blindly importing this JSON. If no
-   policy exists, create an active ruleset for `refs/heads/main` using this file
-   as the baseline and preserve any applicable organization requirements.
-4. Re-read the effective rules and verify the merge UI blocks a failed aggregate
-   gate for a maintainer without bypass. Record the policy/run links and result.
-   Keep the old contexts until the aggregate gate is proven and active; removing
-   them is a separate reviewed migration. If access is unavailable, leave the
-   verification pending and document the limitation explicitly.
+- The ruleset is active and has no bypass actors, so it also applies to
+  administrators.
+- `main` cannot be deleted or force-pushed, and changes reach it only through a
+  pull request. The required approval count is 0, so no approving review is
+  required. `require_extra_approval_for_unattributed_changes` adds one only when
+  that count is above 0.
+- A pull request must be up to date with `main` and pass every check that the file
+  lists under `required_status_checks`, each reported by GitHub Actions.
+- It is the only branch ruleset in the repository, and `main` has no legacy branch
+  protection.
 
+To compare the file with the live ruleset, run this read-only command from the
+repository root. It needs `gh` and `jq`:
+
+```bash
+gh api repos/rafaelromao/sandman/rulesets/27134860 |
+  jq -S 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' |
+  diff .github/rulesets/main.json -
+```
+
+No output means that they match. The filter removes what the server adds:
+identifiers, source, timestamps, links and the reader's own bypass state. The
+fields that remain are the ones GitHub accepts to create or update a ruleset.
+GitHub returns `bypass_actors` only to a credential with write access to the
+ruleset, so a difference in that field alone can mean missing access.
+
+The command reads one ruleset. To find protection from another source, run:
+
+```bash
+gh api repos/rafaelromao/sandman/rulesets --jq '.[] | select(.target == "branch") | [.id, .name, .enforcement]'
+gh api repos/rafaelromao/sandman/rules/branches/main --jq 'map(.ruleset_id) | unique'
+gh api repos/rafaelromao/sandman/branches/main/protection
+```
+
+The first two must name only this ruleset. The last one must fail with
+`Branch not protected`. If it prints settings, `main` also has legacy protection;
+any other error means that the credential does not have enough access to check.
+
+To change the ruleset:
+
+1. For a new required check, first let a pull request report it. Its context is
+   the job's `name`, or the job's key when it has none. The pull request page
+   shows `CI / quality-gate`, but the context is `quality-gate`; a ruleset that
+   requires the longer name waits for a check that never reports. Matrix jobs and
+   jobs that call a reusable workflow report composed names, such as
+   `security / security`; the tests accept neither as a required check.
+2. A repository administrator edits the live ruleset in GitHub Settings (Rules /
+   Rulesets) and keeps every other rule. Afterwards, confirm that a pull request
+   with a failed required check cannot merge.
+3. Export the ruleset again and commit the file with a new verification date in
+   this section:
+
+   ```bash
+   gh api repos/rafaelromao/sandman/rulesets/27134860 |
+     jq -S 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' \
+     > .github/rulesets/main.json
+   ```
+
+A pull request that renames or removes a required job needs steps 2 and 3 before it
+can merge: until the ruleset changes, GitHub waits for the old check, and until the
+file changes, `go test ./scripts` fails because the `CI` workflow no longer has a
+job for that check. This test works offline, so it cannot detect a change made on
+GitHub.
+
+If the ruleset is ever deleted, an administrator can import the file under Rules /
+Rulesets to create it again. The new ruleset gets another id; update it in this
+section. Do not import the file to change a ruleset that exists.
 
 ### Separate CI validation and reports
 
@@ -806,7 +865,7 @@ Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser ha
 critical path including setup and artifact upload against the managed 30-minute
 CI-wait budget; local timing alone cannot verify hosted Linux/macOS duration.
 
-Security and workflow validation are mandatory dependencies of `CI / quality-gate`.
+Security and workflow validation are mandatory dependencies of `quality-gate`.
 Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
 v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
 workflow also runs every Monday and manually; inspect Scheduled Security in
@@ -830,11 +889,12 @@ validation gets pull-request read. Existing protection contexts remain in place.
 
 The Go language minimum is 1.26; `toolchain go1.26.12` selects a patched
 standard library for normal builds; `.go-version` selects the same patched
-toolchain explicitly in setup-go and security scans. Keep automatic
+toolchain explicitly in setup-go, `make fmt`, `make fmt-check` and security scans
+([Default check](#default-check)). Keep automatic
 toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
-for export-data compatibility; it does not build release binaries. The checked-in
-ruleset also requires workflow-validation explicitly; apply/verify live protection
-using the existing documented procedure.
+for export-data compatibility; it does not build release binaries. The
+[main ruleset](#verify-the-main-ruleset) also requires `workflow-validation`
+explicitly.
 
 ### Secret scan fixtures and diagnostics
 
@@ -896,7 +956,8 @@ validation, the 30-day warning and the named errors, also through the gate with
 stub scanners), `scripts/security_report_test.py` (the sanitizer),
 `scripts/security_check_test.py` (the gate and diagnostic with stub scanners:
 exit-code verdicts, fail-closed behavior, scope and environment handling, output
-sanitization) and `scripts/security_scan_live_test.py`. The live suite drives
+sanitization, and the pinned Go toolchain for the gate and the format targets with
+a stub newer Go on `PATH`) and `scripts/security_scan_live_test.py`. The live suite drives
 the production `secrets` path with the real pinned Gitleaks in disposable
 repositories: convention fixtures pass, while canaries for `key`, `api_key`, a
 provider token and the legacy run ID literal are still detected in the same
@@ -1072,15 +1133,12 @@ source SHA and candidate SHA. Do not replace these dependencies with status-name
 lookups. A merged release commit always receives fresh validation, even if its
 release branch passed. Workflow dispatch is permitted on main for recovery.
 
-The checked-in main ruleset now sets
+The [main ruleset](#verify-the-main-ruleset) sets
 `strict_required_status_checks_policy: true`: concurrent merges require the PR to
-be current with main before merging. Apply and read back protection using the
-procedure above; the file alone does not enforce it. On 2026-10-16 the rulesets
-API returned an empty list; legacy protection/admin access remains unverified.
-An authorized repository administrator must apply/verify strict required checks.
+be current with main before merging.
 A merge queue would also require `merge_group` CI and title-gate support first.
 
-Regular CI runs one tool-free `opencode run` invocation for `CI / opencode-canary`
+Regular CI runs one tool-free `opencode run` invocation for `opencode-canary`
 on Linux (60-second CLI deadline, three-minute job, no in-job retry). It uses the
 release manifest's pinned CLI, a fresh home and a loopback-only network namespace
 with the same scripted model for primary and auxiliary calls. The fixture must see the expected request, and
@@ -1107,7 +1165,7 @@ fixture token and CA; all other GitHub calls are faked. No provider, live GitHub
 or user credential is used. The focused image stops after the generated shared
 package layer, omitting unrelated language, agent, and mise downloads. Reports
 are written under `blind-review-container` without adding a protection context.
-The existing `CI / build (ubuntu-latest)` ruleset entry remains the required
+The existing `build (ubuntu-latest)` ruleset entry remains the required
 context and is bound to the GitHub Actions integration; no new context is
 introduced.
 

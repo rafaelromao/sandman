@@ -268,7 +268,7 @@ func readEventLogIndex(eventLog events.EventLog) eventLogIndex {
 		if e.Issue == 0 {
 			continue
 		}
-		if e.Type == "run.started" || e.Type == "run.continued" {
+		if e.StartsExecution() {
 			index.priorRunByIssue[e.Issue] = true
 		}
 		branch, ok := e.Payload["branch"].(string)
@@ -1283,10 +1283,10 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			if issueBatchID != "" {
 				queuedPayload["batch_id"] = issueBatchID
 			}
-			queuedType := "run.queued"
+			queuedType := events.TypeRunQueued
 			queuedPayload["initial_admission"] = true
 			if req.ReadyContinuations[num] {
-				queuedType = "run.capacity_queued"
+				queuedType = events.TypeRunCapacityQueued
 				queuedPayload["ready_continuation"] = true
 				queuedPayload["branch"] = req.Branches[num]
 				queuedPayload["base_branch"] = req.BaseBranches[num]
@@ -1589,7 +1589,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 							payload["usage_limit_probe_first"] = true
 						}
 					}
-					if err := o.eventLog.Log(events.Event{Type: "run.await", Timestamp: time.Now().UTC(), RunID: runID, Issue: issueNum, IssueRef: issueRef(issueNum), Payload: payload}); err != nil {
+					if err := o.eventLog.Log(events.Event{Type: events.TypeRunAwait, Timestamp: time.Now().UTC(), RunID: runID, Issue: issueNum, IssueRef: issueRef(issueNum), Payload: payload}); err != nil {
 						fmt.Fprintf(o.errorLog, "persist recovered wait ownership for run %s: %v\n", runID, err)
 						abortAdmission(nil)
 						return
@@ -1708,7 +1708,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 			worktreePath := filepath.Join(layout.WorktreeDir, result.Branch)
 			if err := sandbox.RestoreWorktreeGitPaths(layout.RepoRoot, worktreePath); err != nil && o.eventLog != nil {
 				_ = o.eventLog.Log(events.Event{
-					Type:      "run.warning",
+					Type:      events.TypeRunWarning,
 					Timestamp: time.Now(),
 					Issue:     result.IssueNumber,
 					IssueRef:  result.Issue,
@@ -1835,7 +1835,7 @@ func logBlocked(eventLog events.EventLog, issueNum int, blockers []int, runID st
 		payload["batch_id"] = batchID
 	}
 	_ = eventLog.Log(events.Event{
-		Type:      "run.blocked",
+		Type:      events.TypeRunBlocked,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     issueNum,
@@ -1853,7 +1853,7 @@ func (o *Orchestrator) logAborted(issueNum int, runID string, abortedBy []int) {
 		payload["aborted_by"] = abortedBy
 	}
 	if err := o.eventLog.Log(events.Event{
-		Type:      "run.aborted",
+		Type:      events.TypeRunAborted,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     issueNum,
@@ -1941,7 +1941,7 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 		return
 	}
 	event := events.Event{
-		Type:      "run.retry",
+		Type:      events.TypeRunRetry,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     issueNumber,
@@ -2165,7 +2165,7 @@ func promptOnlyBranch(cfg prompt.RenderConfig) string {
 }
 
 func terminalRunEvent(ctx context.Context, status string) (string, string) {
-	eventType := "run.finished"
+	eventType := events.TypeRunFinished
 	terminalStatus := status
 	terminalCode := events.RunStatusFromPayload(terminalStatus)
 	if terminalCode.String() == "" {
@@ -2173,7 +2173,7 @@ func terminalRunEvent(ctx context.Context, status string) (string, string) {
 		terminalCode = events.RunStatusFailure
 	}
 	if ctx.Err() != nil && !terminalCode.IsSuccess() {
-		eventType = "run.aborted"
+		eventType = events.TypeRunAborted
 		terminalStatus = "aborted"
 	}
 	return eventType, terminalStatus
