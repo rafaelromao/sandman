@@ -174,7 +174,8 @@ func (c *Config) ValidateInstalledKey(key string, installed InstalledAgents) err
 // preset that owns its model's provider, for a container launch. The launch
 // stays the agent's own: only the owner's resolved agent is attached (as
 // Borrows, so the start options can mount its config, live mounts and
-// credentials) and its env is merged in, the agent's own values winning.
+// credentials) and its env and pass_env are merged in, the agent's own setting
+// of a variable winning whichever of the two holds it.
 // A launch whose model has no other owner borrows nothing. The input is never
 // mutated, because resolved agents share state with the configuration.
 func (c *Config) WithBorrowedAuth(agent Agent) (Agent, error) {
@@ -190,8 +191,17 @@ func (c *Config) WithBorrowedAuth(agent Agent) (Agent, error) {
 	borrowed.Borrows = append(slices.Clone(agent.Borrows), ownerAgent)
 	if len(ownerAgent.Env) > 0 {
 		env := maps.Clone(ownerAgent.Env)
+		for _, name := range agent.PassEnv {
+			delete(env, name)
+		}
 		maps.Copy(env, agent.Env)
 		borrowed.Env = env
+	}
+	borrowed.PassEnv = slices.Clone(agent.PassEnv)
+	for _, name := range ownerAgent.PassEnv {
+		if _, set := agent.Env[name]; !set && !slices.Contains(borrowed.PassEnv, name) {
+			borrowed.PassEnv = append(borrowed.PassEnv, name)
+		}
 	}
 	return borrowed, nil
 }
