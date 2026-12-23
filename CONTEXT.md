@@ -386,8 +386,10 @@ each author's permission from GitHub once per Run. App and bot accounts have no
 collaborator permission and never qualify. A response from another author is an
 ignored response: listed in the classification without its body, it never
 approves, requests changes, relays feedback or settles a request. A failed
-permission lookup waits under GitHub recovery and never approves. References
-ADR-0072.
+permission lookup waits under GitHub recovery and never approves. The same access
+decides whose earlier comments and reviews the reviewer's prompt contains: other
+authors' entries are counted there, never quoted, and a failed lookup renders no
+prompt. References ADR-0072, ADR-0074.
 _Avoid_: trusted reviewer, reviewer allowlist.
 _See_: Informal approval, Informal feedback, Blind review evidence.
 
