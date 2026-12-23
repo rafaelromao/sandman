@@ -3,13 +3,13 @@ package main
 import (
 	"os"
 	"os/exec"
-	"strings"
+	"regexp"
 	"testing"
 )
 
 // gitCommand returns a Git command that runs at the repository root. It opens
-// .gitignore because the go tool does not see what a Git process reads: without
-// that, a cached pass would hide a later change to the rules.
+// the root .gitignore because the go tool does not see what a Git process reads:
+// without that, a cached pass would hide a later change to the rules in it.
 func gitCommand(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	if _, err := os.ReadFile("../.gitignore"); err != nil {
@@ -42,10 +42,11 @@ func TestGitignoreDoesNotMatchTrackedTestdata(t *testing.T) {
 func TestGitignoreMatchesPortalPerfBaselines(t *testing.T) {
 	// The portal perf tests in internal/cmd write their baselines here.
 	const baseline = "testdata/portal_perf_baseline/portal_perf_open_cold_baseline.json"
-	// Git exits with an error when no rule matches. It names the file of the
-	// rule that does, which must not be one set up on this machine.
+	// Git prints the deciding rule as "<file>:<line>:<pattern>". The file must be
+	// the repository's .gitignore, not an excludes file set up on this machine,
+	// and a pattern that starts with "!" means the path is not ignored.
 	rule, err := gitCommand(t, "check-ignore", "--verbose", baseline).Output()
-	if err != nil || !strings.HasPrefix(string(rule), ".gitignore:") {
-		t.Errorf(".gitignore does not match the generated %s: rule %q, error %v", baseline, rule, err)
+	if err != nil || !regexp.MustCompile(`^\.gitignore:\d+:[^!]`).Match(rule) {
+		t.Errorf(".gitignore does not ignore the generated %s: rule %q, error %v", baseline, rule, err)
 	}
 }
