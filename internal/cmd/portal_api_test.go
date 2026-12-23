@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rafaelromao/sandman/internal/portal"
 )
 
 // The command tests read the Portal as its page does: over HTTP, from a
@@ -59,7 +61,7 @@ func startPortal(t *testing.T, repoRoot string) *runningPortal {
 	// quarter of a second. Outlive the one that an earlier server left.
 	time.Sleep(300 * time.Millisecond)
 	return startPortalWith(t, func(ctx context.Context, out io.Writer) error {
-		return runPortalServer(ctx, repoRoot, 0, "", out)
+		return portal.Serve(ctx, repoRoot, 0, "", out)
 	})
 }
 

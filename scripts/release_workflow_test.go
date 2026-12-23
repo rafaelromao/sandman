@@ -496,7 +496,7 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 
 func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) {
 	workflow := readRepositoryFile(t, "../.github/workflows/go.yml")
-	browserTests := readRepositoryFile(t, "../internal/cmd/portal_log_continuity_browser_test.go")
+	browserTests := readRepositoryFile(t, "../internal/portal/portal_log_continuity_browser_test.go")
 	for _, required := range []string{
 		"portal-continuity-browser:\n    runs-on: ubuntu-latest",
 		"uses: actions/setup-node@",
@@ -516,7 +516,7 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 	}
 	if !strings.Contains(browserTests, "func TestPortalLogContinuityBrowser_TabRoundTrips") ||
 		!strings.Contains(browserTests, `for _, tab := range []string{"events", "details"}`) ||
-		!strings.Contains(readRepositoryFile(t, "../internal/cmd/portal_subject_switch_repro_test.go"), "func TestPortalReviewSubjectSwitch_PreservesPendingPerRunOutputAcrossRoundTrip") {
+		!strings.Contains(readRepositoryFile(t, "../internal/portal/portal_subject_switch_repro_test.go"), "func TestPortalReviewSubjectSwitch_PreservesPendingPerRunOutputAcrossRoundTrip") {
 		t.Fatal("Linux CI must include actual-page tab continuity and pending per-RunID subject round-trip cases")
 	}
 }
@@ -807,7 +807,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 	for _, required := range []string{
 		"check: fmt-check build-check vet staticcheck contracts test",
 		"go test -race -covermode=atomic -coverprofile=reports/coverage.out -json -skip '$(PORTAL_BROWSER_TESTS)' -timeout=20m ./...",
-		"SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/cmd -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m",
+		"SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/portal -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m",
 		"go run scripts/check_adr_index.go",
 		"AgentSelection", "Ownership", "Lifecycle", "Cancellation",
 		"ProductionGoDoesNotInvokeRepositoryWideWorktreePrune",
@@ -857,7 +857,7 @@ func TestPortalBrowserInventoryMatchesChromiumScenarios(t *testing.T) {
 		}
 		selected[name] = true
 	}
-	files, err := filepath.Glob("../internal/cmd/*_test.go")
+	files, err := filepath.Glob("../internal/*/*_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -992,7 +992,7 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 		}
 		required[key] = scenario.Test
 	}
-	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/cmd:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
+	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/portal:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
 	if required[portalBinaryScenario] == "" {
 		t.Fatal("release coverage must reject a skipped built-binary Portal continuity scenario")
 	}

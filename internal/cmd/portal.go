@@ -10,11 +10,13 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+
+	"github.com/rafaelromao/sandman/internal/portal"
 )
 
 // NewPortalCmd creates the portal command.
 func NewPortalCmd(deps Dependencies) *cobra.Command {
-	defaultHost := portalDefaultHost
+	defaultHost := portal.DefaultHost
 	if envHost := strings.TrimSpace(os.Getenv("SANDMAN_PORTAL_HOST")); envHost != "" {
 		defaultHost = envHost
 	}
@@ -44,7 +46,7 @@ func NewPortalCmd(deps Dependencies) *cobra.Command {
 			ctx, stop := signalContext(cmd.Context())
 			defer stop()
 
-			return runPortalServer(ctx, repoRoot, port, host, cmd.OutOrStdout())
+			return portal.Serve(ctx, repoRoot, port, host, cmd.OutOrStdout())
 		},
 	}
 

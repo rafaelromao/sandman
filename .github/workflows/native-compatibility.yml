@@ -53,7 +53,7 @@ jobs:
       - name: Test native socket compatibility
         run: |
           go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
+            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd ./internal/portal \
             -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
 
       - name: Test native portal process
@@ -128,7 +128,7 @@ jobs:
       - name: Test native socket compatibility
         run: |
           go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
+            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd ./internal/portal \
             -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
 
       - name: Test native portal process
@@ -203,7 +203,7 @@ jobs:
       - name: Test native socket compatibility
         run: |
           go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
+            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd ./internal/portal \
             -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
 
       - name: Test native portal process
@@ -278,7 +278,7 @@ jobs:
       - name: Test native socket compatibility
         run: |
           go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
+            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd ./internal/portal \
             -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
 
       - name: Test native portal process
