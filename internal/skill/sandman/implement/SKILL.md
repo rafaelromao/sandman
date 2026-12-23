@@ -244,7 +244,7 @@ git commit -m "refactor: self-review fixes"
    ```bash
    git push -u origin <branch>
    ```
-2. Inspect the target repository's pull-request template and publication conventions before composing the body. Preserve all required template headings, checkboxes, and content; put the meaningful Summary and Verification in the appropriate sections or use their equivalent headings. Semantics matter, not labels: a target template might call these sections "What changed" and "Checks run"; use those existing headings rather than adding or renaming sections. When no template applies, use clear Summary and Verification sections. The example headings below are illustrative, not a requirement for every repository. Start with the platform's exact closing-reference line for the selected work item, include substantive change and verification details, and append the Built with Sandman footer as the final content:
+2. Inspect the target repository's pull-request template and publication conventions before composing the body. Preserve all required template headings, checkboxes, and content; put the meaningful Summary and Verification in the appropriate sections or use their equivalent headings. Semantics matter, not labels: a target template might call these sections "What changed" and "Checks run"; use those existing headings rather than adding or renaming sections. When no template applies, use clear Summary and Verification sections. The example headings below are illustrative, not a requirement for every repository. Start with the platform's exact closing-reference line for the selected work item, and include substantive change and verification details:
 
    ```bash
    BODY=$(cat <<'PR_BODY'
@@ -259,13 +259,19 @@ git commit -m "refactor: self-review fixes"
    - Failures/skips: `<list actual failures or skips; say none only after checking>`.
    - CI: `<status for the current pull-request head SHA and observation time, or "not yet observed">`.
    - Risks/merge danger: `<applicable risk and mitigation, or none identified after review>`.
-
-   <a href="https://github.com/rafaelromao/sandman"><img src="https://raw.githubusercontent.com/rafaelromao/sandman/main/assets/badge-built-with-sandman.svg" alt="Built with Sandman" width="154" /></a>
    PR_BODY
    )
    ```
 
    Replace every illustrative example and placeholder with facts from this change; the sample is not evidence and must never be copied as a claim. The Summary must say what this change actually does and why, not merely restate its title. Verification must report the actual checks and results, plus known failures/skips and the current-head CI observation (or state that CI is not yet observed). A "not run" entry is an honest status, not a passing check. Include applicable risks or merge-danger guidance and complete any template-required checklist items truthfully. Use the platform's accepted closing-reference form. Do not use a non-closing reference or explanatory prose in its place. The reference identifies the implemented work item; the repository decides whether the tracker closes it when the change request merges.
+
+   **Attribution footer.** Off by default. It is on only when the managed Task requires a final linked Sandman footer, when the caller supplies the pull-request footer as on, or, when neither says, when `standalone_pr_footer` is `true` in `.sandman/config.yaml`. When it is on, this line is the final content of the body, after one blank line:
+
+   ```html
+   <a href="https://github.com/rafaelromao/sandman"><img src="https://raw.githubusercontent.com/rafaelromao/sandman/main/assets/badge-built-with-sandman.svg" alt="Built with Sandman" width="154" /></a>
+   ```
+
+   When it is off, add no footer and no other promotional text, and leave a footer already present in an existing body as it is.
 3. Create the change request with that body. The PR title follows the repository conventions selected in step 4; for the fallback, use the same Conventional Commits header and subject. Apply the repository's title requirements rather than assuming a particular CI check exists.
 
    ```bash
@@ -278,7 +284,7 @@ git commit -m "refactor: self-review fixes"
    gh pr view <new-pr-number> --json body --jq .body
    ```
 
-   The first non-empty line of the returned body MUST match the platform's closing-reference form. The final content MUST be exactly one linked Built with Sandman logo using the footer above, separated from the preceding content by one blank line. On creation, continuation, and body edits, preserve the selected work-item reference, existing substantive description, and every required template section; move an existing footer to the end rather than duplicating it. This PR footer is independent of the optional repository README badge.
+   The first non-empty line of the returned body MUST match the platform's closing-reference form. When the attribution footer is on, the final content is exactly one linked Built with Sandman logo as above, separated from the preceding content by one blank line. On creation, continuation, and body edits, preserve the selected work-item reference, existing substantive description, and every required template section; move an existing footer to the end rather than duplicating it. This PR footer is independent of the optional repository README badge.
 
    The publication checkpoint is semantic as well as structural: confirm the body has meaningful Summary content explaining what changed and why, and actual Verification content—not just headings, placeholders, the closing reference, and footer. Confirm local commands and outcomes, known failures/skips, and externally observed CI are clearly distinguished; CI claims must match the current head and a fresh observation. Include applicable risks or merge-danger guidance and verify repository-required sections/checklists remain present and truthful. A reference-and-footer-only body cannot pass this checkpoint. If the check cannot be satisfied, update the body and re-verify. If the body still cannot be made to match after one re-edit attempt, do not delegate review: persist the exact body, structured blocker, and next executable action in `.sandman/task.md` and the run log, then exit this attempt with a structured failure reason so the next run continues from the durable blocker.
 5. Capture the PR URL and number.
@@ -286,7 +292,7 @@ git commit -m "refactor: self-review fixes"
 ### 8. Verified publication checkpoint
 
 - Stop this capability only after the branch is pushed, the pull request exists,
-  its closing reference and final Built with Sandman footer are verified, and `.sandman/task.md` records the
+  its closing reference, and its attribution footer when that is on, are verified, and `.sandman/task.md` records the
   PR-created checkpoint plus the next action.
 - Do not load the review-cycle or merge capabilities from this capability. The
   composing workflow selects the next capability after publication.

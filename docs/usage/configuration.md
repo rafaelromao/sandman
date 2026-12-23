@@ -117,6 +117,12 @@ status_labels: false
 # writes this key.
 standalone_merge: manual
 
+# Attribution footer for the pull request a standalone skill run publishes:
+# when true, the run adds the "Built with Sandman" badge as the final content
+# of the pull-request body. Default: false (no footer). `sandman init` never
+# writes this key.
+standalone_pr_footer: false
+
 # Git configuration for branch management.
 git:
   # Branch new runs start from and pull requests target. `sandman init`
@@ -449,6 +455,7 @@ source for the current request and head.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `standalone_merge` | `manual` | Whether a standalone skill run merges its approved pull request (`auto`) or stops at the ready-to-merge checkpoint (`manual`). Only `manual` and `auto` are accepted; any other value is rejected when the configuration loads |
+| `standalone_pr_footer` | `false` | Whether a standalone skill run adds the "Built with Sandman" badge to the pull request it publishes (`true`) or publishes without any promotional footer (`false`). Only `true` and `false` are accepted; any other value is rejected when the configuration loads |
 
 Standalone skill runs stop at "Approved, ready to merge" by default and
 leave the merge to a person. They do not enable auto-merge or join a merge queue.
@@ -463,6 +470,21 @@ never writes the key, so every repository starts on the safe default;
 `sandman run` is unaffected and always merges after its review approves. See
 [ADR-0075](../adr/0075-standalone-runs-stop-ready-to-merge-by-default.md) and
 the `run` skill's Merge Mode section.
+
+## Standalone pull-request footer
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `standalone_pr_footer` | `false` | Whether a standalone skill run adds the "Built with Sandman" badge to the pull request it publishes (`true`) or publishes without any promotional footer (`false`). Only `true` and `false` are accepted; any other value is rejected when the configuration loads |
+
+Standalone skill runs publish pull requests without a promotional footer by
+default. Setting the key to `true` (with `sandman config set
+standalone_pr_footer true`, or by editing this file) makes the implementation
+step add the linked "Built with Sandman" badge as the final content of the
+pull-request body, after one blank line. A managed `sandman run` Task, or a
+caller that supplies the footer value, takes precedence over this key. A
+footer already present in an existing body is left as it is. `sandman init`
+never writes the key, so every repository starts without a footer.
 
 ## CLI config commands
 
