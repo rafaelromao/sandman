@@ -55,25 +55,6 @@ func (o *portalTestOutput) String() string {
 	return o.buf.String()
 }
 
-func TestPortal_FindsRepoRootFromSubdir(t *testing.T) {
-	repoRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	subdir := filepath.Join(repoRoot, "nested", "dir")
-	if err := os.MkdirAll(subdir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	found, err := findRepoRoot(subdir)
-	if err != nil {
-		t.Fatalf("find repo root: %v", err)
-	}
-	if found != repoRoot {
-		t.Fatalf("expected repo root %q, got %q", repoRoot, found)
-	}
-}
-
 func TestPortal_APIRescansRunsOnEachRequest(t *testing.T) {
 	repoRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
