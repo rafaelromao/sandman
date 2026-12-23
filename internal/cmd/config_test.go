@@ -278,6 +278,7 @@ git:
 		"cleanup_worktrees: true",
 		"status_labels: false",
 		"standalone_merge: manual",
+		"standalone_pr_footer: false",
 		"task_compact_bytes: 49152",
 		"git.base_branch: trunk",
 	}
