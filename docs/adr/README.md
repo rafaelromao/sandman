@@ -112,4 +112,5 @@ ADRs are numbered sequentially starting from `0001`. The template ADR (`0000`) i
 | 0071 | Repository-chosen installed agents and owned model providers | accepted |
 | 0072 | Review evidence only from authors with write access | accepted |
 | 0073 | Verify host-selected downloads with checksums read at init | accepted |
+| 0074 | Only authors with write access reach the review prompt | accepted |
 | 0076 | Configuration never holds credentials | accepted |

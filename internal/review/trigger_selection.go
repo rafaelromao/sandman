@@ -34,6 +34,7 @@ type triggerSelectionInput struct {
 	Comments                   []github.PRComment
 	FormalReviews              []github.PRReview
 	InlineReviewComments       []github.PRReviewComment
+	Permissions                github.CollaboratorPermissionReader
 	AuthenticatedLogin         string
 	CurrentHead                func(context.Context) (string, error)
 	Now                        time.Time
@@ -52,6 +53,7 @@ type triggerDurableState struct {
 }
 
 type triggerSelection struct {
+	// The prior review history is rendered only for a request to launch.
 	PriorReviewExists  bool
 	PriorReviewContext string
 	Launch             *reviewTrigger
@@ -81,7 +83,6 @@ func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (tri
 	sort.Slice(comments, func(i, j int) bool {
 		return comments[i].CreatedAt.Before(comments[j].CreatedAt)
 	})
-	selection.PriorReviewExists, selection.PriorReviewContext = PriorReviewContext(comments, input.FormalReviews, input.InlineReviewComments)
 
 	var candidates []reviewTrigger
 	for _, comment := range comments {
@@ -163,6 +164,14 @@ func selectReviewTriggers(ctx context.Context, input triggerSelectionInput) (tri
 	}
 	if len(eligible) == 0 {
 		return selection, nil
+	}
+	// Author permissions cost a GitHub read each, so they are looked up only
+	// now that a review will launch. A failed lookup launches nothing and
+	// claims nothing: the request stays eligible for the next tick.
+	var err error
+	selection.PriorReviewExists, selection.PriorReviewContext, err = PriorReviewContext(ctx, comments, input.FormalReviews, input.InlineReviewComments, input.Permissions)
+	if err != nil {
+		return selection, fmt.Errorf("derive prior review history: %w", err)
 	}
 	selection.Eligible = append(selection.Eligible, eligible...)
 
