@@ -42,7 +42,7 @@ func TestCIRerunRecoversExpiredWaitWithoutPoisonedTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "rerun-checks"}
-			session := &runSession{issueNumber: 42, deps: runDeps{githubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}}, errorLog: io.Discard}, opts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}
+			session := &runSession{issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}}), errorLog: io.Discard}, opts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}
 			observedLifecycle40 := session.observeLifecycleWithHostPathsForTest(context.Background(), root, "42-work", "", "row", true)
 			status, extras, handled := observedLifecycle40.status(), observedLifecycle40.Evidence, observedLifecycle40.handled()
 			if !handled || status != "await" || extras["gate"] != "pending" {
@@ -467,7 +467,7 @@ func TestConfirmedCIRerunReceiptSurvivesOrdinaryPendingWait(t *testing.T) {
 		Payload: map[string]any{"branch": "42-work", "batch_id": "batch"},
 	}}}
 	e := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: log, layout: paths.NewLayout(nil, root), errorLog: io.Discard,
+		github: resolveGitHubRoles(client), eventLog: log, layout: paths.NewLayout(nil, root), errorLog: io.Discard,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }},
 	}}
 	row := RowSpec{RunID: "run-confirmed-rerun-retained", IssueNumber: 42, BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-work"}}
@@ -531,7 +531,7 @@ func TestCIRerunRecoveryUsesPersistedGenerationAfterTransportFailure(t *testing.
 		}()},
 	}}
 	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{"42-fix": {Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "old-checks"}}}
-	e := &runExecutor{deps: runDeps{eventLog: log, githubClient: client, layout: layout, errorLog: io.Discard, runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}}
+	e := &runExecutor{deps: runDeps{eventLog: log, github: resolveGitHubRoles(client), layout: layout, errorLog: io.Discard, runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}}
 	row := RowSpec{RunID: "row", IssueNumber: 42, BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-fix"}}
 	claim, err := daemon.ClaimRun(layout.SandmanDir, "row")
 	if err != nil {

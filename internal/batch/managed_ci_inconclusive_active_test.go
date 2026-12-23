@@ -77,7 +77,7 @@ func observeCancelledSourceWithLog(t *testing.T, pr *github.PR, observation gith
 		observation: observation, err: observeErr,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard, githubStatus: status},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(7_000, 0).UTC() },
@@ -252,7 +252,7 @@ func TestLifecycleObservation_InconclusiveFailureKeepsCIRerunPrerequisiteWait(t 
 		observation: observation,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: &spyEventLog{}, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: &spyEventLog{}, errorLog: io.Discard},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(7_100, 0).UTC() },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -325,7 +325,7 @@ func TestLifecycleObservation_InconclusiveFailureResumesNormalPathWhenCIFinishes
 			}
 			now := time.Unix(7_200, 0).UTC()
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, eventLog: &spyEventLog{}, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: &spyEventLog{}, errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -413,7 +413,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			observe := func(now time.Time) lifecycleVerdict {
 				session := &runSession{
 					issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
-					deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+					deps:      runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard, githubStatus: status},
 					renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true},
 					opts: runSessionOptions{
 						now:         func() time.Time { return now },

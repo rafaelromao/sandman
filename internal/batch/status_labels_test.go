@@ -291,10 +291,10 @@ func TestStatusLabels_SuccessFlippedToFailureByConflictingPRNeedsAttention(t *te
 	client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: spyLog}
 	s := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			eventLog:     spyLog,
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(client),
+			eventLog: spyLog,
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		cfg:         statusLabelsConfig(statusLabelsOn()),
 		issueNumber: 42,
@@ -633,7 +633,7 @@ func newHeldRunFixture(t *testing.T, wait map[string]any) *heldRunFixture {
 		log.events = append(log.events, events.Event{Type: "run.await", RunID: "run", Issue: 42, Payload: payload})
 	}
 	client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: log}
-	deps := runDeps{eventLog: log, githubClient: client, errorLog: io.Discard}
+	deps := runDeps{eventLog: log, github: resolveGitHubRoles(client), errorLog: io.Discard}
 	return &heldRunFixture{
 		client:   client,
 		log:      log,

@@ -116,8 +116,8 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		opts: runSessionOptions{

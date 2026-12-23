@@ -59,7 +59,7 @@ func informalApprovalLifecycleFixture(t *testing.T, body string) (*runSession, *
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
 	s := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir), errorLog: io.Discard},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir), errorLog: io.Discard},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute), opts: opts,
 	}

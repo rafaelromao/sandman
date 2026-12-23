@@ -1523,9 +1523,9 @@ func TestRunSingle_StaleReviewRequestFailsAfterHeadAdvance(t *testing.T) {
 // actionable-feedback), both enriched with the live PR coordinates.
 func TestResumeEvidenceFor_ReadyToMergeVariantDefaults(t *testing.T) {
 	s := &runSession{
-		deps: runDeps{githubClient: &fakeGitHubClient{
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
 			prs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
-		}},
+		})},
 	}
 	evidence := s.resumeEvidenceFor(context.Background(), "42-fix", map[string]any{
 		"gate": "ready-to-merge",
@@ -1546,9 +1546,9 @@ func TestResumeEvidenceFor_ReadyToMergeVariantDefaults(t *testing.T) {
 
 func TestResumeEvidenceFor_ActionableFeedbackVariantDefaults(t *testing.T) {
 	s := &runSession{
-		deps: runDeps{githubClient: &fakeGitHubClient{
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
 			prs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
-		}},
+		})},
 	}
 	evidence := s.resumeEvidenceFor(context.Background(), "42-fix", map[string]any{
 		"gate": "actionable-feedback",
@@ -1587,7 +1587,7 @@ func TestResumePromptFromGate_CIFailureAndConflictRelaunchWithoutRetry(t *testin
 		t.Run(tc.gate, func(t *testing.T) {
 			log := &spyEventLog{}
 			s := &runSession{
-				deps:        runDeps{githubClient: &fakeGitHubClient{}, eventLog: log},
+				deps:        runDeps{github: resolveGitHubRoles(&fakeGitHubClient{}), eventLog: log},
 				issueNumber: 42,
 				baseBranch:  "main",
 				opts:        runSessionOptions{awaitResumeMax: 1},

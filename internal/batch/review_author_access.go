@@ -91,7 +91,7 @@ func (s *runSession) reviewAuthors() *reviewAuthorAccess {
 
 // reviewAuthorCanWrite checks one response author for this Run.
 func (s *runSession) reviewAuthorCanWrite(ctx context.Context, login string) (bool, string, error) {
-	return s.reviewAuthors().canWrite(ctx, s.deps.githubClient, s.issueRunID(), login)
+	return s.reviewAuthors().canWrite(ctx, s.deps.github.client, s.issueRunID(), login)
 }
 
 // ignoredReviewResponse is the diagnostic record of a response whose author

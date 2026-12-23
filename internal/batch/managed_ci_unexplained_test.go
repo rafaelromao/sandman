@@ -64,7 +64,7 @@ func observeManagedCIEvidence(t *testing.T, workflow *github.CIFailedWorkflow, o
 		observation: observation,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard, githubStatus: status},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard, githubStatus: status},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(6_000, 0).UTC() },
@@ -163,7 +163,7 @@ func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *tes
 	observe := func(now time.Time) lifecycleVerdict {
 		session := &runSession{
 			issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
-			deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+			deps:      runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard, githubStatus: status},
 			renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 			opts: runSessionOptions{
 				now:         func() time.Time { return now },

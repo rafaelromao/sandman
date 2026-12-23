@@ -47,7 +47,7 @@ func (e *runExecutor) applyObserved(ctx context.Context, session *runSession, ro
 // execution slot or starting a sandbox. A resolved gate can therefore be
 // durably queued before the scheduler waits for capacity.
 func (e *runExecutor) lifecycleObserverForRow(ctx context.Context, row RowSpec) (lifecycleObservation, lifecycleObservationRequest, bool) {
-	if row.IssueNumber <= 0 || e.deps.githubClient == nil {
+	if row.IssueNumber <= 0 || e.deps.github.client == nil {
 		return nil, lifecycleObservationRequest{}, false
 	}
 	session := newRunSession(e, row)
@@ -66,7 +66,7 @@ func (e *runExecutor) lifecycleObserverForRow(ctx context.Context, row RowSpec) 
 		ciRecoveryRequired = e.ciRecoveryWaitFromSidecar(row, runID)
 	}
 	if !recovering && !recoveryUnknown {
-		if issue, err := e.deps.githubClient.FetchIssue(ctx, row.IssueNumber); err == nil && issue != nil {
+		if issue, err := e.deps.github.client.FetchIssue(ctx, row.IssueNumber); err == nil && issue != nil {
 			session.issueState = issue.State
 		}
 	}

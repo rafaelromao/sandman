@@ -215,7 +215,7 @@ func (o *lifecycleObserver) retryPRRead(ctx context.Context, branch string, err 
 	if !o.checkRecoveryStatus(ctx, githubRecoverySpec, (*recoveryWindow)(r), now) || ctx.Err() != nil {
 		return nil, err
 	}
-	pr, retryErr := lookupPRForExternalGate(ctx, o.deps.githubClient, branch)
+	pr, retryErr := lookupPRForExternalGate(ctx, o.deps.github.client, branch)
 	if retryErr == nil {
 		*r = githubRecovery{}
 	} else {

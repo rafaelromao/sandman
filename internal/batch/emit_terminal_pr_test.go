@@ -15,10 +15,10 @@ import (
 func TestEmitTerminal_PROpenConflictingOverridesStatus(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{},
-			renderer:     &retryRenderer{result: "rendered prompt"},
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(&fakeGitHubClient{}),
+			renderer: &retryRenderer{result: "rendered prompt"},
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		issueNumber: 42,
 	}
@@ -65,9 +65,9 @@ func TestEmitTerminal_PROpenConflictingOverridesStatus(t *testing.T) {
 func TestEmitTerminal_PROpenConflictingBecomesFailure(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{},
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(&fakeGitHubClient{}),
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		issueNumber: 42,
 	}
@@ -116,10 +116,10 @@ func TestEmitTerminal_PROpenConflictingBecomesFailure(t *testing.T) {
 func TestEmitTerminal_PROpenCleanLeavesStatusUnchanged(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{},
-			renderer:     &retryRenderer{result: "rendered prompt"},
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(&fakeGitHubClient{}),
+			renderer: &retryRenderer{result: "rendered prompt"},
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		issueNumber: 42,
 	}
@@ -154,10 +154,10 @@ func TestEmitTerminal_PROpenCleanLeavesStatusUnchanged(t *testing.T) {
 func TestEmitTerminal_NoOpenPRLeavesStatusUnchanged(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{},
-			renderer:     &retryRenderer{result: "rendered prompt"},
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(&fakeGitHubClient{}),
+			renderer: &retryRenderer{result: "rendered prompt"},
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		issueNumber: 42,
 	}
@@ -192,10 +192,10 @@ func TestEmitTerminal_NoOpenPRLeavesStatusUnchanged(t *testing.T) {
 func TestEmitTerminal_GHLookupErrorLeavesStatusUnchanged(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{},
-			renderer:     &retryRenderer{result: "rendered prompt"},
-			errorLog:     io.Discard,
-			layout:       paths.NewLayout(&config.Config{}, t.TempDir()),
+			github:   resolveGitHubRoles(&fakeGitHubClient{}),
+			renderer: &retryRenderer{result: "rendered prompt"},
+			errorLog: io.Discard,
+			layout:   paths.NewLayout(&config.Config{}, t.TempDir()),
 		},
 		issueNumber: 42,
 	}

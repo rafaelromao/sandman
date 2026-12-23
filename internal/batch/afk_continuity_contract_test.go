@@ -760,7 +760,7 @@ func seedExpiredContinuityReviewRequest(t *testing.T, g *continuityGitHub, workt
 	g.mu.Unlock()
 	pr := &github.PR{Number: continuityPR, State: "open", HeadRefName: continuityBranch, HeadRefOid: g.head()}
 	registrationSession := &runSession{
-		deps:                   runDeps{githubClient: g, layout: paths.NewLayout(nil, worktree)},
+		deps:                   runDeps{github: resolveGitHubRoles(g), layout: paths.NewLayout(nil, worktree)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: continuityTrigger, ReviewTimeout: 1800},
 		reviewAttemptStartedAt: triggerAt.Add(-time.Minute),
 		opts: runSessionOptions{

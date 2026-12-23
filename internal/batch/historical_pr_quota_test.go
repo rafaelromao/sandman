@@ -181,8 +181,8 @@ func TestHistoricalClosedPRObservation_AdmissionBoundaries(t *testing.T) {
 			session := &runSession{
 				issueNumber: 42, issueState: issueState, baseBranch: "main",
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
-					eventLog:     eventLog, errorLog: io.Discard,
+					github:   resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}}),
+					eventLog: eventLog, errorLog: io.Discard,
 				},
 				opts: runSessionOptions{currentHead: func(string) (string, error) { return tt.head, tt.headErr }},
 			}
@@ -252,8 +252,8 @@ func TestHistoricalClosedPRObservation_ContinuationChain(t *testing.T) {
 			session := &runSession{
 				issueNumber: 42, issueState: "open",
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
-					eventLog:     log, errorLog: io.Discard,
+					github:   resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}}),
+					eventLog: log, errorLog: io.Discard,
 				},
 				// No commits: the worktree head is the base branch head.
 				opts: runSessionOptions{currentHead: func(string) (string, error) { return "base-head", nil }},

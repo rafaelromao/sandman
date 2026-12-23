@@ -13,7 +13,7 @@ import (
 
 func TestConfiguredReviewIgnoresBlindPublicationWithoutTriggerComment(t *testing.T) {
 	now := time.Now().UTC()
-	s := &runSession{deps: runDeps{githubClient: &registrationGitHubClient{}},
+	s := &runSession{deps: runDeps{github: resolveGitHubRoles(&registrationGitHubClient{})},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true}}
 	request := reviewRequestEnvelope{
 		TriggerID: "missing-trigger", TriggerPrefix: "/sandman review", HeadSHA: "head",
@@ -45,7 +45,7 @@ func (blindLookupFailureClient) ListPRComments(context.Context, int) ([]github.P
 func TestBlindReviewLookupFailureUsesGitHubRecovery(t *testing.T) {
 	client := blindLookupFailureClient{Client: newContinuityGitHub(greenCleanPR())}
 	s := &runSession{
-		deps:      runDeps{githubClient: client},
+		deps:      runDeps{github: resolveGitHubRoles(client)},
 		renderCfg: prompt.RenderConfig{ReviewCommandSet: true},
 		opts:      runSessionOptions{currentHead: func(string) (string, error) { return client.Client.(*continuityGitHub).head(), nil }},
 	}
@@ -173,7 +173,7 @@ func TestBlindReviewHeadReadFailureRequiresReconciliation(t *testing.T) {
 	g := newContinuityGitHub(greenCleanPR())
 	g.post(reviewpub.BlindBody("## Decision\nAPPROVED", g.head()))
 	s := &runSession{
-		deps:      runDeps{githubClient: g},
+		deps:      runDeps{github: resolveGitHubRoles(g)},
 		renderCfg: prompt.RenderConfig{ReviewCommandSet: true},
 		opts: runSessionOptions{currentHead: func(string) (string, error) {
 			return "", errors.New("cannot read HEAD")

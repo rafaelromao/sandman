@@ -18,7 +18,7 @@ import (
 func TestBlindReviewEvidenceCountsOnlyAuthorsWithWriteAccess(t *testing.T) {
 	now := time.Now().UTC()
 	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{permissions: map[string]string{"outsider": "read"}}}
-	s := &runSession{deps: runDeps{githubClient: client}, renderCfg: prompt.RenderConfig{ReviewCommandSet: true}}
+	s := &runSession{deps: runDeps{github: resolveGitHubRoles(client)}, renderCfg: prompt.RenderConfig{ReviewCommandSet: true}}
 	pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head"}
 	outsiderApproval := github.PRComment{ID: "outsider-approval", AuthorLogin: "outsider", CreatedAt: now.Add(2 * time.Second),
 		Body: reviewpub.BlindBody("## Decision\nAPPROVED", "head")}
@@ -73,7 +73,7 @@ func TestBlindReviewAuthorLookupFailureUsesGitHubRecovery(t *testing.T) {
 	g.post(reviewpub.BlindBody("## Decision\nAPPROVED", g.head()))
 	client := blindPermissionFailureGitHub{continuityGitHub: g}
 	s := &runSession{
-		deps:      runDeps{githubClient: client},
+		deps:      runDeps{github: resolveGitHubRoles(client)},
 		renderCfg: prompt.RenderConfig{ReviewCommandSet: true},
 		opts:      runSessionOptions{currentHead: func(string) (string, error) { return g.head(), nil }},
 	}

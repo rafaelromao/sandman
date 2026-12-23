@@ -60,7 +60,7 @@ func TestReviewRegistration_RetainedLegacyPollPlanStaysValidAndHonoured(t *testi
 	triggeredAt := registeredAt.Add(-time.Minute)
 	client := &registrationGitHubClient{comments: []github.PRComment{{ID: "trigger-1001", Body: "/sandman review", CreatedAt: triggeredAt}}}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return registeredAt },
 		reviewAttemptStartedAt: triggeredAt.Add(-time.Minute),

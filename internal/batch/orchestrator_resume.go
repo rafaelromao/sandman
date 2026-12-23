@@ -70,8 +70,8 @@ func (s *runSession) resumeEvidenceFor(ctx context.Context, branch string, extra
 		setDefaultEvidence(evidence, "reason", "PR_HEAD_RECONCILE_REQUIRED")
 		setDefaultEvidence(evidence, "next_action", "safely reconcile the implementation worktree to the exact current pull-request head, then revalidate review, CI, and mergeability")
 	}
-	if s.deps.githubClient != nil {
-		if pr, err := s.deps.githubClient.FindPRByBranch(ctx, branch); err == nil && pr != nil {
+	if s.deps.github.client != nil {
+		if pr, err := s.deps.github.client.FindPRByBranch(ctx, branch); err == nil && pr != nil {
 			if _, ok := evidence["pull_request"]; !ok {
 				evidence["pull_request"] = pr.Number
 			}
@@ -113,7 +113,7 @@ func (s *runSession) resumePromptFor(taskContent string, evidence map[string]any
 // when the gate is resume-worthy, the entry launch prompt is prepared and
 // handled is false so the caller proceeds with the normal launch flow.
 func (s *runSession) tryEntryResume(ctx context.Context, branch string, wt sandbox.Sandbox, logPath, runID string) (AgentRunResult, bool, bool) {
-	if !s.isEntryResumeCandidate(wt.WorkDir()) || s.deps.githubClient == nil {
+	if !s.isEntryResumeCandidate(wt.WorkDir()) || s.deps.github.client == nil {
 		return AgentRunResult{}, false, false
 	}
 	hostPathsReady := s.restoreHostPathsBeforeExternalGate(wt)
@@ -206,7 +206,7 @@ func (s *runSession) resumeCapFor() int {
 // the continuation prompt carrying the request-scoped review evidence. The
 // returned bool reports whether the selected resume can be performed.
 func (s *runSession) resumePromptFromGate(ctx context.Context, wt sandbox.Sandbox, branch, runID string, verdict lifecycleVerdict) (string, bool, error) {
-	if s.deps.githubClient == nil || ctx.Err() != nil || verdict.Action != lifecycleResume {
+	if s.deps.github.client == nil || ctx.Err() != nil || verdict.Action != lifecycleResume {
 		return "", false, nil
 	}
 	evidence := s.resumeEvidenceFor(ctx, branch, verdict.Evidence)

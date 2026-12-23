@@ -52,11 +52,11 @@ func (s *runSession) blindReviewMode() bool {
 // including a failed permission lookup, is returned to the caller, which
 // waits for GitHub instead of deciding.
 func (s *runSession) blindReviewEvidence(ctx context.Context, pr *github.PR, currentHead string) (retainedReviewEvidence, error) {
-	if pr == nil || pr.Number <= 0 || s.deps.githubClient == nil || strings.TrimSpace(currentHead) == "" ||
+	if pr == nil || pr.Number <= 0 || s.deps.github.client == nil || strings.TrimSpace(currentHead) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(currentHead)) {
 		return retainedReviewEvidence{}, nil
 	}
-	comments, err := s.deps.githubClient.ListPRComments(ctx, pr.Number)
+	comments, err := s.deps.github.client.ListPRComments(ctx, pr.Number)
 	if err != nil {
 		return retainedReviewEvidence{}, fmt.Errorf("list blind review publications: %w", err)
 	}

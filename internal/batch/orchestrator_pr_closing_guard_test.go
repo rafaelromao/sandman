@@ -59,7 +59,7 @@ func TestClosingReferenceGuardStopsAfterValidOpenPR(t *testing.T) {
 	session := &runSession{
 		issueNumber: 348,
 		deps: runDeps{
-			githubClient:             client,
+			github:                   resolveGitHubRoles(client),
 			closingGuardTickInterval: time.Millisecond,
 		},
 	}

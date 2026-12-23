@@ -120,7 +120,7 @@ func ciRecoveryFixture(t *testing.T, now time.Time, client *ciRecoveryFakeClient
 	client.eventLog = log
 	root := t.TempDir()
 	e := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: log, layout: paths.NewLayout(nil, root),
+		github: resolveGitHubRoles(client), eventLog: log, layout: paths.NewLayout(nil, root),
 		errorLog: nil, githubStatus: status,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }},
 	}}
@@ -233,7 +233,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 				CheckNames:   prerequisite["workflow_check_names"].([]string)}},
 	}}}
 	e := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: log, errorLog: nil,
+		github: resolveGitHubRoles(client), eventLog: log, errorLog: nil,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }},
 	}}
 	row := RowSpec{RunID: "current-run", IssueNumber: 42, Branches: map[int]string{42: "42-work"}}
@@ -262,7 +262,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 		}},
 	}}
 	sameRunExecutor := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: sameRunLog,
+		github: resolveGitHubRoles(client), eventLog: sameRunLog,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return now }},
 	}}
 	sameRunRow := RowSpec{RunID: "same-run", IssueNumber: 42, Branches: map[int]string{42: "42-work"}}
@@ -298,7 +298,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 				}},
 			}}
 			testExecutor := &runExecutor{deps: runDeps{
-				githubClient: client, eventLog: testLog,
+				github: resolveGitHubRoles(client), eventLog: testLog,
 				runSessionOpts: runSessionOptions{now: func() time.Time { return now }},
 			}}
 			testObserver := newLifecycleObserver(newRunSession(testExecutor, row))
@@ -356,7 +356,7 @@ func TestCIRerunRecoveryUnreadableHistoryFailsClosedFromItsWaitLease(t *testing.
 	}
 	client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{}}
 	e := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: unreadableEventLog{}, layout: layout,
+		github: resolveGitHubRoles(client), eventLog: unreadableEventLog{}, layout: layout,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return now }},
 	}}
 	row := RowSpec{RunID: "run", IssueNumber: 42, BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-work"}}

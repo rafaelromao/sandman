@@ -19,7 +19,7 @@ import (
 func TestGitHubRecovery_UnreadableEventLogWaitsWithoutNewWindow(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42, issueState: "open", runID: "row",
-		deps: runDeps{githubClient: &fakeGitHubClient{findPRErr: errors.New("gh pr list: exit status 1")}, eventLog: unreadableEventLog{}, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{findPRErr: errors.New("gh pr list: exit status 1")}), eventLog: unreadableEventLog{}, errorLog: io.Discard},
 		opts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }},
 	}
 	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
@@ -97,7 +97,7 @@ func (f *githubRecoveryFixture) checker() github.StatusChecker {
 func (f *githubRecoveryFixture) session() *runSession {
 	return &runSession{
 		issueNumber: 42, issueState: "open", runID: f.runID, baseBranch: "main",
-		deps: runDeps{githubClient: f.client, eventLog: f.log, errorLog: io.Discard, githubStatus: f.checker()},
+		deps: runDeps{github: resolveGitHubRoles(f.client), eventLog: f.log, errorLog: io.Discard, githubStatus: f.checker()},
 		opts: runSessionOptions{
 			now:         func() time.Time { return f.now },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -638,7 +638,7 @@ func TestGitHubRecovery_AbortEndsWait(t *testing.T) {
 // a new wait only when the recovery state changes.
 func TestGitHubRecovery_PersistenceAndRestart(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
-	e := &runExecutor{deps: runDeps{githubClient: f.client, eventLog: f.log, errorLog: io.Discard, githubStatus: f.status,
+	e := &runExecutor{deps: runDeps{github: resolveGitHubRoles(f.client), eventLog: f.log, errorLog: io.Discard, githubStatus: f.status,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return f.now }, currentHead: func(string) (string, error) { return "current-sha", nil }}}}
 	row := RowSpec{RunID: f.runID, IssueNumber: 42, BaseBranch: "main", Branches: map[int]string{42: gateTestBranch}}
 	observe := func() lifecycleVerdict {

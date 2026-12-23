@@ -367,7 +367,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 				session := &runSession{
 					issueNumber: 42,
 					deps: runDeps{
-						githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+						github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
 							Number:            17,
 							State:             "open",
 							HeadRefName:       gateTestBranch,
@@ -375,7 +375,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 							StatusCheckRollup: "success",
 							ReviewDecision:    tc.reviewDecision,
 							MergeStateStatus:  "CLEAN",
-						}}},
+						}}}),
 						errorLog: io.Discard,
 					},
 					opts: runSessionOptions{
@@ -1030,7 +1030,7 @@ func TestLifecycle_VerifiedMergedCompletionSurvivesLaterLegacyLookup(t *testing.
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        gateTestRunOptions(),
 	}
 	observedLifecycle870 := session.observeLifecycleForTest(context.Background(), workDir, gateTestBranch, "", "run-test")
@@ -1230,9 +1230,9 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 			log := &spyEventLog{}
 			session := &runSession{
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{
+					github: resolveGitHubRoles(&fakeGitHubClient{
 						prs: map[string]*github.PR{gateTestBranch: tc.pr},
-					},
+					}),
 					eventLog: log,
 					errorLog: io.Discard,
 					layout:   paths.NewLayout(&config.Config{}, t.TempDir()),

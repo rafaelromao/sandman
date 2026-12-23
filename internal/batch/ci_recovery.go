@@ -413,10 +413,10 @@ func eventHasIssue(event events.Event, issue int) bool {
 }
 
 func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence map[string]any, continuationOnly bool) (lifecycleVerdict, bool) {
-	if o.deps.githubClient == nil {
+	if o.deps.github.client == nil {
 		return lifecycleVerdict{}, false
 	}
-	if _, ok := o.deps.githubClient.(github.CIRerunClient); !ok {
+	if _, ok := o.deps.github.client.(github.CIRerunClient); !ok {
 		return lifecycleVerdict{}, false
 	}
 	prerequisite, ok := evidence[ciRecoveryPrerequisiteKey].(map[string]any)
@@ -587,12 +587,12 @@ func (o *lifecycleObserver) observeCIRecovery(ctx context.Context, request lifec
 		o.ciRecoveryPR = pr
 		return lifecycleVerdict{}, false
 	}
-	client, ok := o.deps.githubClient.(github.CIRerunClient)
+	client, ok := o.deps.github.client.(github.CIRerunClient)
 	if !ok {
 		o.ciRecoveryPR = pr
 		return lifecycleVerdict{}, false
 	}
-	repository, err := o.deps.githubClient.RepoName(ctx)
+	repository, err := o.deps.github.client.RepoName(ctx)
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}, true
 	}
@@ -663,7 +663,7 @@ func (o *lifecycleObserver) observeCIRecovery(ctx context.Context, request lifec
 		o.ciRecoveryPR = latestPR
 		return lifecycleVerdict{}, false
 	}
-	liveRepository, err := o.deps.githubClient.RepoName(ctx)
+	liveRepository, err := o.deps.github.client.RepoName(ctx)
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}, true
 	}
@@ -899,7 +899,7 @@ func ciRecoveryRerunReadback(jobs []github.CIWorkflowJob, recovery ciRecoverySta
 }
 
 func (o *lifecycleObserver) reconcileCIRerunIntent(ctx context.Context, request lifecycleObservationRequest, recovery ciRecoveryState, base map[string]any) (lifecycleVerdict, bool) {
-	client, ok := o.deps.githubClient.(github.CIRerunClient)
+	client, ok := o.deps.github.client.(github.CIRerunClient)
 	if !ok || recovery.MutationIntent == nil {
 		return o.scheduleCIRecovery(request, recovery, base), true
 	}

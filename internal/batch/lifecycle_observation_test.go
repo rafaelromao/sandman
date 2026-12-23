@@ -174,13 +174,13 @@ func TestLifecycleObservation_VerifiedMergeWinsOverRetainedReview(t *testing.T) 
 		issueNumber: 42,
 		baseBranch:  "main",
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{
+			github: resolveGitHubRoles(&fakeGitHubClient{
 				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
 				prs: map[string]*github.PR{gateTestBranch: {
 					Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
 					StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING",
 				}},
-			},
+			}),
 			errorLog: io.Discard,
 		},
 		opts: runSessionOptions{
@@ -210,7 +210,7 @@ func TestLifecycleObservation_AuthoritativeGreenDoesNotRequireReplacementLinkage
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -305,7 +305,7 @@ func TestLifecycleObservation_WaitsForVerifiedReplacementWithoutPRJobLinks(t *te
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, eventLog: log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -427,7 +427,7 @@ func TestLifecycleObservation_StaleAncestorCannotRollBackReplacementAfterRestart
 		},
 	}
 	restarted := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -505,7 +505,7 @@ func TestLifecycleObservation_ConfirmedFailureWithoutCheckSupersessionStillTrigg
 		}},
 	}}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: eventLog, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -578,7 +578,7 @@ func TestLifecycleObservation_CapacityReentryRepairsUnsupersededCheck(t *testing
 		{Type: "run.capacity_queued", RunID: runID, Issue: 42, Payload: map[string]any{"ready": true}},
 	}}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: log, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -638,7 +638,7 @@ func TestLifecycleObservation_FollowsVisibleHigherAttemptBeforeItReachesPRRollup
 		}},
 	}}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: log, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -698,7 +698,7 @@ func TestLifecycleObservation_UnexplainedPeerDoesNotBlockVerifiedReplacement(t *
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -746,7 +746,7 @@ func TestLifecycleObservation_UnexplainedActiveJobUsesOrdinaryCIFailureHandling(
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -854,7 +854,7 @@ func TestLifecycleObservation_ReplacementStatusDoesNotManufactureGreenCI(t *test
 			}
 			session := &runSession{
 				issueNumber: 42,
-				deps:        runDeps{githubClient: client, errorLog: io.Discard},
+				deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -1174,7 +1174,7 @@ func TestLifecycleObservation_CompletedFailedReplacementDoesNotHoldAtExpiry(t *t
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -1230,10 +1230,10 @@ func TestLifecycleObservation_PendingOnlyRollupKeepsReplacementTimeoutHold(t *te
 			}
 			session := &runSession{
 				issueNumber: 42,
-				deps: runDeps{githubClient: &fakeGitHubClient{
+				deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
 					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
 					prs:    map[string]*github.PR{gateTestBranch: pendingPR},
-				}, errorLog: io.Discard},
+				}), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -1393,7 +1393,7 @@ func TestLifecycleObservation_RediagnosesRetainedFailureUnderPendingRollup(t *te
 				failures: test.failures, diagnosisErr: test.diagnosisErr,
 			}
 			e := &runExecutor{deps: runDeps{
-				githubClient: client, eventLog: eventLog,
+				github: resolveGitHubRoles(client), eventLog: eventLog,
 				layout: paths.NewLayout(nil, t.TempDir()), errorLog: io.Discard,
 				runSessionOpts: runSessionOptions{
 					now:         func() time.Time { return now.Add(time.Minute) },
@@ -1488,7 +1488,7 @@ func TestLifecycleObservation_FollowsHigherAttemptFromVisibleSameRunCheck(t *tes
 		}},
 	}
 	executor := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: eventLog,
+		github: resolveGitHubRoles(client), eventLog: eventLog,
 		layout: layout, errorLog: io.Discard,
 		runSessionOpts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -1560,7 +1560,7 @@ func TestLifecycleObservation_CompletedReplacementFailureTargetsItsVerifiedJobs(
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -1681,7 +1681,7 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 				}},
 			}}
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, eventLog: eventLog, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now.Add(time.Minute) },
@@ -1770,7 +1770,7 @@ func TestLifecycleObservation_NewerWaitAloneDoesNotSupersedeConfirmedCheckFailur
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: eventLog, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now.Add(time.Minute) },
@@ -1873,7 +1873,7 @@ func TestLifecycleObservation_CompletedSourceFailureRemainsActionableUntilItsChe
 				},
 			}
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -2168,7 +2168,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				err:         test.err,
 			}
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -2220,7 +2220,7 @@ func TestLifecycleObservation_MissingManagedCIObserverWaitsForGitHubRecovery(t *
 		}},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -2280,7 +2280,7 @@ func TestLifecycleObservation_ReplacementSuccessRetainsOriginalCITimeout(t *test
 		},
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -2369,7 +2369,7 @@ func TestLifecycleObservation_RefreshesRetainedReplacementDespiteStaleFailureRol
 	}
 	session := &runSession{
 		issueNumber: 42, deps: runDeps{
-			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+			github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
@@ -2467,7 +2467,7 @@ func TestLifecycleObservation_EmptyRollupKeepsVerifiedReplacementWait(t *testing
 			newSession := func() *runSession {
 				return &runSession{
 					issueNumber: 42, deps: runDeps{
-						githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+						github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 					},
 					renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 					opts: runSessionOptions{
@@ -2558,7 +2558,7 @@ func TestLifecycleObservation_EmptyRollupConflictKeepsCIWaitRegistration(t *test
 				refreshed: &retained,
 			}
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, eventLog: eventLog, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now.Add(time.Minute) },
@@ -2630,7 +2630,7 @@ func TestLifecycleObservation_RefreshesRetainedReplacementAfterStalePendingLink(
 	}
 	session := &runSession{
 		issueNumber: 42, deps: runDeps{
-			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+			github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
@@ -2707,7 +2707,7 @@ func TestLifecycleObservation_DiagnosesRetainedReplacementFailureBehindStaleRoll
 	}
 	session := &runSession{
 		issueNumber: 42, deps: runDeps{
-			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+			github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
@@ -2841,7 +2841,7 @@ func TestLifecycleObservation_ReconcilesRetainedReplacementAgainstStaleListingAn
 			}
 			session := &runSession{
 				issueNumber: 42, deps: runDeps{
-					githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+					github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 				},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
@@ -2999,7 +2999,7 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 			}
 			session := &runSession{
 				issueNumber: 42, deps: runDeps{
-					githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+					github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 				},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
@@ -3095,7 +3095,7 @@ func TestLifecycleObservation_VerifiedMergeSkipsRetainedActionsRefresh(t *testin
 	}
 	session := &runSession{
 		issueNumber: 42, baseBranch: "main", deps: runDeps{
-			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+			github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
@@ -3150,7 +3150,7 @@ func TestLifecycleObservation_AuthoritativeGreenSkipsRetainedFailureRefresh(t *t
 	}
 	session := &runSession{
 		issueNumber: 42, deps: runDeps{
-			githubClient: client, eventLog: eventLog, errorLog: io.Discard,
+			github: resolveGitHubRoles(client), eventLog: eventLog, errorLog: io.Discard,
 		},
 		opts: runSessionOptions{now: func() time.Time { return now.Add(time.Minute) }},
 	}
@@ -3198,7 +3198,7 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 				},
 			}
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -3218,7 +3218,7 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 			now = time.Unix(deadline, 0).UTC()
 
 			restarted := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -3339,10 +3339,10 @@ func TestLifecycleObservation_VerdictTable(t *testing.T) {
 				issueNumber: 42,
 				baseBranch:  "main",
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{
+					github: resolveGitHubRoles(&fakeGitHubClient{
 						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
 						prs:    map[string]*github.PR{gateTestBranch: tt.pr},
-					},
+					}),
 					errorLog: io.Discard,
 				},
 				opts: runSessionOptions{
@@ -3395,7 +3395,7 @@ func TestLifecycleObservation_FailedCIWithActiveSiblingKeepsRuntimePrerequisiteW
 	log := &spyEventLog{}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, eventLog: log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -3488,7 +3488,7 @@ func TestLifecycleObservation_RerunReceiptDoesNotMaskUnidentifiedErrorContext(t 
 	log := &spyEventLog{}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, eventLog: log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) { return "current-sha", nil },
 		},
@@ -3517,7 +3517,7 @@ func TestLifecycleObservation_FailedCIWithUnrelatedActiveWorkflowResumesImplemen
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) { return "current-sha", nil },
 		},
@@ -3549,7 +3549,7 @@ func TestLifecycleObservation_RerunReceiptDoesNotMaskSameWorkflowFailure(t *test
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }},
 	}
 	request := lifecycleObservationRequest{
@@ -3602,7 +3602,7 @@ func TestAwaitingRowLifecycle_ReobservesOnlyTheRetainedWorkflowPrerequisite(t *t
 		}},
 	}
 	e := &runExecutor{deps: runDeps{
-		githubClient: client, eventLog: log, layout: paths.NewLayout(nil, root), errorLog: io.Discard,
+		github: resolveGitHubRoles(client), eventLog: log, layout: paths.NewLayout(nil, root), errorLog: io.Discard,
 		runSessionOpts: runSessionOptions{
 			now:         func() time.Time { return now },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -3754,7 +3754,7 @@ func TestLifecycleObservation_RerunReceiptDoesNotMaskDuplicateSameNameFailures(t
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }},
 	}
 	request := lifecycleObservationRequest{
@@ -3819,9 +3819,9 @@ func TestAwaitingRowLifecycle_FailedCIWithUnrelatedActiveCheckResumesImplementat
 		}},
 	}
 	e := &runExecutor{deps: runDeps{
-		githubClient: client,
-		layout:       paths.NewLayout(nil, root),
-		errorLog:     io.Discard,
+		github:   resolveGitHubRoles(client),
+		layout:   paths.NewLayout(nil, root),
+		errorLog: io.Discard,
 		runSessionOpts: runSessionOptions{
 			currentHead: func(string) (string, error) { return "current-sha", nil },
 		},

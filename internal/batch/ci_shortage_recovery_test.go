@@ -242,7 +242,7 @@ func (h *shortageHarness) observe(t *testing.T, request lifecycleObservationRequ
 	t.Helper()
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: h.client, eventLog: h.log, errorLog: io.Discard, githubStatus: h.status},
+		deps:        runDeps{github: resolveGitHubRoles(h.client), eventLog: h.log, errorLog: io.Discard, githubStatus: h.status},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return h.now },
@@ -821,7 +821,7 @@ func TestShortageRecovery_AbortStopsProbesAndRequests(t *testing.T) {
 	cancel()
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: h.client, eventLog: h.log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(h.client), eventLog: h.log, errorLog: io.Discard},
 		opts: runSessionOptions{
 			now:         func() time.Time { return h.now },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -890,7 +890,7 @@ func TestShortageRecovery_NewHeadStartsItsOwnWindow(t *testing.T) {
 	h.client.observation = observation
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: h.client, eventLog: h.log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(h.client), eventLog: h.log, errorLog: io.Discard},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return h.now },
@@ -1028,7 +1028,7 @@ func TestShortageRecovery_WinsOverAStalledRepairLedger(t *testing.T) {
 	plain := newShortageHarness(t, shortageObservation(1))
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: plain.client.managedCILifecycleClient, eventLog: plain.log, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(plain.client.managedCILifecycleClient), eventLog: plain.log, errorLog: io.Discard},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return plain.now },

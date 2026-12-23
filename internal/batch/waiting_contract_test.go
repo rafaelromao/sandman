@@ -343,7 +343,7 @@ func TestWaitingContract_CancelledRemediationDoesNotResume(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &runSession{deps: runDeps{githubClient: &fakeGitHubClient{}}}
+	s := &runSession{deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{})}}
 	_, resume, err := s.resumePromptFromGate(ctx, &fakeSandbox{workDir: root}, "branch", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{"gate": gateReadyToMerge, "pull_request": 17, "head_sha": "head"}})
 	if err != nil {
 		t.Fatalf("resumePromptFromGate: %v", err)
@@ -967,7 +967,7 @@ func TestWaitingContract_ObservationErrorKeepsOnlyEstablishedDeadline(t *testing
 				}
 			}
 			s := &runSession{
-				deps:        runDeps{eventLog: log, githubClient: &fakeGitHubClient{findPRErr: errors.New("temporary transport failure")}, errorLog: io.Discard},
+				deps:        runDeps{eventLog: log, github: resolveGitHubRoles(&fakeGitHubClient{findPRErr: errors.New("temporary transport failure")}), errorLog: io.Discard},
 				issueNumber: 42, issueState: "open", runID: "row",
 				opts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }},
 			}

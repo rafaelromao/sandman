@@ -499,7 +499,7 @@ func (s *runSession) withHeartbeat(ctx context.Context, runID string, attempt in
 // a non-closing reference such as "Refs #42". A merged PR is never edited:
 // its closing reference is verified at completion, not repaired after the fact.
 func (s *runSession) withClosingReferenceGuard(ctx context.Context, branch string, fn func() AgentRunResult) AgentRunResult {
-	if s.issueNumber <= 0 || s.deps.githubClient == nil || strings.TrimSpace(branch) == "" {
+	if s.issueNumber <= 0 || s.deps.github.client == nil || strings.TrimSpace(branch) == "" {
 		return fn()
 	}
 
@@ -514,7 +514,7 @@ func (s *runSession) withClosingReferenceGuard(ctx context.Context, branch strin
 		defer close(done)
 		wait := interval
 		for {
-			outcome, observedPR := repairOpenPRClosingReferenceWithSnapshot(guardCtx, s.deps.githubClient, branch, s.issueNumber, s.deps.errorLog)
+			outcome, observedPR := repairOpenPRClosingReferenceWithSnapshot(guardCtx, s.deps.github.client, branch, s.issueNumber, s.deps.errorLog)
 			if observedPR != nil {
 				s.lifecyclePRSnapshot = observedPR
 			}
@@ -1345,7 +1345,7 @@ loop:
 			break loop
 		}
 		if mergeRequired {
-			mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+			mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 			if events.RunStatusFromPayload(result.Status).IsAborted() {
 				continue
 			}
@@ -1355,7 +1355,7 @@ loop:
 				result.Status = "failure"
 				break
 			}
-			if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+			if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.github.client, branch, s.issueNumber) {
 				terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 				s.lifecycleTerminal = true
 				result.Status = "failure"
@@ -1366,7 +1366,7 @@ loop:
 					break
 				}
 				if alreadyResolved {
-					pr := lookupPRForVerify(ctx, s.deps.githubClient, s.deps.errorLog, branch)
+					pr := lookupPRForVerify(ctx, s.deps.github.client, s.deps.errorLog, branch)
 					outcome, checks := runVerifyPath(s.deps.verifyPath, VerifyInput{Context: ctx, Issue: issue, Branch: branch, BaseBranch: s.baseBranch, WorkDir: wt.WorkDir(), Sandbox: wt, PR: pr})
 					if outcome != VerifyNoSignal {
 						terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
@@ -1406,15 +1406,15 @@ loop:
 			result.Status = "failure"
 		} else {
 			if events.RunStatusFromPayload(result.Status).IsSuccess() || alreadyResolved {
-				if issue != nil && s.deps.githubClient != nil {
-					mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+				if issue != nil && s.deps.github.client != nil {
+					mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 					if mergeCheck.decision.action == lifecycleFailure {
 						terminalExtras = mergeLifecycleDiagnostics(terminalExtras, lifecycleFailureExtras(mergeCheck.decision, s.issueNumber))
 						s.lifecycleTerminal = true
 						result.Status = "failure"
 						break
 					}
-					if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+					if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.github.client, branch, s.issueNumber) {
 						terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 						s.lifecycleTerminal = true
 						result.Status = "failure"
@@ -1422,7 +1422,7 @@ loop:
 					}
 					if mergeCheck.decision.action == lifecycleSuccess || alreadyResolved {
 						if alreadyResolved {
-							pr := lookupPRForVerify(ctx, s.deps.githubClient, s.deps.errorLog, branch)
+							pr := lookupPRForVerify(ctx, s.deps.github.client, s.deps.errorLog, branch)
 							outcome, checks := runVerifyPath(s.deps.verifyPath, VerifyInput{Context: ctx, Issue: issue, Branch: branch, BaseBranch: s.baseBranch, WorkDir: wt.WorkDir(), Sandbox: wt, PR: pr})
 							if outcome != VerifyNoSignal {
 								terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
@@ -1601,7 +1601,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		// prompt. The merged PR is the sole success signal for
 		// issue-driven runs (see #860). Prompt-only runs use a separate
 		// retry preparation helper without this guard.
-		mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+		mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 		if mergeCheck.decision.action == lifecycleFailure {
 			result := AgentRunResult{
 				IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber),
@@ -1623,7 +1623,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 			return attemptRenderCfg, &AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "success", Branch: branch, RetriesTotal: attempt}
 		}
 		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
-		openPR, prLookupErr := findOpenPRByBranch(ctx, s.deps.githubClient, branch)
+		openPR, prLookupErr := findOpenPRByBranch(ctx, s.deps.github.client, branch)
 		// Preserve the task content (or use the empty template if missing)
 		// and place the continuation freshness guard after persisted state. The agent
 		// revalidates the task document's ## Next Step against live state. The openPR value is only

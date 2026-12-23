@@ -36,7 +36,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 	newSession := func(now time.Time) *runSession {
 		return &runSession{
 			issueNumber: 42,
-			deps:        runDeps{githubClient: client, layout: layout},
+			deps:        runDeps{github: resolveGitHubRoles(client), layout: layout},
 			renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 			opts: runSessionOptions{
 				now:         func() time.Time { return now },
@@ -115,7 +115,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	pauseCommitted := false
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, layout: layout},
+		deps:        runDeps{github: resolveGitHubRoles(client), layout: layout},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) { return pr.HeadRefOid, nil },
@@ -244,7 +244,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 				Type: "run.started", RunID: row.RunID, Issue: row.IssueNumber, Timestamp: start,
 				Payload: map[string]any{"branch": continuityBranch, "batch_id": row.BatchID},
 			}}}
-			executor := &runExecutor{deps: runDeps{githubClient: client, layout: layout, eventLog: log, runSessionOpts: runSessionOptions{
+			executor := &runExecutor{deps: runDeps{github: resolveGitHubRoles(client), layout: layout, eventLog: log, runSessionOpts: runSessionOptions{
 				now: func() time.Time { return now }, currentHead: func(string) (string, error) { return pr.HeadRefOid, nil },
 			}}}
 			session := newRunSession(executor, row)
@@ -401,7 +401,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	newSession := func() *runSession {
 		return &runSession{
 			issueNumber: 42,
-			deps:        runDeps{githubClient: client, layout: layout, eventLog: log},
+			deps:        runDeps{github: resolveGitHubRoles(client), layout: layout, eventLog: log},
 			renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 			opts: runSessionOptions{
 				now:         func() time.Time { return now },

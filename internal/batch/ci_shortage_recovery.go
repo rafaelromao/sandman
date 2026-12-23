@@ -398,10 +398,10 @@ func shortageRecoveryEligible(verdict lifecycleVerdict, candidate *managedCIShor
 }
 
 func (o *lifecycleObserver) shortageRerunner() (github.ManagedCIRerunner, bool) {
-	if o.deps.githubClient == nil {
+	if o.deps.github.client == nil {
 		return nil, false
 	}
-	rerunner, ok := o.deps.githubClient.(github.ManagedCIRerunner)
+	rerunner, ok := o.deps.github.client.(github.ManagedCIRerunner)
 	return rerunner, ok
 }
 
@@ -598,7 +598,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		return "pre-mutation-confirmed-code-or-test-failure"
 	}
 	current := managedCIShortageCandidateFor(failure, pr, candidate.Source.HeadSHA)
-	if lookup, ok := o.deps.githubClient.(managedCIReplacementLookup); ok {
+	if lookup, ok := o.deps.github.client.(managedCIReplacementLookup); ok {
 		replacement, err := lookup.FindManagedCIReplacement(ctx, candidate.Source)
 		if replacement != nil {
 			return "pre-mutation-shortage-changed"

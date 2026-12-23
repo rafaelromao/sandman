@@ -140,7 +140,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		_, retainedReplacement := managedCIReplacementWait(retained)
 		anchoredReplacement := s.shortageAnchor != nil && s.shortageAnchor.matchesPR(result.PR, headSHA)
 		if result.PR != nil && strings.TrimSpace(result.PR.BaseRefOid) == "" && (retainedReplacement || anchoredReplacement) {
-			provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
+			provider, ok := s.deps.github.client.(github.ManagedCIPullRequestIdentityProvider)
 			if !ok {
 				result.Failure.Unknown = true
 			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
@@ -209,7 +209,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		}
 		if s.shortageAnchor != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
 			s.shortageAnchor.matchesPR(result.PR, headSHA) {
-			lookup, ok := s.deps.githubClient.(managedCIReplacementLookup)
+			lookup, ok := s.deps.github.client.(managedCIReplacementLookup)
 			if ok {
 				source := s.shortageAnchor.Source.managed()
 				replacement, err := lookup.FindManagedCIReplacement(ctx, source)
@@ -240,7 +240,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			sourceFailures = result.Failure.ConfirmedSourceJobs
 		}
 		var jobs []github.ManagedCIJobEvidence
-		if reader, ok := s.deps.githubClient.(github.ManagedCIExecutionJobsReader); ok {
+		if reader, ok := s.deps.github.client.(github.ManagedCIExecutionJobsReader); ok {
 			if len(sourceFailures) > 0 {
 				readJobs, err := reader.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
 				if err != nil {
@@ -278,7 +278,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 	retained github.ManagedCIExecution,
 ) (refreshed, readFailed bool) {
 	if result.Failure.Repository == "" {
-		name, repoErr := s.deps.githubClient.RepoName(ctx)
+		name, repoErr := s.deps.github.client.RepoName(ctx)
 		if repoErr != nil || strings.TrimSpace(name) == "" {
 			result.Failure.Unknown = true
 			result.Failure.ReadFailed = repoErr != nil
@@ -298,7 +298,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 			return true, false
 		}
 	}
-	refresher, canRefresh := s.deps.githubClient.(github.ManagedCIExecutionRefresher)
+	refresher, canRefresh := s.deps.github.client.(github.ManagedCIExecutionRefresher)
 	if !canRefresh {
 		// Visible active checks mean a newer attempt may be running, so the
 		// retained checkpoint cannot be diagnosed as the current execution.
@@ -411,7 +411,7 @@ func (s *lifecycleObserver) observeManagedCIActiveExecution(
 	retained github.ManagedCIExecution,
 	checks []github.CIWorkflowCheck,
 ) (*github.ManagedCIExecution, error) {
-	observer, ok := s.deps.githubClient.(github.ManagedCIActiveExecutionObserver)
+	observer, ok := s.deps.github.client.(github.ManagedCIActiveExecutionObserver)
 	if !ok {
 		return nil, errors.New("managed CI active execution observer is unavailable")
 	}
@@ -456,19 +456,19 @@ func (s *runSession) observeManagedCIFailure(
 	headSHA string,
 	repository string,
 ) managedCIFailureObservation {
-	if s == nil || s.deps.githubClient == nil || ctx.Err() != nil {
+	if s == nil || s.deps.github.client == nil || ctx.Err() != nil {
 		return managedCIFailureObservation{Repository: repository}
 	}
 	request, eligible := managedCIRequestForPR(pr, headSHA, repository)
 	if !eligible {
 		return managedCIFailureObservation{Repository: repository}
 	}
-	observer, ok := s.deps.githubClient.(github.ManagedCIObserver)
+	observer, ok := s.deps.github.client.(github.ManagedCIObserver)
 	if !ok {
 		return managedCIFailureObservation{Repository: repository, Unknown: true}
 	}
 	if strings.TrimSpace(repository) == "" {
-		name, err := s.deps.githubClient.RepoName(ctx)
+		name, err := s.deps.github.client.RepoName(ctx)
 		if err != nil {
 			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil}
 		}
@@ -492,10 +492,10 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	ctx context.Context,
 	execution github.ManagedCIExecution,
 ) managedCIFailureObservation {
-	if s == nil || s.deps.githubClient == nil || ctx.Err() != nil {
+	if s == nil || s.deps.github.client == nil || ctx.Err() != nil {
 		return managedCIFailureObservation{Repository: execution.Repository}
 	}
-	observer, ok := s.deps.githubClient.(github.ManagedCIExecutionFailureObserver)
+	observer, ok := s.deps.github.client.(github.ManagedCIExecutionFailureObserver)
 	if !ok {
 		return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
 	}
@@ -514,7 +514,7 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	}
 	if !hasConfirmedFailure {
 		shortages := managedCIShortageFailures(failures)
-		_, canRerun := s.deps.githubClient.(github.ManagedCIRerunner)
+		_, canRerun := s.deps.github.client.(github.ManagedCIRerunner)
 		if len(shortages) == 0 || !canRerun && !managedCIFailuresAreVerifiedShortage(failures) {
 			// An unexplained terminal failure stays inconclusive.
 			return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
@@ -1531,7 +1531,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 		_, githubWait := githubRecoveryNextAttempt(verdict.Evidence)
 		_, ciRecoveryWait := ciRecoveryNextAttempt(verdict.Evidence)
 		if deadline, gate, ok := lifecycleDeadline(verdict.Evidence); ok && !githubWait && !ciRecoveryWait && !o.runtimeNow().Before(deadline) {
-			if (gate == gateReviewTimeout || gate == gateCIWaitTimeout) && o.deps.githubClient != nil {
+			if (gate == gateReviewTimeout || gate == gateCIWaitTimeout) && o.deps.github.client != nil {
 				// Operation expiry cannot override another live resolver.
 				// Reobserve at the foreground boundary, then continue under
 				// that resolver's original deadline when it remains active.

@@ -106,14 +106,14 @@ func (s *runSession) retainedLifecycleEvidence(ctx context.Context, workDir stri
 		// errors enter GitHub recovery rather than masquerading as no review.
 		return retainedReviewEvidence{}
 	}
-	if pr == nil || pr.Number <= 0 || s.deps.githubClient == nil {
+	if pr == nil || pr.Number <= 0 || s.deps.github.client == nil {
 		return retainedReviewEvidence{}
 	}
 	injectedStore := s.reviewRegistrationStore != nil || s.opts.reviewRegistrationStore != nil
 	if !reviewLifecycleArtifactsPresentForPR(workDir, pr.Number) && !injectedStore {
 		return retainedReviewEvidence{}
 	}
-	repository, err := s.deps.githubClient.RepoName(ctx)
+	repository, err := s.deps.github.client.RepoName(ctx)
 	if err != nil || strings.TrimSpace(repository) == "" {
 		return retainedReviewEvidence{present: true, stateError: true, diagnosticErr: err}
 	}
