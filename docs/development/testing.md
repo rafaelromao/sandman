@@ -580,17 +580,17 @@ preflight test) use fakes.
 ### Blind and delegated review acceptance
 
 `TestBlindReviewManagedRun_DefaultUsesRealChildSession` and
-`TestBlindReviewManagedRun_ConfiguredCommandPostsTriggerWithoutChild` run the
-real OpenCode implementor through a managed command and worktree sandbox,
-against a recording local GitHub fixture and scripted model. They use an isolated
-credential-free HOME and session database. The blind case checks an actual child session and
-compares its authoritative review input byte-for-byte with the daemon prompt.
-Native delegation may deliver that input directly or through a minimal
+`TestBlindReviewManagedRun_ConfiguredCommandPostsTriggerWithoutChild` run the real
+OpenCode implementor through a managed command and worktree sandbox, against a
+recording local GitHub fixture and scripted model. They use an isolated
+credential-free HOME and session database. The blind case checks an actual child
+session and compares its authoritative review input byte-for-byte with the daemon
+prompt. Native delegation may deliver that input directly or through a minimal
 file-pointer handoff; the latter must read the rendered prompt before reviewing.
 The configured-command case checks a single trigger and no child review.
 Credential-free skill contracts cover both delivery forms, native delegation
 without an agent CLI/service, and refusal when fresh isolated delegation is
-unavailable. Legacy transport fixtures alone do not establish harness portability.
+unavailable.
 
 The `internal/reviewpub` host tests run the shipped prompt and publication helpers
 against a credential-free fake `gh` that models a managed sandbox: one that blocks
@@ -1158,16 +1158,15 @@ Linux build reports; the broader provider suites remain release-only.
 The same required Linux build runs `TestBlindReviewDefaultContainerCompatibility`
 as a separate, credential-free Podman scenario. It builds the generated default
 Debian bookworm image's shared-tools layer and verifies its supported `gh 2.23.0`
-and `jq 1.6` against blind-review prompt rendering, V1/V2 native-delegation
-handoff fixtures, and the publication transform. The packaged GitHub CLI follows
-a two-page GraphQL cursor chain against a loopback HTTPS mock using a disposable
-fixture token and CA; all other GitHub calls are faked. No provider, live GitHub,
-or user credential is used. The focused image stops after the generated shared
-package layer, omitting unrelated language, agent, and mise downloads. Reports
-are written under `blind-review-container` without adding a protection context.
-The existing `build (ubuntu-latest)` ruleset entry remains the required
-context and is bound to the GitHub Actions integration; no new context is
-introduced.
+and `jq 1.6` against blind-review prompt rendering and the publication transform.
+The packaged GitHub CLI follows a two-page GraphQL cursor chain against a loopback
+HTTPS mock using a disposable fixture token and CA; all other GitHub calls are
+faked. No provider, live GitHub, or user credential is used. The focused image
+stops after the generated shared package layer, omitting unrelated language,
+agent, and mise downloads. Reports are written under `blind-review-container`
+without adding a protection context. The existing `build (ubuntu-latest)` ruleset
+entry remains the required context and is bound to the GitHub Actions integration;
+no new context is introduced.
 
 Python toolchain image builds mount an optional `github_token` build secret for
 mise downloads and artifact-attestation verification. Image builders share the
