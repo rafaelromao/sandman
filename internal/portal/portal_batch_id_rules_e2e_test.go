@@ -51,7 +51,7 @@ func requireBatchIDRulesGate(t *testing.T) {
 // this test pins it end-to-end.
 func TestBatchIDRules_PortalBatchLabelAndDetailsRenderPublicBatchId(t *testing.T) {
 	requireBatchIDRulesGate(t)
-	repoRoot := testenv.MkdirShort(t, "sm-slice10-p-")
+	repoRoot := testenv.MkdirShort(t, "sm-portal-p-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestBatchIDRules_PortalLiveVsSavedVsArchivedLog(t *testing.T) {
 // `archivePath`) is pinned; the CLI path surfaces the same status.
 func TestBatchIDRules_ArchiveRunAlreadyArchivedReturns409(t *testing.T) {
 	requireBatchIDRulesGate(t)
-	repoRoot := testenv.MkdirShort(t, "sm-slice10-a-")
+	repoRoot := testenv.MkdirShort(t, "sm-portal-a-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -317,9 +317,8 @@ func TestBatchIDRules_ArchiveRunAlreadyArchivedReturns409(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Stub the liveness probe so the portal treats the batch as
-	// terminal (the on-disk batch.sock does not exist in this test).
-
+	// No run is live, so the portal treats the batch as terminal (the
+	// on-disk batch.sock does not exist in this test).
 	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withRunsLive(false)))
 	defer server.Close()
 
@@ -533,7 +532,7 @@ func TestBatchIDRules_ContinuePickerSwitchesToPreviousRun(t *testing.T) {
 // unexpected key.
 func TestBatchIDRules_ContinueDoesNotRenderContinuationChip(t *testing.T) {
 	requireBatchIDRulesGate(t)
-	repoRoot := testenv.MkdirShort(t, "sm-slice10-c-")
+	repoRoot := testenv.MkdirShort(t, "sm-portal-c-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

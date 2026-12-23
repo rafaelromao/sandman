@@ -395,6 +395,7 @@ func TestBatchPrefix(t *testing.T) {
 		"prompt-only with an id": {NewRunID(KindPromptOnly, "my-id", ts, sid), ts + "-" + sid},
 		"no subject":             {ts + "-" + sid, ts + "-" + sid},
 		"legacy without dashes":  {"legacy", "legacy"},
+		"legacy with two dashes": {"run-99-1234567891", "run-99"},
 		"empty":                  {"", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -241,16 +241,17 @@ func TestAbortPortalRun_LooksTheRunUpInTheServersIndex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	runID := fixtureRunID("1")
 	server := newPortalServer(repoRoot, DefaultHost)
 	idx := server.runsIndex
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
-	idx.snapshotCache = []portalRun{{Key: "260618113825-abcd-1", RunID: "260618113825-abcd-1", Kind: "completed", Status: "success", IssueLabel: "#1"}}
+	idx.snapshotCache = []portalRun{{Key: runID, RunID: runID, Kind: "completed", Status: "success", IssueLabel: "#1"}}
 	idx.mu.Unlock()
 
 	// Only the snapshot knows the run, so an abort that read the repository
 	// again would answer 404.
-	err := server.abortPortalRun(context.Background(), "260618113825-abcd-1", 1)
+	err := server.abortPortalRun(context.Background(), runID, 1)
 	var abortErr *portalAbortError
 	if !errors.As(err, &abortErr) || abortErr.status != http.StatusConflict {
 		t.Fatalf("abort of a finished run = %v, want a conflict for the run in the snapshot", err)

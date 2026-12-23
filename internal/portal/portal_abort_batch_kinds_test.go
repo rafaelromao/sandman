@@ -268,9 +268,9 @@ type portalAbortBatchKindsOpts struct {
 // the tracer bullet for the slice: a single-issue `sandman run` row
 // where n=1. Per issue #1917, the public BatchId for
 // single-issue batches is `<ts>-<sid>-<num>` with no +N suffix, which
-// is identical to the per-row RunID. The abort handler's fast path
-// (`idx.ResolveBatch(runID)` in portal_server.go) matches the batch entry id
-// directly. The orchestrator must receive `Issue=42`.
+// is identical to the per-row RunID. The abort handler must still use the
+// per-run socket under the batch dir, and the orchestrator must receive
+// `Issue=42`.
 func TestPortal_AbortEndpoint_SingleIssueRunRow_ResolvesPerRunSocket(t *testing.T) {
 	if !portalAbortSupported() {
 		t.Skip("abort unsupported on this platform")
@@ -325,9 +325,8 @@ func TestPortal_AbortEndpoint_SingleIssueRunRow_ResolvesPerRunSocket(t *testing.
 // TestPortal_AbortEndpoint_ContinueReviewRow_ResolvesPerRunSocket
 // covers a review row with a linked issue (continue review): the
 // per-row id carries `<issue>-PR<n>` while the batch entry id is
-// `PR<n>`. The abort handler takes the `runID != batchKey` branch
-// (in abortPortalRun) and resolves perRunID to the per-row id. The
-// per-run socket lives at `<batchDir>/runs/<perRowID>/run.sock` and
+// `PR<n>`. The abort handler must resolve the socket from the per-row
+// id, not from the batch entry id. The per-run socket lives at `<batchDir>/runs/<perRowID>/run.sock` and
 // the orchestrator must receive `Issue=42` (the linked issue, not
 // the PR number, not 0).
 func TestPortal_AbortEndpoint_ContinueReviewRow_ResolvesPerRunSocket(t *testing.T) {
@@ -387,11 +386,10 @@ func TestPortal_AbortEndpoint_ContinueReviewRow_ResolvesPerRunSocket(t *testing.
 // the per-row RunID is `<ts>-<sid>-<num>` (NOT the batch dir name
 // `<ts>-<sid>-<num>+N`). The batch index entry id is the per-row RunID
 // of the canonical row (first issue), so `run.RunID == run.BatchKey ==
-// perRowID` (both equal the per-row RunID). The abort handler takes
-// the `runID == batchKey` branch in abortPortalRun; the discriminator
-// must use `manifest.RunKind` to detect orphan reviews (where the
-// per-row RunID is the batch dir name) instead of falling through to
-// `filepath.Base(runDir)` for issue runs. The per-run socket lives at
+// perRowID` (both equal the per-row RunID). The abort handler must
+// resolve the socket from the per-row RunID, not from the batch dir
+// name (`filepath.Base(runDir)`), which differs here. The per-run
+// socket lives at
 // `<batchDir>/runs/<perRowID>/run.sock` and the orchestrator must
 // receive `Issue=42`.
 func TestPortal_AbortEndpoint_ContinueIssueRunRow_ResolvesPerRunSocket(t *testing.T) {
@@ -566,8 +564,7 @@ func testAbortNonCanonicalRowOnLongPath(t *testing.T, olderRelease bool) {
 
 // TestAbortPortalRun_OrphanReviewRow_ResolvesPerRunSocket covers an
 // orphan review row (PR with no linked issue): the per-row id is
-// `PR<n>` and equals the batch entry id, so the abort handler takes
-// the `runID == batchKey` branch in abortPortalRun. The batch manifest
+// `PR<n>` and equals the batch entry id. The batch manifest
 // has `RunKind: review` and `PR: <n>` but no `Issues`; the row's
 // `IssueNumber` is 0. The HTTP handler rejects `Issue <= 0`
 // (handleRunAbort), so this test calls `abortPortalRun`

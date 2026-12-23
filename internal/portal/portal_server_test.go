@@ -31,7 +31,7 @@ import (
 )
 
 // The path of a Unix socket has a short limit, so the tests keep their temporary
-// directories under /tmp.
+// directories under /tmp, as the tests of internal/cmd do.
 func init() {
 	_ = os.Setenv("TMPDIR", "/tmp")
 }
@@ -3930,7 +3930,7 @@ func TestPortal_RunsAPI_OrphanActiveRunWithLiveBatchSocket(t *testing.T) {
 // path would normally run, but `discoverActiveRuns` will not find the
 // batch in the index.
 func TestPortal_OrphanActiveBatch_AllRowsRender(t *testing.T) {
-	repoRoot := testenv.MkdirShort(t, "sm-")
+	repoRoot := testenv.MkdirShort(t, "sm-portal-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -4016,7 +4016,7 @@ func TestPortal_OrphanActiveBatch_AllRowsRender(t *testing.T) {
 // B must not be silently dropped by dedupRuns just because a previous
 // terminal run for the same issue exists from a different batch A.
 func TestPortal_QueuedAndTerminalSameIssue_NotCollapsed(t *testing.T) {
-	repoRoot := testenv.MkdirShort(t, "sm-")
+	repoRoot := testenv.MkdirShort(t, "sm-portal-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -4343,15 +4343,9 @@ func seedMixedActiveBatchIndex(t *testing.T, repoRoot, runName string, issues []
 // carry a non-empty RunID so they remain visible. The matching fix
 // from issue #1659 must make the 3 queued rows render correctly.
 func TestPortal_ActiveMixedBatch_AllIssuesRenderedAcrossStatuses(t *testing.T) {
-	// shortTempDir keeps the unix batch.sock path well below the
+	// A short directory keeps the unix batch.sock path well below the
 	// 108-byte sun_path limit on macOS/Linux.
-	repoRoot := testenv.MkdirShort(t, "sm-")
-
-	// The portal handler spawns a stale-run cleaner on startup that
-	// emits run.aborted for any queued-but-not-started event in the
-	// log, corrupting the test's queued-event input. Disable it for
-	// the duration of the test, matching the override pattern used by
-	// TestPortal_AbortEndpoint_* in portal_abort_batch_kinds_test.go.
+	repoRoot := testenv.MkdirShort(t, "sm-portal-")
 
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)

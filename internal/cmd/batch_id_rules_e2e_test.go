@@ -357,10 +357,6 @@ func TestBatchIDRules_PromptOnlyBatchIdentity(t *testing.T) {
 	}
 }
 
-// --- Behavior 6: portal Batch label and Details tab BatchId --------------
-
-// --- Behavior 7: live-vs-saved log behavior ------------------------------
-
 // --- Behavior 8: per-row RunID-based archive -----------------------------
 
 // TestBatchIDRules_ArchiveRunMovesOnlyRunFolder pins behavior 8a:
@@ -1064,5 +1060,3 @@ func TestBatchIDRules_ContinueFoldCreatesFreshRunState(t *testing.T) {
 		t.Errorf("fresh RunState keyed by %q, want %q", newRead[0].RunID, newBatchID)
 	}
 }
-
-// --- Behavior 10: per-row RunID-based abort resolution ------------------

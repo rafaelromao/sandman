@@ -67,7 +67,8 @@ gate rather than `runtime.GOOS != "linux"`:
 
 - `portalAbortSupported() bool` in `internal/portal` returns true on
   linux + darwin, false elsewhere. Portal-abort tests gate on this
-  function.
+  function. The Portal e2e tests in `internal/cmd` cannot call it and use
+  `requirePortalAbort`, which skips on the same platforms.
 - `shouldFallbackToAbstractSocket` and `nonLinuxPlatformError` in
   `internal/daemon` are build-tag-gated, with the non-Linux branch
   exercised on every non-Linux platform via build tag.

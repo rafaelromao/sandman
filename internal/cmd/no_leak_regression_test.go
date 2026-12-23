@@ -250,7 +250,10 @@ func assertNoLeakToRealBatchesDir(t *testing.T, pkg string) {
 		pattern := "^(" + strings.Join(potentiallyLeaking, "|") + ")$"
 		cmd = exec.Command("go", "test", "-count=1", "-timeout", "8m", "-run", pattern, "./"+pkg+"/...")
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "SANDMAN_NO_LEAK_GUARD_SKIP=1")
+		cmd.Env = append(os.Environ(), "SANDMAN_NO_LEAK_GUARD_SKIP=1",
+			// `go test ./...` runs a guarded package's own tests at the same time,
+			// and both would write the same performance baselines.
+			"PERFPORTAL_BASELINE_DIR="+t.TempDir())
 		var stdout, stderr strings.Builder
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

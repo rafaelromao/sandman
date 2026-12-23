@@ -79,9 +79,7 @@ func TestPortal_E2E_AbortStopsOneIssueAndBatchContinues(t *testing.T) {
 	if os.Getenv("CI") != "" && !testenv.FullRegression() {
 		t.Skip("skip e2e in CI")
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("skip abort e2e on unsupported platform")
-	}
+	requirePortalAbort(t)
 
 	binPath := buildSandmanBinary(t)
 
@@ -114,9 +112,7 @@ func TestPortal_E2E_AbortStopsOneIssueAndBatchContinues_Container(t *testing.T) 
 	if os.Getenv("CI") != "" && !testenv.FullRegression() {
 		t.Skip("skip e2e in CI")
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("skip abort e2e on unsupported platform")
-	}
+	requirePortalAbort(t)
 	if !containerRuntimeAvailable(t) {
 		t.Skip("skip: no container runtime available")
 	}
@@ -364,9 +360,7 @@ func TestPortal_E2E_MixedBatchShowsBatchMembershipAndFiltersSiblingLogs(t *testi
 }
 
 func TestPortal_E2E_AbortReturns404ForUnknownRun(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("skip abort e2e on unsupported platform")
-	}
+	requirePortalAbort(t)
 
 	binPath := buildSandmanBinary(t)
 
@@ -404,6 +398,16 @@ func writeAbortE2EConfig(t *testing.T, repoDir string) {
 	configYAML := []byte("agent: opencode\nsandbox: worktree\nretries: 0\nreview_command: /oc review\ngit:\n  base_branch: main\n")
 	if err := os.WriteFile(configPath, configYAML, 0644); err != nil {
 		t.Fatalf("write config: %v", err)
+	}
+}
+
+// requirePortalAbort skips a test where the Portal cannot tell which process
+// listens on a socket, and so refuses to abort. The Portal's own capability gate
+// is not visible outside its package.
+func requirePortalAbort(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("skip abort e2e on unsupported platform")
 	}
 }
 

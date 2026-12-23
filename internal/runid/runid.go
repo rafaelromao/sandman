@@ -98,8 +98,9 @@ func NewRunID(kind Kind, subject string, ts, shortid string) string {
 	return fmt.Sprintf("%s-%s-%s", ts, shortid, subject)
 }
 
-// BatchPrefix returns the <ts>-<shortid> prefix a RunID shares with its Batch.
-// A RunID without that shape, such as a legacy one, is returned whole.
+// BatchPrefix returns the <ts>-<shortid> prefix a RunID shares with its Batch:
+// everything before the second dash, or the whole RunID when it has fewer. It does
+// not check the shape, so a legacy RunID may lose its last part.
 func BatchPrefix(runID string) string {
 	if runID == "" {
 		return ""
