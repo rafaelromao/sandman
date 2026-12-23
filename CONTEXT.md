@@ -386,8 +386,10 @@ each author's permission from GitHub once per Run. App and bot accounts have no
 collaborator permission and never qualify. A response from another author is an
 ignored response: listed in the classification without its body, it never
 approves, requests changes, relays feedback or settles a request. A failed
-permission lookup waits under GitHub recovery and never approves. References
-ADR-0072.
+permission lookup waits under GitHub recovery and never approves. The same access
+decides whose earlier comments and reviews the reviewer's prompt contains: other
+authors' entries are counted there, never quoted, and a failed lookup renders no
+prompt. References ADR-0072, ADR-0074.
 _Avoid_: trusted reviewer, reviewer allowlist.
 _See_: Informal approval, Informal feedback, Blind review evidence.
 
@@ -449,6 +451,10 @@ _Avoid_: mounted config directories.
 **ConfigFiles**:
 Individual files resolved into a container sandbox via a temporary copy for agent configuration. Before mounting, Sandman creates a batch-scoped copy of each file with symlinks resolved (following ADR-0008). Paths starting with `~` are expanded to the user's home directory. Missing files are silently skipped.
 _Avoid_: config paths, settings files.
+
+**Passed host variable**:
+A host environment variable that an Agent's configuration lists by name, whose value Sandman hands to the agent when it launches. The configuration holds the name and never the value, and a Batch does not start while a listed variable is missing.
+_Avoid_: secret setting, env secret.
 
 **SnapshotExcludes**:
 Paths (typically subtrees of a `ConfigDir`) skipped during the copy-resolve snapshot step (ADR-0008/ADR-0015). Used to keep large mutable runtime state out of the run-owned snapshot (ADR-0016). Paths starting with `~` are expanded.

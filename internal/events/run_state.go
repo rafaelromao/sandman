@@ -1,9 +1,7 @@
 package events
 
 import (
-	"encoding/json"
 	"fmt"
-	"math"
 	"time"
 )
 
@@ -79,7 +77,7 @@ func ProjectRunStates(events []Event) []RunState {
 		}
 		state := getOrCreate(event.RunID)
 		switch event.Type {
-		case "run.started":
+		case TypeRunStarted:
 			if state.IsTerminal() {
 				continue
 			}
@@ -92,7 +90,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = event.Timestamp
-		case "run.continued":
+		case TypeRunContinued:
 			if state.IsTerminal() {
 				continue
 			}
@@ -107,7 +105,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = event.Timestamp
-		case "run.blocked":
+		case TypeRunBlocked:
 			if state.IsTerminal() {
 				continue
 			}
@@ -120,7 +118,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.awaiting = false
 			state.capacityQueued = false
 			state.activeSince = time.Time{}
-		case "run.queued":
+		case TypeRunQueued:
 			if state.HasStarted() || state.IsTerminal() {
 				// A stale admission event cannot return execution to its initial
 				// queue or replace an existing terminal decision.
@@ -129,8 +127,8 @@ func ProjectRunStates(events []Event) []RunState {
 			state.Started = event
 			// New admission is explicitly unfinished. Untagged append-only
 			// historical rows retain their terminal placeholder interpretation.
-			initial, _ := payloadBool(event.Payload, "initial_admission")
-			terminal, _ := payloadBool(event.Payload, "terminal_placeholder")
+			initial, _ := PayloadBool(event.Payload, "initial_admission")
+			terminal, _ := PayloadBool(event.Payload, "terminal_placeholder")
 			if !initial || terminal {
 				finished := event
 				state.Finished = &finished
@@ -139,7 +137,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.capacityQueued = false
 			state.activeDuration = 0
 			state.activeSince = time.Time{}
-		case "run.await":
+		case TypeRunAwait:
 			if state.IsTerminal() {
 				continue
 			}
@@ -152,7 +150,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.AwaitEvent = &awaitEvent
 			state.awaiting = true
 			state.capacityQueued = false
-		case "run.capacity_queued":
+		case TypeRunCapacityQueued:
 			if state.IsTerminal() {
 				continue
 			}
@@ -167,7 +165,7 @@ func ProjectRunStates(events []Event) []RunState {
 			}
 			state.awaiting = false
 			state.capacityQueued = true
-		case "run.resumed":
+		case TypeRunResumed:
 			// run.resumed is a non-terminal event: it records that the
 			// run relaunched its agent session in-session with
 			// request-scoped review evidence (actionable feedback or a
@@ -182,7 +180,7 @@ func ProjectRunStates(events []Event) []RunState {
 				state.awaiting = false
 				state.capacityQueued = false
 			}
-		case "run.finished", "run.aborted", "run.cancelled":
+		case TypeRunFinished, TypeRunAborted, TypeRunCancelled:
 			if state.IsTerminal() {
 				continue
 			}
@@ -191,7 +189,7 @@ func ProjectRunStates(events []Event) []RunState {
 			state.Finished = &finished
 			state.awaiting = false
 			state.capacityQueued = false
-		case "run.retry":
+		case TypeRunRetry:
 			if state.IsTerminal() {
 				continue
 			}
@@ -203,8 +201,8 @@ func ProjectRunStates(events []Event) []RunState {
 			state.capacityQueued = false
 		}
 		switch event.Type {
-		case "run.started", "run.continued", "run.queued", "run.await", "run.capacity_queued", "run.blocked", "run.finished", "run.aborted", "run.cancelled":
-			if id, ok := payloadString(event.Payload, "batch_id"); ok && id != "" {
+		case TypeRunStarted, TypeRunContinued, TypeRunQueued, TypeRunAwait, TypeRunCapacityQueued, TypeRunBlocked, TypeRunFinished, TypeRunAborted, TypeRunCancelled:
+			if id, ok := PayloadString(event.Payload, "batch_id"); ok && id != "" {
 				state.ownerBatchID = id
 			}
 		}
@@ -253,11 +251,11 @@ func (r RunState) IsPromptOnly() bool {
 // IsPortalHidden reports whether runtime metadata marks this run as internal
 // and therefore absent from the portal projection.
 func (r RunState) IsPortalHidden() bool {
-	if hidden, ok := payloadBool(r.Started.Payload, "portal_hidden"); ok && hidden {
+	if hidden, ok := PayloadBool(r.Started.Payload, "portal_hidden"); ok && hidden {
 		return true
 	}
 	if r.Finished != nil {
-		if hidden, ok := payloadBool(r.Finished.Payload, "portal_hidden"); ok && hidden {
+		if hidden, ok := PayloadBool(r.Finished.Payload, "portal_hidden"); ok && hidden {
 			return true
 		}
 	}
@@ -269,11 +267,11 @@ func (r RunState) IsPortalHidden() bool {
 // run.finished) event when the batch was issued by `sandman review`
 // (the review daemon). Implementation runs leave the key absent.
 func (r RunState) IsReview() bool {
-	if flag, ok := payloadBool(r.Started.Payload, "review"); ok && flag {
+	if flag, ok := PayloadBool(r.Started.Payload, "review"); ok && flag {
 		return true
 	}
 	if r.Finished != nil {
-		if flag, ok := payloadBool(r.Finished.Payload, "review"); ok && flag {
+		if flag, ok := PayloadBool(r.Finished.Payload, "review"); ok && flag {
 			return true
 		}
 	}
@@ -310,7 +308,7 @@ func (r RunState) IsTerminal() bool {
 // HasStarted reports actual execution admission, never an initial queue or an
 // artifact snapshot. It remains true through external and capacity waits.
 func (r RunState) HasStarted() bool {
-	return r.Started.Type == "run.started" || r.Started.Type == "run.continued"
+	return r.Started.StartsExecution()
 }
 
 // ReadRunStates reads the authoritative event projection, keyed by RunID.
@@ -355,7 +353,7 @@ func (r RunState) Status() string {
 		}
 		return RunStatusQueued.String()
 	}
-	if r.IsActive() && r.Started.Type == "run.queued" {
+	if r.IsActive() && r.Started.Type == TypeRunQueued {
 		return RunStatusQueued.String()
 	}
 	return runStatusFromFinished(r.Finished).String()
@@ -375,11 +373,11 @@ func runStatusFromFinished(finished *Event) RunStatus {
 		return RunStatusZero
 	}
 	switch finished.Type {
-	case "run.blocked":
+	case TypeRunBlocked:
 		return RunStatusBlocked
-	case "run.queued":
+	case TypeRunQueued:
 		return RunStatusQueued
-	case "run.aborted", "run.cancelled":
+	case TypeRunAborted, TypeRunCancelled:
 		return RunStatusAborted
 	}
 	status, _ := finished.Payload["status"].(string)
@@ -389,15 +387,15 @@ func runStatusFromFinished(finished *Event) RunStatus {
 // Branch returns the run branch from the first event that recorded one.
 func (r RunState) Branch() string {
 	if r.IsCapacityQueued() && r.CapacityQueuedEvent != nil {
-		if branch, ok := payloadString(r.CapacityQueuedEvent.Payload, "branch"); ok && branch != "" {
+		if branch, ok := PayloadString(r.CapacityQueuedEvent.Payload, "branch"); ok && branch != "" {
 			return branch
 		}
 	}
-	if branch, ok := payloadString(r.Started.Payload, "branch"); ok && branch != "" {
+	if branch, ok := PayloadString(r.Started.Payload, "branch"); ok && branch != "" {
 		return branch
 	}
 	if r.Finished != nil {
-		if branch, ok := payloadString(r.Finished.Payload, "branch"); ok && branch != "" {
+		if branch, ok := PayloadString(r.Finished.Payload, "branch"); ok && branch != "" {
 			return branch
 		}
 	}
@@ -410,20 +408,20 @@ func (r RunState) BatchID() string {
 		return r.ownerBatchID
 	}
 	if r.IsCapacityQueued() && r.CapacityQueuedEvent != nil {
-		if id, ok := payloadString(r.CapacityQueuedEvent.Payload, "batch_id"); ok && id != "" {
+		if id, ok := PayloadString(r.CapacityQueuedEvent.Payload, "batch_id"); ok && id != "" {
 			return id
 		}
 	}
 	if r.IsAwaiting() && r.AwaitEvent != nil {
-		if id, ok := payloadString(r.AwaitEvent.Payload, "batch_id"); ok && id != "" {
+		if id, ok := PayloadString(r.AwaitEvent.Payload, "batch_id"); ok && id != "" {
 			return id
 		}
 	}
-	if id, ok := payloadString(r.Started.Payload, "batch_id"); ok && id != "" {
+	if id, ok := PayloadString(r.Started.Payload, "batch_id"); ok && id != "" {
 		return id
 	}
 	if r.Finished != nil {
-		if id, ok := payloadString(r.Finished.Payload, "batch_id"); ok && id != "" {
+		if id, ok := PayloadString(r.Finished.Payload, "batch_id"); ok && id != "" {
 			return id
 		}
 	}
@@ -494,7 +492,7 @@ func (r RunState) RetriesTotal() int {
 	if r.Finished == nil {
 		return 0
 	}
-	v, _ := payloadInt(r.Finished.Payload, "retries_total")
+	v, _ := PayloadInt(r.Finished.Payload, "retries_total")
 	return v
 }
 
@@ -512,7 +510,7 @@ func (r RunState) RetriesDone() int {
 	if r.Finished == nil {
 		return 0
 	}
-	v, _ := payloadInt(r.Finished.Payload, "retries_done")
+	v, _ := PayloadInt(r.Finished.Payload, "retries_done")
 	return v
 }
 
@@ -532,7 +530,7 @@ func (r RunState) RetriesDone() int {
 func (r RunState) LiveAttempt() int {
 	best := 0
 	for _, event := range r.Retries {
-		v, ok := payloadInt(event.Payload, "attempt")
+		v, ok := PayloadInt(event.Payload, "attempt")
 		if !ok {
 			continue
 		}
@@ -580,7 +578,7 @@ func (r RunState) AwaitReason() string {
 	if r.AwaitEvent == nil {
 		return ""
 	}
-	v, _ := payloadString(r.AwaitEvent.Payload, "await_reason")
+	v, _ := PayloadString(r.AwaitEvent.Payload, "await_reason")
 	return v
 }
 
@@ -610,7 +608,7 @@ func (r RunState) ResumeReason() string {
 	if r.ResumedEvent == nil {
 		return ""
 	}
-	v, _ := payloadString(r.ResumedEvent.Payload, "reason")
+	v, _ := PayloadString(r.ResumedEvent.Payload, "reason")
 	return v
 }
 
@@ -621,75 +619,6 @@ func (r RunState) ContextExhausted() bool {
 	if r.Finished == nil {
 		return false
 	}
-	v, _ := payloadBool(r.Finished.Payload, "context_exhausted")
+	v, _ := PayloadBool(r.Finished.Payload, "context_exhausted")
 	return v
-}
-
-func payloadString(payload map[string]any, key string) (string, bool) {
-	if payload == nil {
-		return "", false
-	}
-	v, ok := payload[key]
-	if !ok {
-		return "", false
-	}
-	str, ok := v.(string)
-	return str, ok
-}
-
-func payloadBool(payload map[string]any, key string) (bool, bool) {
-	if payload == nil {
-		return false, false
-	}
-	v, ok := payload[key]
-	if !ok {
-		return false, false
-	}
-	switch b := v.(type) {
-	case bool:
-		return b, true
-	case string:
-		return b == "true", true
-	}
-	return false, false
-}
-
-func payloadInt(payload map[string]any, key string) (int, bool) {
-	if payload == nil {
-		return 0, false
-	}
-	v, ok := payload[key]
-	if !ok {
-		return 0, false
-	}
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		if n > int64(math.MaxInt) || n < int64(math.MinInt) {
-			return 0, false
-		}
-		return int(n), true
-	case float64:
-		if math.IsNaN(n) || math.IsInf(n, 0) {
-			return 0, false
-		}
-		if n != math.Trunc(n) {
-			return 0, false
-		}
-		if n > float64(math.MaxInt) || n < float64(math.MinInt) {
-			return 0, false
-		}
-		return int(n), true
-	case json.Number:
-		i, err := n.Int64()
-		if err != nil {
-			return 0, false
-		}
-		if i > int64(math.MaxInt) || i < int64(math.MinInt) {
-			return 0, false
-		}
-		return int(i), true
-	}
-	return 0, false
 }
