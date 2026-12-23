@@ -28,9 +28,10 @@
 // The whole file is gated by the `//go:build e2e` tag and by a new
 // `testenv.E2EScenarioBatchIDRules` scenario. Each test calls
 // `testenv.E2EGateAllowed(testenv.E2EScenarioBatchIDRules)` and skips
-// itself when the env var is unset. Run the suite locally with:
+// itself when the env var is unset. The rules that a Portal user can see are
+// in internal/portal/portal_batch_id_rules_e2e_test.go. Run both locally with:
 //
-//	SANDMAN_E2E_GATES=batch_id_rules go test -tags e2e ./internal/cmd -run TestBatchIDRules
+//	SANDMAN_E2E_GATES=batch_id_rules go test -tags e2e ./internal/cmd ./internal/portal -run TestBatchIDRules
 package cmd
 
 import (

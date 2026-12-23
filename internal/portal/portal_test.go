@@ -2039,7 +2039,7 @@ func TestPortal_Compute_MixedBatchRowsCarryBatchIssuesInJSON(t *testing.T) {
 //  4. prompt-only run unaffected                   → "running", "prompt-only"
 //
 // All four share the public compute() seam used by the HTTP handler
-// (portal.go:277-279), so they exercise discovery + event projection +
+// (through portalRunsIndex), so they exercise discovery + event projection +
 // dedup + sort together — not just the lower-level runFrom* helpers.
 func TestPortal_ReviewRunLifecycle(t *testing.T) {
 	t.Run("active socket shows reviewing", func(t *testing.T) {

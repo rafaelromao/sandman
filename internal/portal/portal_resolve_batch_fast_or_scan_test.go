@@ -10,7 +10,7 @@ import (
 )
 
 // TestResolveBatchFromRunIDFastOrScan_FastPathMatchesBatchID pins the
-// fast-path behavior of portal.go's resolveBatchFromRunIDFastOrScan:
+// fast-path behavior of portal_server.go's resolveBatchFromRunIDFastOrScan:
 // when the supplied runID equals an indexed Batch.ID the helper
 // returns that batch without touching the filesystem.
 func TestResolveBatchFromRunIDFastOrScan_FastPathMatchesBatchID(t *testing.T) {
@@ -32,7 +32,7 @@ func TestResolveBatchFromRunIDFastOrScan_FastPathMatchesBatchID(t *testing.T) {
 }
 
 // TestResolveBatchFromRunIDFastOrScan_FallbackStatOnly pins the
-// divergent fallback behavior of portal.go's helper: when the
+// divergent fallback behavior of portal_server.go's helper: when the
 // supplied runID is NOT an indexed Batch.ID, the helper stat-checks
 // each batch's runs/<runID>/run.json path and returns the first
 // batch whose file exists. Unlike the parse-then-resolve variant in

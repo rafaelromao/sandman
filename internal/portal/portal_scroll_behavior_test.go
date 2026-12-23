@@ -200,7 +200,7 @@ func assertNoSmoothScroll(t *testing.T, file, src string) {
 // that TestPortalPerf_LongTaskProfile_SwitchRows rewrites on every run.
 // The Node-vm perf harness has no compositor, so smooth→instant does
 // not surface as a long-task delta here — see the buildPerfBaselineComment
-// helper at internal/cmd/portal_perf_long_task_test.go for the AC #3/#5
+// helper at internal/portal/portal_perf_long_task_test.go for the AC #3/#5
 // scope narrowing accepted for #1559. Observing the AC #5 long-task
 // drop literally requires a real-browser capture, which CI cannot do.
 func TestPortal_SwitchRows_InstantScrollDoesNotRegress(t *testing.T) {

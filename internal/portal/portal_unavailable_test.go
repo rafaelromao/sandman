@@ -224,7 +224,7 @@ func TestPortalRunsView_IssueRunLogFromCorrectRunFolder(t *testing.T) {
 // TestPortalRunsView_IssueRunLogDownload returns 200 — this is the regression test
 // for #1417: the /api/logs download URL for a completed issue run must
 // return 200 and the raw file, not 404. The bug was that runFromState
-// derived batchID from runID via batchIDFromRunID, which produced the wrong
+// derived batchID from runID via runid.BatchPrefix, which produced the wrong
 // path for issue runs where batchID ≠ runID.
 func TestPortalRunsView_IssueRunLogDownload(t *testing.T) {
 	repoRoot := t.TempDir()

@@ -2844,7 +2844,7 @@ func (e *portalBatchNotFoundError) Error() string {
 // This generalises the per-row pattern implemented for reviews in
 // internal/review/daemon.go readReviewRowID across every batch kind.
 //
-// See also: internal/cmd/portal.go's package-level helper
+// See also: portal_server.go's package-level helper
 // resolveBatchFromRunIDFastOrScan, which uses a stat-only fallback
 // for the archive endpoint; the parse-then-resolve variant here is
 // the parse-then-resolve variant used by the log/portal runs-view

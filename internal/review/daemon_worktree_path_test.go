@@ -86,11 +86,11 @@ func TestPrepareReviewRun_StampsWorktreePathOnManifest(t *testing.T) {
 // This test lives in the `review` package because its job is to pin the
 // daemon's write contract: the manifest's WorktreePath must resolve to
 // the same path the agent writes decision.md to. The portal's verdict
-// reader (`reviewVerdictFromDecisionFile` in `internal/cmd`) consumes
+// reader (`reviewVerdictFromDecisionFile` in `internal/portal`) consumes
 // that field and is pinned separately by
 // `TestPortal_ReviewVerdictFromDecisionFile` in
-// `internal/cmd/portal_parent_map_test.go`; this test does not re-invoke
-// the cmd-package reader (it is unexported and lives in a different
+// `internal/portal/portal_parent_map_test.go`; this test does not re-invoke
+// the portal-package reader (it is unexported and lives in a different
 // package). The two tests together close the loop: daemon writes the
 // field (this test), portal reads it (existing test).
 func TestPrepareReviewRun_ManifestEnablesVerdictFromWorktree(t *testing.T) {

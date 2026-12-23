@@ -8,7 +8,7 @@ package batchindex_test
 // longer resolves as a type name. The regression net is the
 // `var _ batchindex.Batch` line below — any caller that still tries
 // to use `batchindex.Entry` will fail to build the package that
-// imports it (e.g. `internal/cmd/portal_runs_view.go`'s
+// imports it (e.g. `internal/portal/portal_runs_view.go`'s
 // `*batchindex.Entry` return type). That build break IS the
 // regression net; this test file just pins the positive invariant
 // (Batch is the canonical type).
