@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -298,9 +299,13 @@ func TestPortal_ResolveReviewRunFromCanonicalFolder_EventLogOnly(t *testing.T) {
 // remain part of the event contract and are intentionally excluded from
 // this assertion.
 func TestPortal_NoRunsReviewLiteralInPortalCode(t *testing.T) {
-	portalFiles, err := filepath.Glob(filepath.Join("internal", "cmd", "portal*.go"))
+	files, err := filepath.Glob("portal*.go")
 	if err != nil {
 		t.Fatal(err)
+	}
+	portalFiles := slices.DeleteFunc(files, func(file string) bool { return strings.HasSuffix(file, "_test.go") })
+	if len(portalFiles) == 0 {
+		t.Fatal("no Portal source file found; the check would pass without reading any")
 	}
 	forbidden := []string{
 		`filepath.Join(..., "runs", "review"`,
