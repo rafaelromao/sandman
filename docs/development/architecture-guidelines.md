@@ -51,6 +51,15 @@ paths, including reset/fallback schedules, completed and interrupted waits,
 missing/stale checkpoints, reviewer cadence/scope, and concurrent launch-boundary
 admission revalidation.
 
+Name an event type through its `events.Type*` constant.
+`TestEventTypes_NoLiteralsOutsideThisPackage` fails on an event type literal in
+non-test Go code outside `internal/events`. Tests keep literals, because they pin
+the exact strings. In new code, read a payload value through the accessors in
+`internal/events/payload.go`; each one documents which values it accepts.
+`internal/events/testdata/event_types.golden.jsonl` holds one serialized line per
+type and must stay byte-identical unless the event schema is meant to change; a
+new type adds a line.
+
 When changing lifecycle behavior:
 
 1. Identify the event types involved.

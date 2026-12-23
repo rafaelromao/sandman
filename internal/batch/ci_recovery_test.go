@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +51,7 @@ func (c *ciRecoveryFakeClient) ListWorkflowJobs(_ context.Context, runID string)
 func (c *ciRecoveryFakeClient) RerunWorkflowJob(_ context.Context, jobID int64) error {
 	c.rerunCalls = append(c.rerunCalls, jobID)
 	for _, event := range c.eventLog.(*spyEventLog).snapshot() {
-		if event.Type == ciRecoveryIntentEvent {
+		if event.Type == "ci.recovery.rerun_intent" {
 			c.intentVisible = true
 		}
 	}
@@ -64,7 +66,7 @@ type intentWriteFailureLog struct {
 }
 
 func (l *intentWriteFailureLog) Log(event events.Event) error {
-	if event.Type == ciRecoveryIntentEvent {
+	if event.Type == "ci.recovery.rerun_intent" {
 		return errors.New("injected durable intent write failure")
 	}
 	return l.spyEventLog.Log(event)
@@ -456,6 +458,15 @@ func TestCIRerunRecoveryPersistsIntentBeforeTargetedRerun(t *testing.T) {
 	}
 	if client.issueCalls != 0 || client.findCalls != 2 || client.jobCalls != 3 || len(status.requested) != 1 {
 		t.Fatalf("due attempt calls: issue=%d PR=%d jobs=%d status=%v", client.issueCalls, client.findCalls, client.jobCalls, status.requested)
+	}
+	var types []string
+	for _, event := range log.snapshot() {
+		if strings.HasPrefix(event.Type, "ci.") {
+			types = append(types, event.Type)
+		}
+	}
+	if want := []string{"ci.recovery.status_check", "ci.recovery.rerun_intent", "ci.recovery.rerun_outcome"}; !slices.Equal(types, want) {
+		t.Fatalf("recovery events = %v, want %v", types, want)
 	}
 }
 
