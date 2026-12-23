@@ -175,8 +175,8 @@ func TestLifecycleObservation_VerifiedMergeWinsOverRetainedReview(t *testing.T) 
 		baseBranch:  "main",
 		deps: runDeps{
 			github: resolveGitHubRoles(&fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-				prs: map[string]*github.PR{gateTestBranch: {
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+				PRs: map[string]*github.PR{gateTestBranch: {
 					Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
 					StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING",
 				}},
@@ -201,8 +201,8 @@ func TestLifecycleObservation_VerifiedMergeWinsOverRetainedReview(t *testing.T) 
 func TestLifecycleObservation_AuthoritativeGreenDoesNotRequireReplacementLinkage(t *testing.T) {
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", Body: "Closes #42", HeadRefOid: "current-sha",
 				BaseRefName: "main", StatusCheckRollup: "success", ReviewDecision: "APPROVED",
 				MergeStateStatus: "CLEAN",
@@ -255,8 +255,8 @@ func TestLifecycleObservation_WaitsForVerifiedReplacementWithoutPRJobLinks(t *te
 	}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks", MergeStateStatus: "BLOCKED",
 				CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -333,7 +333,7 @@ func TestLifecycleObservation_WaitsForVerifiedReplacementWithoutPRJobLinks(t *te
 			verdict.Evidence["managed_ci_source_failure"])
 	}
 
-	client.prs[gateTestBranch].CIActiveWorkflowChecks = []github.CIWorkflowCheck{{
+	client.PRs[gateTestBranch].CIActiveWorkflowChecks = []github.CIWorkflowCheck{{
 		Name: "build-linux", DetailsURL: "https://github.com/owner/repo/actions/runs/102/job/33",
 		Repository: "owner/repo", RunID: 102,
 	}}
@@ -396,8 +396,8 @@ func TestLifecycleObservation_StaleAncestorCannotRollBackReplacementAfterRestart
 	failedChecks := failedCIChecks("100", "build-macos")
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "rollup-a",
 				CIFailedWorkflow: &github.CIFailedWorkflow{RunID: "100", FailedChecks: failedChecks, CheckNames: []string{"build-macos"}},
@@ -482,8 +482,8 @@ func TestLifecycleObservation_ConfirmedFailureWithoutCheckSupersessionStillTrigg
 	}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: github.ManagedCIObservation{
 			Source: github.ManagedCIExecution{
@@ -553,8 +553,8 @@ func TestLifecycleObservation_CapacityReentryRepairsUnsupersededCheck(t *testing
 	}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: github.ManagedCIObservation{
 			Source: github.ManagedCIExecution{
@@ -624,8 +624,8 @@ func TestLifecycleObservation_FollowsVisibleHigherAttemptBeforeItReachesPRRollup
 	client := &managedCIActiveLifecycleClient{
 		managedCILifecycleClient: &managedCILifecycleClient{
 			fakeGitHubClient: &fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-				prs:    map[string]*github.PR{gateTestBranch: pr},
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+				PRs:    map[string]*github.PR{gateTestBranch: pr},
 			},
 		},
 		active: activeAttempt,
@@ -665,8 +665,8 @@ func TestLifecycleObservation_UnexplainedPeerDoesNotBlockVerifiedReplacement(t *
 	}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure",
 				CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -721,8 +721,8 @@ func TestLifecycleObservation_UnexplainedActiveJobUsesOrdinaryCIFailureHandling(
 	failedChecks := failedCIChecks("100", "unit-tests")
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "failed-checks",
 				CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -825,8 +825,8 @@ func TestLifecycleObservation_ReplacementStatusDoesNotManufactureGreenCI(t *test
 			now := time.Unix(4_000, 0).UTC()
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 						StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks", MergeStateStatus: "BLOCKED",
 						CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -880,7 +880,7 @@ func TestLifecycleObservation_ReplacementStatusDoesNotManufactureGreenCI(t *test
 					t.Fatalf("stale required-check failure lost its bounded replacement wait: %+v", verdict.Evidence)
 				}
 			}
-			if test.conclusion == "failure" && managedCIReplacementStillResolves(verdict.Evidence, client.prs[gateTestBranch], "owner/repo") {
+			if test.conclusion == "failure" && managedCIReplacementStillResolves(verdict.Evidence, client.PRs[gateTestBranch], "owner/repo") {
 				t.Fatalf("completed failing replacement remained authorized as a resolving wait: %+v", verdict.Evidence)
 			}
 		})
@@ -1157,8 +1157,8 @@ func TestLifecycleObservation_CompletedFailedReplacementDoesNotHoldAtExpiry(t *t
 	now = now.Add(ciWaitTimeout + time.Minute)
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: github.ManagedCIObservation{
 			Source: github.ManagedCIExecution{
@@ -1231,8 +1231,8 @@ func TestLifecycleObservation_PendingOnlyRollupKeepsReplacementTimeoutHold(t *te
 			session := &runSession{
 				issueNumber: 42,
 				deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pendingPR},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pendingPR},
 				}), errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 				opts: runSessionOptions{
@@ -1387,8 +1387,8 @@ func TestLifecycleObservation_RediagnosesRetainedFailureUnderPendingRollup(t *te
 			}
 			client := &retainedManagedCIFailureClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pendingPR},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pendingPR},
 				},
 				failures: test.failures, diagnosisErr: test.diagnosisErr,
 			}
@@ -1477,8 +1477,8 @@ func TestLifecycleObservation_FollowsHigherAttemptFromVisibleSameRunCheck(t *tes
 	}
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pendingPR},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pendingPR},
 		},
 		active: currentAttempt,
 		failures: []github.ManagedCIFailureEvidence{{
@@ -1528,8 +1528,8 @@ func TestLifecycleObservation_CompletedReplacementFailureTargetsItsVerifiedJobs(
 	failedChecks := failedCIChecks("101", "build-macos")
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "obsolete-rollup-checks",
 				CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -1577,7 +1577,7 @@ func TestLifecycleObservation_CompletedReplacementFailureTargetsItsVerifiedJobs(
 	}
 	if verdict.ciExecutionID != "actions:273743359:102:1" {
 		t.Fatalf("repair execution identity = %q, want the replacement attempt, not obsolete rollup %q",
-			verdict.ciExecutionID, client.prs[gateTestBranch].CIExecutionID)
+			verdict.ciExecutionID, client.PRs[gateTestBranch].CIExecutionID)
 	}
 	failure, ok := verdict.Evidence["managed_ci_replacement_failure"].(map[string]any)
 	if !ok || failure["run_id"] != int64(102) {
@@ -1661,8 +1661,8 @@ func TestLifecycleObservation_CurrentReplacementSourceAdvancesItsRetainedStatus(
 			}
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pr},
 				},
 				observation: github.ManagedCIObservation{
 					Source: github.ManagedCIExecution{
@@ -1754,8 +1754,8 @@ func TestLifecycleObservation_NewerWaitAloneDoesNotSupersedeConfirmedCheckFailur
 	}}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "rollup-b",
 				CIFailedWorkflow: &github.CIFailedWorkflow{RunID: "102", FailedChecks: failedChecks},
@@ -1838,8 +1838,8 @@ func TestLifecycleObservation_CompletedSourceFailureRemainsActionableUntilItsChe
 			}
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 						StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks",
 						CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -2155,8 +2155,8 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 			}
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 						StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks",
 						CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -2209,8 +2209,8 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 func TestLifecycleObservation_MissingManagedCIObserverWaitsForGitHubRecovery(t *testing.T) {
 	now := time.Unix(5_600, 0).UTC()
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 			StatusCheckRollup: "failure", CIExecutionID: "failed-checks",
 			CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -2252,8 +2252,8 @@ func TestLifecycleObservation_ReplacementSuccessRetainsOriginalCITimeout(t *test
 	workDir := t.TempDir()
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs: map[string]*github.PR{gateTestBranch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 				StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks",
 				CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -2293,12 +2293,12 @@ func TestLifecycleObservation_ReplacementSuccessRetainsOriginalCITimeout(t *test
 		HostPathsReady: true, AttemptStatus: "success",
 	}
 	initial := observer.Observe(t.Context(), request)
-	if initial.Action != lifecycleAwait || !managedCIReplacementStillResolves(initial.Evidence, client.prs[gateTestBranch], "owner/repo") {
+	if initial.Action != lifecycleAwait || !managedCIReplacementStillResolves(initial.Evidence, client.PRs[gateTestBranch], "owner/repo") {
 		t.Fatalf("passed replacement with stale failing PR rollup = %+v, want bounded await", initial)
 	}
 	wait := initial.Evidence["ci_wait"].(map[string]any)
 	deadline := wait["deadline_unix_seconds"].(int64)
-	client.prs[gateTestBranch].CIExecutionID = "replacement-check-links-now-visible"
+	client.PRs[gateTestBranch].CIExecutionID = "replacement-check-links-now-visible"
 	now = now.Add(5 * time.Minute)
 	linked := observer.Observe(t.Context(), request)
 	if linked.Action != lifecycleAwait {
@@ -2306,7 +2306,7 @@ func TestLifecycleObservation_ReplacementSuccessRetainsOriginalCITimeout(t *test
 	}
 	linkedWait := linked.Evidence["ci_wait"].(map[string]any)
 	if linkedWait["deadline_unix_seconds"] != deadline ||
-		!managedCIReplacementStillResolves(linked.Evidence, client.prs[gateTestBranch], "owner/repo") {
+		!managedCIReplacementStillResolves(linked.Evidence, client.PRs[gateTestBranch], "owner/repo") {
 		t.Fatalf("appearance of replacement links renewed or regressed its wait: %#v", linkedWait)
 	}
 	now = time.Unix(deadline, 0).UTC()
@@ -2358,8 +2358,8 @@ func TestLifecycleObservation_RefreshesRetainedReplacementDespiteStaleFailureRol
 	refreshed.Conclusion = "success"
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		refreshed: &refreshed,
 		identity: &github.ManagedCIPullRequestIdentity{
@@ -2459,8 +2459,8 @@ func TestLifecycleObservation_EmptyRollupKeepsVerifiedReplacementWait(t *testing
 			refreshed.Status, refreshed.Conclusion = test.status, test.conclusion
 			client := &retainedManagedCIFailureClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pr},
 				},
 				refreshed: &refreshed,
 			}
@@ -2552,8 +2552,8 @@ func TestLifecycleObservation_EmptyRollupConflictKeepsCIWaitRegistration(t *test
 			}
 			client := &retainedManagedCIFailureClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pr},
 				},
 				refreshed: &retained,
 			}
@@ -2619,8 +2619,8 @@ func TestLifecycleObservation_RefreshesRetainedReplacementAfterStalePendingLink(
 	refreshed.Conclusion = "success"
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		activeErr: errors.New("linked job is no longer active"), refreshed: &refreshed,
 		identity: &github.ManagedCIPullRequestIdentity{
@@ -2695,8 +2695,8 @@ func TestLifecycleObservation_DiagnosesRetainedReplacementFailureBehindStaleRoll
 	refreshed.Conclusion = "failure"
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		refreshed: &refreshed,
 		failures: []github.ManagedCIFailureEvidence{{
@@ -2832,8 +2832,8 @@ func TestLifecycleObservation_ReconcilesRetainedReplacementAgainstStaleListingAn
 			client := &observedRetainedManagedCIFailureClient{
 				managedCILifecycleClient: &managedCILifecycleClient{
 					fakeGitHubClient: &fakeGitHubClient{
-						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-						prs:    map[string]*github.PR{gateTestBranch: pr},
+						Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+						PRs:    map[string]*github.PR{gateTestBranch: pr},
 					},
 					observation: observation,
 				},
@@ -2989,8 +2989,8 @@ func TestLifecycleObservation_RetainedWaitDoesNotSupersedeUnrerunConfirmedFailur
 			client := &observedRetainedManagedCIFailureClient{
 				managedCILifecycleClient: &managedCILifecycleClient{
 					fakeGitHubClient: &fakeGitHubClient{
-						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-						prs:    map[string]*github.PR{gateTestBranch: pr},
+						Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+						PRs:    map[string]*github.PR{gateTestBranch: pr},
 					},
 					observation: observation, err: test.observeErr,
 				},
@@ -3088,8 +3088,8 @@ func TestLifecycleObservation_VerifiedMergeSkipsRetainedActionsRefresh(t *testin
 	}}
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		refreshErr: errors.New("Actions refresh unavailable"),
 	}
@@ -3139,8 +3139,8 @@ func TestLifecycleObservation_AuthoritativeGreenSkipsRetainedFailureRefresh(t *t
 	}}
 	client := &retainedManagedCIFailureClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		failures: []github.ManagedCIFailureEvidence{{
 			JobID: 238, RunID: retained.RunID, Attempt: retained.Attempt, CheckName: "unit-tests",
@@ -3171,8 +3171,8 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 			workDir := t.TempDir()
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", BaseRefName: "main", BaseRefOid: "base-sha",
 						StatusCheckRollup: "failure", CIExecutionID: "old-failed-checks",
 						CIFailedWorkflow: &github.CIFailedWorkflow{
@@ -3237,7 +3237,7 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 				t.Fatalf("replacement hold changed the operation deadline: initial=%v expired=%v",
 					deadline, expiredWait["deadline_unix_seconds"])
 			}
-			greenPR := client.prs[gateTestBranch]
+			greenPR := client.PRs[gateTestBranch]
 			pendingPR := *greenPR
 			pendingPR.StatusCheckRollup = "pending"
 			pendingPR.CIExecutionID = "different-rollup"
@@ -3340,8 +3340,8 @@ func TestLifecycleObservation_VerdictTable(t *testing.T) {
 				baseBranch:  "main",
 				deps: runDeps{
 					github: resolveGitHubRoles(&fakeGitHubClient{
-						issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-						prs:    map[string]*github.PR{gateTestBranch: tt.pr},
+						Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+						PRs:    map[string]*github.PR{gateTestBranch: tt.pr},
 					}),
 					errorLog: io.Discard,
 				},
@@ -3383,8 +3383,8 @@ func TestLifecycleObservation_FailedCIWithActiveSiblingKeepsRuntimePrerequisiteW
 	now := time.Unix(2_000, 0).UTC()
 	workDir := t.TempDir()
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-pending-sibling",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, CIActiveFailedWorkflowRunID: "101",
 			CIActiveFailedWorkflowRunFailedCheckNames: []string{"opencode-canary"},
@@ -3443,8 +3443,8 @@ func TestLifecycleObservation_FailedCIWithActiveSiblingKeepsRuntimePrerequisiteW
 		t.Fatalf("CI wait deadline has unexpected type %T", ciWait["deadline_unix_seconds"])
 	}
 
-	client.prs[gateTestBranch].CIHasActiveChecks = false
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunID = ""
+	client.PRs[gateTestBranch].CIHasActiveChecks = false
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunID = ""
 	now = now.Add(2 * time.Minute)
 	completedPrerequisite := observer.Observe(t.Context(), request)
 	if completedPrerequisite.Action != lifecycleResume || completedPrerequisite.Evidence["gate"] != "ci-failure" {
@@ -3455,12 +3455,12 @@ func TestLifecycleObservation_FailedCIWithActiveSiblingKeepsRuntimePrerequisiteW
 		t.Fatalf("same CI execution deadline changed across the prerequisite: registration=%+v error=%v", retained, err)
 	}
 
-	client.prs[gateTestBranch].CIHasActiveChecks = true
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunID = "101"
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunFailedCheckNames = []string{"opencode-canary", "quality-gate"}
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunFailedChecks = failedCIChecks("101", "opencode-canary", "quality-gate")
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunCheckNames = []string{"opencode-canary", "quality-gate", "build-macos"}
-	client.prs[gateTestBranch].CIExecutionID = "checks-rerun-attempt-2"
+	client.PRs[gateTestBranch].CIHasActiveChecks = true
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunID = "101"
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunFailedCheckNames = []string{"opencode-canary", "quality-gate"}
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunFailedChecks = failedCIChecks("101", "opencode-canary", "quality-gate")
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunCheckNames = []string{"opencode-canary", "quality-gate", "build-macos"}
+	client.PRs[gateTestBranch].CIExecutionID = "checks-rerun-attempt-2"
 	request.CIRerunAction = captureCIRerunActionFromOpenCodeToolEvent(t,
 		`sh "$HOME/.agents/skills/sandman/implement/ci-rerun-v1.sh" --repository owner/repo --pull-request 17 --head-sha current-sha --tested-sha tested-merge-sha --run-id 101 --job-id 987654321 --diagnosis transient-provider-timeout`,
 		`{"protocol":"ci-rerun/v1","state":"confirmed","reason":"selected-job-and-quality-gate-rerun-observed","repository":"owner/repo","pull_request":17,"source_head_sha":"current-sha","tested_sha":"tested-merge-sha","diagnosis":"transient-provider-timeout","run_id":"101","job_id":"987654321","job_name":"opencode-canary","observed_attempt":2}`)
@@ -3479,8 +3479,8 @@ func TestLifecycleObservation_FailedCIWithActiveSiblingKeepsRuntimePrerequisiteW
 
 func TestLifecycleObservation_RerunReceiptDoesNotMaskUnidentifiedErrorContext(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-error-context",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, MergeStateStatus: "BLOCKED",
 		}},
@@ -3509,8 +3509,8 @@ func TestLifecycleObservation_RerunReceiptDoesNotMaskUnidentifiedErrorContext(t 
 func TestLifecycleObservation_FailedCIWithUnrelatedActiveWorkflowResumesImplementation(t *testing.T) {
 	workDir := t.TempDir()
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-unrelated-active-workflow",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, MergeStateStatus: "BLOCKED",
 		}},
@@ -3537,8 +3537,8 @@ func TestLifecycleObservation_FailedCIWithUnrelatedActiveWorkflowResumesImplemen
 
 func TestLifecycleObservation_RerunReceiptDoesNotMaskSameWorkflowFailure(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-multiple-failures",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, CIActiveFailedWorkflowRunID: "101",
 			CIActiveFailedWorkflowRunFailedCheckNames: []string{"opencode-canary", "source-tests"},
@@ -3592,8 +3592,8 @@ func TestAwaitingRowLifecycle_ReobservesOnlyTheRetainedWorkflowPrerequisite(t *t
 		}},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-101",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, CIActiveFailedWorkflowRunID: "101",
 			CIActiveFailedWorkflowRunFailedCheckNames: []string{"opencode-canary"},
@@ -3614,7 +3614,7 @@ func TestAwaitingRowLifecycle_ReobservesOnlyTheRetainedWorkflowPrerequisite(t *t
 		t.Fatalf("same identified active workflow prerequisite should remain awaited: %+v", continued)
 	}
 
-	client.prs[gateTestBranch].CIActiveFailedWorkflowRunID = ""
+	client.PRs[gateTestBranch].CIActiveFailedWorkflowRunID = ""
 	withoutPrerequisite := e.observeAwaitingRowLifecycle(t.Context(), row)
 	if withoutPrerequisite.Action != lifecycleResume || withoutPrerequisite.Evidence["reason"] != "CI_FAILURE" || !withoutPrerequisite.ciRepairRequired {
 		t.Fatalf("completed or changed workflow prerequisite must return CI repair to the implementation agent: %+v", withoutPrerequisite)
@@ -3742,8 +3742,8 @@ func TestCIRerunActionEvidenceDoesNotMaskIndependentFailureInSameWorkflow(t *tes
 
 func TestLifecycleObservation_RerunReceiptDoesNotMaskDuplicateSameNameFailures(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-duplicate-failures",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, CIActiveFailedWorkflowRunID: "101",
 			CIActiveFailedWorkflowRunFailedCheckNames: []string{"opencode-canary", "opencode-canary"},
@@ -3812,8 +3812,8 @@ func TestLifecycleDecisionDoesNotAwaitForActiveAndFailedSameNameChecks(t *testin
 func TestAwaitingRowLifecycle_FailedCIWithUnrelatedActiveCheckResumesImplementation(t *testing.T) {
 	root := t.TempDir()
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", CIExecutionID: "checks-with-unrelated-active-workflow",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, MergeStateStatus: "BLOCKED",
 		}},

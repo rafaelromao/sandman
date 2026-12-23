@@ -86,7 +86,7 @@ func TestObserveCurrentReviewEvidence_CountsEachSurfaceOnlyFromWriters(t *testin
 	} {
 		for _, permission := range []string{"read", "write"} {
 			t.Run(tc.name+"/"+permission, func(t *testing.T) {
-				client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{permissions: map[string]string{"author": permission}}}
+				client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{Permissions: map[string]string{"author": permission}}}
 				comments := []github.PRComment{trigger}
 				if tc.comment != nil {
 					comment := *tc.comment

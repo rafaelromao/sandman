@@ -102,7 +102,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	// Some cases bind the review daemon socket under this layout.
 	workDir := testenv.MkdirShort(t, "sm-review-")
 	client := &sequencedReviewCommentsClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		commentsFor: func(call int) []github.PRComment {
 			// Initial decision reads only see the delivered trigger. The
 			// matching response becomes visible on the final diagnostics
@@ -398,7 +398,7 @@ func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *test
 	t.Run("matching review run starts", func(t *testing.T) {
 		fixture := newLateReviewHandoffFixture(t, nil)
 		serveSocket(t, fixture)
-		pr := fixture.client.prs[continuityBranch]
+		pr := fixture.client.PRs[continuityBranch]
 		reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
 		log := &delayedReviewRunLog{
 			spyEventLog: &spyEventLog{},

@@ -34,9 +34,9 @@ func TestPreparer_ConfirmedClosureDuringExpansionReleasesTheParentGateWithoutALo
 		10: {Number: 10, Title: "Specification", State: "open", Body: "## Children\n\n- #50\n"},
 		50: {Number: 50, Title: "Child", State: "open"},
 	}
-	metadata := &fakeGitHubClient{issues: snapshot, searchIssuesError: errors.New("search unavailable")}
+	metadata := &fakeGitHubClient{Issues: snapshot, SearchErr: errors.New("search unavailable")}
 	live := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 			10: {Number: 10, Title: "Specification", State: "open"},
 			50: {Number: 50, Title: "Child", State: "closed"},
 		}},
@@ -68,7 +68,7 @@ func TestPreparer_SelectionClosureSatisfiesADeclaredBlockerOverAStaleSnapshot(t 
 		50: {Number: 50, State: "open"},
 	}
 	live := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues},
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues},
 		lookupErr:        errors.New("the Implemented lookup must not be needed"),
 	}
 	evidence := NewSatisfactionEvidence(live, nil)
@@ -110,7 +110,7 @@ func TestPreparer_DependencyCandidatesAreJudgedOnTheBaseTheyWouldExecuteOn(t *te
 				43: {Number: 43, State: "open", BlockedBy: []int{42}},
 				42: {Number: 42, State: "open"},
 			}
-			live := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: issues}, merged: map[string]map[int]int{"main": {42: 70}}}
+			live := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{Issues: issues}, merged: map[string]map[int]int{"main": {42: 70}}}
 			classifier := &candidateTable{bases: map[int]string{42: tc.blockerRow.Base}, continuations: map[int]bool{42: tc.blockerRow.Continuation}}
 
 			resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
@@ -143,7 +143,7 @@ func TestPreparer_DependencyExpansionNeverReaddsASelectionRejection(t *testing.T
 		43: {Number: 43, State: "open", BlockedBy: []int{42}},
 		42: {Number: 42, State: "open"},
 	}
-	live := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: issues}}
+	live := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{Issues: issues}}
 	classifier := &candidateTable{}
 
 	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{

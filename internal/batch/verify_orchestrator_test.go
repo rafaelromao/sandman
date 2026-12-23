@@ -57,8 +57,8 @@ func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, veri
 		pr = &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch}
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "open"}},
-		prs:    map[string]*github.PR{branch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "open"}},
+		PRs:    map[string]*github.PR{branch: pr},
 	}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	o := NewOrchestrator(
@@ -266,8 +266,8 @@ func TestRunSingle_AlreadyResolved_AllAbstainFallsBackToBackstop(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -350,8 +350,8 @@ func TestRunSingle_AlreadyResolved_AllAbstainNoOpenPRSucceeds(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: nil},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: nil},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -417,8 +417,8 @@ func TestRunSingle_AlreadyResolved_DecisionFailedFailsWithoutBackstop(t *testing
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -500,8 +500,8 @@ func TestRunSingle_VerifyPathReceivesPRSnapshot(t *testing.T) {
 	var seenPR *github.PR
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{
 				branch: {
 					Number:            17,
 					State:             "open",
@@ -585,8 +585,8 @@ func TestRunSingle_AlreadyResolved_PreFilterRejectFallsBackToBackstop(t *testing
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -677,8 +677,8 @@ func TestRunSingle_NonAlreadyResolvedPathUnchanged(t *testing.T) {
 	verifyCalled := false
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,

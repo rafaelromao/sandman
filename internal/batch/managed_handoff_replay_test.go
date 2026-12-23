@@ -106,17 +106,17 @@ func TestIncidentReplay_ReadyReviewAndCIDoNotPreemptActiveVerification(t *testin
 		t.Fatal(err)
 	}
 	pr.Body = "Closes #42"
-	registered.issues = map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}
+	registered.Issues = map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}
 	// No pull request exists when the attempt starts: the agent publishes it,
 	// and delivers its review request, while it keeps working.
-	delete(registered.prs, gateTestBranch)
+	delete(registered.PRs, gateTestBranch)
 	client := &incidentGitHub{registrationGitHubClient: registered}
 
 	factory := &incidentReplayFactory{started: make(chan struct{}), release: make(chan struct{})}
 	factory.onMergeLaunch = func() {
 		client.update(func() {
 			pr.State, pr.Merged = "merged", true
-			registered.issues[42].State = "closed"
+			registered.Issues[42].State = "closed"
 		})
 	}
 	log := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
@@ -173,7 +173,7 @@ func TestIncidentReplay_ReadyReviewAndCIDoNotPreemptActiveVerification(t *testin
 	clock = ready.Add(5 * time.Minute)
 	clockMu.Unlock()
 	client.update(func() {
-		registered.prs[gateTestBranch] = pr
+		registered.PRs[gateTestBranch] = pr
 		pr.StatusCheckRollup = "success"
 	})
 

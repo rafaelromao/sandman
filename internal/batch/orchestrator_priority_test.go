@@ -74,7 +74,7 @@ func (c *reviewWaitSchedulerGitHubClient) observationCount() int {
 func (c *reviewWaitSchedulerGitHubClient) setPR(branch string, mutate func(*github.PR)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	mutate(c.prs[branch])
+	mutate(c.PRs[branch])
 }
 
 type reviewWaitSchedulerSandboxFactory struct{}
@@ -140,7 +140,7 @@ func (r *reviewWaitSchedulerRunnable) Run(ctx context.Context, _ prompt.IssueRen
 			pr.Body = "Closes #1"
 		})
 		f.client.mu.Lock()
-		f.client.issues[1].State = "closed"
+		f.client.Issues[1].State = "closed"
 		f.client.mu.Unlock()
 	case r.issue == 2:
 		select {
@@ -169,13 +169,13 @@ func TestRunBatch_ReadyAwaitedRowPrecedesQueuedIndependentWork(t *testing.T) {
 	initGitRepo(t, dir)
 
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Awaited"},
 			2: {Number: 2, Title: "Independent"},
 			3: {Number: 3, Title: "Dependent"},
 			4: {Number: 4, Title: "Queued independent"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"1-awaited":     {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent"},
 			"3-dependent":   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: "3-dependent"},
@@ -195,7 +195,7 @@ func TestRunBatch_ReadyAwaitedRowPrecedesQueuedIndependentWork(t *testing.T) {
 			if issue == 1 && launches == 2 {
 				client.setPR("1-awaited", func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
 				client.mu.Lock()
-				client.issues[1].State = "closed"
+				client.Issues[1].State = "closed"
 				client.mu.Unlock()
 			}
 		},
@@ -299,12 +299,12 @@ func TestRunBatch_AwaitingRowDoesNotLetDependentBlockIndependentWork(t *testing.
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Awaited"},
 			2: {Number: 2, Title: "Independent"},
 			3: {Number: 3, Title: "Dependent"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"1-awaited":     {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent"},
 		},
@@ -385,13 +385,13 @@ func TestRunBatch_RecentAwaitingRowsDoNotStarveQueuedWork(t *testing.T) {
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Awaited one"},
 			2: {Number: 2, Title: "Awaited two"},
 			3: {Number: 3, Title: "Awaited three"},
 			4: {Number: 4, Title: "Queued work"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"1-awaited-one":   {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited-one", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"2-awaited-two":   {Number: 2, State: "open", Body: "Closes #2", HeadRefName: "2-awaited-two", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"3-awaited-three": {Number: 3, State: "open", Body: "Closes #3", HeadRefName: "3-awaited-three", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -489,12 +489,12 @@ func testManagedApprovalAdmission(t *testing.T, initialCI bool) {
 	)
 	client := &reviewWaitSchedulerGitHubClient{
 		fakeGitHubClient: fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				1: {Number: 1, Title: "Implementation"},
 				2: {Number: 2, Title: "Independent"},
 				3: {Number: 3, Title: "Dependent"},
 			},
-			prs: map[string]*github.PR{
+			PRs: map[string]*github.PR{
 				implBranch:  {Number: prNumber, State: "open", Body: "Closes #1", HeadRefName: implBranch, HeadRefOid: currentHead, StatusCheckRollup: "success", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED"},
 				independent: {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: independent},
 				dependent:   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: dependent},

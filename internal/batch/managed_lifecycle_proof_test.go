@@ -140,7 +140,7 @@ func TestManagedLifecycleProof_AwaitApprovalResumeMergeAndDependentRelease(t *te
 	}}
 	client := &proofGitHubClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				42:  {Number: 42, State: "open", Title: "Fix bug"},
 				100: {Number: 100, State: "open", Title: "Dependent feature", BlockedBy: []int{42}},
 			},
@@ -290,7 +290,7 @@ func TestManagedLifecycleProof_AwaitApprovalResumeMergeAndDependentRelease(t *te
 
 	// Verified closure releases the dependent: closing the work item drops
 	// the blocker and admits the dependent.
-	client.fakeGitHubClient.issues[42].State = "closed"
+	client.fakeGitHubClient.Issues[42].State = "closed"
 	resolved, err = resolver.Resolve(context.Background(), []int{100}, false, nil)
 	if err != nil {
 		t.Fatalf("resolve after closure: %v", err)
@@ -329,7 +329,7 @@ func TestManagedLifecycleProof_FeedbackResumeMergesWithoutRetry(t *testing.T) {
 	}
 	client := &proofGitHubClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				42: {Number: 42, State: "open", Title: "Fix bug"},
 			},
 		},

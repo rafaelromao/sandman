@@ -16,7 +16,7 @@ import (
 
 func TestDependencyResolverResolve_SortsIssuesTopologically(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42, 7}},
 			42:  {Number: 42, Title: "Refactor", BlockedBy: []int{7}},
 			7:   {Number: 7, Title: "Groundwork"},
@@ -47,7 +47,7 @@ func TestDependencyResolverResolve_SortsIssuesTopologically(t *testing.T) {
 
 func TestDependencyResolverResolve_StableTopologicalOrderForMixedDependencyLevels(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Independent A"},
 			2: {Number: 2, Title: "Independent B"},
 			3: {Number: 3, Title: "Dependent on 1", BlockedBy: []int{1}},
@@ -98,7 +98,7 @@ func TestDependencyResolverResolve_StableTopologicalOrderForMixedDependencyLevel
 
 func TestDependencyResolverResolve_PreservesRequestedOrderForIndependentIssues(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			3: {Number: 3, Title: "Third"},
 			1: {Number: 1, Title: "First"},
 			2: {Number: 2, Title: "Second"},
@@ -120,7 +120,7 @@ func TestDependencyResolverResolve_PreservesRequestedOrderForIndependentIssues(t
 
 func TestDependencyResolverResolve_OpenExternalBlockerMarkedAsBlocked(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{7}},
 			7:   {Number: 7, Title: "External open blocker"},
 		},
@@ -145,7 +145,7 @@ func TestDependencyResolverResolve_OpenExternalBlockerMarkedAsBlocked(t *testing
 
 func TestDependencyResolverResolve_ClosedBlockerNotInDeps(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42, 7}},
 			42:  {Number: 42, Title: "Implemented blocker", State: "closed"},
 			7:   {Number: 7, Title: "Open blocker"},
@@ -171,7 +171,7 @@ func TestDependencyResolverResolve_ClosedBlockerNotInDeps(t *testing.T) {
 
 func TestDependencyResolverResolve_MarksOpenExternalBlockersWithoutFallingOutOfBatch(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Runnable"},
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{7}},
 			7:   {Number: 7, Title: "External blocker"},
@@ -301,7 +301,7 @@ func (c *fetchIssueErrorClient) ClosePR(ctx context.Context, prNumber int) error
 
 func TestDependencyResolverResolve_IgnoresClosedBlockers(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42, 7}},
 			42:  {Number: 42, Title: "Done blocker", State: "closed"},
 			7:   {Number: 7, Title: "Open blocker"},
@@ -331,7 +331,7 @@ func TestDependencyResolverResolve_IgnoresClosedBlockers(t *testing.T) {
 
 func TestDependencyResolverResolve_ExpandsTransitiveBlockers(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42}},
 			42:  {Number: 42, Title: "Refactor", BlockedBy: []int{7}},
 			7:   {Number: 7, Title: "Groundwork"},
@@ -353,7 +353,7 @@ func TestDependencyResolverResolve_ExpandsTransitiveBlockers(t *testing.T) {
 
 func TestDependencyResolverResolve_DetectsCycles(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42}},
 			42:  {Number: 42, Title: "Refactor", BlockedBy: []int{100}},
 		},
@@ -373,7 +373,7 @@ func TestDependencyResolverResolve_DetectsCycles(t *testing.T) {
 
 func TestDependencyResolverResolve_DetectsCyclesWithClosedBlockersIgnored(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			100: {Number: 100, Title: "Feature", BlockedBy: []int{42, 7}},
 			42:  {Number: 42, Title: "Closed blocker", State: "closed"},
 			7:   {Number: 7, Title: "Refactor", BlockedBy: []int{100}},
@@ -401,7 +401,7 @@ func TestDependencyResolverResolve_WarnsWhenExpansionGetsLarge(t *testing.T) {
 		issues[issue].BlockedBy = []int{issue - 1}
 	}
 
-	client := &fakeGitHubClient{issues: issues}
+	client := &fakeGitHubClient{Issues: issues}
 	var warnings bytes.Buffer
 
 	resolver := NewDependencyResolver(client)
@@ -427,7 +427,7 @@ func TestDependencyResolverResolve_DoesNotWarnForLargeExplicitBatch(t *testing.T
 		requested = append(requested, issue)
 	}
 
-	client := &fakeGitHubClient{issues: issues}
+	client := &fakeGitHubClient{Issues: issues}
 	var warnings bytes.Buffer
 
 	resolver := NewDependencyResolver(client)
@@ -447,7 +447,7 @@ func TestDependencyResolverResolve_DoesNotWarnForLargeExplicitBatch(t *testing.T
 
 func TestDependencyResolverResolve_IgnoresSelfReferentialBlocker(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1222: {Number: 1222, Title: "Self-referential issue", BlockedBy: []int{1222}},
 		},
 	}
@@ -528,7 +528,7 @@ func TestDependencyResolver_ParallelizesBlockerFetches(t *testing.T) {
 		requestedList = append(requestedList, n)
 	}
 	client := &dependencyConcurrencyClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues},
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues},
 		calls:            make(map[int]int),
 		delay:            5 * time.Millisecond,
 	}
@@ -557,7 +557,7 @@ func TestDependencyResolver_ParallelizesBlockerFetches(t *testing.T) {
 // parallel batches.
 func TestDependencyResolver_SingleFlightRepeatedBlockers(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			200: {Number: 200, Title: "A", BlockedBy: []int{42}},
 			201: {Number: 201, Title: "B", BlockedBy: []int{42}},
 			202: {Number: 202, Title: "C", BlockedBy: []int{42}},
@@ -591,7 +591,7 @@ func TestDependencyResolver_SingleFlightRepeatedBlockers(t *testing.T) {
 // the topological order is [child1, child2, parent].
 func TestDependencyResolver_ParentGateEdgesHoldBackRetainedSpec(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Retained parent"},
 			10: {Number: 10, Title: "Child 1"},
 			11: {Number: 11, Title: "Child 2"},
@@ -625,7 +625,7 @@ func TestDependencyResolver_ParentGateEdgesHoldBackRetainedSpec(t *testing.T) {
 // that actually made it into the requested batch.
 func TestDependencyResolver_ParentGateDropsClosedChildren(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Retained parent"},
 			10: {Number: 10, Title: "Open child"},
 			11: {Number: 11, Title: "Closed child", State: "closed"},
@@ -655,7 +655,7 @@ func TestDependencyResolver_ParentGateDropsClosedChildren(t *testing.T) {
 // with the synthetic child edges, deduplicated and sorted.
 func TestDependencyResolver_ParentGateUnionsDeclaredBlockedBy(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Retained parent", BlockedBy: []int{99}},
 			10: {Number: 10, Title: "Child"},
 			11: {Number: 11, Title: "Sibling"},
@@ -684,7 +684,7 @@ func TestDependencyResolver_ParentGateUnionsDeclaredBlockedBy(t *testing.T) {
 // child is fetched and placed once in the topological order.
 func TestDependencyResolver_ParentGateDeduplicatesTwoSpecsSharingChild(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent 1"},
 			2:  {Number: 2, Title: "Parent 2"},
 			10: {Number: 10, Title: "Shared child"},
@@ -718,7 +718,7 @@ func TestDependencyResolver_ParentGateDeduplicatesTwoSpecsSharingChild(t *testin
 // gated by its own children.
 func TestDependencyResolver_ParentGateNestedOrdering(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:   {Number: 1, Title: "Root"},
 			10:  {Number: 10, Title: "Middle"},
 			100: {Number: 100, Title: "Leaf"},
@@ -755,7 +755,7 @@ func TestDependencyResolver_ParentGateNestedOrdering(t *testing.T) {
 // runs.
 func TestDependencyResolver_ParentGateIgnoresSyntheticChildNotInBatch(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent"},
 			10: {Number: 10, Title: "Child"},
 		},
@@ -781,7 +781,7 @@ func TestDependencyResolver_ParentGateIgnoresSyntheticChildNotInBatch(t *testing
 // graph as before — the change is purely additive.
 func TestDependencyResolver_NoParentGateKeepsLegacyBehaviour(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Issue", BlockedBy: []int{42}},
 			42: {Number: 42, Title: "Blocker"},
 		},
@@ -812,7 +812,7 @@ func externalBlockerClient(merged map[string]map[int]int, blockers ...int) *impl
 	for _, blocker := range blockers {
 		issues[blocker] = &github.Issue{Number: blocker, Title: "External blocker", State: "open"}
 	}
-	return &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: issues}, merged: merged}
+	return &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{Issues: issues}, merged: merged}
 }
 
 func TestDependencyResolverResolve_OpenExternalBlockerImplementedIntoTheBaseBranchDoesNotBlock(t *testing.T) {
@@ -885,7 +885,7 @@ func TestDependencyResolverResolve_OpenExternalBlockerNotImplementedIntoTheBaseB
 
 func TestDependencyResolverResolve_ExternalBlockersAreLookedUpTogetherAndOnlyOnce(t *testing.T) {
 	client := externalBlockerClient(map[string]map[int]int{"main": {7: 70}}, 7, 8, 9)
-	client.issues[101] = &github.Issue{Number: 101, Title: "Other dependent", BlockedBy: []int{8, 9}}
+	client.Issues[101] = &github.Issue{Number: 101, Title: "Other dependent", BlockedBy: []int{8, 9}}
 
 	resolved, err := newExternalBlockerResolver(client, "main").Resolve(context.Background(), []int{100, 101}, false, nil)
 	if err != nil {
@@ -902,7 +902,7 @@ func TestDependencyResolverResolve_ExternalBlockersAreLookedUpTogetherAndOnlyOnc
 }
 
 func TestDependencyResolverResolve_ClosedAndInBatchBlockersNeedNoImplementedLookup(t *testing.T) {
-	client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 		100: {Number: 100, Title: "Dependent", BlockedBy: []int{6, 7}},
 		6:   {Number: 6, Title: "Closed external", State: "closed"},
 		7:   {Number: 7, Title: "In batch", State: "open"},

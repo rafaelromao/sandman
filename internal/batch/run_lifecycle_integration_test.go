@@ -66,7 +66,7 @@ printf 'agent-complete\n'
 				}
 				cleanup := false
 				cfg := &config.Config{WorktreeDir: filepath.Join(dir, ".sandman", "worktrees"), CleanupWorktrees: &cleanup}
-				client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Lifecycle", Body: "Issue-specific task"}}, prs: map[string]*github.PR{}}
+				client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Lifecycle", Body: "Issue-specific task"}}, PRs: map[string]*github.PR{}}
 				el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
 				verified := 0
 				o := NewOrchestrator(client, &prompt.Engine{}, nil, el, WithErrorLog(io.Discard), WithVerifyPath(func(in VerifyInput) (VerifyOutcome, []OracleCheck) {

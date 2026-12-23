@@ -169,16 +169,16 @@ func TestIsSpecification(t *testing.T) {
 func TestSpecificationResolver_NativeSubIssuesSuppressSearchFallback(t *testing.T) {
 	childBody := "## Parent\n\n#1\n\n## What\n\nChild work.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Native-only parent", Body: "## What to build\n"},
 			10: {Number: 10, Title: "Child", Body: childBody},
 			11: {Number: 11, Title: "Stranger", Body: "## What\n\nNo Parent backlink."},
 		},
-		subIssues: map[int][]int{1: {10}},
+		SubIssues: map[int][]int{1: {10}},
 		// searchIssuesResult is intentionally populated: the
 		// search path should not fire because subIssues already
 		// surfaced #10.
-		searchIssuesResult: []github.Issue{
+		SearchResult: []github.Issue{
 			{Number: 11, Title: "Search-only candidate", Body: "## What\n\nNot a real child."},
 		},
 	}
@@ -192,14 +192,14 @@ func TestSpecificationResolver_NativeSubIssuesSuppressSearchFallback(t *testing.
 	if !equalInts(got, []int{10, 1}) {
 		t.Fatalf("expected native child + retained spec [10 1], got %v (search fallback leaked an extra candidate)", got)
 	}
-	if len(client.searchCalls) != 0 {
-		t.Fatalf("expected SearchIssues to be skipped when native sub-issues already surfaced children, got %d calls: %v", len(client.searchCalls), client.searchCalls)
+	if len(client.SearchCalls) != 0 {
+		t.Fatalf("expected SearchIssues to be skipped when native sub-issues already surfaced children, got %d calls: %v", len(client.SearchCalls), client.SearchCalls)
 	}
 }
 
 func TestSpecificationResolver_ExplicitChildSectionAuthorizesWithoutParentBacklink(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: "## Children\n\n- #10\n"},
 			10: {Number: 10, Title: "Child", Body: "## What to build\n\nNo parent backlink.\n"},
 		},
@@ -237,7 +237,7 @@ func TestSpecificationResolver_ReviewTimeoutSpecificationExpandsFromBothChildSou
 		}
 	}
 
-	client := &fakeGitHubClient{issues: issues, subIssues: map[int][]int{parent: children}}
+	client := &fakeGitHubClient{Issues: issues, SubIssues: map[int][]int{parent: children}}
 	got, _, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{parent})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -271,7 +271,7 @@ func TestSpecificationResolver_ParentBacklinkIsNotAChild(t *testing.T) {
 		2543: {Number: 2543, Title: "Leaf 2543", Body: "## Parent\n\n#2559\n", BlockedBy: []int{2538}},
 		2544: {Number: 2544, Title: "Leaf 2544", Body: "## Parent\n\n#2559\n", BlockedBy: []int{2543}},
 	}
-	client := &fakeGitHubClient{issues: issues}
+	client := &fakeGitHubClient{Issues: issues}
 	input := []int{2538, 2543, 2544, 2527, 2556, 2557, 2558, 2559}
 
 	expanded, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), input)
@@ -320,11 +320,11 @@ func TestBodyReferencesOutsideParentSectionsPreservesQualifiedChildSections(t *t
 
 func TestSpecificationResolver_NativeSubIssueAuthorizesWithoutParentBacklink(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent", Body: "## What to build\n\nNative children only.\n"},
 			10: {Number: 10, Title: "Native child", Body: "## What to build\n\nNo parent backlink.\n"},
 		},
-		subIssues: map[int][]int{1: {10}},
+		SubIssues: map[int][]int{1: {10}},
 	}
 
 	got, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1})
@@ -342,13 +342,13 @@ func TestSpecificationResolver_NativeSubIssueAuthorizesWithoutParentBacklink(t *
 func TestSpecificationResolver_ExplicitDeclarationsUnionAndOverrideBacklinks(t *testing.T) {
 	parentBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Context\n\nSee #10 first.\n\n## Children\n\n- #10\n- #11\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: parentBody},
 			10: {Number: 10, Title: "Conflicting backlink", Body: "## Parent\n\n#99\n"},
 			11: {Number: 11, Title: "Body child", Body: "## What to build\n\nNo backlink.\n"},
 			12: {Number: 12, Title: "Native child", Body: "## What to build\n\nNo backlink.\n"},
 		},
-		subIssues: map[int][]int{1: {11, 12}},
+		SubIssues: map[int][]int{1: {11, 12}},
 	}
 
 	got, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1})
@@ -366,7 +366,7 @@ func TestSpecificationResolver_ExplicitDeclarationsUnionAndOverrideBacklinks(t *
 func TestSpecificationResolver_OrdinaryBodyReferenceStillRequiresParentBacklink(t *testing.T) {
 	parentBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Context\n\nSee #10 for background.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: parentBody},
 			10: {Number: 10, Title: "Unlinked reference", Body: "## What to build\n\nNo parent backlink.\n"},
 		},
@@ -388,7 +388,7 @@ func TestSpecificationResolver_ExplicitNestedSpecificationRecursesWithoutBacklin
 	outerBody := "## Children\n\n- #2\n"
 	innerBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Context\n\nSee #101 for context.\n\n## Children\n\n- #100\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:   {Number: 1, Title: "Outer specification", Body: outerBody},
 			2:   {Number: 2, Title: "Nested specification", Body: innerBody},
 			100: {Number: 100, Title: "Nested child", Body: "## What to build\n\nNo backlink.\n"},
@@ -410,7 +410,7 @@ func TestSpecificationResolver_ExplicitNestedSpecificationRecursesWithoutBacklin
 
 func TestSpecificationResolver_QualifiedChildHeadingRecurses(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Outer specification", Body: "## Subissues for parent area\n\n- #2\n"},
 			2: {Number: 2, Title: "Nested specification", Body: "## Subissues for parent area\n\n- #3\n"},
 			3: {Number: 3, Title: "Nested child", Body: "## What to build\n\nNo backlink.\n"},
@@ -431,11 +431,11 @@ func TestSpecificationResolver_QualifiedChildHeadingRecurses(t *testing.T) {
 
 func TestSpecificationResolver_TypedNativeChildRetainsParentGate(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent", Body: "## What to build\n\nNative child only.\n"},
 			10: {Number: 10, Title: "Native child", Body: "## What to build\n\nNo parent backlink.\n"},
 		},
-		subIssues: map[int][]int{1: {10}},
+		SubIssues: map[int][]int{1: {10}},
 	}
 
 	got, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1, 10})
@@ -472,12 +472,12 @@ func TestSpecificationResolver_CommentAndSearchCandidatesStillRequireParentBackl
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &fakeGitHubClient{
-				issues: map[int]*github.Issue{
+				Issues: map[int]*github.Issue{
 					1:  {Number: 1, Title: "Specification", Body: tt.parentBody},
 					10: {Number: 10, Title: "Candidate", Body: "## What to build\n\nNo backlink.\n"},
 				},
-				issueComments:      map[int][]github.IssueComment{1: tt.comments},
-				searchIssuesResult: tt.searchResults,
+				IssueComments: map[int][]github.IssueComment{1: tt.comments},
+				SearchResult:  tt.searchResults,
 			}
 
 			got, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1})
@@ -496,13 +496,13 @@ func TestSpecificationResolver_CommentAndSearchCandidatesStillRequireParentBackl
 
 func TestSpecificationResolver_CommentChildrenRequireStructuredDeclaration(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			2538: {Number: 2538, Title: "Specification", Body: "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Children\n\n- #2556\n"},
 			2556: {Number: 2556, Title: "Declared child", Body: "## Parent\n\n#2538\n"},
 			2543: {Number: 2543, Title: "Dependent", Body: "## Parent\n\n#2559\n", BlockedBy: []int{2538}},
 			2544: {Number: 2544, Title: "Mentioned only", Body: "## Parent\n\n#2559\n", BlockedBy: []int{2543}},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			2538: {
 				{Body: "The later outcome is handled through #2544."},
 				{Body: "<!-- sandman-discovered-children -->\n\n## Discovered children\n\n- #2556\n"},
@@ -533,15 +533,15 @@ func TestSpecificationResolver_CommentChildrenRequireStructuredDeclaration(t *te
 func TestSpecificationResolver_ProseCommentDoesNotSuppressSearchFallback(t *testing.T) {
 	childBody := "## Parent\n\n#1\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n"},
 			10: {Number: 10, Title: "Search child", Body: childBody},
 			11: {Number: 11, Title: "Mentioned only", Body: childBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "Tracking #11 for later."}},
 		},
-		searchIssuesResult: []github.Issue{{Number: 10, Body: childBody}},
+		SearchResult: []github.Issue{{Number: 10, Body: childBody}},
 	}
 
 	got, parentChildren, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1})
@@ -554,8 +554,8 @@ func TestSpecificationResolver_ProseCommentDoesNotSuppressSearchFallback(t *test
 	if !equalInts(parentChildren[1], []int{10}) {
 		t.Fatalf("expected only search child #10 to gate #1, got %v", parentChildren[1])
 	}
-	if len(client.searchCalls) != 1 {
-		t.Fatalf("expected prose comment to permit one search fallback, got %v", client.searchCalls)
+	if len(client.SearchCalls) != 1 {
+		t.Fatalf("expected prose comment to permit one search fallback, got %v", client.SearchCalls)
 	}
 }
 
@@ -649,7 +649,7 @@ func TestSpecificationResolver_LeafChildrenHeadingExpandsToLeafRows(t *testing.T
 	childBody232 := "## Part of #305\n\nThis is a leaf vertical-slice child of area subspec [#305](https://github.com/rafaelromao/threeterm/issues/305), which is itself a sub-spec of the root spec [#58](https://github.com/rafaelromao/threeterm/issues/58).\n\n## What to build\n\nDescription.\n"
 	rootSpecBody := "## Parent\n\n#1\n\n## Problem Statement\n\nRoot.\n\n## Solution\n\nRoot.\n\n## Child Issues\n\n- #305\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			305: {Number: 305, Title: "[area-01] Workspace scaffold and CI baseline", Body: specBody},
 			232: {Number: 232, Title: "01v1 Rust toolchain", Body: childBody232},
 			58:  {Number: 58, Title: "ThreeTerm MVP implementation specification", Body: rootSpecBody},
@@ -681,7 +681,7 @@ func TestSpecificationResolver_EmptyEarlierChildHeadingThenLeafChildren(t *testi
 	specBody := "## What this spec delivers\n\nSome spec deliverable.\n\n## Child notes\n\nNo rows here.\n\n## Leaf children\n\n| Slug | Issue |\n| --- | --- |\n| `01v1-rust-toolchain-and-cargo-build` | [#232](https://github.com/rafaelromao/threeterm/issues/232) |\n\n## Hierarchy\n\nThis issue is a sub-spec.\n"
 	childBody232 := "## Parent\n\n#305\n\n## What\n\nLeaf work.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			305: {Number: 305, Title: "[area-01] Workspace scaffold and CI baseline", Body: specBody},
 			232: {Number: 232, Title: "01v1 Rust toolchain", Body: childBody232},
 		},
@@ -711,7 +711,7 @@ func TestSpecificationResolver_BlockedByHeadingRefsExcludedFromChildren(t *testi
 	childBody10 := "## Parent\n\n#1\n\n## What\n\nChild work.\n"
 	childBody99 := "## Parent\n\n#1\n\n## What\n\nWould-be false-positive child.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Real child", Body: childBody10},
 			99: {Number: 99, Title: "Blocked-by reference, not a child", Body: childBody99},
@@ -738,7 +738,7 @@ func TestSpecificationResolver_DependsOnHeadingRefsExcludedFromChildren(t *testi
 	childBody10 := "## Parent\n\n#1\n\n## What\n\nChild work.\n"
 	childBody99 := "## Parent\n\n#1\n\n## What\n\nWould-be false-positive child.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Real child", Body: childBody10},
 			99: {Number: 99, Title: "Depends-on reference, not a child", Body: childBody99},
@@ -764,7 +764,7 @@ func TestSpecificationResolver_BlockedByHyphenatedHeadingRefsExcludedFromChildre
 	childBody10 := "## Parent\n\n#1\n\n## What\n\nChild work.\n"
 	childBody99 := "## Parent\n\n#1\n\n## What\n\nWould-be false-positive child.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Real child", Body: childBody10},
 			99: {Number: 99, Title: "Blocked-by reference, not a child", Body: childBody99},
@@ -792,7 +792,7 @@ func TestSpecificationResolver_BodyOnlyChildrenInNonBlockerSection(t *testing.T)
 	childBody10 := "## Parent\n\n#1\n\n## What\n\nChild 10.\n"
 	childBody11 := "## Parent\n\n#1\n\n## What\n\nChild 11.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Child 10", Body: childBody10},
 			11: {Number: 11, Title: "Child 11", Body: childBody11},
@@ -1025,7 +1025,7 @@ func TestSpecificationResolver_ThreetermStyleExpansion(t *testing.T) {
 		}
 	}
 
-	client := &fakeGitHubClient{issues: clientIssues}
+	client := &fakeGitHubClient{Issues: clientIssues}
 	got, _, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{58})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1051,7 +1051,7 @@ func TestSpecificationResolver_ChildCitesBothParentAreaAndSpec_AcceptsUnderEithe
 	childBody232 := "## Parent area\n\nSub-issue of [#59](https://github.com/owner/repo/issues/59) and the spec [#58](https://github.com/owner/repo/issues/58).\n"
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			58:  {Number: 58, Title: "Umbrella spec", Body: specBody58},
 			59:  {Number: 59, Title: "Parent area", Body: specBody59},
 			232: {Number: 232, Title: "Vertical slice", Body: childBody232},
@@ -1092,7 +1092,7 @@ func TestSpecificationResolver_OverlappingSpecsDedupeSharedChild(t *testing.T) {
 	childBody232 := "## Parent\n\n#58\n"
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			58:  {Number: 58, Title: "Umbrella spec", Body: specBody58},
 			59:  {Number: 59, Title: "Parent area", Body: specBody59},
 			232: {Number: 232, Title: "Vertical slice", Body: childBody232},
@@ -1129,7 +1129,7 @@ func TestSpecificationResolver_ParentSideDeclarationOverridesChildParent(t *test
 	childBody999 := "## Parent\n\n#59\n"
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			58:  {Number: 58, Title: "Umbrella spec", Body: specBody58},
 			59:  {Number: 59, Title: "Parent area", Body: specBody59},
 			999: {Number: 999, Title: "Vertical slice", Body: childBody999},
@@ -1227,7 +1227,7 @@ func TestSpecificationResolver_ReplacesSpecificationWithChildrenFromBody(t *test
 	childBody10 := "## Parent\n\n#1\n\n## What\n\n"
 	childBody11 := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Child 1", Body: childBody10},
 			11: {Number: 11, Title: "Child 2", Body: childBody11},
@@ -1247,7 +1247,7 @@ func TestSpecificationResolver_ReplacesSpecificationWithChildrenFromBody(t *test
 func TestSpecificationResolver_ReplacesSpecificationWithChildrenFromNamedFullURLs(t *testing.T) {
 	specBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n\nSee closed map #250.\n\n## Children\n\n- [First child](https://github.com/owner/repo/issues/10)\n- [Second child](https://github.com/owner/repo/issues/11)\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:   {Number: 1, Title: "Specification", Body: specBody},
 			10:  {Number: 10, Title: "First child", Body: "## Parent\n\nhttps://github.com/owner/repo/issues/1\n"},
 			11:  {Number: 11, Title: "Second child", Body: "## Parent\n\nhttps://github.com/owner/repo/issues/1\n"},
@@ -1262,8 +1262,8 @@ func TestSpecificationResolver_ReplacesSpecificationWithChildrenFromNamedFullURL
 	if !equalInts(got, []int{10, 11, 1}) {
 		t.Fatalf("expected [10 11 1] (children + retained spec), got %v", got)
 	}
-	if len(client.searchCalls) != 0 {
-		t.Fatalf("expected URL children to avoid fallback search, got %v", client.searchCalls)
+	if len(client.SearchCalls) != 0 {
+		t.Fatalf("expected URL children to avoid fallback search, got %v", client.SearchCalls)
 	}
 }
 
@@ -1283,7 +1283,7 @@ func TestSpecificationResolver_CarveOutNestedSpecFlattens(t *testing.T) {
 	innerBody := "## Parent\n\n#1\n\n## Problem Statement\n\nInner problem.\n\n## Solution\n\nInner solution.\n\n## User Stories\n\n1. Inner story.\n\n## Child Issues\n\n- #100 leaf\n"
 	leafBody := "## Parent\n\n#10\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:   {Number: 1, Title: "Outer Specification", Body: specBody},
 			10:  {Number: 10, Title: "Inner Specification", Body: innerBody},
 			100: {Number: 100, Title: "Leaf", Body: leafBody},
@@ -1337,7 +1337,7 @@ func TestSpecificationResolver_ProseRefAloneIsNotASpec(t *testing.T) {
 	// detector.
 	childBody := "## Parent\n#2315\n\n## Question\nprose mentions a sibling here\n\n## What to change\n\n## Blocked by\n\n## Out of scope\n\n## Done when\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			2315: {Number: 2315, Title: "Parent", Body: parentBody},
 			2316: {Number: 2316, Title: "Child with prose ref only", Body: childBody},
 		},
@@ -1375,7 +1375,7 @@ func TestSpecificationResolver_RecursionTreeParentNotEchoed(t *testing.T) {
 	// result in #2315 being added to #2316's accepted children.
 	childBody := "## Parent\n#2315\n\n## Problem Statement\ntracking #2315\n\n## Solution\n\n## Children\n- #2315\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			2315: {Number: 2315, Title: "Parent", Body: parentBody},
 			2316: {Number: 2316, Title: "Child listing its parent", Body: childBody},
 		},
@@ -1398,11 +1398,11 @@ func TestSpecificationResolver_FallsBackToSearch(t *testing.T) {
 	specBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n"
 	childBody10 := "## Parent\n\nhttps://github.com/owner/repo/issues/1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification with no body or comment refs", Body: specBody},
 			10: {Number: 10, Title: "Discovered child", Body: childBody10},
 		},
-		searchIssuesResult: []github.Issue{
+		SearchResult: []github.Issue{
 			{Number: 10, Title: "Discovered child", Body: childBody10},
 		},
 	}
@@ -1416,11 +1416,11 @@ func TestSpecificationResolver_FallsBackToSearch(t *testing.T) {
 	if !equalInts(got, []int{10, 1}) {
 		t.Fatalf("expected [10 1], got %v", got)
 	}
-	if len(client.searchCalls) == 0 {
+	if len(client.SearchCalls) == 0 {
 		t.Fatal("expected SearchIssues to be called as fallback, but it was not")
 	}
-	if !strings.Contains(client.searchCalls[0], "issues/1") {
-		t.Fatalf("expected search query to contain 'issues/1', got %q", client.searchCalls[0])
+	if !strings.Contains(client.SearchCalls[0], "issues/1") {
+		t.Fatalf("expected search query to contain 'issues/1', got %q", client.SearchCalls[0])
 	}
 }
 
@@ -1430,7 +1430,7 @@ func TestSpecificationResolver_PreservesOrderAndDedupes(t *testing.T) {
 	childBody11 := "## Parent\n\n#1\n\n## What\n\n"
 	// 42 is a non-Specification issue, 11 also appears in the explicit input — should be deduped.
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Child 1", Body: childBody10},
 			11: {Number: 11, Title: "Child 2", Body: childBody11},
@@ -1461,7 +1461,7 @@ func TestExtractParentReference_HandlesIndentedNextHeading(t *testing.T) {
 
 func TestSpecificationResolver_NonSpecificationPassesThrough(t *testing.T) {
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Regular issue", Body: "## What\n\nJust a regular issue."},
 		},
 	}
@@ -1480,12 +1480,12 @@ func TestSpecificationResolver_DiscoversChildrenFromComments(t *testing.T) {
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n"
 	childBody := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification with children only in comments", Body: specBody},
 			10: {Number: 10, Title: "Child 1", Body: childBody},
 			11: {Number: 11, Title: "Child 2", Body: childBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {
 				{Body: "## Children\n\n- #10\n"},
 				{Body: "## Child Issues\n\n- #11\n"},
@@ -1508,7 +1508,7 @@ func TestSpecificationResolver_ExplicitChildSectionOverridesConflictingParent(t 
 	childBody10 := "## Parent\n\n#1\n\n## What\n\n"
 	childBody11 := "## Parent\n\n#999\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Real child", Body: childBody10},
 			11: {Number: 11, Title: "Not a child", Body: childBody11},
@@ -1535,7 +1535,7 @@ func TestSpecificationResolver_AcceptsUserTypedNestedSpecification(t *testing.T)
 	outerBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n\n## Child Issues\n\n- #2 nested\n"
 	innerBody := "## Parent\n\n#1\n\n## Problem Statement\n\nInner problem.\n\n## Solution\n\nInner solution.\n\n## User Stories\n\n1. Inner story.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Outer Specification", Body: outerBody},
 			2: {Number: 2, Title: "Inner Specification", Body: innerBody},
 		},
@@ -1560,7 +1560,7 @@ func TestSpecificationResolver_AcceptsUserTypedNumberWithoutParent(t *testing.T)
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #99 unrelated\n"
 	childBody99 := "## What to build\n\nStandalone work.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			99: {Number: 99, Title: "Standalone", Body: childBody99},
 		},
@@ -1585,7 +1585,7 @@ func TestSpecificationResolver_AcceptsUserTypedNumberInMixedBatch(t *testing.T) 
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #10 child\n"
 	childBody10 := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Child", Body: childBody10},
 			42: {Number: 42, Title: "Standalone", Body: "## What\n\nStandalone.\n"},
@@ -1625,7 +1625,7 @@ func TestSpecificationResolver_AcceptsUserTypedIssuesOverridingHarvestedCandidat
 	spec990Body := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. U.\n\nSee parent #982.\n"
 	childBody := "## Parent\n\n#982\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			972: {Number: 972, Title: "Fixture 972", Body: "## What\n\nFixture body.\n"},
 			973: {Number: 973, Title: "Fixture 973", Body: "## What\n\nFixture body.\n"},
 			974: {Number: 974, Title: "Fixture 974", Body: "## What\n\nFixture body.\n"},
@@ -1686,7 +1686,7 @@ func TestSpecificationResolver_PreservesUserTypedNonSpecifications(t *testing.T)
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #984 c\n- #985 c\n- #986 c\n- #987 c\n- #988 c\n- #989 c\n"
 	childBody := "## Parent\n\n#982\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Non-Specification 42", Body: "## What\n\nJust an issue.\n"},
 			43:  {Number: 43, Title: "Non-Specification 43", Body: "## What\n\nJust an issue.\n"},
 			982: {Number: 982, Title: "Specification", Body: specBody},
@@ -1723,7 +1723,7 @@ func TestSpecificationResolver_HasChildrenReturnsFalseOnEmptyComments(t *testing
 
 func TestSpecificationResolver_HasChildrenReturnsTrueOnStructuredCommentDeclaration(t *testing.T) {
 	client := &fakeGitHubClient{
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "## Children\n\n- #10\n"}},
 		},
 	}
@@ -1748,7 +1748,7 @@ func TestSpecificationResolver_BodyOnlyChildrenHeadingExpands(t *testing.T) {
 	child10Body := "## Parent\n\n#1\n\n## What\n\nChild 10.\n"
 	child11Body := "## Parent\n\n#1\n\n## What\n\nChild 11.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Body-only child heading parent", Body: parentBody},
 			10: {Number: 10, Title: "Child 10", Body: child10Body},
 			11: {Number: 11, Title: "Child 11", Body: child11Body},
@@ -1778,7 +1778,7 @@ func TestSpecificationResolver_BodyOnlyChildIssuesHeadingExpands(t *testing.T) {
 	child10Body := "## Parent\n\n#1\n\n## What\n\nChild 10.\n"
 	child11Body := "## Parent\n\n#1\n\n## What\n\nChild 11.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Body-only child issues heading parent", Body: parentBody},
 			10: {Number: 10, Title: "Child 10", Body: child10Body},
 			11: {Number: 11, Title: "Child 11", Body: child11Body},
@@ -1828,7 +1828,7 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "body heading children only",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: "## Children\n- #10\n- #11"},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
@@ -1842,7 +1842,7 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "body heading child issues only",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: "## Child Issues\n- #10\n- #11"},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
@@ -1856,7 +1856,7 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "body prose shorthand reference under canonical body",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: specPrefix + "Tracking #10 here, see also #11 for context."},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
@@ -1870,7 +1870,7 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "body prose full URL reference under canonical body",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: specPrefix + "See [child 10](https://github.com/rafaelromao/sandman/issues/10) for details."},
 						10: {Number: 10, Body: childBody},
 					},
@@ -1883,12 +1883,12 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "structured issue comment declaration under canonical body",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: specPrefix + "No further body refs."},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
 					},
-					issueComments: map[int][]github.IssueComment{
+					IssueComments: map[int][]github.IssueComment{
 						1: {{Body: "## Child Issues\n\n- #10\n- #11\n"}},
 					},
 				}
@@ -1900,12 +1900,12 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "native sub-issues only under canonical body",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: specPrefix + "No further body refs, no comments."},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
 					},
-					subIssues: map[int][]int{1: {10, 11}},
+					SubIssues: map[int][]int{1: {10, 11}},
 				}
 				return c, []int{10, 11, 1}
 			},
@@ -1915,12 +1915,12 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "search fallback under canonical body",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: specPrefix + "No further body refs, no comments, no sub-issues."},
 						10: {Number: 10, Body: childBody},
 						11: {Number: 11, Body: childBody},
 					},
-					searchIssuesResult: []github.Issue{
+					SearchResult: []github.Issue{
 						{Number: 10, Body: childBody},
 						{Number: 11, Body: childBody},
 					},
@@ -1933,11 +1933,11 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "non-spec body with structured comment-only child declaration",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: "No Problem Statement or Solution here."},
 						10: {Number: 10, Body: childBody},
 					},
-					issueComments: map[int][]github.IssueComment{
+					IssueComments: map[int][]github.IssueComment{
 						1: {{Body: "## Children\n\n- #10\n"}},
 					},
 				}
@@ -1949,11 +1949,11 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 			name: "non-spec body with native sub-issue only",
 			build: func() (*fakeGitHubClient, []int) {
 				c := &fakeGitHubClient{
-					issues: map[int]*github.Issue{
+					Issues: map[int]*github.Issue{
 						1:  {Number: 1, Body: "No Problem Statement or Solution here."},
 						10: {Number: 10, Body: childBody},
 					},
-					subIssues: map[int][]int{1: {10}},
+					SubIssues: map[int][]int{1: {10}},
 				}
 				return c, []int{10, 1}
 			},
@@ -1987,15 +1987,15 @@ func TestSpecificationResolver_ChildDiscoveryMatrix(t *testing.T) {
 func TestSpecificationResolver_ChildDiscoveryMatrix_DedupAcrossSources(t *testing.T) {
 	childBody := "## Parent\n\n#1\n"
 	c := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Body: "## Children\n- #10"},
 			10: {Number: 10, Body: childBody},
 			11: {Number: 11, Body: childBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "## Children\n\n- #10\n- #11\n"}},
 		},
-		subIssues: map[int][]int{1: {10}},
+		SubIssues: map[int][]int{1: {10}},
 	}
 	r := NewSpecificationResolver(c, io.Discard)
 	got, _, err := r.Resolve(context.Background(), []int{1})
@@ -2014,11 +2014,11 @@ func TestSpecificationResolver_ChildrenOnlyDetection(t *testing.T) {
 	parentBody := "## What\n\nJust a parent issue body, no PRD sections.\n"
 	childBody := "## Parent\n\n#1\n\n## What\n\nChild work goes here.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent with children in comments", Body: parentBody},
 			10: {Number: 10, Title: "Child", Body: childBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "## Children\n\n- #10\n"}},
 		},
 	}
@@ -2040,11 +2040,11 @@ func TestSpecificationResolver_ChildrenOnlyDetectionFromNamedURLComment(t *testi
 	parentBody := "## What\n\nParent issue without Specification sections.\n"
 	childBody := "## Parent\n\nhttps://github.com/owner/repo/issues/1\n\n## What\n\nChild work.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent with linked child", Body: parentBody},
 			10: {Number: 10, Title: "Child", Body: childBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "## Child Issues\n\n- [the child](https://github.com/owner/repo/issues/10)\n"}},
 		},
 	}
@@ -2061,8 +2061,8 @@ func TestSpecificationResolver_ChildrenOnlyDetectionFromNamedURLComment(t *testi
 	// the native probe. Pin the call count as one (the cache ensures
 	// no second call inside the same expansion) so future regressions
 	// here show up as a test failure.
-	if len(client.listSubIssuesCalls) != 1 {
-		t.Fatalf("expected exactly 1 ListSubIssues call, got %v", client.listSubIssuesCalls)
+	if len(client.ListSubIssuesCalls) != 1 {
+		t.Fatalf("expected exactly 1 ListSubIssues call, got %v", client.ListSubIssuesCalls)
 	}
 }
 
@@ -2075,7 +2075,7 @@ func TestSpecificationResolver_LazyProbeSkipsWhenSectionShapePresent(t *testing.
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #10\n"
 	childBody := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Canonical specification", Body: specBody},
 			10: {Number: 10, Title: "Child", Body: childBody},
 		},
@@ -2092,13 +2092,13 @@ func TestSpecificationResolver_LazyProbeSkipsWhenSectionShapePresent(t *testing.
 	// collectCandidates. A second call would mean the broadened probe fired
 	// unnecessarily. Assert call count for #1 == 1 (no extra broadened probe).
 	callsForOne := 0
-	for _, n := range client.listIssueCommentsCalls {
+	for _, n := range client.ListIssueCommentsCalls {
 		if n == 1 {
 			callsForOne++
 		}
 	}
 	if callsForOne != 1 {
-		t.Fatalf("expected exactly 1 ListIssueComments call for issue #1 (section-shape only, no broadened probe); got %d (all calls: %v)", callsForOne, client.listIssueCommentsCalls)
+		t.Fatalf("expected exactly 1 ListIssueComments call for issue #1 (section-shape only, no broadened probe); got %d (all calls: %v)", callsForOne, client.ListIssueCommentsCalls)
 	}
 }
 
@@ -2111,10 +2111,10 @@ func TestSpecificationResolver_LazyProbeNoChildrenPassesThrough(t *testing.T) {
 	// dependency-resolver handoff to input issues intact.
 	parentBody := "## What\n\nJust a regular issue with no Specification shape and no children.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Regular issue", Body: parentBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			42: {{Body: "Just a discussion, no refs."}},
 		},
 	}
@@ -2133,7 +2133,7 @@ func TestSpecificationResolver_FlattensNestedSpecAtTwoLevels(t *testing.T) {
 	innerBody := "## Parent\n\n#1\n\n## Problem Statement\n\nInner problem.\n\n## Solution\n\nInner solution.\n\n## User Stories\n\n1. Inner story.\n\n## Child Issues\n\n- #20 leaf\n"
 	leafBody := "## Parent\n\n#2\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Outer Specification", Body: outerBody},
 			2:  {Number: 2, Title: "Inner Specification", Body: innerBody},
 			20: {Number: 20, Title: "Leaf", Body: leafBody},
@@ -2173,7 +2173,7 @@ func TestSpecificationResolver_FlattensNestedSpecAtThreeLevels(t *testing.T) {
 	l3Body := "## Parent\n\n#2\n\n## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #30 leaf\n"
 	leafBody := "## Parent\n\n#3\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "L1", Body: l1Body},
 			2:  {Number: 2, Title: "L2", Body: l2Body},
 			3:  {Number: 3, Title: "L3", Body: l3Body},
@@ -2219,7 +2219,7 @@ func TestSpecificationResolver_UserTypedNestedSpecCarveOutSurvivesFlatten(t *tes
 	innerBody := "## Parent\n\n#1\n\n## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #11 leaf\n"
 	leafBody := "## Parent\n\n#2\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Outer Specification", Body: outerBody},
 			2:  {Number: 2, Title: "Inner Specification", Body: innerBody},
 			11: {Number: 11, Title: "Leaf", Body: leafBody},
@@ -2244,7 +2244,7 @@ func TestSpecificationResolver_HasChildrenReturnsFalseWhenCommentsLackRef(t *tes
 	// HasChildren is body-shape-agnostic — it only checks comments.
 	// (The caller decides whether to use it based on IsSpecification first.)
 	client := &fakeGitHubClient{
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			1: {{Body: "No #N references here."}},
 		},
 	}
@@ -2263,12 +2263,12 @@ func TestSpecificationResolver_ExpandNativeSubIssues(t *testing.T) {
 	childBody42 := "## Parent\n\n#1\n\n## What\n\nChild 42.\n"
 	childBody43 := "## Parent\n\n#1\n\n## What\n\nChild 43.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "E2E test plan", Body: parentBody},
 			42: {Number: 42, Title: "Child 42", Body: childBody42},
 			43: {Number: 43, Title: "Child 43", Body: childBody43},
 		},
-		subIssues: map[int][]int{1: {42, 43}},
+		SubIssues: map[int][]int{1: {42, 43}},
 	}
 
 	var infoBuf bytes.Buffer
@@ -2289,11 +2289,11 @@ func TestSpecificationResolver_ExpandsNativeSubIssuesForCanonicalSpecification(t
 	specBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n"
 	childBody := "## Parent\n\n#1\n\n## What\n\nChild work.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			42: {Number: 42, Title: "Native child", Body: childBody},
 		},
-		subIssues: map[int][]int{1: {42}},
+		SubIssues: map[int][]int{1: {42}},
 	}
 
 	got, _, err := NewSpecificationResolver(client, io.Discard).Resolve(context.Background(), []int{1})
@@ -2303,8 +2303,8 @@ func TestSpecificationResolver_ExpandsNativeSubIssuesForCanonicalSpecification(t
 	if !equalInts(got, []int{42, 1}) {
 		t.Fatalf("expected [42 1] (native child + retained spec), got %v", got)
 	}
-	if !equalInts(client.listSubIssuesCalls, []int{1}) {
-		t.Fatalf("expected native child lookup for canonical Specification, got %v", client.listSubIssuesCalls)
+	if !equalInts(client.ListSubIssuesCalls, []int{1}) {
+		t.Fatalf("expected native child lookup for canonical Specification, got %v", client.ListSubIssuesCalls)
 	}
 }
 
@@ -2313,12 +2313,12 @@ func TestSpecificationResolver_NativeSubIssuesKeepsBodyRefOrder(t *testing.T) {
 	childBody42 := "## Parent\n\n#1\n\n## What\n\n"
 	childBody43 := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent", Body: parentBody},
 			42: {Number: 42, Title: "Sub 42", Body: childBody42},
 			43: {Number: 43, Title: "Body 43", Body: childBody43},
 		},
-		subIssues: map[int][]int{1: {42}},
+		SubIssues: map[int][]int{1: {42}},
 	}
 
 	r := NewSpecificationResolver(client, io.Discard)
@@ -2338,7 +2338,7 @@ func TestSpecificationResolver_NativeSubIssuesKeepsBodyRefOrder(t *testing.T) {
 func TestSpecificationResolver_EmptyChildCarveOut_NoCandidates(t *testing.T) {
 	specBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Specification with no children", Body: specBody},
 		},
 	}
@@ -2364,11 +2364,11 @@ func TestSpecificationResolver_NativeSubIssueWithoutParentBacklinkExpandsSpecifi
 	specBody := "## Problem Statement\n\nProblem.\n\n## Solution\n\nSolution.\n\n## User Stories\n\n1. Story.\n"
 	childBody := "## What\n\nNative child without a parent backlink.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			42: {Number: 42, Title: "Native child", Body: childBody},
 		},
-		subIssues: map[int][]int{1: {42}},
+		SubIssues: map[int][]int{1: {42}},
 	}
 
 	var infoBuf bytes.Buffer
@@ -2389,11 +2389,11 @@ func TestSpecificationResolver_BroadenedNativeSubIssueExpands(t *testing.T) {
 	parentBody := "## What to build\n\nNo PRD sections.\n"
 	childBody := "## What\n\nNative child without a parent backlink.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Parent", Body: parentBody},
 			42: {Number: 42, Title: "Native child", Body: childBody},
 		},
-		subIssues: map[int][]int{1: {42}},
+		SubIssues: map[int][]int{1: {42}},
 	}
 
 	r := NewSpecificationResolver(client, io.Discard)
@@ -2421,12 +2421,12 @@ func TestSpecificationResolver_BroadenedCommentRefAllFilteredIsSilent(t *testing
 	parentBody := "## What to build\n\nThe Calendar Connection page.\n\n## Acceptance criteria\n\n- [ ] AC1\n\n## Blocked by\n\n- [Issue #288](https://github.com/rafaelromao/slotmerge/issues/288)\n"
 	strangerBody := "## What\n\nNo Parent backlink at all.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			294: {Number: 294, Title: "Calendar Connection", Body: parentBody},
 			288: {Number: 288, Title: "URL tree", Body: strangerBody},
 			296: {Number: 296, Title: "Stranger", Body: strangerBody},
 		},
-		issueComments: map[int][]github.IssueComment{
+		IssueComments: map[int][]github.IssueComment{
 			294: {
 				{Body: "The full invite → verify → setup → Calendar Connection → sign-out User journey remains owned by T10/#296 rather than T8."},
 			},
@@ -2450,7 +2450,7 @@ func TestSpecificationResolver_BroadenedCommentRefAllFilteredIsSilent(t *testing
 func TestSpecificationResolver_NonSpecWithoutChildrenCallsListSubIssuesOnce(t *testing.T) {
 	parentBody := "## What\n\nJust a regular issue.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Regular", Body: parentBody},
 		},
 	}
@@ -2462,8 +2462,8 @@ func TestSpecificationResolver_NonSpecWithoutChildrenCallsListSubIssuesOnce(t *t
 	if !equalInts(got, []int{42}) {
 		t.Fatalf("expected pass-through [42], got %v", got)
 	}
-	if len(client.listSubIssuesCalls) != 1 {
-		t.Errorf("expected exactly 1 ListSubIssues call for broadened-detector probe on non-spec input, got %v", client.listSubIssuesCalls)
+	if len(client.ListSubIssuesCalls) != 1 {
+		t.Errorf("expected exactly 1 ListSubIssues call for broadened-detector probe on non-spec input, got %v", client.ListSubIssuesCalls)
 	}
 }
 
@@ -2471,7 +2471,7 @@ func TestSpecificationResolver_SpecShapeExpansionCallsListSubIssues(t *testing.T
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #10\n"
 	childBody := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Spec", Body: specBody},
 			10: {Number: 10, Title: "Child", Body: childBody},
 		},
@@ -2480,19 +2480,19 @@ func TestSpecificationResolver_SpecShapeExpansionCallsListSubIssues(t *testing.T
 	if _, _, err := r.Resolve(context.Background(), []int{1}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !equalInts(client.listSubIssuesCalls, []int{1}) {
-		t.Errorf("canonical Specification expansion must check native sub-issues, got %v", client.listSubIssuesCalls)
+	if !equalInts(client.ListSubIssuesCalls, []int{1}) {
+		t.Errorf("canonical Specification expansion must check native sub-issues, got %v", client.ListSubIssuesCalls)
 	}
 }
 
 func TestSpecificationResolver_ListSubIssuesFailureLogsAndContinues(t *testing.T) {
 	parentBody := "## What to build\n\nNo PRD sections.\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Parent", Body: parentBody},
 		},
 	}
-	client.listSubIssuesErr = errors.New("gh api boom")
+	client.SubIssuesErr = errors.New("gh api boom")
 
 	var infoBuf bytes.Buffer
 	r := NewSpecificationResolver(client, &infoBuf)
@@ -2555,7 +2555,7 @@ func TestSpecificationResolver_Verifies63ChildrenBoundedAndInOrder(t *testing.T)
 	}
 	issues[1].Body += "## Child Issues\n\n" + body.String()
 	client := &specificationConcurrencyClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues},
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues},
 		calls:            make(map[int]int),
 		delay:            time.Millisecond,
 	}
@@ -2600,7 +2600,7 @@ func TestSpecificationResolver_RetainsParentAfterChildren(t *testing.T) {
 	childBody10 := "## Parent\n\n#1\n\n## What\n\n"
 	childBody11 := "## Parent\n\n#1\n\n## What\n\n"
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Specification", Body: specBody},
 			10: {Number: 10, Title: "Child 1", Body: childBody10},
 			11: {Number: 11, Title: "Child 2", Body: childBody11},
@@ -2617,7 +2617,7 @@ func TestSpecificationResolver_RetainsParentAfterChildren(t *testing.T) {
 }
 
 func TestSpecificationResolver_ReturnsCancellationDuringVerification(t *testing.T) {
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{
 		1:  {Number: 1, Body: "## Problem Statement\n\nP\n\n## Solution\n\nS\n\n## User Stories\n\nU\n\n- #10\n"},
 		10: {Number: 10, Body: "## Parent\n\n#1\n"},
 	}}

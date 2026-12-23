@@ -59,8 +59,8 @@ func TestRunSingle_ModeContinueCIFailureIgnoresHistoricalRepairBudget(t *testing
 
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}
 	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number: 17, State: "open", HeadRefName: branch, HeadRefOid: "current-sha",
 			StatusCheckRollup: "failure", ReviewDecision: "APPROVED", MergeStateStatus: "BLOCKED", Body: "Closes #42",
 		}},
@@ -147,8 +147,8 @@ func TestRunExecutorCIEntryResumeReceivesLatestWorktreeTask(t *testing.T) {
 		}},
 	}}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix CI", State: "open"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix CI", State: "open"}},
+		PRs: map[string]*github.PR{branch: {
 			Number: 17, State: "open", HeadRefName: branch, HeadRefOid: "current-sha",
 			StatusCheckRollup: "failure", MergeStateStatus: "BLOCKED", Body: "Closes #42",
 		}},
@@ -247,7 +247,7 @@ func TestQuotaReentryFailsBeforeLaunchWhenTaskIsUnavailable(t *testing.T) {
 				return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "success"}
 			}}
 			o := NewOrchestrator(
-				&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
+				&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
 				&noopRenderer{}, nil, log,
 				WithErrorLog(io.Discard),
 				WithSandboxFactory(sbFactory),
@@ -401,8 +401,8 @@ func TestEntryReevaluation_ModeContinuePendingGateAwaitsImmediately(t *testing.T
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -484,8 +484,8 @@ func TestEntryReevaluation_ModeContinueTopLevelApprovalResumesAgentWithEvidence(
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -573,8 +573,8 @@ func TestRunSingle_ReadyToMergeResumesWithinSameAttempt(t *testing.T) {
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -664,15 +664,15 @@ func TestRunSingle_PendingCurrentCIGateYieldsWithoutAgentPolling(t *testing.T) {
 		MergeStateStatus:  "BLOCKED",
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{branch: pendingPR},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{branch: pendingPR},
 	}
 	lookups := 0
 	waits := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		lookups++
 		if lookups >= 4 {
-			client.prs[branch] = readyPR
+			client.PRs[branch] = readyPR
 		}
 	}
 
@@ -748,8 +748,8 @@ func TestRunSingle_PendingGateBudgetExhaustionAwaitsWithoutResume(t *testing.T) 
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -822,8 +822,8 @@ func TestRunSingle_PendingGatePollFailureWithActionableFeedbackResumesAgent(t *t
 	}}
 	spyLog := &spyEventLog{}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       branch,
@@ -834,11 +834,11 @@ func TestRunSingle_PendingGatePollFailureWithActionableFeedbackResumesAgent(t *t
 		}},
 	}
 	lookups := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		lookups++
 		if lookups >= 2 {
-			client.prs[branch].StatusCheckRollup = "success"
-			client.prs[branch].MergeStateStatus = "CLEAN"
+			client.PRs[branch].StatusCheckRollup = "success"
+			client.PRs[branch].MergeStateStatus = "CLEAN"
 		}
 	}
 
@@ -918,8 +918,8 @@ func TestRunSingle_CIFailurePrecedesActionableEvidenceAndExhaustsBudget(t *testi
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -993,8 +993,8 @@ func TestEntryReevaluation_ModeContinueInformalFeedbackResumesAgentWithEvidence(
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -1121,8 +1121,8 @@ Leave CI observation to the runtime and end the agent session.
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number: 17, State: "open", HeadRefName: branch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "failure", ReviewDecision: "APPROVED", MergeStateStatus: "BLOCKED",
 			}},
@@ -1189,8 +1189,8 @@ func TestEntryReevaluation_ModeContinueBoilerplateInformalAwaitsImmediately(t *t
 	spyLog := &spyEventLog{}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -1271,8 +1271,8 @@ func TestRunSingle_InformalFeedbackResumesWithinSameAttempt(t *testing.T) {
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number:            17,
 				State:             "open",
 				HeadRefName:       branch,
@@ -1374,13 +1374,13 @@ func TestRunSingle_StaleReviewRequestFailsAfterHeadAdvance(t *testing.T) {
 		MergeStateStatus:  "BLOCKED",
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{branch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{branch: pr},
 	}
 	headForGate := "current-sha"
 	phase := 0
 	lookups := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		lookups++
 		switch phase {
 		case 1:
@@ -1524,7 +1524,7 @@ func TestRunSingle_StaleReviewRequestFailsAfterHeadAdvance(t *testing.T) {
 func TestResumeEvidenceFor_ReadyToMergeVariantDefaults(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
-			prs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
+			PRs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
 		})},
 	}
 	evidence := s.resumeEvidenceFor(context.Background(), "42-fix", map[string]any{
@@ -1547,7 +1547,7 @@ func TestResumeEvidenceFor_ReadyToMergeVariantDefaults(t *testing.T) {
 func TestResumeEvidenceFor_ActionableFeedbackVariantDefaults(t *testing.T) {
 	s := &runSession{
 		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{
-			prs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
+			PRs: map[string]*github.PR{"42-fix": {Number: 42, HeadRefOid: "abc123"}},
 		})},
 	}
 	evidence := s.resumeEvidenceFor(context.Background(), "42-fix", map[string]any{

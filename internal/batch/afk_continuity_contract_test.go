@@ -2680,7 +2680,7 @@ func TestAFKContinuityContract_StalledConfirmedCIRerunResumesAfterRuntimeRecover
 		},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},

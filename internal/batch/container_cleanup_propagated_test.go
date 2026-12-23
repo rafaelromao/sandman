@@ -33,7 +33,7 @@ func TestContextRollover_CleanupErrorWrappingPreservedViaContainerPath(t *testin
 	}
 	factory := &wrappingCleanupFactory{sb: sb}
 
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "bug"}}}
 	sandboxFactory := sandboxFactoryFunc(func(repoPath, worktreeBase, branch, sourceBranch string, container sandbox.Container) sandbox.Sandbox {
 		return sb
 	})

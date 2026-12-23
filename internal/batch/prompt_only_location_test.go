@@ -41,7 +41,7 @@ func TestRunBatch_PromptOnlyRunDirResolvesItsBatchThroughTheIndex(t *testing.T) 
 
 			spyLog := &spyEventLog{}
 			agentRunCh := make(chan *AgentRun, 1)
-			o := NewOrchestrator(&fakeGitHubClient{err: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+			o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 				Agent:          "test-agent",
 				Sandbox:        "worktree",
 				WorktreeDir:    ".sandman/worktrees",
@@ -101,7 +101,7 @@ func TestRunBatch_ResolvesRunDirUnderTheRequestRepositoryRoot(t *testing.T) {
 
 	spyLog := &spyEventLog{}
 	agentRunCh := make(chan *AgentRun, 1)
-	o := NewOrchestrator(&fakeGitHubClient{err: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",

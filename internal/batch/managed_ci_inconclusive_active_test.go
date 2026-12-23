@@ -71,8 +71,8 @@ func observeCancelledSourceWithLog(t *testing.T, pr *github.PR, observation gith
 	t.Helper()
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: observation, err: observeErr,
 	}
@@ -202,7 +202,7 @@ func TestShortageRecovery_InconclusiveShortageWithRunningCIStaysInRecovery(t *te
 		observation.Replacement = shortageReplacement(2, "queued", "")
 		observation.Replacement.BaseRefName = "release"
 		h := newShortageHarness(t, observation, github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
-		activate(h.client.prs[gateTestBranch])
+		activate(h.client.PRs[gateTestBranch])
 
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
@@ -223,7 +223,7 @@ func TestShortageRecovery_InconclusiveShortageWithRunningCIStaysInRecovery(t *te
 		inconclusive := shortageObservation(1)
 		inconclusive.Failures[0].Classification = "unrecognized"
 		h.client.observation = inconclusive
-		activate(h.client.prs[gateTestBranch])
+		activate(h.client.PRs[gateTestBranch])
 
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
@@ -246,8 +246,8 @@ func TestLifecycleObservation_InconclusiveFailureKeepsCIRerunPrerequisiteWait(t 
 	pr.CIActiveFailedWorkflowRunCheckNames = []string{"build (ubuntu-latest)", "quality-gate"}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: observation,
 	}
@@ -318,8 +318,8 @@ func TestLifecycleObservation_InconclusiveFailureResumesNormalPathWhenCIFinishes
 			pr := cancelledSourcePR(workflow, true)
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pr},
 				},
 				observation: observation,
 			}
@@ -386,9 +386,9 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			lookups := 0
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:        map[string]*github.PR{gateTestBranch: pr},
-					findPRHook: func() { lookups++ },
+					Issues:           map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:              map[string]*github.PR{gateTestBranch: pr},
+					OnFindPRByBranch: func() { lookups++ },
 				},
 				observation: observation,
 			}

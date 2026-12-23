@@ -42,7 +42,7 @@ func TestCIRerunRecoversExpiredWaitWithoutPoisonedTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "rerun-checks"}
-			session := &runSession{issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}}), errorLog: io.Discard}, opts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}
+			session := &runSession{issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}}), errorLog: io.Discard}, opts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}
 			observedLifecycle40 := session.observeLifecycleWithHostPathsForTest(context.Background(), root, "42-work", "", "row", true)
 			status, extras, handled := observedLifecycle40.status(), observedLifecycle40.Evidence, observedLifecycle40.handled()
 			if !handled || status != "await" || extras["gate"] != "pending" {
@@ -133,7 +133,7 @@ func TestCIRerunRemediationYieldsOnceThenCompletes(t *testing.T) {
 	if err := atomicfs.WriteAtomicJSON(filepath.Join(stateDir, "17.ci_wait.json"), old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, prs: map[string]*github.PR{"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "old-checks"}}}}
+	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, PRs: map[string]*github.PR{"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "old-checks"}}}}
 	launches, polls := 0, 0
 	factory := &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 		launches++
@@ -184,8 +184,8 @@ func TestCIRerunPendingWaitFailureWithUnrelatedActivityRequiresRecordedRepairAnd
 	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{{
 		ID: "https://github.com/owner/repo/pull/17#issuecomment-1001", Body: "/sandman review", CreatedAt: now,
 	}}, fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
-		prs: map[string]*github.PR{"42-work": {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
+		PRs: map[string]*github.PR{"42-work": {
 			Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42",
 			StatusCheckRollup: "pending", ReviewDecision: "APPROVED", MergeStateStatus: "BLOCKED", CIExecutionID: "checks-first",
 		}},
@@ -330,8 +330,8 @@ func TestManagedCIRerunCancellationBeforePostAbortsWithoutRelaunch(t *testing.T)
 	factory := &cancellableCIRerunRunnableFactory{gh: gh, helperCommand: helperCommand}
 	now := time.Now().UTC().Truncate(time.Second)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
-		prs: map[string]*github.PR{"42-work": {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
+		PRs: map[string]*github.PR{"42-work": {
 			Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42",
 			StatusCheckRollup: "failure", CIHasActiveChecks: true, CIActiveFailedWorkflowRunID: "12345", CIExecutionID: "checks-current",
 			CIActiveFailedWorkflowRunFailedChecks: []github.CIFailedCheck{{Name: "opencode-canary", DetailsURL: "https://github.com/owner/repo/actions/runs/12345/job/11"}},
@@ -405,7 +405,7 @@ func TestCIRerunObservedWhileParkedPersistsLatestAwaitEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, prs: map[string]*github.PR{
+	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, PRs: map[string]*github.PR{
 		"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "old-checks"},
 	}}}
 	launches, polls := 0, 0
@@ -457,8 +457,8 @@ func TestConfirmedCIRerunReceiptSurvivesOrdinaryPendingWait(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
-		prs: map[string]*github.PR{"42-work": {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
+		PRs: map[string]*github.PR{"42-work": {
 			Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "checks-rerun-attempt-2",
 		}},
 	}
@@ -494,13 +494,13 @@ func TestConfirmedCIRerunReceiptSurvivesOrdinaryPendingWait(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client.prs["42-work"].StatusCheckRollup = "failure"
-	client.prs["42-work"].CIHasActiveChecks = true
-	client.prs["42-work"].CIActiveFailedWorkflowRunID = "101"
-	client.prs["42-work"].CIActiveFailedWorkflowRunFailedCheckNames = []string{"opencode-canary", "quality-gate"}
-	client.prs["42-work"].CIActiveFailedWorkflowRunFailedChecks = failedCIChecks("101", "opencode-canary", "quality-gate")
-	client.prs["42-work"].CIActiveFailedWorkflowRunCheckNames = []string{"build-macos", "opencode-canary", "quality-gate"}
-	client.prs["42-work"].MergeStateStatus = "BLOCKED"
+	client.PRs["42-work"].StatusCheckRollup = "failure"
+	client.PRs["42-work"].CIHasActiveChecks = true
+	client.PRs["42-work"].CIActiveFailedWorkflowRunID = "101"
+	client.PRs["42-work"].CIActiveFailedWorkflowRunFailedCheckNames = []string{"opencode-canary", "quality-gate"}
+	client.PRs["42-work"].CIActiveFailedWorkflowRunFailedChecks = failedCIChecks("101", "opencode-canary", "quality-gate")
+	client.PRs["42-work"].CIActiveFailedWorkflowRunCheckNames = []string{"build-macos", "opencode-canary", "quality-gate"}
+	client.PRs["42-work"].MergeStateStatus = "BLOCKED"
 	reobserved := e.observeAwaitingRowLifecycle(context.Background(), row)
 	if reobserved.Action != lifecycleAwait || reobserved.Evidence["gate"] != string(lifecycleGatePending) || reobserved.ciRepairRequired {
 		t.Fatalf("retained receipt should authorize only its matching failed-workflow prerequisite: %+v", reobserved)
@@ -530,7 +530,7 @@ func TestCIRerunRecoveryUsesPersistedGenerationAfterTransportFailure(t *testing.
 			return payload
 		}()},
 	}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{"42-fix": {Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "old-checks"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{"42-fix": {Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "pending", CIExecutionID: "old-checks"}}}
 	e := &runExecutor{deps: runDeps{eventLog: log, github: resolveGitHubRoles(client), layout: layout, errorLog: io.Discard, runSessionOpts: runSessionOptions{now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil }}}}
 	row := RowSpec{RunID: "row", IssueNumber: 42, BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-fix"}}
 	claim, err := daemon.ClaimRun(layout.SandmanDir, "row")
@@ -542,7 +542,7 @@ func TestCIRerunRecoveryUsesPersistedGenerationAfterTransportFailure(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.prs["42-fix"].CIExecutionID = "rerun-checks"
+	client.PRs["42-fix"].CIExecutionID = "rerun-checks"
 	observedLifecycle252 := e.observeRowLifecycle(context.Background(), row)
 	status, extras, handled := observedLifecycle252.status(), observedLifecycle252.Evidence, observedLifecycle252.handled()
 	if !handled || status != "await" {
@@ -562,7 +562,7 @@ func TestCIRerunRecoveryUsesPersistedGenerationAfterTransportFailure(t *testing.
 	if len(ready) != 1 || ready[0].Wait == nil || ready[0].Wait.Ready || ready[0].Wait.OperationDeadline.Unix() != now.Add(ciWaitTimeout).Unix() {
 		t.Fatalf("recovery schedule did not retain the new operation: %+v", ready)
 	}
-	client.findPRErr = errors.New("temporary transport failure")
+	client.FindPRErr = errors.New("temporary transport failure")
 	restart := newRunSession(e, row)
 	observedLifecycle272 := restart.observeLifecycleWithHostPathsForTest(context.Background(), root, "42-fix", "", "row", true)
 	status, extras, handled = observedLifecycle272.status(), observedLifecycle272.Evidence, observedLifecycle272.handled()

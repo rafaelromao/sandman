@@ -16,11 +16,11 @@ func TestUsageLimitGate_TerminalFailureDoesNotAssignSiblingOutcome(t *testing.T)
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "First"},
 			43: {Number: 43, Title: "Second", State: "closed"},
 		},
-		prs: map[string]*github.PR{"43-second": {Number: 17, State: "merged", Merged: true, Body: "Closes #43"}},
+		PRs: map[string]*github.PR{"43-second": {Number: 17, State: "merged", Merged: true, Body: "Closes #43"}},
 	}
 	spyLog := &spyEventLog{}
 	factory := &controlledRunnableFactory{

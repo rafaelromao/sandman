@@ -173,7 +173,7 @@ func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelReco
 
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: spec.issues, prs: prs},
+		fakeGitHubClient: &fakeGitHubClient{Issues: spec.issues, PRs: prs},
 		log:              spyLog,
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog, spec.opts...)
@@ -316,7 +316,7 @@ func TestStatusLabels_BlockedByInBatchBlockerNeedsAttention(t *testing.T) {
 
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "open"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		}},
@@ -353,7 +353,7 @@ func TestStatusLabels_BlockedByExternalBlockerNeedsAttention(t *testing.T) {
 
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 			42:  {Number: 42, State: "open", Title: "Blocker"},
 			100: {Number: 100, State: "open", Title: "Dependent"},
 		}},
@@ -425,8 +425,8 @@ func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
 		},
 		log: spyLog,
 	}
@@ -446,7 +446,7 @@ func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
 		t.Fatalf("initial run: %v", err)
 	}
 	before := len(client.callNames())
-	client.fakeGitHubClient.prs = map[string]*github.PR{}
+	client.fakeGitHubClient.PRs = map[string]*github.PR{}
 
 	if _, err := o.RunBatch(context.Background(), Request{
 		Issues:         []int{42},
@@ -577,7 +577,7 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 		43: &controlledRunnable{started: prerequisiteStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 43, Status: "aborted", Branch: "43-prerequisite"}},
 	}}
 	client := &labelRecordingClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}},
 		log:              spyLog,
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
@@ -969,8 +969,8 @@ func TestStatusLabels_ClientWithoutLabelCapabilityIsANoOp(t *testing.T) {
 	initGitRepo(t, dir)
 	errorLog := &lockedBuffer{}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(errorLog))
 

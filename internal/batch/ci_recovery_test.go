@@ -226,7 +226,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 			"branch": "42-work", "previous_run_id": "old-run",
 		}},
 	}}
-	client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{
+	client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{
 		"42-work": {Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "failure",
 			CIFailedWorkflow: &github.CIFailedWorkflow{RunID: "101",
 				FailedChecks: prerequisite["failed_checks"].([]github.CIFailedCheck),
@@ -437,7 +437,7 @@ func TestCIRerunRecoveryPersistsIntentBeforeTargetedRerun(t *testing.T) {
 		{RunID: 101, RunAttempt: 3, ID: 32, Name: "quality-gate", Status: "queued"},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs:             initialJobs, rerunJobs: rerunJobs,
 	}
 	log := &spyEventLog{}
@@ -483,7 +483,7 @@ func TestCIRerunRecoveryAttemptsWhenActionsStatusIsUnreachable(t *testing.T) {
 		CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},
@@ -521,7 +521,7 @@ func TestCIRerunRecoveryReturnsToLifecycleWhenRerunTurnsGreen(t *testing.T) {
 		CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},
@@ -589,7 +589,7 @@ func TestCIRerunRecoveryDoesNotAuthorizeRerunForDifferentFailureOrHead(t *testin
 				CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 			}
 			tc.edit(pr)
-			client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}}}
+			client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}}}
 			log := &spyEventLog{}
 			e, row := ciRecoveryFixture(t, now, client, log, status)
 			makeCIRRecoveryDue(t, log, now)
@@ -619,7 +619,7 @@ func TestCIRerunRecoveryDoesNotPostWhenMutationIntentCannotBePersisted(t *testin
 	baseLog := &spyEventLog{}
 	log := &intentWriteFailureLog{spyEventLog: baseLog}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		eventLog:         log,
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
@@ -650,7 +650,7 @@ func TestCIRerunRecoveryReconcilesAmbiguousPostWithoutReplaying(t *testing.T) {
 		CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},
@@ -691,7 +691,7 @@ func TestCIRerunRecoveryExpiresWithoutStatusCheckOrMutation(t *testing.T) {
 		},
 		CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 	}
-	client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}}}
+	client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}}}
 	log := &spyEventLog{}
 	e, row := ciRecoveryFixture(t, now, client, log, status)
 	state, eventsBase, open, _ := newLifecycleObserver(newRunSession(e, row)).ciRecoveryWindow(row.RunID)
@@ -738,7 +738,7 @@ func TestCIRerunRecoveryBoundaryReusesOnePRReadForNormalLifecycle(t *testing.T) 
 			tc.edit(pr)
 			status := &scopedProbeStatus{}
 			client := &ciRecoveryFakeClient{fakeGitHubClient: &fakeGitHubClient{
-				prs: map[string]*github.PR{"42-work": pr},
+				PRs: map[string]*github.PR{"42-work": pr},
 			}}
 			log := &spyEventLog{}
 			e, row := ciRecoveryFixture(t, now, client, log, status)

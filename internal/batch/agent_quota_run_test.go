@@ -76,7 +76,7 @@ func TestRunBatch_InvalidPhraseFileStopsTheRunWithoutRetry(t *testing.T) {
 	}
 	sb := &fakeSandbox{workDir: filepath.Join(dir, "worktree")}
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
 			Agent:          "claude",
 			Sandbox:        "worktree",

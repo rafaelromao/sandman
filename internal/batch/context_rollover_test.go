@@ -27,10 +27,10 @@ func TestContextRolloverRecovery(t *testing.T) {
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Recover context", State: "closed"},
 		},
-		prs: map[string]*github.PR{branch: nil},
+		PRs: map[string]*github.PR{branch: nil},
 	}
 
 	o := NewOrchestrator(
@@ -151,8 +151,8 @@ func TestContextRolloverConfiguredPhrase(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Configured context", State: "closed"}},
-			prs:    map[string]*github.PR{"42-configured-context": mergedPR("42-configured-context", "Closes #42")},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Configured context", State: "closed"}},
+			PRs:    map[string]*github.PR{"42-configured-context": mergedPR("42-configured-context", "Closes #42")},
 		},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		&config.FileStore{Path: configPath},
@@ -558,7 +558,7 @@ func TestContextRolloverFinalFailure(t *testing.T) {
 	}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{
 		42: {Number: 42, Title: "Retry context", State: "closed"},
 	}}
 	o := NewOrchestrator(
@@ -653,7 +653,7 @@ func TestContextRolloverCancellation(t *testing.T) {
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	o := NewOrchestrator(
-		&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel context", State: "closed"}}},
+		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel context", State: "closed"}}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
 		eventLog,
@@ -712,7 +712,7 @@ func TestContextRolloverCancellationDuringRecoveryPreparation(t *testing.T) {
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	o := NewOrchestrator(
-		&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel recovery preparation", State: "closed"}}},
+		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel recovery preparation", State: "closed"}}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
 		eventLog,
@@ -762,7 +762,7 @@ func TestContextRecoveryTaskWriteFailure(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	writeCalls := 0
 	o := NewOrchestrator(
-		&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Recover task", State: "closed"}}, prs: map[string]*github.PR{branch: nil}},
+		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Recover task", State: "closed"}}, PRs: map[string]*github.PR{branch: nil}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
 		eventLog,
@@ -932,7 +932,7 @@ func TestContextExhaustedCleanupErrorPropagated(t *testing.T) {
 	factory := &cleanupErrorRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Cleanup error", State: "closed"},
 		},
 	}
@@ -1000,7 +1000,7 @@ func TestFinalContextExhaustedFailureRecordsCleanup(t *testing.T) {
 	factory := &cleanupErrorRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Final cleanup", State: "closed"},
 		},
 	}

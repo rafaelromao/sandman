@@ -68,8 +68,8 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 			`{"type":"result","subtype":"error","is_error":true,"result":"` + limitMessage + `"}` + "\n"
 	}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Claude usage limit", State: "closed"}},
-		prs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Claude usage limit", State: "closed"}},
+		PRs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
 	}}
 	if historicalClosedPR {
 		sb.limitStream = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.99}}` + "\n" +

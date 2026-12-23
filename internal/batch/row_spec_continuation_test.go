@@ -46,7 +46,7 @@ func TestLinkedReviewContinuationPreservesPriorRunIDAcrossExecutor(t *testing.T)
 
 	const priorRunID = "previous-review-run"
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{err: errors.New("prompt-only review must not fetch an issue")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("prompt-only review must not fetch an issue")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "test-agent",
 		Sandbox:     "worktree",
 		WorktreeDir: ".sandman/worktrees",

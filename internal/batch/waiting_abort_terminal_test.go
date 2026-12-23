@@ -26,7 +26,7 @@ func TestWaitingContract_ExplicitAbortOfAWaitingRunAppliesTheSharedTerminal(t *t
 	defer cancel()
 	log := &cancelOnAwaitLog{cancel: cancel}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-parent"}}}}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
@@ -81,7 +81,7 @@ func TestWaitingContract_ExplicitAbortOfAnUnstartedAdmissionRecordsOnlyTheAbort(
 	defer cancel()
 	log := &spyEventLog{}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}}
 	busyStarted := make(chan struct{})
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
 		42: &controlledRunnable{started: busyStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 42, Status: "failure", Branch: "42-busy"}},

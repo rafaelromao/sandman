@@ -50,7 +50,7 @@ func informalApprovalLifecycleFixture(t *testing.T, body string) (*runSession, *
 	now := time.Date(2026, 10, 13, 2, 0, 0, 0, time.UTC)
 	pr := &github.PR{Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "CLEAN"}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: pr}},
 		comments: []github.PRComment{
 			{ID: "request", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)},
 			{ID: "approval", Body: answeringPublication(body, "request", time.Time{}, pr.HeadRefOid), CreatedAt: now.Add(time.Minute)},

@@ -58,8 +58,8 @@ func observeManagedCIEvidence(t *testing.T, workflow *github.CIFailedWorkflow, o
 	t.Helper()
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
 		},
 		observation: observation,
 	}
@@ -136,9 +136,9 @@ func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *tes
 	lookups := 0
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:        map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
-			findPRHook: func() { lookups++ },
+			Issues:           map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:              map[string]*github.PR{gateTestBranch: issue3083PR(workflow)},
+			OnFindPRByBranch: func() { lookups++ },
 		},
 		observation: observation,
 	}

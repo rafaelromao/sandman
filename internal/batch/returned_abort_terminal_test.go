@@ -63,7 +63,7 @@ func returnedAwaitClient(extra map[int]*github.Issue) *fakeGitHubClient {
 	for n, issue := range extra {
 		issues[n] = issue
 	}
-	return &fakeGitHubClient{issues: issues, prs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
+	return &fakeGitHubClient{Issues: issues, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 }
 
 // A started Run returned to the batch while it waits keeps its wait owner.

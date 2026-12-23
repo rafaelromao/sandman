@@ -49,8 +49,8 @@ func TestRunSingle_ExternalGateAwaitPrecedesAgentRetry(t *testing.T) {
 	}}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: pr},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -144,8 +144,8 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 	}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -212,8 +212,8 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -286,8 +286,8 @@ func TestRunSingle_AlreadyResolvedClosedUnmergedPRFailsThroughLifecycle(t *testi
 	}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs: map[string]*github.PR{branch: {
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs: map[string]*github.PR{branch: {
 				Number: 17, State: "closed", Merged: false, HeadRefName: branch,
 			}},
 		},
@@ -366,8 +366,8 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -455,8 +455,8 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -502,8 +502,8 @@ func TestRunSingle_AlreadyResolvedMergedPRLifecycleWinsOverFailingVerification(t
 
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -594,12 +594,12 @@ func TestRunSingle_EmitsRunRetryWithAbortedStatusAfterHeartbeatKill(t *testing.T
 	runFactory := &heartbeatDualRunnableFactory{first: stall, second: success}
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			heartbeatTestIssueNum: {Number: heartbeatTestIssueNum, Title: "Fix bug"},
 		},
 		// PR is NOT merged at start, so the pre-retry guard on attempt 1
 		// does not short-circuit the retry.
-		prs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
+		PRs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
 	}
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
@@ -713,8 +713,8 @@ func TestRunSingle_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: pr},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1169,8 +1169,8 @@ func TestRunSingle_ClosedIssueNoPRReturnsSuccess(t *testing.T) {
 	}}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}},
-			prs:    map[string]*github.PR{},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}},
+			PRs:    map[string]*github.PR{},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1251,8 +1251,8 @@ func TestRunSingle_RetryBannersUseRetriesBudgetAsDenominator(t *testing.T) {
 	}}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: pr},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1357,8 +1357,8 @@ func TestRunSingle_InitialAttemptOnlyHasNoBanner(t *testing.T) {
 	pr := &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: pr},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,

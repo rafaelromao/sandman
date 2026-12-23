@@ -32,10 +32,10 @@ func preparedSpecification(t *testing.T, live *implementedLookupClient, warnings
 			12: {Number: 12, Title: "Child 12", State: "open"},
 		}
 	}
-	metadata := &fakeGitHubClient{issues: issues(), searchIssuesResult: []github.Issue{
+	metadata := &fakeGitHubClient{Issues: issues(), SearchResult: []github.Issue{
 		{Number: 10, State: "open"}, {Number: 11, State: "open"}, {Number: 12, State: "open"},
 	}}
-	live.fakeGitHubClient = &fakeGitHubClient{issues: issues()}
+	live.fakeGitHubClient = &fakeGitHubClient{Issues: issues()}
 	if input.Issues == nil {
 		input.Issues = []int{10}
 	}
@@ -120,8 +120,8 @@ func TestPreparer_ExpansionStillDropsAClosedChildWithoutLookingItUp(t *testing.T
 		11: {Number: 11, Title: "Closed child", State: "closed"},
 		12: {Number: 12, Title: "Child 12", State: "open"},
 	}
-	metadata := &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{{Number: 10, State: "open"}, {Number: 12, State: "open"}}}
-	live.fakeGitHubClient = &fakeGitHubClient{issues: issues}
+	metadata := &fakeGitHubClient{Issues: issues, SearchResult: []github.Issue{{Number: 10, State: "open"}, {Number: 12, State: "open"}}}
+	live.fakeGitHubClient = &fakeGitHubClient{Issues: issues}
 
 	resolved, err := NewPreparer(metadata, live, &warnings).Prepare(context.Background(), Preparation{Issues: []int{10}, BaseBranch: "main"})
 	if err != nil {
@@ -187,7 +187,7 @@ func TestPreparer_UsesEachRowsSavedBaseForExternalBlockers(t *testing.T) {
 		50: {Number: 50, State: "open"},
 	}
 	live := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues},
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues},
 		merged:           map[string]map[int]int{"main": {50: 70}},
 	}
 	resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{
@@ -227,7 +227,7 @@ func TestPreparer_ParentGatesUseEachParentsBase(t *testing.T) {
 		50: {Number: 50, State: "open", Title: "Child"},
 	}
 	live := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues, SearchResult: []github.Issue{
 			{Number: 10, State: "open"}, {Number: 20, State: "open"}, {Number: 50, State: "open"},
 		}},
 		merged: map[string]map[int]int{"develop": {50: 70}},
@@ -253,7 +253,7 @@ func TestPreparer_ImplicitDefaultSharesSelectionEvidenceWithSavedBase(t *testing
 		50: {Number: 50, State: "open", Title: "Child"},
 	}
 	live := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: []github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: issues, SearchResult: []github.Issue{
 			{Number: 10, State: "open"}, {Number: 50, State: "open"},
 		}},
 		merged: map[string]map[int]int{"main": {50: 70}}, defaultBranch: "main",
@@ -299,7 +299,7 @@ func TestPreparer_ParentGateHandlesClosedAndImplementedChildren(t *testing.T) {
 				open = append(open, github.Issue{Number: 50, State: "open"})
 			}
 			live := &implementedLookupClient{
-				fakeGitHubClient: &fakeGitHubClient{issues: issues, searchIssuesResult: open},
+				fakeGitHubClient: &fakeGitHubClient{Issues: issues, SearchResult: open},
 				merged:           tc.merged,
 			}
 			resolved, err := NewPreparer(live, live, &bytes.Buffer{}).Prepare(context.Background(), Preparation{

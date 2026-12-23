@@ -116,8 +116,8 @@ func startQuotaPauseFixture(t *testing.T, onPaused, onPausedAwait func(*quotaPau
 		t.Fatal(err)
 	}
 	f.client = &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}, 43: {Number: 43, State: "open", Title: "Busy"}},
-		prs: map[string]*github.PR{acceptanceBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}, 43: {Number: 43, State: "open", Title: "Busy"}},
+		PRs: map[string]*github.PR{acceptanceBranch: {
 			Number: 17, State: "open", HeadRefName: acceptanceBranch, HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "ci-a",
 		}},
 	}}
@@ -326,7 +326,7 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, prs: map[string]*github.PR{
+	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, PRs: map[string]*github.PR{
 		"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "checks"},
 	}}}
 	factory := &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {

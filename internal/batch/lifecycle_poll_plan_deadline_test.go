@@ -288,7 +288,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
 		fakeGitHubClient: fakeGitHubClient{
-			prs: map[string]*github.PR{continuityBranch: pr},
+			PRs: map[string]*github.PR{continuityBranch: pr},
 		},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: triggeredAt,
@@ -406,7 +406,7 @@ func TestExpiredCIWaitPrecedesInDeadlineReview(t *testing.T) {
 	pr := continuityProbePR()
 	pr.HeadRefOid = "current-sha"
 	pr.StatusCheckRollup = "pending"
-	client := &fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}}
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}}
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
@@ -516,7 +516,7 @@ func TestWaitForTransition_ExhaustedCIWaitTimeoutHoldPersistsOneIntactAwaitPerPo
 		issueNumber: 42,
 		runID:       runID,
 		deps: runDeps{
-			github:   resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}}),
+			github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}}),
 			layout:   layout,
 			eventLog: log,
 			errorLog: io.Discard,
@@ -609,8 +609,8 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 			issueNumber: 42,
 			deps: runDeps{
 				github: resolveGitHubRoles(&fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: rollup,
 						ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
 					}},

@@ -91,8 +91,8 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 		{IssueNumber: 42, Status: attemptStatus, UsageLimitReached: usageLimit, Branch: gateTestBranch},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{gateTestBranch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
 	if mode == ModeContinue {
@@ -367,7 +367,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 				session := &runSession{
 					issueNumber: 42,
 					deps: runDeps{
-						github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+						github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 							Number:            17,
 							State:             "open",
 							HeadRefName:       gateTestBranch,
@@ -972,8 +972,8 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 			factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: branch}}}
 			eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 			client := &fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-				prs:    map[string]*github.PR{branch: tc.pr},
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+				PRs:    map[string]*github.PR{branch: tc.pr},
 			}
 			o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 				WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
@@ -1023,7 +1023,7 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 func TestLifecycle_VerifiedMergedCompletionSurvivesLaterLegacyLookup(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacyErr:        errors.New("legacy lookup unavailable"),
@@ -1066,7 +1066,7 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -1137,7 +1137,7 @@ func TestLifecycle_FreshRunKeepsMergedFailureBeforeLegacyArbitration(t *testing.
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -1231,7 +1231,7 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 			session := &runSession{
 				deps: runDeps{
 					github: resolveGitHubRoles(&fakeGitHubClient{
-						prs: map[string]*github.PR{gateTestBranch: tc.pr},
+						PRs: map[string]*github.PR{gateTestBranch: tc.pr},
 					}),
 					eventLog: log,
 					errorLog: io.Discard,

@@ -91,10 +91,10 @@ func charNetBase(t *testing.T, opts ...OrchestratorOpt) (*Orchestrator, *events.
 
 	el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		prs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	cfg := &config.Config{
 		Agent:       "test-agent",
@@ -136,10 +136,10 @@ func charNetIssueAbort(t *testing.T) (context.Context, Request, *Orchestrator, *
 
 	el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		prs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	runnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: make(chan struct{})}
 	cfg := &config.Config{
@@ -273,10 +273,10 @@ func charNetIssueRetrySuccess(t *testing.T) (context.Context, Request, *Orchestr
 
 	el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		prs: map[string]*github.PR{"42-fix-bug": {Number: 1, State: "open", Merged: false, HeadRefName: "42-fix-bug", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}},
+		PRs: map[string]*github.PR{"42-fix-bug": {Number: 1, State: "open", Merged: false, HeadRefName: "42-fix-bug", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}},
 	}
 	cfg := &config.Config{
 		Agent:       "test-agent",

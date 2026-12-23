@@ -26,7 +26,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 	recoveredAt := pausedAt.Add(3 * time.Hour)
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: started.Add(-time.Minute),
 		}},
@@ -102,7 +102,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	deadline := start.Add(30 * time.Minute)
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: start.Add(-time.Minute),
 		}},
@@ -228,7 +228,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 			pr := continuityProbePR()
 			pr.StatusCheckRollup, pr.CIHasActiveChecks, pr.CIExecutionID = "pending", true, "check-execution"
 			client := &registrationGitHubClient{
-				fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+				fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 				comments: []github.PRComment{{
 					ID: "trigger-1001", Body: "/sandman review", CreatedAt: start.Add(-time.Minute),
 				}},
@@ -383,7 +383,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	pr := continuityProbePR()
 	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review", CreatedAt: started.Add(-time.Minute)}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments:         []github.PRComment{trigger},
 	}
 	workDir := testenv.MkdirShort(t, "sm-review-")

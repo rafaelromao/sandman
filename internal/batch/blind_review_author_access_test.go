@@ -17,7 +17,7 @@ import (
 // evidence without its body.
 func TestBlindReviewEvidenceCountsOnlyAuthorsWithWriteAccess(t *testing.T) {
 	now := time.Now().UTC()
-	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{permissions: map[string]string{"outsider": "read"}}}
+	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{Permissions: map[string]string{"outsider": "read"}}}
 	s := &runSession{deps: runDeps{github: resolveGitHubRoles(client)}, renderCfg: prompt.RenderConfig{ReviewCommandSet: true}}
 	pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head"}
 	outsiderApproval := github.PRComment{ID: "outsider-approval", AuthorLogin: "outsider", CreatedAt: now.Add(2 * time.Second),

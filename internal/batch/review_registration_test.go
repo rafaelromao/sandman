@@ -1007,7 +1007,7 @@ func TestReviewRegistration_IgnoresSameTriggerFromStaleCanonicalHead(t *testing.
 		HeadRefOid:  "old-sha",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-stale-canonical",
 			Body:      "/sandman review",
@@ -1074,7 +1074,7 @@ func TestReviewRegistration_IgnoresSameTriggerFromStaleCanonicalHead(t *testing.
 func seedStaleReviewRegistration(t *testing.T, workDir string, now time.Time, prNumber int, staleHead string, trigger github.PRComment) {
 	t.Helper()
 	seedClient := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:      prNumber,
 			State:       "open",
 			HeadRefName: gateTestBranch,
@@ -1529,7 +1529,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Now().UTC().Truncate(time.Second)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            19,
 				State:             "open",
@@ -1570,7 +1570,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 		t.Fatalf("live pending registration handoff = %#v, want trigger-3001/pending", extras["review_request"])
 	}
 	registrationPath := paths.NewLayout(nil, workDir).PRReviewRegistrationPath(19)
-	registration, err := readReviewRegistration(registrationPath, "owner/repo", client.prs[gateTestBranch], "current-sha")
+	registration, err := readReviewRegistration(registrationPath, "owner/repo", client.PRs[gateTestBranch], "current-sha")
 	if err != nil {
 		t.Fatalf("read production registration: %v", err)
 	}
@@ -1601,7 +1601,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 func TestReviewRegistration_WriteFailureWaitsOnlyOnActiveCIGate(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            20,
 				State:             "open",
@@ -1652,7 +1652,7 @@ func TestReviewRegistration_WriteFailureWaitsOnlyOnActiveCIGate(t *testing.T) {
 func TestReviewRegistration_WriteFailureCannotWaitOnAggregateReadyGate(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            23,
 				State:             "open",
@@ -1698,7 +1698,7 @@ func TestReviewRegistration_RetriesAfterHostPathsBecomeAvailable(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      27,
 				State:       "open",
@@ -1743,7 +1743,7 @@ func TestReviewRegistration_OrphanTempFileFallsThroughToLiveState(t *testing.T) 
 		t.Fatalf("write orphan temp record: %v", err)
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            21,
 			State:             "open",
 			HeadRefOid:        "current-sha",
@@ -1771,7 +1771,7 @@ func TestReviewRegistration_CorruptCanonicalRecordCannotOverrideLivePendingState
 		t.Fatalf("write corrupt canonical record: %v", err)
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            17,
 			State:             "open",
 			HeadRefOid:        "current-sha",
@@ -2020,7 +2020,7 @@ func TestReviewRegistration_DoesNotWriteAfterLiveHeadChanges(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      32,
 				State:       "open",
@@ -2065,7 +2065,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 		MergeStateStatus:  "CLEAN",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-refresh-head",
 			Body:      "/sandman review",
@@ -2073,7 +2073,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 		}},
 	}
 	findCalls := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		findCalls++
 		if findCalls == 2 {
 			livePR.HeadRefOid = "new-sha"
@@ -2118,7 +2118,7 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 		MergeStateStatus:  "CLEAN",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-refresh-failure",
 			Body:      "/sandman review",
@@ -2126,15 +2126,15 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 		}},
 	}
 	findCalls := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		findCalls++
 		switch findCalls {
 		case 2:
 			livePR.HeadRefOid = "new-sha"
 		case 3:
-			client.findPRErr = errors.New("refresh unavailable")
+			client.FindPRErr = errors.New("refresh unavailable")
 		case 4:
-			client.findPRErr = nil
+			client.FindPRErr = nil
 			livePR.HeadRefOid = "old-sha"
 		}
 	}
@@ -2283,7 +2283,7 @@ func TestReviewRegistration_DoesNotMigrateStaleLegacyHeadSidecar(t *testing.T) {
 func TestReviewRegistration_RetriesWhenTriggerAppearsAfterFirstObservation(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
-	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 		gateTestBranch: {
 			Number:      34,
 			State:       "open",
@@ -2317,7 +2317,7 @@ func TestReviewRegistration_RegistersNewerTriggerAfterConfirmedGeneration(t *tes
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      36,
 				State:       "open",

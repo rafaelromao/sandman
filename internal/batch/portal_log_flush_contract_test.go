@@ -355,7 +355,7 @@ func newPortalFlushFixture(t *testing.T, review bool, retries int, steps ...*por
 		row.Review, row.PRNumber, row.RunID = true, 17, row.BatchID+"-PR17"
 		runID = row.RunID
 	}
-	client := &portalFlushClient{fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Flush", State: "closed"}}}}
+	client := &portalFlushClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Flush", State: "closed"}}}}
 	sb := &portalFlushSandbox{workDir: filepath.Join(root, "wt"), steps: steps}
 	log := &portalFlushEventLog{EventLog: &events.JSONLLogger{Path: filepath.Join(root, "events.jsonl")}, logPath: layout.RunLogPath(row.BatchID, runID)}
 	factory := portalFlushSandboxFactory{sb: sb}

@@ -39,7 +39,7 @@ import (
 func TestRunBatch_StartSandboxFailurePreservesUnderlyingError(t *testing.T) {
 	underlying := errors.New("git worktree add: fatal: a branch named '2316-...' already exists")
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{2316: {Number: 2316, Title: "stale issue"}},
+		Issues: map[int]*github.Issue{2316: {Number: 2316, Title: "stale issue"}},
 	}
 	var errBuf bytes.Buffer
 	cfg := &config.Config{

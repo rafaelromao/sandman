@@ -95,7 +95,7 @@ func TestLifecycleDecision_AdvancedPRHeadFastForwardsBeforeCurrentApprovalResume
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{branch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{branch: {
 				Number: 17, State: "open", HeadRefName: branch, HeadRefOid: remoteHead,
 				StatusCheckRollup: "success", MergeStateStatus: "CLEAN",
 			}}}),
@@ -138,7 +138,7 @@ func TestLifecycleDecision_FailedAttemptReconcilesBeforeCurrentApprovalResume(t 
 			session := &runSession{
 				issueNumber: 42,
 				deps: runDeps{
-					github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{branch: {
+					github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{branch: {
 						Number: 17, State: "open", HeadRefName: branch, HeadRefOid: remoteHead,
 						StatusCheckRollup: "success", MergeStateStatus: "CLEAN",
 					}}}),
@@ -174,7 +174,7 @@ func TestLifecycleDecision_DirtyStaleWorktreeGetsActionableResumeWithoutOverwrit
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			github:   resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{branch: pr}}),
+			github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{branch: pr}}),
 			errorLog: io.Discard,
 		},
 	}
@@ -204,7 +204,7 @@ func TestLifecycleDecision_WorktreeHeadReadFailureIsActionable(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			github: resolveGitHubRoles(&fakeGitHubClient{prs: map[string]*github.PR{branch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{branch: {
 				Number: 17, State: "open", HeadRefName: branch, HeadRefOid: prHead,
 				StatusCheckRollup: "success", MergeStateStatus: "CLEAN",
 			}}}),

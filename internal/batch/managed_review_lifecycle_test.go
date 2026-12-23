@@ -78,7 +78,7 @@ func (f *managedLifecycleFactory) NewRunnable(issue *github.Issue, branch string
 					pr.Body = "Closes #42"
 				})
 				f.client.mu.Lock()
-				f.client.issues[42].State = "closed"
+				f.client.Issues[42].State = "closed"
 				f.client.mu.Unlock()
 			}
 		case 3:
@@ -88,7 +88,7 @@ func (f *managedLifecycleFactory) NewRunnable(issue *github.Issue, branch string
 				pr.Body = "Closes #42"
 			})
 			f.client.mu.Lock()
-			f.client.issues[42].State = "closed"
+			f.client.Issues[42].State = "closed"
 			f.client.mu.Unlock()
 		}
 	}
@@ -280,11 +280,11 @@ func TestManagedReviewLifecycle_ProductionPathRecoversAndReleasesDependency(t *t
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, State: "open", Title: "Parent"},
 			43: {Number: 43, State: "open", Title: "Dependent"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "success", MergeStateStatus: "BLOCKED"},
 			"43-dependent": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-dependent", Body: "Closes #43"},
 		},
@@ -425,8 +425,8 @@ func TestManagedReviewLifecycle_FeedbackResumesAndRenewsRequest(t *testing.T) {
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
-		prs: map[string]*github.PR{
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
+		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "success", MergeStateStatus: "BLOCKED"},
 		},
 	}}
@@ -508,8 +508,8 @@ func TestManagedReviewLifecycle_MigratesValidLegacyEvidenceBeforeResume(t *testi
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
-		prs: map[string]*github.PR{
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
+		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "success", MergeStateStatus: "BLOCKED"},
 		},
 	}}
@@ -553,8 +553,8 @@ func TestManagedReviewLifecycle_RejectsStaleLegacyEvidence(t *testing.T) {
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
-		prs: map[string]*github.PR{
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Parent"}},
+		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "success", MergeStateStatus: "CLEAN"},
 		},
 	}}
@@ -680,8 +680,8 @@ func TestManagedReviewLifecycle_CancellationRevokesRecoveryIntent(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}},
-		prs: map[string]*github.PR{
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}},
+		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending"},
 			"43-dependent": {Number: 43, State: "open", HeadRefName: "43-dependent", HeadRefOid: "dependent-sha", StatusCheckRollup: "success", MergeStateStatus: "CLEAN"},
 		},

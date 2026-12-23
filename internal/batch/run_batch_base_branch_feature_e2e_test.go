@@ -131,10 +131,10 @@ cleanup_worktrees: false
 	}
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Cut from feature branch", Body: "Body."},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-cut-from-feature-branch": mergedPRForBase("42-cut-from-feature-branch", "", "feature-x"),
 		},
 	}

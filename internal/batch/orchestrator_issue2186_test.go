@@ -19,11 +19,11 @@ func TestRunBatch_InBatchBlockerOrdering_ResolverWired(t *testing.T) {
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "closed"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-blocker":    mergedPR("42-blocker", ""),
 			"100-dependent": mergedPR("100-dependent", ""),
 		},
@@ -133,7 +133,7 @@ func TestRunBatch_InBatchBlockerFailure_EmitsRunBlocked(t *testing.T) {
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "open"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		},
@@ -234,11 +234,11 @@ func TestRunBatch_InBatchBlockerSuccessWithOpenIssue_LaunchesDependent(t *testin
 	initGitRepo(t, dir)
 
 	client := &issueReadSpyClient{fakeGitHubClient: &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "open"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-blocker":    mergedPR("42-blocker", ""),
 			"100-dependent": mergedPR("100-dependent", ""),
 		},
@@ -325,12 +325,12 @@ func TestRunBatch_RetainedSpecificationStartsAfterOpenChildrenSucceed(t *testing
 	initGitRepo(t, dir)
 
 	client := &issueReadSpyClient{fakeGitHubClient: &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			1:  {Number: 1, Title: "Retained specification", State: "open"},
 			10: {Number: 10, Title: "Child one", State: "open"},
 			11: {Number: 11, Title: "Child two", State: "open"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"1-retained-specification": mergedPR("1-retained-specification", ""),
 			"10-child-one":             mergedPR("10-child-one", ""),
 			"11-child-two":             mergedPR("11-child-two", ""),
@@ -410,11 +410,11 @@ func TestRunBatch_InBatchBlockerStaysQueuedUntilBlockerTerminal(t *testing.T) {
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "closed"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-blocker":    mergedPR("42-blocker", ""),
 			"100-dependent": mergedPR("100-dependent", ""),
 		},
@@ -487,11 +487,11 @@ func TestRunBatch_MergedBlockerCompletesDespiteAbortedAgentAttempt(t *testing.T)
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42:  {Number: 42, Title: "Blocker", State: "closed"},
 			100: {Number: 100, Title: "Dependent", State: "open", BlockedBy: []int{42}},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-blocker":    mergedPR("42-blocker", ""),
 			"100-dependent": mergedPR("100-dependent", ""),
 		},

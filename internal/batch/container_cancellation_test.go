@@ -30,7 +30,7 @@ func TestRunBatch_CancelPendingContainerStartup(t *testing.T) {
 	starter := &fakeContainerStarter{startStarted: started, startRelease: release}
 	log := &spyEventLog{}
 	runnables := &fakeRunnableFactory{}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{
 		1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"}, 3: {Number: 3, Title: "Three"},
 	}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
@@ -703,9 +703,9 @@ func TestRunBatch_CancelWaitingRowAllowsSiblingSuccess(t *testing.T) {
 		}
 	}}
 	log := &spyEventLog{}
-	client := &startupOrderedContentClient{startup: started, contentStarted: make(chan struct{}), fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &startupOrderedContentClient{startup: started, contentStarted: make(chan struct{}), fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{
 		1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
-	}, prs: map[string]*github.PR{
+	}, PRs: map[string]*github.PR{
 		"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
 	}}}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{

@@ -42,8 +42,8 @@ func TestRunBatch_ModeContinueCopiesOriginalTaskToRunFolder(t *testing.T) {
 	// call (initial run + continuation) so the Runnable does not
 	// overwrite the worktree's task.md before the snapshot block captures it.
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
 	}
 	o := NewOrchestrator(
 		client,
@@ -73,7 +73,7 @@ func TestRunBatch_ModeContinueCopiesOriginalTaskToRunFolder(t *testing.T) {
 	}
 	// The initial run uses the merged PR to complete normally. The
 	// continuation snapshot path is independent of PR lifecycle handling.
-	client.prs = map[string]*github.PR{}
+	client.PRs = map[string]*github.PR{}
 
 	// Run the continuation with a fresh (ts, shortid) so the new per-row
 	// RunID is distinct from the prior run and lands in a fresh batch folder.

@@ -21,7 +21,7 @@ func TestRunBatch_RecordsAWarningWhenWorktreePathsCannotBeRestored(t *testing.T)
 		t.Fatalf("create worktree: %v", err)
 	}
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
 		&noopRenderer{}, &fakeConfigStore{config: &config.Config{
 			Agent: "test-agent", Sandbox: "podman", WorktreeDir: ".sandman/worktrees",
 			Git:            config.GitConfig{BaseBranch: "main"},

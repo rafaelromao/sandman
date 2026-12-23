@@ -77,8 +77,8 @@ func TestRunBatchRehydratesWaitAtFrozenRunDirLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
-		prs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch}},
+		Issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
+		PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch}},
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{}}), WithRunSessionOpts(runSessionOptions{

@@ -16,7 +16,7 @@ import (
 
 func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoTheRowsBase(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 			5: {Number: 5, State: "closed"},
 			6: {Number: 6, State: "open"},
 			7: {Number: 7, State: "open"},
@@ -46,7 +46,7 @@ func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoThe
 
 func TestRecheckBlockedBy_ARowOnAnotherBaseIsNotReleasedByTheDefaultBranch(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
 		merged:           map[string]map[int]int{"main": {7: 70}},
 	}
 
@@ -62,7 +62,7 @@ func TestRecheckBlockedBy_ARowOnAnotherBaseIsNotReleasedByTheDefaultBranch(t *te
 
 func TestRecheckBlockedBy_FailsClosedWhenImplementedStateCannotBeRead(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
 		lookupErr:        errors.New("graphql down"),
 	}
 
@@ -75,7 +75,7 @@ func TestRecheckBlockedBy_FailsClosedWhenImplementedStateCannotBeRead(t *testing
 
 func TestRecheckBlockedBy_ClosedBlockersNeedNoLookup(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "closed"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "closed"}}},
 		lookupErr:        errors.New("must not be asked"),
 	}
 
@@ -143,11 +143,11 @@ func runExternallyBlockedLog(t *testing.T, client github.Client, baseBranch stri
 func externalBlockerFixture(merged map[string]map[int]int) *implementedLookupClient {
 	return &implementedLookupClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				100: {Number: 100, Title: "Dependent", BlockedBy: []int{7}},
 				7:   {Number: 7, Title: "External blocker", State: "open"},
 			},
-			prs: map[string]*github.PR{"100-dependent": mergedPR("100-dependent", "")},
+			PRs: map[string]*github.PR{"100-dependent": mergedPR("100-dependent", "")},
 		},
 		merged: merged,
 	}

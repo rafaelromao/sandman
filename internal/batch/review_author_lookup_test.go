@@ -17,7 +17,7 @@ import (
 func TestInformalApprovalLifecycle_AuthorLookupFailureWaitsForGitHub(t *testing.T) {
 	s, client, pr, workDir, _ := informalApprovalLifecycleFixture(t, approvingMetricsReview)
 	pr.StatusCheckRollup = "success"
-	client.permissionErr = errors.New("GitHub unavailable")
+	client.PermissionErr = errors.New("GitHub unavailable")
 	path := paths.NewLayout(nil, workDir).PRReviewRegistrationPath(pr.Number)
 	before, err := readFileReviewRegistration(path)
 	if err != nil {
@@ -36,7 +36,7 @@ func TestInformalApprovalLifecycle_AuthorLookupFailureWaitsForGitHub(t *testing.
 		t.Fatalf("failed author lookup persisted an observation: %+v", after.State)
 	}
 
-	client.permissionErr = nil
+	client.PermissionErr = nil
 	recovered := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	if status := recovered.status(); status != "resume" || recovered.Evidence["gate"] != gateReadyToMerge {
 		t.Fatalf("recovered lookup = %s/%v, want the writer's approval to resume merge work", status, recovered.Evidence)
@@ -104,14 +104,14 @@ func TestInformalApprovalLifecycle_AuthorLookupFailureWaitsOnEveryRegistrationPa
 			s, client, pr, workDir, now := informalApprovalLifecycleFixture(t, approvingMetricsReview)
 			pr.StatusCheckRollup = "success"
 			tc.setup(s, client, pr, workDir, now)
-			client.permissionErr = errors.New("GitHub unavailable")
+			client.PermissionErr = errors.New("GitHub unavailable")
 
 			failed := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			if failed.Action != lifecycleAwait || failed.Kind != lifecycleVerdictGitHubUnavailable || failed.Evidence["lookup_error"] != reviewAuthorLookupError {
 				t.Fatalf("failed author lookup = %v/%v/%v, want GitHub recovery with %q", failed.Action, failed.Kind, failed.Evidence, reviewAuthorLookupError)
 			}
 
-			client.permissionErr = nil
+			client.PermissionErr = nil
 			recovered := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			if recovered.Evidence["reason"] != "REVIEW_APPROVED" {
 				t.Fatalf("recovered lookup = %s/%v, want the writer's approval", recovered.status(), recovered.Evidence)

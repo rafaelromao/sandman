@@ -41,7 +41,7 @@ func TestQuotaAccountingRestoresPollingWithoutChargingDowntime(t *testing.T) {
 			"usage_limit_deadline_unix_seconds": now.Add(-time.Hour).Unix(),
 		}},
 	}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}}}
 	launches := 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 		launches++
@@ -84,8 +84,8 @@ func TestQuotaReentryDeliversLatestWorktreeTaskOnRepeatedProbes(t *testing.T) {
 		}},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs:    map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs:    map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}},
 	}
 	var delivered []string
 	probe := 0
@@ -181,7 +181,7 @@ func TestQuotaAccountingUnavailableStillPermitsOrdinaryRecovery(t *testing.T) {
 			if kind == "unreadable" {
 				eventLog = unreadableQuotaAccountingLog{log}
 			}
-			client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
+			client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
 			launches := 0
 			factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 				launches++
@@ -225,7 +225,7 @@ func TestQuotaFailureDoesNotAssignSiblingOutcome(t *testing.T) {
 	root := testenv.MkdirShort(t, "sm-quota-sibling-")
 	t.Chdir(root)
 	initGitRepo(t, root)
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, prs: map[string]*github.PR{
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
 		"42-limit": {Number: 17, State: "open", HeadRefName: "42-limit"}, "43-own": {Number: 18, State: "merged", Merged: true, Body: "Closes #43"},
 	}}
 	limited, sibling := 0, 0
@@ -293,7 +293,7 @@ func TestQuotaAccountingSurvivesSchedulerReconstruction(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(worktree, ".sandman", "task.md"), []byte("# Task\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
+	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
 	sb := &usageLimitRetrySandbox{workDir: worktree, failures: 2, onSuccess: func() { client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	waits := 0
@@ -370,7 +370,7 @@ func TestHistoricalRepairCountCannotInvalidateCurrentHeadCIWait(t *testing.T) {
 	if err := atomicfs.WriteAtomicJSON(filepath.Join(stateDir, "17.ci_wait.json"), registration, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}}}}
+	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}}}}
 	launches := 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 		launches++

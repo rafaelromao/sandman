@@ -9,7 +9,7 @@ import (
 )
 
 func TestResolvedBranchIsFrozenIntoRunSpec(t *testing.T) {
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{
 		42: {Number: 42, Title: "Pending lifecycle"},
 	}}
 	orchestrator := &Orchestrator{githubClient: client}
@@ -38,7 +38,7 @@ func TestResolvedBranchIsFrozenIntoRunSpec(t *testing.T) {
 func TestResolveRunBranchesStopsOnExplicitCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	orchestrator := &Orchestrator{githubClient: &fakeGitHubClient{err: errors.New("must not fetch after cancellation")}}
+	orchestrator := &Orchestrator{githubClient: &fakeGitHubClient{IssueErr: errors.New("must not fetch after cancellation")}}
 
 	_, err := orchestrator.resolveRunBranches(ctx, Request{Issues: []int{42}}, "main")
 	if !errors.Is(err, context.Canceled) {
