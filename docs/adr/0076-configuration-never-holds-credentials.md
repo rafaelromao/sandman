@@ -1,4 +1,4 @@
-# ADR-0074: Configuration never holds credentials
+# ADR-0076: Configuration never holds credentials
 
 ## Status
 
