@@ -82,8 +82,8 @@ or silently post a delegated-review trigger.
    prompt defines scope, review rules and the report; the handoff only locates it
    and separates reviewer and parent responsibilities.
 
-   Do not start an agent CLI/server, discover or export parent sessions, or
-   invoke the bundled legacy transport helpers to replace native delegation.
+   Do not start an agent CLI/server, or discover or export parent sessions, to
+   replace native delegation.
    If fresh isolated delegation or required file access is unavailable, return
    the refusal above with the concrete diagnostic. After a child is admitted,
    wait for that child's completion using the harness's documented completion
