@@ -237,10 +237,7 @@ func TestOpenIssueScan_FiresWhenCheaperSourcesEmpty(t *testing.T) {
 		},
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	wantSet := map[int]bool{232: true, 234: true}
 	if len(got) != len(wantSet) {
@@ -296,10 +293,7 @@ func TestOpenIssueScan_SkippedWhenCheaperSourcesReturnCandidates(t *testing.T) {
 		{Number: 200, Body: "## Parent\n\n#100\n"},
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 100, spec.Body, nil)
 	if len(got) != 1 || got[0] != 101 {
 		t.Fatalf("expected [101] from body, got %v", got)
@@ -331,10 +325,7 @@ func TestOpenIssueScan_FilterUsesBroadenedParentMatcher(t *testing.T) {
 		{Number: 503, Body: "### Parent\n\n#500\n"}, // H3 — must NOT match (broadened matcher is H2 only)
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 500, spec.Body, nil)
 	gotSet := map[int]bool{}
 	for _, n := range got {
@@ -368,10 +359,7 @@ func TestOpenIssueScan_FilterAcceptsMultiRefParentSection(t *testing.T) {
 		{Number: 232, Body: "## Parent area\n\n#59\n#58\n"},
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	if len(got) != 1 || got[0] != 232 {
 		t.Fatalf("expected multi-ref candidate #232 accepted; got %v", got)
@@ -397,10 +385,7 @@ func TestOpenIssueScan_ExcludesSpecItself(t *testing.T) {
 		{Number: 101, Body: "## Parent\n\n#100\n"},
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 100, spec.Body, nil)
 	for _, n := range got {
 		if n == 100 {
@@ -434,10 +419,7 @@ func TestOpenIssueScan_IdempotentMarkerComment(t *testing.T) {
 		},
 	}
 
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(client, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	if len(got) != 1 || got[0] != 232 {
 		t.Fatalf("expected [#232] from scan; got %v", got)
@@ -465,10 +447,7 @@ func TestOpenIssueScan_PostFailureDoesNotAbortResolver(t *testing.T) {
 	client.forcePostError = errors.New("simulated post failure")
 
 	var warning bytes.Buffer
-	resolver := &SpecificationResolver{
-		client:        client,
-		warningWriter: &warning,
-	}
+	resolver := NewSpecificationResolver(client, &warning)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	if len(got) != 1 || got[0] != 232 {
 		t.Fatalf("expected [#232] despite post failure; got %v", got)
@@ -495,10 +474,7 @@ func TestOpenIssueScan_NoOpWhenClientLacksOptionalInterfaces(t *testing.T) {
 	// ListOpenIssues / PostIssueComment methods.
 	bare := &bareClient{specIssue: spec}
 
-	resolver := &SpecificationResolver{
-		client:        bare,
-		warningWriter: io.Discard,
-	}
+	resolver := NewSpecificationResolver(bare, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	if len(got) != 0 {
 		t.Errorf("expected no candidates from bare client; got %v", got)

@@ -140,7 +140,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		_, retainedReplacement := managedCIReplacementWait(retained)
 		anchoredReplacement := s.shortageAnchor != nil && s.shortageAnchor.matchesPR(result.PR, headSHA)
 		if result.PR != nil && strings.TrimSpace(result.PR.BaseRefOid) == "" && (retainedReplacement || anchoredReplacement) {
-			provider, ok := s.deps.github.client.(github.ManagedCIPullRequestIdentityProvider)
+			provider, ok := s.deps.github.pullRequest.get()
 			if !ok {
 				result.Failure.Unknown = true
 			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
@@ -209,7 +209,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		}
 		if s.shortageAnchor != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
 			s.shortageAnchor.matchesPR(result.PR, headSHA) {
-			lookup, ok := s.deps.github.client.(managedCIReplacementLookup)
+			lookup, ok := s.deps.github.replacements.get()
 			if ok {
 				source := s.shortageAnchor.Source.managed()
 				replacement, err := lookup.FindManagedCIReplacement(ctx, source)
@@ -240,17 +240,15 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			sourceFailures = result.Failure.ConfirmedSourceJobs
 		}
 		var jobs []github.ManagedCIJobEvidence
-		if reader, ok := s.deps.github.client.(github.ManagedCIExecutionJobsReader); ok {
-			if len(sourceFailures) > 0 {
-				readJobs, err := reader.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
-				if err != nil {
-					result.Failure.Unknown, result.Failure.ReadFailed = true, true
-					result.Failure.IndependentFailure = result.ReplacementFailure != nil
-					result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
-					return result
-				}
-				jobs = readJobs
+		if len(sourceFailures) > 0 {
+			readJobs, err := s.deps.github.executionJobs.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
+			if err != nil {
+				result.Failure.Unknown, result.Failure.ReadFailed = true, true
+				result.Failure.IndependentFailure = result.ReplacementFailure != nil
+				result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
+				return result
 			}
+			jobs = readJobs
 		}
 		result.Failure.SourceFailures = managedCIUnsupersededSourceFailures(sourceFailures, result.Failure.Replacement, jobs)
 		result.Failure.IndependentFailure = len(result.Failure.SourceFailures) > 0 || result.ReplacementFailure != nil
@@ -298,7 +296,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 			return true, false
 		}
 	}
-	refresher, canRefresh := s.deps.github.client.(github.ManagedCIExecutionRefresher)
+	refresher, canRefresh := s.deps.github.executionRefresh.get()
 	if !canRefresh {
 		// Visible active checks mean a newer attempt may be running, so the
 		// retained checkpoint cannot be diagnosed as the current execution.
@@ -411,11 +409,7 @@ func (s *lifecycleObserver) observeManagedCIActiveExecution(
 	retained github.ManagedCIExecution,
 	checks []github.CIWorkflowCheck,
 ) (*github.ManagedCIExecution, error) {
-	observer, ok := s.deps.github.client.(github.ManagedCIActiveExecutionObserver)
-	if !ok {
-		return nil, errors.New("managed CI active execution observer is unavailable")
-	}
-	execution, err := observer.ObserveManagedCIActiveExecution(ctx, github.ManagedCIActiveExecutionRequest{
+	execution, err := s.deps.github.activeExecution.ObserveManagedCIActiveExecution(ctx, github.ManagedCIActiveExecutionRequest{
 		Repository: retained.Repository, PullRequest: retained.PullRequest,
 		BaseRefName: retained.BaseRefName, BaseSHA: retained.BaseSHA, HeadSHA: retained.HeadSHA,
 		WorkflowID: retained.WorkflowID, RunID: retained.RunID,
@@ -463,7 +457,7 @@ func (s *runSession) observeManagedCIFailure(
 	if !eligible {
 		return managedCIFailureObservation{Repository: repository}
 	}
-	observer, ok := s.deps.github.client.(github.ManagedCIObserver)
+	observer, ok := s.deps.github.managedCI.get()
 	if !ok {
 		return managedCIFailureObservation{Repository: repository, Unknown: true}
 	}
@@ -495,11 +489,7 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	if s == nil || s.deps.github.client == nil || ctx.Err() != nil {
 		return managedCIFailureObservation{Repository: execution.Repository}
 	}
-	observer, ok := s.deps.github.client.(github.ManagedCIExecutionFailureObserver)
-	if !ok {
-		return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
-	}
-	failures, err := observer.DiagnoseManagedCIExecutionFailure(ctx, execution)
+	failures, err := s.deps.github.executionFailures.DiagnoseManagedCIExecutionFailure(ctx, execution)
 	if err != nil {
 		return managedCIFailureObservation{
 			Repository: execution.Repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil,
@@ -514,7 +504,7 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	}
 	if !hasConfirmedFailure {
 		shortages := managedCIShortageFailures(failures)
-		_, canRerun := s.deps.github.client.(github.ManagedCIRerunner)
+		_, canRerun := s.deps.github.managedCIReruns.get()
 		if len(shortages) == 0 || !canRerun && !managedCIFailuresAreVerifiedShortage(failures) {
 			// An unexplained terminal failure stays inconclusive.
 			return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
@@ -1357,7 +1347,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	o.shortageAnchor = nil
 	o.retiredShortageBindings = nil
 	o.retiredAwaitCI = false
-	if _, capable := o.shortageRerunner(); capable &&
+	if _, capable := o.deps.github.managedCIReruns.get(); capable &&
 		o.deps.eventLog != nil && request.RunID != "" {
 		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
 		if err != nil {
@@ -1415,7 +1405,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		state.LastOutcome == string(github.ManagedCIRerunRefused) {
 		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
 	}
-	if _, capable := o.shortageRerunner(); shortage != nil && capable && ctx.Err() == nil &&
+	if _, capable := o.deps.github.managedCIReruns.get(); shortage != nil && capable && ctx.Err() == nil &&
 		shortageRecoveryEligible(verdict, shortage) {
 		// A verified runner shortage is not a code defect: the runtime reruns
 		// the failed jobs instead of spending implementor repair.

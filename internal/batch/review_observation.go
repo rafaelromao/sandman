@@ -99,7 +99,7 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 
 	formalReviews := make([]map[string]any, 0)
 	formalReviewsObserved := false
-	if lister, ok := s.deps.github.client.(github.PRReviewLister); ok {
+	if lister, ok := s.deps.github.reviews.get(); ok {
 		formalReviewsObserved = true
 		reviews, listErr := lister.ListPRReviews(ctx, pr.Number)
 		if listErr != nil {
@@ -128,7 +128,7 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 
 	inlineComments := make([]map[string]any, 0)
 	inlineCommentsObserved := false
-	if lister, ok := s.deps.github.client.(github.PRReviewCommentLister); ok {
+	if lister, ok := s.deps.github.reviewComments.get(); ok {
 		inlineCommentsObserved = true
 		inline, listErr := lister.ListPRReviewComments(ctx, pr.Number)
 		if listErr != nil {

@@ -34,12 +34,9 @@ type statusLabelWriter struct {
 
 // newStatusLabelWriter returns nil unless status_labels is on and the client
 // can write labels.
-func newStatusLabelWriter(cfg *config.Config, client github.Client, errorLog io.Writer) *statusLabelWriter {
-	if !cfg.EffectiveStatusLabels() || client == nil {
-		return nil
-	}
-	labeler, ok := client.(github.IssueLabeler)
-	if !ok {
+func newStatusLabelWriter(cfg *config.Config, labels optionalRole[github.IssueLabeler], errorLog io.Writer) *statusLabelWriter {
+	labeler, ok := labels.get()
+	if !ok || !cfg.EffectiveStatusLabels() {
 		return nil
 	}
 	return &statusLabelWriter{labeler: labeler, errorLog: errorLog}
@@ -48,7 +45,7 @@ func newStatusLabelWriter(cfg *config.Config, client github.Client, errorLog io.
 // statusLabels builds the writer for this session from the batch config and
 // GitHub client the session already holds.
 func (s *runSession) statusLabels() *statusLabelWriter {
-	return newStatusLabelWriter(s.cfg, s.deps.github.client, s.deps.errorLog)
+	return newStatusLabelWriter(s.cfg, s.deps.github.issueLabels, s.deps.errorLog)
 }
 
 // issueStatusLabels is the session's writer for issue-driven Runs only:
@@ -93,7 +90,7 @@ func waitWasHold(log events.EventLog, runID string) bool {
 // statusLabels builds the writer for orchestrator-level transitions that have
 // no session yet, from the batch config and GitHub client the executor holds.
 func (e *runExecutor) statusLabels() *statusLabelWriter {
-	return newStatusLabelWriter(e.bc.Cfg, e.deps.github.client, e.deps.errorLog)
+	return newStatusLabelWriter(e.bc.Cfg, e.deps.github.issueLabels, e.deps.errorLog)
 }
 
 // implemented marks the work item Implemented and clears needs-attention.

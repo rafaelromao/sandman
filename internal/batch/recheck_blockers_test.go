@@ -29,7 +29,7 @@ func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoThe
 
 	// blocked_by keeps the order the blockers were given, whatever they are
 	// satisfied by.
-	got, err := recheckBlockedBy(context.Background(), client, []int{9, 5, 8, 7, 6}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{9, 5, 8, 7, 6}, "main")
 	if err != nil {
 		t.Fatalf("recheckBlockedBy() error = %v", err)
 	}
@@ -50,11 +50,11 @@ func TestRecheckBlockedBy_ARowOnAnotherBaseIsNotReleasedByTheDefaultBranch(t *te
 		merged:           map[string]map[int]int{"main": {7: 70}},
 	}
 
-	onMain, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	onMain, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 	if err != nil || len(onMain) != 0 {
 		t.Fatalf("recheckBlockedBy(main) = %v, %v, want 7 satisfied", onMain, err)
 	}
-	onSavedBase, err := recheckBlockedBy(context.Background(), client, []int{7}, "release/1")
+	onSavedBase, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "release/1")
 	if err != nil || !reflect.DeepEqual(onSavedBase, []int{7}) {
 		t.Fatalf("recheckBlockedBy(release/1) = %v, %v, want 7 still blocking a row cut from release/1", onSavedBase, err)
 	}
@@ -66,7 +66,7 @@ func TestRecheckBlockedBy_FailsClosedWhenImplementedStateCannotBeRead(t *testing
 		lookupErr:        errors.New("graphql down"),
 	}
 
-	got, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 
 	if err == nil || !strings.Contains(err.Error(), "graphql down") || got != nil {
 		t.Fatalf("recheckBlockedBy() = %v, %v, want the lookup error and no verdict", got, err)
@@ -79,7 +79,7 @@ func TestRecheckBlockedBy_ClosedBlockersNeedNoLookup(t *testing.T) {
 		lookupErr:        errors.New("must not be asked"),
 	}
 
-	got, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 
 	if err != nil || len(got) != 0 {
 		t.Fatalf("recheckBlockedBy() = %v, %v, want 7 satisfied by closure", got, err)

@@ -960,7 +960,7 @@ func TestStatusLabels_PromptOnlyAndReviewRunsMakeNoLabelCalls(t *testing.T) {
 
 func TestStatusLabels_ClientWithoutLabelCapabilityIsANoOp(t *testing.T) {
 	cfg := statusLabelsConfig(statusLabelsOn())
-	if w := newStatusLabelWriter(cfg, &fakeGitHubClient{}, io.Discard); w != nil {
+	if w := newStatusLabelWriter(cfg, resolveGitHubRoles(&fakeGitHubClient{}).issueLabels, io.Discard); w != nil {
 		t.Fatalf("a client that cannot write labels got a writer: %+v", w)
 	}
 

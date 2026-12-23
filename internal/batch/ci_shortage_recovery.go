@@ -350,10 +350,6 @@ type managedCIShortageCandidate struct {
 	Inconclusive bool
 }
 
-type managedCIReplacementLookup interface {
-	FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error)
-}
-
 func managedCIShortageCandidateFor(
 	failure managedCIFailureObservation,
 	pr *github.PR,
@@ -397,14 +393,6 @@ func shortageRecoveryEligible(verdict lifecycleVerdict, candidate *managedCIShor
 		managedCIWaitIncludesExecution(verdict.Evidence, &candidate.Source))
 }
 
-func (o *lifecycleObserver) shortageRerunner() (github.ManagedCIRerunner, bool) {
-	if o.deps.github.client == nil {
-		return nil, false
-	}
-	rerunner, ok := o.deps.github.client.(github.ManagedCIRerunner)
-	return rerunner, ok
-}
-
 // observeShortageRecovery owns one observation of a verified shortage: it
 // opens or continues the window and sends at most one rerun request.
 func (o *lifecycleObserver) observeShortageRecovery(
@@ -416,7 +404,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
-	rerunner, ok := o.shortageRerunner()
+	rerunner, ok := o.deps.github.managedCIReruns.get()
 	if !ok {
 		return decided
 	}
@@ -598,7 +586,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		return "pre-mutation-confirmed-code-or-test-failure"
 	}
 	current := managedCIShortageCandidateFor(failure, pr, candidate.Source.HeadSHA)
-	if lookup, ok := o.deps.github.client.(managedCIReplacementLookup); ok {
+	if lookup, ok := o.deps.github.replacements.get(); ok {
 		replacement, err := lookup.FindManagedCIReplacement(ctx, candidate.Source)
 		if replacement != nil {
 			return "pre-mutation-shortage-changed"

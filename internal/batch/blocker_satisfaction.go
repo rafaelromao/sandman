@@ -39,11 +39,7 @@ func repositoryBaseBranch(explicit string, client github.Client) baseBranchResol
 // RepositoryDefaultBranch reads the repository's default branch from a client
 // that can report it.
 func RepositoryDefaultBranch(ctx context.Context, client github.Client) (string, error) {
-	fetcher, ok := client.(github.DefaultBranchFetcher)
-	if !ok {
-		return "", errors.New("the GitHub client cannot report it")
-	}
-	base, err := fetcher.FetchDefaultBranch(ctx)
+	base, err := resolveGitHubRoles(client).defaultBranch.FetchDefaultBranch(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -70,7 +66,7 @@ func UnknownDefaultBranchError(err error) error {
 // answers it has read, so one DependencyResolver pass asks GitHub about each
 // blocker once. Build a new one wherever a fresh read is required.
 type blockerSatisfaction struct {
-	client      github.Client
+	finder      optionalRole[github.ImplementedPRFinder]
 	resolveBase baseBranchResolver
 	base        string
 	baseKnown   bool
@@ -82,8 +78,8 @@ type blockerSatisfaction struct {
 	implementing map[int]github.ImplementingPR
 }
 
-func newBlockerSatisfaction(client github.Client, resolveBase baseBranchResolver) *blockerSatisfaction {
-	return &blockerSatisfaction{client: client, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}}
+func newBlockerSatisfaction(finder optionalRole[github.ImplementedPRFinder], resolveBase baseBranchResolver) *blockerSatisfaction {
+	return &blockerSatisfaction{finder: finder, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}}
 }
 
 // implementingPR names the merged pull request that made a work item
@@ -122,7 +118,7 @@ func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]stri
 		}
 		unknown = append(unknown, blocker)
 	}
-	finder, ok := s.client.(github.ImplementedPRFinder)
+	finder, ok := s.finder.get()
 	if !ok || len(unknown) == 0 {
 		return result, nil
 	}

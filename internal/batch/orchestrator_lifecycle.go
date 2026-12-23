@@ -1346,7 +1346,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 		gate = lifecycleGate(checkPRExternalGateForPR(pr, headSHA, true))
 	}
 	if err == nil && pr != nil && !pr.Merged && strings.EqualFold(strings.TrimSpace(pr.State), "open") {
-		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
+		if _, capable := s.deps.github.managedCIReruns.get(); capable && s.deps.eventLog != nil && runID != "" {
 			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
 			if foldErr != nil {
 				return shortageHistoryUnavailable(foldErr)

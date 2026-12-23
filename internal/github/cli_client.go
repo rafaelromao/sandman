@@ -2000,8 +2000,8 @@ var _ Client = (*CLIClient)(nil)
 // capability; without it no response would count.
 var _ CollaboratorPermissionReader = (*CLIClient)(nil)
 
-// Ensure CLIClient keeps the optional Specification discovery capabilities
-// the resolver type-asserts against (ADR-0044).
+// Ensure CLIClient keeps the optional Specification discovery capabilities of
+// the resolver (ADR-0044).
 var (
 	_ OpenIssueLister    = (*CLIClient)(nil)
 	_ IssueCommentPoster = (*CLIClient)(nil)

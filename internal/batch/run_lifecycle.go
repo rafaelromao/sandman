@@ -250,7 +250,7 @@ func (s *runSession) prepareInputs(ctx context.Context) (*github.Issue, string, 
 		return nil, s.branches[0], AgentRunResult{}, true
 	}
 	_ = s.runLogWriter()
-	issue, err := fetchIssueContent(ctx, s.deps.github.client, s.issueNumber)
+	issue, err := s.deps.github.issueContent.FetchIssueContent(ctx, s.issueNumber)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", s.lifecycleEarlyAbort(ctx, s.branches[s.issueNumber]), false
@@ -301,7 +301,7 @@ func (s *runSession) startExtras(ctx context.Context, branch string, sandboxStar
 		return AgentRunResult{}, true
 	}
 	s.coord.firstSandboxStart(sandboxStarted)
-	blockedBy, err := recheckBlockedBy(ctx, s.deps.github.client, s.externalBlockers, s.baseBranch)
+	blockedBy, err := recheckBlockedBy(ctx, s.deps.github, s.externalBlockers, s.baseBranch)
 	if err != nil {
 		return s.lifecycleEarlyFailure("recheck blockers", branch, s.runID, err), false
 	}
