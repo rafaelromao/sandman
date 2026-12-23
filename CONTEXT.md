@@ -319,6 +319,11 @@ missing default: it selects blind review.
 _Avoid_: default reviewer, daemon flag.
 _See_: Delegated review, Blind review.
 
+**Standalone merge mode**:
+Whether a standalone skill run merges its approved pull request (`auto`) or stops ready to merge and leaves the merge to a person (`manual`, the default). Ready to merge is not success: only a merge makes a work item Implemented. A managed Run has no merge mode; it always merges. References ADR-0075.
+_Avoid_: auto-merge setting, approval mode.
+_See_: Implemented, Implementation pull-request lifecycle.
+
 **Delegated review**:
 A pull-request review requested from an external reviewer by posting a comment
 that begins with the configured review command; the reviewer (normally the
