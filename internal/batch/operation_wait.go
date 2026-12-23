@@ -23,7 +23,7 @@ func (opts runSessionOptions) runtimeNow() time.Time {
 }
 
 func quotaPollingEvidence(state events.RunState) map[string]any {
-	if state.IsCapacityQueued() && state.CapacityQueuedEvent != nil && payloadBoolValue(state.CapacityQueuedEvent.Payload, "usage_limit_probe") {
+	if state.IsCapacityQueued() && state.CapacityQueuedEvent != nil && events.PayloadFlag(state.CapacityQueuedEvent.Payload, "usage_limit_probe") {
 		return state.CapacityQueuedEvent.Payload
 	}
 	if state.IsAwaiting() && state.AwaitEvent != nil && state.AwaitReason() == "usage-limit" {

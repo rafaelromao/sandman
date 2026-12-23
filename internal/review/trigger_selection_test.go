@@ -72,6 +72,7 @@ func TestTriggerSelection_SameHeadRerequestAfterInformalApprovalLaunches(t *test
 
 	selection, err := selectReviewTriggers(context.Background(), triggerSelectionInput{
 		Comments:           []github.PRComment{first, approval, rerequest},
+		Permissions:        fakePermissions{"maintainer": "write", "reviewer": "write"},
 		AuthenticatedLogin: "maintainer",
 		CurrentHead: func(context.Context) (string, error) {
 			return "same-head", nil
@@ -125,6 +126,7 @@ func TestTriggerSelection_MismatchedPriorAnswerDoesNotSuppressRequest(t *testing
 	}
 	selection, err := selectReviewTriggers(context.Background(), triggerSelectionInput{
 		Comments:           []github.PRComment{trigger, misclassifiedAnswer},
+		Permissions:        fakePermissions{"maintainer": "write"},
 		AuthenticatedLogin: "maintainer",
 		CurrentHead: func(context.Context) (string, error) {
 			return "current-head", nil
@@ -153,8 +155,9 @@ func TestTriggerSelection_BuildsPriorReviewContextBeforeFilteringTriggers(t *tes
 	}
 	selection, err := selectReviewTriggers(context.Background(), triggerSelectionInput{
 		Comments:             []github.PRComment{trigger, botReview},
-		FormalReviews:        []github.PRReview{{State: "APPROVED", Body: "Formal approval."}},
-		InlineReviewComments: []github.PRReviewComment{{Path: "internal/review/selector.go", Line: 42, Body: "Inline finding."}},
+		FormalReviews:        []github.PRReview{{State: "APPROVED", Body: "Formal approval.", AuthorLogin: "maintainer"}},
+		InlineReviewComments: []github.PRReviewComment{{Path: "internal/review/selector.go", Line: 42, Body: "Inline finding.", AuthorLogin: "maintainer"}},
+		Permissions:          fakePermissions{"maintainer": "write", "sandman": "write"},
 		AuthenticatedLogin:   "maintainer",
 		CurrentHead: func(context.Context) (string, error) {
 			return "current-head", nil
@@ -350,8 +353,8 @@ func TestTriggerSelection_CommentHistoriesPinFilterOrder(t *testing.T) {
 				{ID: "foreign", Body: "/sandman review", AuthorLogin: "other-maintainer", CreatedAt: now.Add(time.Minute)},
 				{ID: "bot-review", Body: "## Previous review progress\nEarlier /sandman review request\n\n## Decision\nAPPROVED", AuthorLogin: "maintainer", CreatedAt: now.Add(2 * time.Minute)},
 			},
-			formalReviews: []github.PRReview{{State: "APPROVED", Body: "Formal history."}},
-			inlineReviews: []github.PRReviewComment{{Path: "internal/review/selector.go", Line: 42, Body: "Inline history."}},
+			formalReviews: []github.PRReview{{State: "APPROVED", Body: "Formal history.", AuthorLogin: "maintainer"}},
+			inlineReviews: []github.PRReviewComment{{Path: "internal/review/selector.go", Line: 42, Body: "Inline history.", AuthorLogin: "maintainer"}},
 			wantLaunch:    "authorized",
 			wantDispositions: map[string]triggerDisposition{
 				"authorized": triggerDispositionLaunch,
@@ -386,7 +389,9 @@ func TestTriggerSelection_CommentHistoriesPinFilterOrder(t *testing.T) {
 			comments:         []github.PRComment{retryRequest, retryAnswer},
 			retryIDs:         []string{"retry"},
 			wantDispositions: map[string]triggerDisposition{"retry": triggerDispositionBackoff},
-			wantPriorReview:  true,
+			// No review launches, so no author permission is read and no
+			// history is rendered.
+			wantPriorReview: false,
 		},
 		{
 			name:             "answered request is removed before newest selection",
@@ -433,10 +438,17 @@ func TestTriggerSelection_CommentHistoriesPinFilterOrder(t *testing.T) {
 			}
 			headLookups := 0
 			rehydrations := 0
+			// A tick that launches nothing must read no author permission: an
+			// empty fixture fails any lookup.
+			permissions := fakePermissions{}
+			if tc.wantLaunch != "" {
+				permissions["maintainer"] = "write"
+			}
 			selection, err := selectReviewTriggers(context.Background(), triggerSelectionInput{
 				Comments:             tc.comments,
 				FormalReviews:        tc.formalReviews,
 				InlineReviewComments: tc.inlineReviews,
+				Permissions:          permissions,
 				AuthenticatedLogin:   "maintainer",
 				Now:                  now,
 				TerminalSeen:         terminal,
