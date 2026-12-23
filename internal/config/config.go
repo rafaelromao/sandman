@@ -105,9 +105,12 @@ type Agent struct {
 	ModelProvider string            `yaml:"-"`
 	ModelName     string            `yaml:"-"`
 	Env           map[string]string `yaml:"env,omitempty"`
-	ConfigDirs    []string          `yaml:"config_dirs,omitempty"`
-	ConfigFiles   []string          `yaml:"config_files,omitempty"`
-	KeychainAuth  bool              `yaml:"keychain_auth,omitempty"`
+	// PassEnv names host environment variables the launch receives. Only the
+	// names are configuration: the values are read when a batch starts.
+	PassEnv      []string `yaml:"pass_env,omitempty"`
+	ConfigDirs   []string `yaml:"config_dirs,omitempty"`
+	ConfigFiles  []string `yaml:"config_files,omitempty"`
+	KeychainAuth bool     `yaml:"keychain_auth,omitempty"`
 	// PermissionMode is the operator's permission mode for agents whose
 	// command line takes one (the preset's PermissionModes). Unset keeps the
 	// preset's built-in permission handling; set, it is the custom mode every
@@ -402,6 +405,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
+	if err := validateAgentVariables(raw.Agents); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
 	agents, err := parseAgents(raw.Agents)
 	if err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
@@ -786,8 +792,9 @@ func (p AgentPreset) Agent(preset string) Agent {
 }
 
 // AgentWithOverrides returns the preset's agent with the tuning fields of
-// override applied: model, env, config_dirs, config_files, keychain_auth and
-// permission_mode. The command always stays the preset's built-in command.
+// override applied: model, env, pass_env, config_dirs, config_files,
+// keychain_auth and permission_mode. The command always stays the preset's
+// built-in command.
 func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	agent := p.Agent(preset)
 	if override.Model != "" {
@@ -799,6 +806,9 @@ func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 		} else {
 			maps.Copy(agent.Env, override.Env)
 		}
+	}
+	if len(override.PassEnv) > 0 {
+		agent.PassEnv = slices.Clone(override.PassEnv)
 	}
 	if len(override.ConfigDirs) > 0 {
 		agent.ConfigDirs = append([]string(nil), override.ConfigDirs...)
