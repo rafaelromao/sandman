@@ -57,9 +57,6 @@ type runningPortal struct {
 // startPortal serves the repository at repoRoot on a free loopback port.
 func startPortal(t *testing.T, repoRoot string) *runningPortal {
 	t.Helper()
-	// Servers in one process share a repository's snapshot, which lives for a
-	// quarter of a second. Outlive the one that an earlier server left.
-	time.Sleep(300 * time.Millisecond)
 	return startPortalWith(t, func(ctx context.Context, out io.Writer) error {
 		return portal.Serve(ctx, repoRoot, 0, "", out)
 	})

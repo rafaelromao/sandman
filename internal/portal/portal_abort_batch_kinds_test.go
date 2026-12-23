@@ -102,20 +102,19 @@ func startAbortCommandServer(t *testing.T, sockPath string, spy *abortSpy) {
 	})
 }
 
-// stubPortalPeerPIDForAbort replaces portalPeerPID with a stub that
-// returns a fake PID for the expected resolved per-run socket. The
-// stub fails the test if the abort handler resolves to a different
-// socket path, which is the regression that the slice is locking
-// down.
-func stubPortalPeerPIDForAbort(t *testing.T, expectedSock string) {
+// expectAbortSocket makes the server see a fake PID behind the expected
+// resolved per-run socket. The test fails if the abort handler resolves
+// to a different socket path, which is the regression that the slice is
+// locking down.
+func expectAbortSocket(t *testing.T, expectedSock string) func(*portalServer) {
 	t.Helper()
-	prev := portalPeerPID
-	t.Cleanup(func() { portalPeerPID = prev })
-	portalPeerPID = func(sockPath string) (int, error) {
-		if sockPath != expectedSock {
-			t.Fatalf("expected resolved per-run socket %q, got %q", expectedSock, sockPath)
+	return func(s *portalServer) {
+		s.peerPID = func(sockPath string) (int, error) {
+			if sockPath != expectedSock {
+				t.Fatalf("expected resolved per-run socket %q, got %q", expectedSock, sockPath)
+			}
+			return 12345, nil
 		}
-		return 12345, nil
 	}
 }
 
@@ -296,13 +295,8 @@ func TestPortal_AbortEndpoint_SingleIssueRunRow_ResolvesPerRunSocket(t *testing.
 	perRunSock := filepath.Join(repoRoot, ".sandman", "batches", batchKey, "runs", perRowID, "run.sock")
 	spy := &abortSpy{}
 	startAbortCommandServer(t, perRunSock, spy)
-	stubPortalPeerPIDForAbort(t, perRunSock)
 
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
-
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup, expectAbortSocket(t, perRunSock)))
 
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"`+perRowID+`","issue":42}`))
 	if err != nil {
@@ -361,13 +355,8 @@ func TestPortal_AbortEndpoint_ContinueReviewRow_ResolvesPerRunSocket(t *testing.
 	perRunSock := filepath.Join(repoRoot, ".sandman", "batches", batchKey, "runs", perRowID, "run.sock")
 	spy := &abortSpy{}
 	startAbortCommandServer(t, perRunSock, spy)
-	stubPortalPeerPIDForAbort(t, perRunSock)
 
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
-
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup, expectAbortSocket(t, perRunSock)))
 
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"`+perRowID+`","issue":42}`))
 	if err != nil {
@@ -437,13 +426,8 @@ func TestPortal_AbortEndpoint_ContinueIssueRunRow_ResolvesPerRunSocket(t *testin
 	perRunSock := filepath.Join(repoRoot, ".sandman", "batches", batchDirName, "runs", perRowID, "run.sock")
 	spy := &abortSpy{}
 	startAbortCommandServer(t, perRunSock, spy)
-	stubPortalPeerPIDForAbort(t, perRunSock)
 
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
-
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup, expectAbortSocket(t, perRunSock)))
 
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"`+perRowID+`","issue":42}`))
 	if err != nil {
@@ -544,13 +528,8 @@ func testAbortNonCanonicalRowOnLongPath(t *testing.T, olderRelease bool) {
 		})
 	}}
 	startAbortCommandServer(t, perRunSock, spy)
-	stubPortalPeerPIDForAbort(t, perRunSock)
 
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
-
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup, expectAbortSocket(t, perRunSock)))
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"`+targetRunID+`","issue":43}`))
 	if err != nil {
 		t.Fatal(err)
@@ -627,13 +606,10 @@ func TestAbortPortalRun_OrphanReviewRow_ResolvesPerRunSocket(t *testing.T) {
 	perRunSock := filepath.Join(repoRoot, ".sandman", "batches", batchKey, "runs", batchKey, "run.sock")
 	spy := &abortSpy{}
 	startAbortCommandServer(t, perRunSock, spy)
-	stubPortalPeerPIDForAbort(t, perRunSock)
 
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
-
-	if err := abortPortalRun(context.Background(), repoRoot, batchKey, 0); err != nil {
+	server := newPortalServer(repoRoot, DefaultHost)
+	expectAbortSocket(t, perRunSock)(server)
+	if err := server.abortPortalRun(context.Background(), batchKey, 0); err != nil {
 		t.Fatalf("abort portal run for orphan review: %v", err)
 	}
 

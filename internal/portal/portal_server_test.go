@@ -105,7 +105,7 @@ func TestPortal_IgnoresNonSocketRunFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	instances, err := discoverPortalInstances(repoRoot)
+	instances, err := discoverPortalInstances(repoRoot, daemon.IsRunActive)
 	if err != nil {
 		t.Fatalf("discover instances: %v", err)
 	}
@@ -137,11 +137,7 @@ func TestPortal_IgnoresStaleSocketRunFiles(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	instances, err := discoverPortalInstances(repoRoot)
+	instances, err := discoverPortalInstances(repoRoot, func(string) bool { return false })
 	if err != nil {
 		t.Fatalf("discover instances: %v", err)
 	}
@@ -182,11 +178,7 @@ func TestPortal_RunsAPI_OmitsRowsForFinishedBatchWithDeadSocket(t *testing.T) {
 		t.Fatalf("write manifest: %v", err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	handler := newPortalHandler(repoRoot)
+	handler := newPortalHandler(repoRoot, withRunsLive(false))
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 
@@ -695,12 +687,7 @@ func TestPortal_AbortRunEndpointAbortsActiveRunAndRefreshesStatus(t *testing.T) 
 		{Type: "run.started", Timestamp: startedAt, RunID: "run-42-1", Issue: 42, Payload: map[string]any{"branch": "42-fix"}},
 	})
 
-	prevAbort := portalRunAborter
-	t.Cleanup(func() { portalRunAborter = prevAbort })
-	portalRunAborter = func(ctx context.Context, repoRootArg, runKey string, issueNumber int) error {
-		if repoRootArg != repoRoot {
-			t.Fatalf("expected repo root %q, got %q", repoRoot, repoRootArg)
-		}
+	abortRun := func(ctx context.Context, runKey string, issueNumber int) error {
 		if runKey != "run-42-1" {
 			t.Fatalf("expected run key run-42-1, got %q", runKey)
 		}
@@ -713,7 +700,7 @@ func TestPortal_AbortRunEndpointAbortsActiveRunAndRefreshesStatus(t *testing.T) 
 		return os.RemoveAll(runDir)
 	}
 
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withAborter(abortRun)))
 	defer server.Close()
 
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"run-42-1","issue":42}`))
@@ -789,11 +776,8 @@ func TestAbortPortalRunSendsAbortRequestAndReturnsSuccess(t *testing.T) {
 		{Type: "run.started", Timestamp: startedAt, RunID: "run-42-1", Issue: 42, Payload: map[string]any{"branch": "42-fix"}},
 	})
 
-	prevPeerPID := portalPeerPID
-	t.Cleanup(func() {
-		portalPeerPID = prevPeerPID
-	})
-	portalPeerPID = func(sockPath string) (int, error) {
+	server := newPortalServer(repoRoot, DefaultHost)
+	server.peerPID = func(sockPath string) (int, error) {
 		if sockPath != abortSock {
 			t.Fatalf("expected socket %q, got %q", abortSock, sockPath)
 		}
@@ -830,7 +814,7 @@ func TestAbortPortalRunSendsAbortRequestAndReturnsSuccess(t *testing.T) {
 		}
 	}()
 
-	if err := abortPortalRun(context.Background(), repoRoot, "run-42-1", 42); err != nil {
+	if err := server.abortPortalRun(context.Background(), "run-42-1", 42); err != nil {
 		t.Fatalf("abort portal run: %v", err)
 	}
 
@@ -848,7 +832,7 @@ func TestAbortPortalRun_ReturnsHTTPStatusCodes(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		err := abortPortalRun(context.Background(), repoRoot, "run-42-1", 42)
+		err := newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), "run-42-1", 42)
 		var abortErr *portalAbortError
 		if !errors.As(err, &abortErr) {
 			t.Fatalf("expected portalAbortError, got %v", err)
@@ -899,7 +883,7 @@ func TestAbortPortalRun_ReturnsHTTPStatusCodes(t *testing.T) {
 			{Type: "run.started", Timestamp: time.Now(), RunID: runID, Issue: 42, Payload: map[string]any{"branch": "42-fix"}},
 		})
 
-		err = abortPortalRun(context.Background(), repoRoot, runID, 42)
+		err = newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), runID, 42)
 		var abortErr *portalAbortError
 		if !errors.As(err, &abortErr) {
 			t.Fatalf("expected portalAbortError, got %v", err)
@@ -918,13 +902,11 @@ func TestAbortPortalRun_ReturnsHTTPStatusCodes(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		prevAbort := portalRunAborter
-		t.Cleanup(func() { portalRunAborter = prevAbort })
-		portalRunAborter = func(context.Context, string, string, int) error {
+		abortRun := func(context.Context, string, int) error {
 			return &portalAbortError{status: http.StatusConflict, message: "batch: no such issue"}
 		}
 
-		server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+		server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withAborter(abortRun)))
 		defer server.Close()
 
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"run-42-1","issue":9999}`))
@@ -949,13 +931,11 @@ func TestAbortPortalRun_ReturnsHTTPStatusCodes(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		prevAbort := portalRunAborter
-		t.Cleanup(func() { portalRunAborter = prevAbort })
-		portalRunAborter = func(context.Context, string, string, int) error {
+		abortRun := func(context.Context, string, int) error {
 			return &portalAbortError{status: http.StatusBadGateway, message: "daemon silent"}
 		}
 
-		server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+		server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withAborter(abortRun)))
 		defer server.Close()
 
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/runs/abort", strings.NewReader(`{"runKey":"run-42-1","issue":42}`))
@@ -1006,7 +986,7 @@ func TestAbortPortalRun_RejectsRunFromFinishedBatch(t *testing.T) {
 		{Type: "run.started", Timestamp: startedAt, RunID: "run-42-1", Issue: 42, Payload: map[string]any{"branch": "42-fix"}},
 	})
 
-	err = abortPortalRun(context.Background(), repoRoot, "run-42-1", 42)
+	err = newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), "run-42-1", 42)
 	var abortErr *portalAbortError
 	if !errors.As(err, &abortErr) {
 		t.Fatalf("expected portalAbortError, got %v", err)
@@ -1055,7 +1035,7 @@ func TestAbortPortalRun_QueuedRunEmitsRunAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = abortPortalRun(context.Background(), repoRoot, batchKey, 42)
+	err = newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), batchKey, 42)
 	if err != nil {
 		t.Fatalf("abort queued run: %v", err)
 	}
@@ -1122,7 +1102,7 @@ func TestAbortPortalRun_BlockedRunEmitsRunAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = abortPortalRun(context.Background(), repoRoot, batchKey, 42)
+	err = newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), batchKey, 42)
 	if err != nil {
 		t.Fatalf("abort blocked run: %v", err)
 	}
@@ -1180,10 +1160,7 @@ func TestPortal_QueuedOnlyRowHasActiveKindSoAbortRenders(t *testing.T) {
 		{Type: "run.queued", Timestamp: batchStartedAt.Add(1 * time.Minute), RunID: "queued-run-42", Issue: 42, Payload: map[string]any{"branch": "42-fix", "blocked_by": []int{99}, "initial_admission": true}},
 	})
 
-	prev := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prev })
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	defer server.Close()
 
 	runs := readPortalRuns(t, server.URL)
@@ -2025,13 +2002,11 @@ func TestPortal_AbortRejectsOversizedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prevAbort := portalRunAborter
-	t.Cleanup(func() { portalRunAborter = prevAbort })
-	portalRunAborter = func(context.Context, string, string, int) error {
+	abortRun := func(context.Context, string, int) error {
 		return nil
 	}
 
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withAborter(abortRun)))
 	defer server.Close()
 
 	oversized := strings.Repeat("a", 2*1024*1024)
@@ -2057,8 +2032,7 @@ func TestPortal_HTTPServerHasReadWriteIdleTimeouts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := newPortalHTTPServer(repoRoot, DefaultHost)
-	waitForPortalHandler(t, server.Handler)
+	server := newPortalServer(repoRoot, DefaultHost).httpServer()
 	if server.ReadTimeout == 0 {
 		t.Fatal("expected ReadTimeout to be set on portal http.Server, got zero")
 	}
@@ -2302,6 +2276,35 @@ type portalHTTPServer struct {
 	Close func()
 }
 
+// newPortalHandler returns a server whose startup recovery has begun, as serve
+// leaves it. The options change the server first.
+func newPortalHandler(repoRoot string, options ...func(*portalServer)) *portalServer {
+	s := newPortalServer(repoRoot, DefaultHost)
+	for _, option := range options {
+		option(s)
+	}
+	s.startStaleCleaner()
+	return s
+}
+
+// withRunsLive makes every batch's daemon answer the server, or none.
+func withRunsLive(live bool) func(*portalServer) {
+	return func(s *portalServer) { s.runIsLive = func(string) bool { return live } }
+}
+
+// withoutStaleCleanup keeps the startup recovery away from the test's event log.
+func withoutStaleCleanup(s *portalServer) {
+	s.cleanStaleRuns = func() error { return nil }
+}
+
+func withAborter(abortRun func(context.Context, string, int) error) func(*portalServer) {
+	return func(s *portalServer) { s.abortRun = abortRun }
+}
+
+func withArchiver(archiveRow func(entryID, runID string) error) func(*portalServer) {
+	return func(s *portalServer) { s.archiveRow = archiveRow }
+}
+
 func startPortalHTTPServer(t *testing.T, handler http.Handler) *portalHTTPServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -2314,8 +2317,8 @@ func startPortalHTTPServer(t *testing.T, handler http.Handler) *portalHTTPServer
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(ctx)
-		if waiter, ok := handler.(interface{ waitForStaleCleanup() }); ok {
-			waiter.waitForStaleCleanup()
+		if server, ok := handler.(*portalServer); ok {
+			server.waitForStaleCleanup()
 		}
 	}
 	t.Cleanup(closeFn)
@@ -2578,11 +2581,7 @@ func TestPortal_Compute_LiveBatchTerminalRowsAreCompleted(t *testing.T) {
 				{Type: tc.eventType, Timestamp: terminalAt, RunID: "live-1-42", Issue: 42, Payload: map[string]any{"status": tc.status, "branch": "42-fix"}},
 			})
 
-			prev := portalStaleCleaner
-			portalStaleCleaner = func(string) error { return nil }
-			t.Cleanup(func() { portalStaleCleaner = prev })
-
-			server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+			server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 			runs := readPortalRuns(t, server.URL)
 			if len(runs) != 1 {
 				t.Fatalf("expected 1 run, got %d: %#v", len(runs), runs)
@@ -2674,10 +2673,7 @@ func TestPortal_BatchWithBlockedIssue_ShowsOneRow(t *testing.T) {
 		{Type: "run.blocked", Timestamp: batchStartedAt.Add(2 * time.Minute), RunID: "blocked-run-42", Issue: 42, Payload: map[string]any{"blocked_by": []int{99}}},
 	})
 
-	prev := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prev })
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	defer server.Close()
 
 	runs := readPortalRuns(t, server.URL)
@@ -2724,10 +2720,7 @@ func TestPortal_BatchWithMixedBlockedAndQueued_ShowsBlockedAndQueuedSeparately(t
 		{Type: "run.blocked", Timestamp: batchStartedAt.Add(2 * time.Minute), RunID: "blocked-run-42", Issue: 42, Payload: map[string]any{"blocked_by": []int{99}}},
 	})
 
-	prev := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prev })
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	defer server.Close()
 
 	runs := readPortalRuns(t, server.URL)
@@ -3296,9 +3289,7 @@ func TestPortal_StaleCleanerRunsOnceOnStartupAndNotOnPoll(t *testing.T) {
 	release := make(chan struct{})
 	finished := make(chan struct{})
 	var calls atomic.Int64
-	prev := portalStaleCleaner
-	t.Cleanup(func() { portalStaleCleaner = prev })
-	portalStaleCleaner = func(string) error {
+	cleanStaleRuns := func() error {
 		calls.Add(1)
 		select {
 		case <-started:
@@ -3310,7 +3301,7 @@ func TestPortal_StaleCleanerRunsOnceOnStartupAndNotOnPoll(t *testing.T) {
 		return nil
 	}
 
-	handler := newPortalHandler(repoRoot)
+	handler := newPortalHandler(repoRoot, func(s *portalServer) { s.cleanStaleRuns = cleanStaleRuns })
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 
@@ -3351,15 +3342,13 @@ func TestPortal_StaleCleanerErrorDoesNotBlockServing(t *testing.T) {
 
 	release := make(chan struct{})
 	finished := make(chan struct{})
-	prev := portalStaleCleaner
-	t.Cleanup(func() { portalStaleCleaner = prev })
-	portalStaleCleaner = func(string) error {
+	cleanStaleRuns := func() error {
 		<-release
 		close(finished)
 		return errors.New("boom")
 	}
 
-	handler := newPortalHandler(repoRoot)
+	handler := newPortalHandler(repoRoot, func(s *portalServer) { s.cleanStaleRuns = cleanStaleRuns })
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 
@@ -3403,9 +3392,6 @@ func TestPortal_StaleCleanerRecoversDeadBatchBeforeFirstPoll(t *testing.T) {
 	writePortalLog(t, filepath.Join(repoRoot, ".sandman", "events.jsonl"), []events.Event{
 		{Type: "run.started", RunID: "run-42-dead", Issue: 42, Timestamp: started, Payload: map[string]any{"branch": "42-fix"}},
 	})
-
-	prev := portalStaleCleaner
-	t.Cleanup(func() { portalStaleCleaner = prev })
 
 	handler := newPortalHandler(repoRoot)
 	server := startPortalHTTPServer(t, handler)
@@ -3639,7 +3625,7 @@ func TestPortal_RunsSummary(t *testing.T) {
 	}
 
 	writePortalLog(t, layout.EventsLogPath, []events.Event{{Type: "run.note", Timestamp: finishedAt.Add(1 * time.Minute), RunID: runID, Issue: 42, Payload: map[string]any{"note": "summary-noop"}}})
-	getPortalRunsIndex(repoRoot).Invalidate()
+	handler.runsIndex.Invalidate()
 
 	reqNoop, err := http.NewRequest(http.MethodGet, server.URL+"/api/runs?summary=1", nil)
 	if err != nil {
@@ -3672,7 +3658,7 @@ func TestPortal_RunsSummary(t *testing.T) {
 		{Type: "run.finished", Timestamp: finishedAt, RunID: runID, Issue: 42, Payload: map[string]any{"status": "success", "branch": "42-fix"}},
 		{Type: "run.started", Timestamp: finishedAt.Add(1 * time.Minute), RunID: "run-99-1234567891", Issue: 99, Payload: map[string]any{"branch": "99-fix"}},
 	})
-	getPortalRunsIndex(repoRoot).Invalidate()
+	handler.runsIndex.Invalidate()
 
 	reqChanged, err := http.NewRequest(http.MethodGet, server.URL+"/api/runs?summary=1", nil)
 	if err != nil {
@@ -3867,15 +3853,8 @@ func TestPortal_RunsRunKey(t *testing.T) {
 
 func TestPortal_RunsRunKey_ReportsSnapshotFailuresAsInternalServerError(t *testing.T) {
 	repoRoot := t.TempDir()
-	handler := &portalHandler{
-		repoRoot: repoRoot,
-		runsIndex: &portalRunsIndex{
-			repoRoot:     repoRoot,
-			eventLogPath: repoRoot,
-			view:         &portalRunsView{},
-		},
-		staleCleaner: portalStaleCleaner,
-	}
+	handler := newPortalServer(repoRoot, DefaultHost)
+	handler.runsIndex.eventLogPath = repoRoot
 
 	req, err := http.NewRequest(http.MethodGet, "/api/runs?runKey=run-missing", nil)
 	if err != nil {
@@ -4365,21 +4344,14 @@ func seedMixedActiveBatchIndex(t *testing.T, repoRoot, runName string, issues []
 // from issue #1659 must make the 3 queued rows render correctly.
 func TestPortal_ActiveMixedBatch_AllIssuesRenderedAcrossStatuses(t *testing.T) {
 	// shortTempDir keeps the unix batch.sock path well below the
-	// 108-byte sun_path limit on macOS/Linux. portalRunsIndexes is a
-	// package-level sync.Map keyed by repoRoot; collisions across
-	// tests would serve stale snapshots, so clear the entry for this
-	// isolated dir before constructing the handler.
+	// 108-byte sun_path limit on macOS/Linux.
 	repoRoot := testenv.MkdirShort(t, "sm-")
-	portalRunsIndexes.Delete(repoRoot)
 
 	// The portal handler spawns a stale-run cleaner on startup that
 	// emits run.aborted for any queued-but-not-started event in the
 	// log, corrupting the test's queued-event input. Disable it for
 	// the duration of the test, matching the override pattern used by
 	// TestPortal_AbortEndpoint_* in portal_abort_batch_kinds_test.go.
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
 
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -4419,7 +4391,7 @@ func TestPortal_ActiveMixedBatch_AllIssuesRenderedAcrossStatuses(t *testing.T) {
 	logPath := filepath.Join(repoRoot, ".sandman", "events.jsonl")
 	writePortalLog(t, logPath, ev)
 
-	handler := newPortalHandler(repoRoot)
+	handler := newPortalHandler(repoRoot, withoutStaleCleanup)
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 

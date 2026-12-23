@@ -269,6 +269,9 @@ type portalRunsView struct {
 	manifestCache map[string]portalManifestCacheEntry
 	sessionCache  map[string]portalSessionCacheEntry
 	now           func() time.Time
+	// runIsLive reports whether a batch's daemon still answers; nil means
+	// daemon.IsRunActive.
+	runIsLive func(batchDir string) bool
 }
 
 type portalSessionCacheEntry struct {
@@ -1451,7 +1454,11 @@ func (v *portalRunsView) dedupRunGroup(runs []portalRun) []portalRun {
 }
 
 func (v *portalRunsView) discoverActiveRuns(repoRoot string, eventsByRun map[string][]portalEvent) ([]portalActiveRun, error) {
-	instances, err := discoverPortalInstances(repoRoot)
+	isLive := v.runIsLive
+	if isLive == nil {
+		isLive = daemon.IsRunActive
+	}
+	instances, err := discoverPortalInstances(repoRoot, isLive)
 	if err != nil {
 		return nil, err
 	}

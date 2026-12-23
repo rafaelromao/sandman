@@ -2,6 +2,8 @@ package portal
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,7 +22,7 @@ func TestPortalRunsIndex_InitializesWithEventsLogPath(t *testing.T) {
 	layout := paths.NewLayout(nil, repoRoot)
 	expectedPath := layout.EventsLogPath
 
-	idx := getPortalRunsIndex(repoRoot)
+	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
 
 	if idx.eventLogPath != expectedPath {
 		t.Fatalf("expected eventLogPath %q, got %q", expectedPath, idx.eventLogPath)
@@ -40,7 +42,7 @@ func TestPortalRunsIndex_ReadEvents_AppendsJSONLTail(t *testing.T) {
 	firstTS := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 	writePortalLog(t, logPath, []events.Event{{Type: "run.started", Timestamp: firstTS, RunID: "260618113825-abcd-42", Issue: 42, Payload: map[string]any{"branch": "42-fix"}}})
 
-	idx := getPortalRunsIndex(repoRoot)
+	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
 	first, err := idx.readEvents()
 	if err != nil {
 		t.Fatalf("readEvents first: %v", err)
@@ -124,7 +126,7 @@ func TestPortalRunsIndex_SnapshotRecomputesAfterAwaitedRunFinishes(t *testing.T)
 		}},
 	})
 
-	idx := getPortalRunsIndex(repoRoot)
+	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
 	initial, err := idx.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("initial snapshot: %v", err)
@@ -132,10 +134,7 @@ func TestPortalRunsIndex_SnapshotRecomputesAfterAwaitedRunFinishes(t *testing.T)
 	if len(initial) != 1 || initial[0].Status != "waiting" || initial[0].FinishedAt != nil {
 		t.Fatalf("initial snapshot = %#v, want one waiting active row", initial)
 	}
-	previousStaleCleaner := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = previousStaleCleaner })
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	initialAPI := readPortalRuns(t, server.URL)
 	if len(initialAPI) != 1 || initialAPI[0].Status != "waiting" {
 		t.Fatalf("initial /api/runs = %#v, want one waiting row", initialAPI)
@@ -237,23 +236,24 @@ func TestPortalRunsIndex_SummaryRecomputesAfterAwaitedRunFinishes(t *testing.T) 
 	}
 }
 
-func TestPortalRunForKey_UsesSharedRunsIndex(t *testing.T) {
+func TestAbortPortalRun_LooksTheRunUpInTheServersIndex(t *testing.T) {
 	repoRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	idx := getPortalRunsIndex(repoRoot)
+	server := newPortalServer(repoRoot, DefaultHost)
+	idx := server.runsIndex
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
 	idx.snapshotCache = []portalRun{{Key: "260618113825-abcd-1", RunID: "260618113825-abcd-1", Kind: "completed", Status: "success", IssueLabel: "#1"}}
 	idx.mu.Unlock()
 
-	run, err := portalRunForKey(repoRoot, "260618113825-abcd-1")
-	if err != nil {
-		t.Fatalf("portalRunForKey: %v", err)
-	}
-	if run.Key != "260618113825-abcd-1" || run.RunID != "260618113825-abcd-1" {
-		t.Fatalf("unexpected run from shared index: %#v", run)
+	// Only the snapshot knows the run, so an abort that read the repository
+	// again would answer 404.
+	err := server.abortPortalRun(context.Background(), "260618113825-abcd-1", 1)
+	var abortErr *portalAbortError
+	if !errors.As(err, &abortErr) || abortErr.status != http.StatusConflict {
+		t.Fatalf("abort of a finished run = %v, want a conflict for the run in the snapshot", err)
 	}
 }
 
@@ -262,14 +262,14 @@ func TestPortalHandler_RunsServesSharedRunsIndexSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	idx := getPortalRunsIndex(repoRoot)
+	handler := newPortalHandler(repoRoot)
+	idx := handler.runsIndex
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
 	snapshotRun := fixtureRunID("99")
 	idx.snapshotCache = []portalRun{{Key: snapshotRun, RunID: snapshotRun, Kind: "completed", Status: "success", IssueLabel: "#99"}}
 	idx.mu.Unlock()
 
-	handler := newPortalHandler(repoRoot)
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 

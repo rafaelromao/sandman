@@ -16,9 +16,9 @@ import (
 	"github.com/rafaelromao/sandman/internal/runid"
 )
 
-func newPortalArchiveHandlerForTest(t *testing.T, repoRoot string) http.Handler {
+func newPortalArchiveHandlerForTest(t *testing.T, repoRoot string, options ...func(*portalServer)) http.Handler {
 	t.Helper()
-	return newPortalHandler(repoRoot)
+	return newPortalHandler(repoRoot, options...)
 }
 
 // recordFinishedRuns appends a successful end for each run to the event log.
@@ -149,11 +149,7 @@ func TestPortal_ArchiveEndpointMovesCompletedRunToArchiveDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), runID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), runID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
 	}
@@ -220,18 +216,12 @@ func TestPortal_ArchiveEndpoint_RejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return true }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	originalArchiver := portalRunArchiver
-	portalRunArchiver = func(string, string, string) error {
+	archiveRow := func(string, string) error {
 		t.Fatalf("archiver must not be called for an active run")
 		return nil
 	}
-	t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), runID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(true), withArchiver(archiveRow)), runID)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 for active run, got %d: %s", resp.StatusCode, body)
 	}
@@ -296,18 +286,12 @@ func TestPortal_ArchiveEndpoint_RejectsAlreadyArchivedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	originalArchiver := portalRunArchiver
-	portalRunArchiver = func(string, string, string) error {
+	archiveRow := func(string, string) error {
 		t.Fatalf("archiver must not be called when archive already exists")
 		return nil
 	}
-	t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), runID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false), withArchiver(archiveRow)), runID)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 for already-archived run, got %d: %s", resp.StatusCode, body)
 	}
@@ -342,14 +326,12 @@ func TestPortal_ArchiveEndpoint_Returns404ForMissingRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalArchiver := portalRunArchiver
-	portalRunArchiver = func(string, string, string) error {
+	archiveRow := func(string, string) error {
 		t.Fatalf("archiver must not be called for a missing run")
 		return nil
 	}
-	t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), "260618113825-abcd-archive-missing")
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withArchiver(archiveRow)), "260618113825-abcd-archive-missing")
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing run, got %d: %s", resp.StatusCode, body)
 	}
@@ -364,15 +346,13 @@ func TestPortal_ArchiveEndpoint_ValidatesRunID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalArchiver := portalRunArchiver
-	portalRunArchiver = func(string, string, string) error {
+	archiveRow := func(string, string) error {
 		t.Fatalf("archiver must not be called with empty runId")
 		return nil
 	}
-	t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
 	for _, rawBody := range []string{`{"runId":""}`, `{"runId":"   "}`, `{}`} {
-		resp, body := postPortalArchiveRaw(t, newPortalArchiveHandlerForTest(t, repoRoot), rawBody)
+		resp, body := postPortalArchiveRaw(t, newPortalArchiveHandlerForTest(t, repoRoot, withArchiver(archiveRow)), rawBody)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 for body %q, got %d: %s", rawBody, resp.StatusCode, body)
 		}
@@ -445,11 +425,7 @@ func TestPortal_ArchiveEndpoint_SurfaceArchivedFlagInRunsAPI(t *testing.T) {
 		{Type: "run.finished", Timestamp: started.Add(time.Minute), RunID: runID, Issue: 42, Payload: map[string]any{"status": "success", "branch": "42-fix"}},
 	})
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	server := startPortalHTTPServer(t, newPortalArchiveHandlerForTest(t, repoRoot))
+	server := startPortalHTTPServer(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)))
 
 	before := readPortalRuns(t, server.URL)
 	var found *portalRun
@@ -576,11 +552,7 @@ func TestPortal_ArchiveEndpoint_EndToEndRealRunIDToDirName(t *testing.T) {
 		{Type: "run.finished", Timestamp: started.Add(time.Minute), RunID: perRowID, Issue: 42, Payload: map[string]any{"status": "success", "branch": "42-fix"}},
 	})
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 	}
@@ -680,11 +652,7 @@ func TestPortal_ArchiveEndpoint_ResolvesPerRowRunIDToBatchEntryID(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 	}
@@ -793,11 +761,7 @@ func TestPortal_ArchiveEndpoint_MultiIssuePerRowIDsResolveToSameEntry(t *testing
 				t.Fatal(err)
 			}
 
-			originalProbe := portalRunLivenessProbe
-			portalRunLivenessProbe = func(string) bool { return false }
-			t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-			resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+			resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 			}
@@ -893,11 +857,7 @@ func TestPortal_ArchiveEndpoint_ContinueReview(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 	}
@@ -977,11 +937,7 @@ func TestPortal_ArchiveEndpoint_OrphanReview(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 	}
@@ -1050,11 +1006,7 @@ func TestPortal_ArchiveEndpoint_SingleIssueRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
 	}
@@ -1111,11 +1063,7 @@ func TestPortal_ArchiveEndpoint_ContinueIssueRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
 	}
@@ -1192,11 +1140,7 @@ func TestPortal_ArchiveEndpoint_PromptOnlyRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), perRowID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for per-row id %q, got %d: %s", perRowID, resp.StatusCode, body)
 	}
@@ -1230,14 +1174,12 @@ func TestPortal_ArchiveEndpoint_PerRowIDPreservesErrorStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		originalArchiver := portalRunArchiver
-		portalRunArchiver = func(string, string, string) error {
+		archiveRow := func(string, string) error {
 			t.Fatalf("archiver must not be called for a missing run")
 			return nil
 		}
-		t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withArchiver(archiveRow)), perRowID)
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("expected 404, got %d: %s", resp.StatusCode, body)
 		}
@@ -1289,18 +1231,12 @@ func TestPortal_ArchiveEndpoint_PerRowIDPreservesErrorStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		originalProbe := portalRunLivenessProbe
-		portalRunLivenessProbe = func(string) bool { return true }
-		t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-		originalArchiver := portalRunArchiver
-		portalRunArchiver = func(string, string, string) error {
+		archiveRow := func(string, string) error {
 			t.Fatalf("archiver must not be called for an active run")
 			return nil
 		}
-		t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(true), withArchiver(archiveRow)), perRowID)
 		if resp.StatusCode != http.StatusConflict {
 			t.Fatalf("expected 409 for active run, got %d: %s", resp.StatusCode, body)
 		}
@@ -1369,18 +1305,12 @@ func TestPortal_ArchiveEndpoint_PerRowIDPreservesErrorStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		originalProbe := portalRunLivenessProbe
-		portalRunLivenessProbe = func(string) bool { return false }
-		t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-		originalArchiver := portalRunArchiver
-		portalRunArchiver = func(string, string, string) error {
+		archiveRow := func(string, string) error {
 			t.Fatalf("archiver must not be called when archive already exists")
 			return nil
 		}
-		t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false), withArchiver(archiveRow)), perRowID)
 		if resp.StatusCode != http.StatusConflict {
 			t.Fatalf("expected 409 for already-archived run, got %d: %s", resp.StatusCode, body)
 		}
@@ -1447,17 +1377,11 @@ func TestPortal_ArchiveEndpoint_PerRowIDPreservesErrorStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		originalProbe := portalRunLivenessProbe
-		portalRunLivenessProbe = func(string) bool { return false }
-		t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-		originalArchiver := portalRunArchiver
-		portalRunArchiver = func(string, string, string) error {
+		archiveRow := func(string, string) error {
 			return fmt.Errorf("synthetic archiver failure")
 		}
-		t.Cleanup(func() { portalRunArchiver = originalArchiver })
 
-		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot), perRowID)
+		resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false), withArchiver(archiveRow)), perRowID)
 		if resp.StatusCode != http.StatusInternalServerError {
 			t.Fatalf("expected 500 for archiver failure, got %d: %s", resp.StatusCode, body)
 		}

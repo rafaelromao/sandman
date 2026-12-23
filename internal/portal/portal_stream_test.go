@@ -61,10 +61,7 @@ func TestPortal_RunStream_DefaultsToLegacyPlainLines(t *testing.T) {
 }
 
 func TestPortal_RunStream_EmitsHeartbeatOnIdleSocket(t *testing.T) {
-	original := portalStreamHeartbeat
-	portalStreamHeartbeat = 20 * time.Millisecond
-	t.Cleanup(func() { portalStreamHeartbeat = original })
-	server, _, _, runID := savedPortalStreamHTTPFixture(t, "quiet\n")
+	server, _, _, runID := savedPortalStreamHTTPFixture(t, "quiet\n", func(s *portalServer) { s.streamHeartbeat = 20 * time.Millisecond })
 	resp := getSavedPortalStream(t, server.URL, runID)
 	defer resp.Body.Close()
 	reader := bufio.NewReader(resp.Body)
@@ -124,7 +121,7 @@ func TestPortal_RunStream_FiltersCrossRunBleed(t *testing.T) {
 	}
 }
 
-func savedPortalStreamHTTPFixture(t *testing.T, raw string) (*httptest.Server, string, *events.JSONLLogger, string) {
+func savedPortalStreamHTTPFixture(t *testing.T, raw string, options ...func(*portalServer)) (*httptest.Server, string, *events.JSONLLogger, string) {
 	t.Helper()
 	root := t.TempDir()
 	batchID, runID := "test-batch", "test-batch-42"
@@ -149,10 +146,12 @@ func savedPortalStreamHTTPFixture(t *testing.T, raw string) (*httptest.Server, s
 	if err := logger.Log(events.Event{Type: "run.started", RunID: runID, Issue: 42, Timestamp: time.Now(), Payload: map[string]any{"batch_id": batchID}}); err != nil {
 		t.Fatal(err)
 	}
-	h := &portalHandler{repoRoot: root}
-	server := httptest.NewServer(http.HandlerFunc(h.handleRunStream))
+	s := newPortalServer(root, DefaultHost)
+	for _, option := range options {
+		option(s)
+	}
+	server := httptest.NewServer(http.HandlerFunc(s.handleRunStream))
 	t.Cleanup(server.Close)
-	t.Cleanup(func() { portalRunsIndexes.Delete(root) })
 	return server, path, logger, runID
 }
 

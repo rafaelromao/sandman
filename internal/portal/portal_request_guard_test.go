@@ -27,13 +27,9 @@ func newGuardTestRepo(t *testing.T) string {
 
 // waitForPortalHandler stops the test only after the handler's startup stale
 // cleanup has finished with the repository.
-func waitForPortalHandler(t *testing.T, handler http.Handler) http.Handler {
+func waitForPortalHandler(t *testing.T, handler *portalServer) http.Handler {
 	t.Helper()
-	t.Cleanup(func() {
-		if waiter, ok := handler.(interface{ waitForStaleCleanup() }); ok {
-			waiter.waitForStaleCleanup()
-		}
-	})
+	t.Cleanup(handler.waitForStaleCleanup)
 	return handler
 }
 
@@ -127,29 +123,27 @@ func TestPortalHTTPServer_AcceptsTheConfiguredHost(t *testing.T) {
 		{"127.0.0.1", "192.168.1.10:5000", http.StatusForbidden},
 	}
 	for _, tc := range cases {
-		handler := waitForPortalHandler(t, newPortalHTTPServer(repoRoot, tc.bindHost).Handler)
+		handler := newPortalServer(repoRoot, tc.bindHost).httpServer().Handler
 		if resp := servePortalRequest(handler, http.MethodGet, tc.host, "/api/runs", nil, ""); resp.Code != tc.want {
 			t.Errorf("--host %q, Host %q: status %d, want %d; body %q", tc.bindHost, tc.host, resp.Code, tc.want, resp.Body.String())
 		}
 	}
 }
 
-// fakePortalMutations replaces the abort and archive seams for one test and
-// counts how often each is reached.
-func fakePortalMutations(t *testing.T) (aborts, archives *int) {
-	t.Helper()
+// fakePortalMutations returns an option that replaces the abort and archive
+// seams of a server, and counts of how often each is reached.
+func fakePortalMutations() (fake func(*portalServer), aborts, archives *int) {
 	aborts, archives = new(int), new(int)
-	previousAborter, previousArchiver := portalRunAborter, portalRunArchiver
-	portalRunAborter = func(context.Context, string, string, int) error {
-		*aborts++
-		return nil
-	}
-	portalRunArchiver = func(string, string, string) error {
-		*archives++
-		return nil
-	}
-	t.Cleanup(func() { portalRunAborter, portalRunArchiver = previousAborter, previousArchiver })
-	return aborts, archives
+	return func(s *portalServer) {
+		s.abortRun = func(context.Context, string, int) error {
+			*aborts++
+			return nil
+		}
+		s.archiveRow = func(string, string) error {
+			*archives++
+			return nil
+		}
+	}, aborts, archives
 }
 
 func portalJSONError(t *testing.T, resp *httptest.ResponseRecorder) string {
@@ -186,8 +180,8 @@ func TestPortalSameOrigin(t *testing.T) {
 }
 
 func TestPortalMutations_RejectCrossOriginPOST(t *testing.T) {
-	aborts, archives := fakePortalMutations(t)
-	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
+	fake, aborts, archives := fakePortalMutations()
+	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t), fake))
 	requests := []struct{ target, body string }{
 		{"/api/runs/abort", guardAbortBody()},
 		{"/api/runs/archive", guardArchiveBody()},
@@ -212,8 +206,8 @@ func TestPortalMutations_RejectCrossOriginPOST(t *testing.T) {
 }
 
 func TestPortalMutations_RejectWrongContentType(t *testing.T) {
-	aborts, archives := fakePortalMutations(t)
-	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
+	fake, aborts, archives := fakePortalMutations()
+	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t), fake))
 	requests := []struct{ target, body string }{
 		{"/api/runs/abort", guardAbortBody()},
 		{"/api/runs/archive", guardArchiveBody()},
@@ -262,8 +256,8 @@ var portalLegitimateMutationHeaders = map[string]http.Header{
 }
 
 func TestPortalMutations_AcceptSameOriginAndCommandLineAbort(t *testing.T) {
-	aborts, _ := fakePortalMutations(t)
-	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t)))
+	fake, aborts, _ := fakePortalMutations()
+	handler := waitForPortalHandler(t, newPortalHandler(newGuardTestRepo(t), fake))
 	for name, header := range portalLegitimateMutationHeaders {
 		before := *aborts
 		resp := servePortalRequest(handler, http.MethodPost, "127.0.0.1:5000", "/api/runs/abort", header, guardAbortBody())
@@ -318,12 +312,9 @@ func writeArchivableIssueRun(t *testing.T) (string, string) {
 }
 
 func TestPortalMutations_AcceptSameOriginAndCommandLineArchive(t *testing.T) {
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
 	for name, header := range portalLegitimateMutationHeaders {
 		repoRoot, runID := writeArchivableIssueRun(t)
-		handler := waitForPortalHandler(t, newPortalHandler(repoRoot))
+		handler := waitForPortalHandler(t, newPortalHandler(repoRoot, withRunsLive(false)))
 		resp := servePortalRequest(handler, http.MethodPost, "127.0.0.1:5000", "/api/runs/archive", header, `{"runId":"`+runID+`"}`)
 		if resp.Code != http.StatusOK {
 			t.Fatalf("%s archive: status %d, want 200; body %q", name, resp.Code, resp.Body.String())

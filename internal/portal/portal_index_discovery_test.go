@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/batchindex"
+	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
@@ -109,7 +110,7 @@ func TestDiscoverPortalInstances_IndexFirstDiscovery(t *testing.T) {
 	}
 
 	// Call discoverPortalInstances
-	instances, err := discoverPortalInstances(repoRoot)
+	instances, err := discoverPortalInstances(repoRoot, daemon.IsRunActive)
 	if err != nil {
 		t.Fatalf("discoverPortalInstances: %v", err)
 	}
@@ -197,7 +198,7 @@ func TestDiscoverPortalInstances_NoSaveWhenClean(t *testing.T) {
 	modTimeBefore := infoBefore.ModTime()
 
 	// Call discoverPortalInstances — no entries need flipping, so no save
-	if _, err := discoverPortalInstances(repoRoot); err != nil {
+	if _, err := discoverPortalInstances(repoRoot, daemon.IsRunActive); err != nil {
 		t.Fatalf("discoverPortalInstances: %v", err)
 	}
 

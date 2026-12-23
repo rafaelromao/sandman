@@ -109,7 +109,7 @@ func TestPortal_ResolveReviewRunFromCanonicalFolder_Active(t *testing.T) {
 		{Type: "run.started", Timestamp: startedAt, RunID: canonicalRowID, Payload: map[string]any{"review": true, "pr_number": 42, "branch": "review-PR42"}},
 	})
 
-	idx := getPortalRunsIndex(repoRoot)
+	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
 	active, err := idx.view.discoverActiveRuns(repoRoot, map[string][]portalEvent{
 		canonicalRowID: {
 			{Type: "run.started", Timestamp: startedAt, Payload: map[string]any{"review": true, "pr_number": 42, "branch": "review-PR42"}},

@@ -1,3 +1,5 @@
+// Package portal serves the browser view of one repository's runs: a page, the
+// JSON and streaming endpoints behind it, and the abort and archive actions.
 package portal
 
 import (
@@ -14,7 +16,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/batchindex"
@@ -40,33 +41,69 @@ const (
 
 var portalANSISequence = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
-var portalRunAborter = abortPortalRun
-var portalPeerPID = resolvePortalPeerPID
-var portalSignalProcess = signalPortalProcess
+// portalServer serves the Portal of one repository.
+type portalServer struct {
+	repoRoot string
+	// bindHost is the host the Portal listens on (--host). Requests must
+	// name it or a loopback host; the zero value means the loopback default.
+	bindHost  string
+	runsIndex *portalRunsIndex
+	handler   http.Handler
+	staleDone chan struct{}
 
-// portalRunLivenessProbe is a package-level var so tests can substitute it.
-var portalRunLivenessProbe = daemon.IsRunActive
+	// How the server reaches the runs outside it. newPortalServer sets the real
+	// ones; a test replaces them on its own server.
 
-// portalRunArchiver is the per-row archive dispatcher used by the
-// HTTP handler. It receives the resolved batch entry id and the
-// per-row run id and must perform the move + index update. It is a
-// package-level var so tests can substitute a deterministic move
-// without touching the real filesystem. The default implementation
-// resolves the entry via the per-row index, calls daemon.ArchiveRow,
-// and writes the resulting RunRecord into the index's Runs slice.
-var portalRunArchiver = archivePortalRowArchiver
+	// abortRun asks a run's daemon to stop one issue.
+	abortRun func(ctx context.Context, runKey string, issueNumber int) error
+	// peerPID identifies the process that listens on a command socket.
+	peerPID func(sockPath string) (int, error)
+	// runIsLive reports whether a batch's daemon still answers.
+	runIsLive func(batchDir string) bool
+	// archiveRow moves one row of the batch entry to the archive and records the
+	// move in the batches index.
+	archiveRow func(entryID, runID string) error
+	// cleanStaleRuns recovers stale runs once, when the server starts.
+	cleanStaleRuns func() error
+	// recoverStaleRuns is the recovery that cleanStaleRuns performs. It returns
+	// the numbers of recovered runs and of dead directories.
+	recoverStaleRuns func(sandmanDir string, eventsList []events.Event, log events.EventLog) (int, int, error)
+	// streamHeartbeat is the interval between keepalives on an idle log stream.
+	streamHeartbeat time.Duration
+}
 
-// portalStaleCleaner is the function invoked once per portal server
-// startup to recover stale runs and clean up dead directories.
-var portalStaleCleaner = func(repoRoot string) error {
-	layout := paths.NewLayout(&config.Config{}, repoRoot)
+// newPortalServer returns a server for the repository at repoRoot that has not
+// touched it yet: serve starts the recovery of stale runs. Requests may name
+// bindHost (the --host value) besides loopback.
+func newPortalServer(repoRoot, bindHost string) *portalServer {
+	s := &portalServer{
+		repoRoot:         repoRoot,
+		bindHost:         bindHost,
+		peerPID:          resolvePortalPeerPID,
+		runIsLive:        daemon.IsRunActive,
+		recoverStaleRuns: daemon.RecoverStaleRuns,
+		streamHeartbeat:  portalStreamHeartbeat,
+	}
+	s.abortRun = s.abortPortalRun
+	s.archiveRow = s.archivePortalRow
+	s.cleanStaleRuns = s.recoverPortalRuns
+	s.runsIndex = newPortalRunsIndex(repoRoot, &portalRunsView{
+		runIsLive: func(batchDir string) bool { return s.runIsLive(batchDir) },
+	})
+	s.handler = s.routes()
+	return s
+}
+
+// recoverPortalRuns recovers stale runs and logs how many it found.
+func (s *portalServer) recoverPortalRuns() error {
+	layout := paths.NewLayout(&config.Config{}, s.repoRoot)
 	logPath := layout.EventsLogPath
 	logPathLogger := &events.JSONLLogger{Path: logPath}
 	eventsList, err := logPathLogger.Read()
 	if err != nil {
 		return fmt.Errorf("read event log: %w", err)
 	}
-	recovered, deadDirs, err := portalRunCleanStale(layout.SandmanDir, eventsList, logPathLogger)
+	recovered, deadDirs, err := s.recoverStaleRuns(layout.SandmanDir, eventsList, logPathLogger)
 	if err != nil {
 		return err
 	}
@@ -75,9 +112,6 @@ var portalStaleCleaner = func(repoRoot string) error {
 	}
 	return nil
 }
-
-// portalRunCleanStale is a package-level var so tests can substitute it.
-var portalRunCleanStale = daemon.RecoverStaleRuns
 
 type portalInstance struct {
 	Name       string `json:"name"`
@@ -94,6 +128,11 @@ func Serve(ctx context.Context, repoRoot string, port int, host string, out io.W
 	if bindHost == "" {
 		bindHost = DefaultHost
 	}
+	return newPortalServer(repoRoot, bindHost).serve(ctx, port, out)
+}
+
+func (s *portalServer) serve(ctx context.Context, port int, out io.Writer) error {
+	bindHost := s.bindHost
 	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindHost, port))
 	if err != nil {
 		return fmt.Errorf("bind portal on %s:%d: %w", bindHost, port, err)
@@ -110,7 +149,8 @@ func Serve(ctx context.Context, repoRoot string, port int, host string, out io.W
 		return fmt.Errorf("write portal address: %w", err)
 	}
 
-	server := newPortalHTTPServer(repoRoot, bindHost)
+	s.startStaleCleaner()
+	server := s.httpServer()
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- server.Serve(listener)
@@ -121,9 +161,7 @@ func Serve(ctx context.Context, repoRoot string, port int, host string, out io.W
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
-		if waiter, ok := server.Handler.(interface{ waitForStaleCleanup() }); ok {
-			waiter.waitForStaleCleanup()
-		}
+		s.waitForStaleCleanup()
 		err := <-errCh
 		if err == nil || errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -137,14 +175,12 @@ func Serve(ctx context.Context, repoRoot string, port int, host string, out io.W
 	}
 }
 
-// newPortalHTTPServer constructs the hardened HTTP server that backs the
-// portal command for a listener bound to bindHost (the --host value). This
-// factory is the testable seam: tests assert that the timeouts and request
-// checks are configured without having to drive a real connection.
-func newPortalHTTPServer(repoRoot, bindHost string) *http.Server {
-	handler := newPortalHandlerForHost(repoRoot, bindHost)
+// httpServer constructs the hardened HTTP server that backs the portal
+// command. This factory is the testable seam: tests assert that the timeouts
+// and request checks are configured without having to drive a real connection.
+func (s *portalServer) httpServer() *http.Server {
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           s,
 		ReadTimeout:       portalReadHeaderTimeout,
 		ReadHeaderTimeout: portalReadHeaderTimeout,
 		WriteTimeout:      portalWriteTimeout,
@@ -199,8 +235,8 @@ func portalArchiveDir(repoRoot, runID string) string {
 	return filepath.Join(layout.ArchiveDir, runID)
 }
 
-// archivePortalRunHandler performs the per-row terminal-check and
-// destination collision checks, then hands off to portalRunArchiver.
+// archivePortalRun performs the per-row terminal-check and destination
+// collision checks, then hands off to archiveRow.
 // The function returns portalArchiveError values so the HTTP handler
 // can map each failure mode to a specific status code; the archiver
 // itself is only invoked on the happy path.
@@ -214,8 +250,8 @@ func portalArchiveDir(repoRoot, runID string) string {
 // value is the resolved batch id, surfaced in the success response so
 // the portal UI sees the canonical id even when the request body used
 // the per-row form.
-func archivePortalRunHandler(repoRoot, runID string) (string, error) {
-	layout := paths.NewLayout(&config.Config{}, repoRoot)
+func (s *portalServer) archivePortalRun(runID string) (string, error) {
+	layout := paths.NewLayout(&config.Config{}, s.repoRoot)
 
 	idx, err := batchindex.Load(layout.BatchesIndexPath)
 	if err != nil {
@@ -250,11 +286,11 @@ func archivePortalRunHandler(repoRoot, runID string) (string, error) {
 	// exists (legacy state from before the index recorded Runs[]),
 	// surface 409 with the existing path so the operator can inspect
 	// it.
-	relArchive, relErr := filepath.Rel(repoRoot, layout.ArchiveBatch(batch.ID).Run(runID).Dir)
+	relArchive, relErr := filepath.Rel(s.repoRoot, layout.ArchiveBatch(batch.ID).Run(runID).Dir)
 	if relErr != nil {
 		return batch.ID, &portalArchiveError{status: http.StatusInternalServerError, message: relErr.Error()}
 	}
-	if _, err := os.Stat(filepath.Join(repoRoot, relArchive)); err == nil {
+	if _, err := os.Stat(filepath.Join(s.repoRoot, relArchive)); err == nil {
 		return batch.ID, &portalArchiveError{
 			status:  http.StatusConflict,
 			message: fmt.Sprintf("run %q is already archived at %q", runID, relArchive),
@@ -264,7 +300,7 @@ func archivePortalRunHandler(repoRoot, runID string) (string, error) {
 		return batch.ID, &portalArchiveError{status: http.StatusInternalServerError, message: fmt.Sprintf("stat archive target: %v", err)}
 	}
 
-	if err := portalRunArchiver(repoRoot, batch.ID, runID); err != nil {
+	if err := s.archiveRow(batch.ID, runID); err != nil {
 		var archived *daemon.AlreadyArchivedError
 		if errors.As(err, &archived) {
 			return batch.ID, &portalArchiveError{
@@ -282,14 +318,13 @@ func archivePortalRunHandler(repoRoot, runID string) (string, error) {
 	return batch.ID, nil
 }
 
-// archivePortalRowArchiver is the default implementation of
-// portalRunArchiver: it resolves the entry's path, calls
-// daemon.ArchiveRow for the targeted run, and writes the resulting
+// archivePortalRow is the default archiveRow: it resolves the entry's path,
+// calls daemon.ArchiveRow for the targeted run, and writes the resulting
 // RunRecord into the entry's Runs slice. It also appends an active
 // RunRecord for the row if the index has not seen it yet so the
 // record survives crash recovery.
-func archivePortalRowArchiver(repoRoot string, entryID, runID string) error {
-	layout := paths.NewLayout(&config.Config{}, repoRoot)
+func (s *portalServer) archivePortalRow(entryID, runID string) error {
+	layout := paths.NewLayout(&config.Config{}, s.repoRoot)
 	return batchindex.Update(layout.BatchesIndexPath, func(idx *batchindex.Index) error {
 		entry := idx.ResolveBatch(entryID)
 		if entry == nil {
@@ -298,7 +333,7 @@ func archivePortalRowArchiver(repoRoot string, entryID, runID string) error {
 		if idx.RunRecordFor(entryID, runID) == nil {
 			idx.AddRun(entryID, batchindex.RunRecord{RunID: runID, Status: batchindex.RunRecordStatusActive})
 		}
-		rec, err := daemon.ArchiveRow(repoRoot, entry, runID, &events.JSONLLogger{Path: layout.EventsLogPath})
+		rec, err := daemon.ArchiveRow(s.repoRoot, entry, runID, &events.JSONLLogger{Path: layout.EventsLogPath})
 		if err != nil {
 			return err
 		}
@@ -343,14 +378,14 @@ func resolveBatchFromRunIDFastOrScan(idx *batchindex.Index, runID string) *batch
 }
 
 // abortPortalRun sends an abort command to the run's cmd.sock for a single issue row.
-func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber int) error {
-	run, err := portalRunForKey(repoRoot, runKey)
+func (s *portalServer) abortPortalRun(ctx context.Context, runKey string, issueNumber int) error {
+	run, err := s.runsIndex.FindByKey(context.Background(), runKey)
 	if err != nil {
 		return err
 	}
 	if run.SocketPath == "" {
 		if run.Status == "queued" || run.Status == "blocked" {
-			if err := emitRunAbortedForQueuedRun(repoRoot, run, issueNumber); err != nil {
+			if err := emitRunAbortedForQueuedRun(s.repoRoot, run, issueNumber); err != nil {
 				return err
 			}
 			return nil
@@ -404,7 +439,7 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 		return &portalAbortError{status: http.StatusBadGateway, message: fmt.Sprintf("could not connect to the agent daemon for run %q", runKey)}
 	}
 
-	pid, err := portalPeerPID(cmdSock)
+	pid, err := s.peerPID(cmdSock)
 	if err != nil {
 		return &portalAbortError{status: http.StatusBadGateway, message: fmt.Sprintf("could not resolve the active run process for run %q", runKey)}
 	}
@@ -447,10 +482,6 @@ func abortPortalRun(ctx context.Context, repoRoot, runKey string, issueNumber in
 	return nil
 }
 
-func portalRunForKey(repoRoot, runKey string) (portalRun, error) {
-	return getPortalRunsIndex(repoRoot).FindByKey(context.Background(), runKey)
-}
-
 func emitRunAbortedForQueuedRun(repoRoot string, run portalRun, issueNumber int) error {
 	layout := paths.NewLayout(&config.Config{}, repoRoot)
 	logger := &events.JSONLLogger{Path: layout.EventsLogPath}
@@ -471,15 +502,9 @@ func emitRunAbortedForQueuedRun(repoRoot string, run portalRun, issueNumber int)
 	return nil
 }
 
-func signalPortalProcess(pid int, sig syscall.Signal) error {
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	return proc.Signal(sig)
-}
-
-func discoverPortalInstances(repoRoot string) ([]portalInstance, error) {
+// discoverPortalInstances lists the batches of the repository whose daemon
+// isLive reports as answering.
+func discoverPortalInstances(repoRoot string, isLive func(batchDir string) bool) ([]portalInstance, error) {
 	layout := paths.NewLayout(nil, repoRoot)
 
 	idx, err := batchindex.Load(layout.BatchesIndexPath)
@@ -510,7 +535,7 @@ func discoverPortalInstances(repoRoot string) ([]portalInstance, error) {
 		if err != nil || info.IsDir() || info.Mode()&os.ModeSocket == 0 {
 			continue
 		}
-		if !portalRunLivenessProbe(batchDir) {
+		if !isLive(batchDir) {
 			continue
 		}
 		instances = append(instances, portalInstance{Name: entry.ID, Dir: batchDir, SocketPath: sockPath})

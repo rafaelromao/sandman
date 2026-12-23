@@ -458,23 +458,21 @@ func TestPortal_RunFromState_StaysActiveWhenSocketMissing(t *testing.T) {
 }
 
 func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
-	prev := portalRunCleanStale
-	t.Cleanup(func() { portalRunCleanStale = prev })
-
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	t.Run("recovered>0 prints message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
-			return 1, 0, nil
-		}
 		repoRoot := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := portalStaleCleaner(repoRoot); err != nil {
+		server := newPortalServer(repoRoot, DefaultHost)
+		server.recoverStaleRuns = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
+			return 1, 0, nil
+		}
+		if err := server.cleanStaleRuns(); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(buf.String(), "portal: recovered") {
@@ -484,14 +482,15 @@ func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
 
 	t.Run("recovered==0, deadDirs>0 suppresses message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
-			return 0, 1, nil
-		}
 		repoRoot := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := portalStaleCleaner(repoRoot); err != nil {
+		server := newPortalServer(repoRoot, DefaultHost)
+		server.recoverStaleRuns = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
+			return 0, 1, nil
+		}
+		if err := server.cleanStaleRuns(); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(buf.String(), "portal: recovered") {
@@ -501,14 +500,15 @@ func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
 
 	t.Run("both zero suppresses message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
-			return 0, 0, nil
-		}
 		repoRoot := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := portalStaleCleaner(repoRoot); err != nil {
+		server := newPortalServer(repoRoot, DefaultHost)
+		server.recoverStaleRuns = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
+			return 0, 0, nil
+		}
+		if err := server.cleanStaleRuns(); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(buf.String(), "portal: recovered") {
@@ -1856,11 +1856,7 @@ func TestPortal_DiscoverActiveRuns_SkipsDeadSocketFromFinishedBatch(t *testing.T
 		t.Fatalf("write manifest: %v", err)
 	}
 
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return false }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
-
-	active, err := (&portalRunsView{}).discoverActiveRuns(repoRoot, nil)
+	active, err := (&portalRunsView{runIsLive: func(string) bool { return false }}).discoverActiveRuns(repoRoot, nil)
 	if err != nil {
 		t.Fatalf("discoverActiveRuns: %v", err)
 	}

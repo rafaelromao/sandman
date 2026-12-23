@@ -265,9 +265,6 @@ func TestPortalRunsView_ArchivedBatchCountLogDownload(t *testing.T) {
 // runFromState. Both paths must converge on the saved log for the
 // kind=completed row.
 func TestPortalRunsView_CompletedRunLogResolvesFromSavedFile(t *testing.T) {
-	originalProbe := portalRunLivenessProbe
-	portalRunLivenessProbe = func(string) bool { return true }
-	t.Cleanup(func() { portalRunLivenessProbe = originalProbe })
 
 	repoRoot, err := os.MkdirTemp("/tmp", "p")
 	if err != nil {
@@ -354,7 +351,7 @@ func TestPortalRunsView_CompletedRunLogResolvesFromSavedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := newPortalHandler(repoRoot)
+	handler := newPortalHandler(repoRoot, withRunsLive(true))
 	server := startPortalHTTPServer(t, handler)
 	defer server.Close()
 

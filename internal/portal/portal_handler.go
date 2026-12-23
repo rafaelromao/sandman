@@ -29,54 +29,24 @@ func portalPageContentSecurityPolicy(nonce string) string {
 
 var permittedLogPath = regexp.MustCompile(`^batches/[^/]+/runs/[^/]+/run\.log$|^archive/[^/]+/runs/[^/]+/run\.log$`)
 
-type portalHandler struct {
-	repoRoot string
-	// bindHost is the host the Portal listens on (--host). Requests must
-	// name it or a loopback host; the zero value means the loopback default.
-	bindHost     string
-	runsIndex    *portalRunsIndex
-	staleCleaner func(string) error
-	handler      http.Handler
-	staleDone    chan struct{}
-}
-
-// newPortalHandler returns the Portal handler for the default loopback bind.
-func newPortalHandler(repoRoot string) http.Handler {
-	return newPortalHandlerForHost(repoRoot, DefaultHost)
-}
-
-// newPortalHandlerForHost returns the Portal handler for a server bound to
-// bindHost (the --host value), which requests may name besides loopback.
-func newPortalHandlerForHost(repoRoot, bindHost string) http.Handler {
-	h := &portalHandler{
-		repoRoot:     repoRoot,
-		bindHost:     bindHost,
-		runsIndex:    getPortalRunsIndex(repoRoot),
-		staleCleaner: portalStaleCleaner,
-	}
-	h.handler = h.routes()
-	h.startStaleCleaner()
-	return h
-}
-
 // routes returns the Portal's endpoint mux. ServeHTTP checks the Host header
 // before it reaches this mux; the endpoints that change run state also pass
 // through portalMutationGuard.
-func (h *portalHandler) routes() http.Handler {
+func (s *portalServer) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/instances", h.handleInstances)
-	mux.HandleFunc("/api/runs", h.handleRuns)
-	mux.HandleFunc("/api/runs/stream", h.handleRunStream)
-	mux.HandleFunc("/api/runs/abort", portalMutationGuard(h.handleRunAbort))
-	mux.HandleFunc("/api/runs/archive", portalMutationGuard(h.handleRunArchive))
-	mux.HandleFunc("/api/logs", h.handleLogs)
-	mux.HandleFunc("/", h.handlePage)
+	mux.HandleFunc("/api/instances", s.handleInstances)
+	mux.HandleFunc("/api/runs", s.handleRuns)
+	mux.HandleFunc("/api/runs/stream", s.handleRunStream)
+	mux.HandleFunc("/api/runs/abort", portalMutationGuard(s.handleRunAbort))
+	mux.HandleFunc("/api/runs/archive", portalMutationGuard(s.handleRunArchive))
+	mux.HandleFunc("/api/logs", s.handleLogs)
+	mux.HandleFunc("/", s.handlePage)
 	return mux
 }
 
-func (h *portalHandler) startStaleCleaner() {
+func (s *portalServer) startStaleCleaner() {
 	done := make(chan struct{})
-	h.staleDone = done
+	s.staleDone = done
 	go func() {
 		defer close(done)
 		defer func() {
@@ -84,51 +54,51 @@ func (h *portalHandler) startStaleCleaner() {
 				log.Printf("portal: stale cleanup panicked: %v", r)
 			}
 		}()
-		if err := h.staleCleaner(h.repoRoot); err != nil {
+		if err := s.cleanStaleRuns(); err != nil {
 			log.Printf("portal: stale cleanup failed: %v", err)
 		}
 	}()
 }
 
-func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", portalAPIContentSecurityPolicy)
-	if !portalHostAllowed(r.Host, h.bindHost) {
+	if !portalHostAllowed(r.Host, s.bindHost) {
 		http.Error(w, "invalid Host header", http.StatusForbidden)
 		return
 	}
-	h.handler.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
-func (h *portalHandler) waitForStaleCleanup() {
-	if h.staleDone != nil {
-		<-h.staleDone
+func (s *portalServer) waitForStaleCleanup() {
+	if s.staleDone != nil {
+		<-s.staleDone
 	}
 }
 
-func (h *portalHandler) handleInstances(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleInstances(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	instances, err := discoverPortalInstances(h.repoRoot)
+	instances, err := discoverPortalInstances(s.repoRoot, s.runIsLive)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": h.repoRoot, "instances": instances})
+	_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": s.repoRoot, "instances": instances})
 }
 
-func (h *portalHandler) handleRuns(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	runKey := strings.TrimSpace(r.URL.Query().Get("runKey"))
 	if runKey != "" {
-		run, err := h.runsIndex.FindByKey(r.Context(), runKey)
+		run, err := s.runsIndex.FindByKey(r.Context(), runKey)
 		if err != nil {
 			status := http.StatusInternalServerError
 			var abortErr *portalAbortError
@@ -140,12 +110,12 @@ func (h *portalHandler) handleRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": h.repoRoot, "run": run})
+		_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": s.repoRoot, "run": run})
 		return
 	}
 	summary := strings.TrimSpace(r.URL.Query().Get("summary")) == "1"
 	if summary {
-		result, err := h.runsIndex.SummarySnapshot(r.Context(), r.Header.Get("If-None-Match"))
+		result, err := s.runsIndex.SummarySnapshot(r.Context(), r.Header.Get("If-None-Match"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -159,28 +129,28 @@ func (h *portalHandler) handleRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": h.repoRoot, "runs": result.Runs})
+		_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": s.repoRoot, "runs": result.Runs})
 		return
 	}
-	runs, err := h.runsIndex.Snapshot(r.Context())
+	runs, err := s.runsIndex.Snapshot(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": h.repoRoot, "runs": runs})
+	_ = json.NewEncoder(w).Encode(map[string]any{"repoRoot": s.repoRoot, "runs": runs})
 }
 
-func (h *portalHandler) handleRunStream(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	servePortalRunStream(w, r, h.repoRoot)
+	s.servePortalRunStream(w, r)
 }
 
-func (h *portalHandler) handleRunAbort(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleRunAbort(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -206,7 +176,7 @@ func (h *portalHandler) handleRunAbort(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "missing issue", http.StatusBadRequest)
 		return
 	}
-	if err := portalRunAborter(r.Context(), h.repoRoot, req.RunKey, req.Issue); err != nil {
+	if err := s.abortRun(r.Context(), req.RunKey, req.Issue); err != nil {
 		var abortErr *portalAbortError
 		if errors.As(err, &abortErr) {
 			writeJSONError(w, abortErr.Error(), abortErr.status)
@@ -215,13 +185,13 @@ func (h *portalHandler) handleRunAbort(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "abort failed", http.StatusInternalServerError)
 		return
 	}
-	h.runsIndex.Invalidate()
+	s.runsIndex.Invalidate()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{"runKey": req.RunKey, "issue": req.Issue, "status": "aborted", "scope": "issue"})
 }
 
-func (h *portalHandler) handleRunArchive(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleRunArchive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -238,7 +208,7 @@ func (h *portalHandler) handleRunArchive(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, "missing runId", http.StatusBadRequest)
 		return
 	}
-	if _, err := archivePortalRunHandler(h.repoRoot, req.RunID); err != nil {
+	if _, err := s.archivePortalRun(req.RunID); err != nil {
 		var archiveErr *portalArchiveError
 		if errors.As(err, &archiveErr) {
 			writeJSONArchiveError(w, archiveErr.message, archiveErr.path, archiveErr.status)
@@ -247,11 +217,11 @@ func (h *portalHandler) handleRunArchive(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, "archive failed", http.StatusInternalServerError)
 		return
 	}
-	h.runsIndex.Invalidate()
+	s.runsIndex.Invalidate()
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *portalHandler) handleLogs(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -279,10 +249,10 @@ func (h *portalHandler) handleLogs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	absPath := filepath.Join(h.repoRoot, relPath)
+	absPath := filepath.Join(s.repoRoot, relPath)
 	// The name alone does not say where the log is: a symbolic link may lead
 	// out of the folder it names, or be the log itself.
-	layout := paths.NewLayout(nil, h.repoRoot)
+	layout := paths.NewLayout(nil, s.repoRoot)
 	if err := paths.ValidateOwned(absPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
@@ -300,14 +270,14 @@ func (h *portalHandler) handleLogs(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, absPath)
 }
 
-func (h *portalHandler) handlePage(w http.ResponseWriter, r *http.Request) {
+func (s *portalServer) handlePage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	data, err := buildPortalPageData(h.repoRoot)
+	data, err := buildPortalPageData(s.repoRoot)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

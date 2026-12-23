@@ -63,22 +63,12 @@ type portalReviewEvidenceFingerprint struct {
 	ModTime time.Time `json:"modTime,omitempty"`
 }
 
-var portalRunsIndexes sync.Map // map[repoRoot]*portalRunsIndex
-
-func getPortalRunsIndex(repoRoot string) *portalRunsIndex {
-	if idx, ok := portalRunsIndexes.Load(repoRoot); ok {
-		return idx.(*portalRunsIndex)
+func newPortalRunsIndex(repoRoot string, view *portalRunsView) *portalRunsIndex {
+	return &portalRunsIndex{
+		repoRoot:     repoRoot,
+		eventLogPath: paths.NewLayout(nil, repoRoot).EventsLogPath,
+		view:         view,
 	}
-	layout := paths.NewLayout(nil, repoRoot)
-	idx := &portalRunsIndex{
-		repoRoot:      repoRoot,
-		eventLogPath:  layout.EventsLogPath,
-		view:          &portalRunsView{},
-		snapshotAt:    time.Time{},
-		snapshotReady: false,
-	}
-	actual, _ := portalRunsIndexes.LoadOrStore(repoRoot, idx)
-	return actual.(*portalRunsIndex)
 }
 
 func (idx *portalRunsIndex) Snapshot(ctx context.Context) ([]portalRun, error) {

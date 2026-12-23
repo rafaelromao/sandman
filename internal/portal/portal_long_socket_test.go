@@ -65,7 +65,7 @@ func TestDiscoverPortalInstances_LongPathBindsAndDials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	instances, err := discoverPortalInstances(repoRoot)
+	instances, err := discoverPortalInstances(repoRoot, daemon.IsRunActive)
 	if err != nil {
 		t.Fatalf("discoverPortalInstances: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestDiscoverPortalInstances_LongPathExcludesDeadBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	instances, err := discoverPortalInstances(repoRoot)
+	instances, err := discoverPortalInstances(repoRoot, daemon.IsRunActive)
 	if err != nil {
 		t.Fatalf("discoverPortalInstances: %v", err)
 	}

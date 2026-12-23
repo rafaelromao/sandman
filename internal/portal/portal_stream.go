@@ -16,8 +16,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
-var portalStreamHeartbeat = 15 * time.Second
-
+const portalStreamHeartbeat = 15 * time.Second
 const portalLogPollInterval = 200 * time.Millisecond
 const portalLogResolveInterval = time.Second
 
@@ -39,18 +38,20 @@ type portalLogStreamOptions struct {
 	Resolve   func(context.Context) (portalRun, error)
 	Terminal  func(context.Context) (bool, error)
 	NewTicker func() portalLogTicker
+	// Heartbeat is the interval between keepalives; zero means the default.
+	Heartbeat time.Duration
 	Registry  *portalLogRegistry
 	Scope     string
 	Legacy    bool
 }
 
-func servePortalRunStream(w http.ResponseWriter, r *http.Request, repoRoot string) {
+func (s *portalServer) servePortalRunStream(w http.ResponseWriter, r *http.Request) {
+	repoRoot, idx := s.repoRoot, s.runsIndex
 	runKey := strings.TrimSpace(r.URL.Query().Get("runKey"))
 	if runKey == "" {
 		writeJSONError(w, "missing runKey", http.StatusBadRequest)
 		return
 	}
-	idx := getPortalRunsIndex(repoRoot)
 	run, err := idx.FindByKey(r.Context(), runKey)
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -66,8 +67,9 @@ func servePortalRunStream(w http.ResponseWriter, r *http.Request, repoRoot strin
 		return
 	}
 	servePortalLogStream(w, r, run, portalLogStreamOptions{
-		Scope:  repoRoot,
-		Legacy: r.URL.Query().Get("protocol") != "frames",
+		Scope:     repoRoot,
+		Heartbeat: s.streamHeartbeat,
+		Legacy:    r.URL.Query().Get("protocol") != "frames",
 		Resolve: func(ctx context.Context) (portalRun, error) {
 			// Only path disappearance invokes the full artifact resolver. Normal
 			// idle ticks do not hydrate the view, index or any daemon socket.
@@ -148,6 +150,9 @@ func servePortalLogStream(w http.ResponseWriter, r *http.Request, run portalRun,
 	if opts.Registry == nil {
 		opts.Registry = portalSavedLogRegistry
 	}
+	if opts.Heartbeat <= 0 {
+		opts.Heartbeat = portalStreamHeartbeat
+	}
 	if opts.NewTicker == nil {
 		opts.NewTicker = func() portalLogTicker { return portalWallLogTicker{time.NewTicker(portalLogPollInterval)} }
 	}
@@ -164,7 +169,7 @@ func servePortalLogStream(w http.ResponseWriter, r *http.Request, run portalRun,
 	defer source.Close()
 	ticker := opts.NewTicker()
 	defer ticker.Stop()
-	heartbeat := time.NewTicker(portalStreamHeartbeat)
+	heartbeat := time.NewTicker(opts.Heartbeat)
 	defer heartbeat.Stop()
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})

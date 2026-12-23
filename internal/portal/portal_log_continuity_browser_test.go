@@ -305,8 +305,7 @@ func TestPortalLogContinuityBrowser_WaitingDuration(t *testing.T) {
 
 	// No stale cleaner: the fixture owns the event log. The production routes
 	// keep the request checks in the path the browser exercises.
-	handler := &portalHandler{repoRoot: repoRoot, runsIndex: getPortalRunsIndex(repoRoot)}
-	handler.handler = handler.routes()
+	handler := newPortalServer(repoRoot, DefaultHost)
 	index := handler.runsIndex
 	var clockMu sync.Mutex
 	portalNow := awaitAt
@@ -554,15 +553,12 @@ func TestPortalLogContinuityBrowser_WaitingAbort(t *testing.T) {
 
 	// No stale cleaner: the fixture owns the event log. The production routes
 	// keep the request checks in the path the browser exercises.
-	handler := &portalHandler{repoRoot: repoRoot, runsIndex: getPortalRunsIndex(repoRoot)}
-	handler.handler = handler.routes()
+	handler := newPortalServer(repoRoot, DefaultHost)
 
-	previousAborter := portalRunAborter
-	t.Cleanup(func() { portalRunAborter = previousAborter })
 	var abortMu sync.Mutex
 	var abortRunKey string
 	var abortIssue int
-	portalRunAborter = func(_ context.Context, _ string, runKey string, issue int) error {
+	handler.abortRun = func(_ context.Context, runKey string, issue int) error {
 		abortMu.Lock()
 		abortRunKey = runKey
 		abortIssue = issue
@@ -975,7 +971,7 @@ func (f *portalLogContinuityFixture) handler(stream http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	// Render through the production template/page-data builder so later
 	// embedded frontend modules are automatically exercised by this test.
-	page := &portalHandler{repoRoot: f.repoRoot}
+	page := newPortalServer(f.repoRoot, DefaultHost)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		recorder := httptest.NewRecorder()
 		page.handlePage(recorder, r)

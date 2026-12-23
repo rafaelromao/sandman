@@ -319,11 +319,8 @@ func TestBatchIDRules_ArchiveRunAlreadyArchivedReturns409(t *testing.T) {
 
 	// Stub the liveness probe so the portal treats the batch as
 	// terminal (the on-disk batch.sock does not exist in this test).
-	prevProbe := portalRunLivenessProbe
-	t.Cleanup(func() { portalRunLivenessProbe = prevProbe })
-	portalRunLivenessProbe = func(string) bool { return false }
 
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withRunsLive(false)))
 	defer server.Close()
 
 	body := `{"runId":"` + runID + `"}`
@@ -445,9 +442,6 @@ func TestBatchIDRules_ContinueSubjectPickerExposesPreviousRun(t *testing.T) {
 // run's content.
 func TestBatchIDRules_ContinuePickerSwitchesToPreviousRun(t *testing.T) {
 	requireBatchIDRulesGate(t)
-	prevStale := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = prevStale })
 	repoRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -501,7 +495,7 @@ func TestBatchIDRules_ContinuePickerSwitchesToPreviousRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	defer server.Close()
 
 	resp, err := http.Get(server.URL + "/api/runs?runKey=" + prevRunID)
@@ -649,19 +643,17 @@ func TestBatchIDRules_AbortResolvesByRunID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prevAborter := portalRunAborter
-	t.Cleanup(func() { portalRunAborter = prevAborter })
-	portalRunAborter = func(ctx context.Context, repoRootArg, runKey string, issueNumber int) error {
+	abortRun := func(ctx context.Context, runKey string, issueNumber int) error {
 		if runKey != firstRow {
 			t.Errorf("expected aborter called with first-row RunID %q, got %q", firstRow, runKey)
 		}
 		if issueNumber != 42 {
 			t.Errorf("expected aborter called with issue 42, got %d", issueNumber)
 		}
-		return (&events.JSONLLogger{Path: filepath.Join(repoRootArg, ".sandman", "events.jsonl")}).Log(events.Event{Type: "run.aborted", Timestamp: time.Now(), RunID: firstRow, Issue: 42, Payload: map[string]any{"status": "aborted", "branch": "42-fix", "batch_id": batchID}})
+		return (&events.JSONLLogger{Path: filepath.Join(repoRoot, ".sandman", "events.jsonl")}).Log(events.Event{Type: "run.aborted", Timestamp: time.Now(), RunID: firstRow, Issue: 42, Payload: map[string]any{"status": "aborted", "branch": "42-fix", "batch_id": batchID}})
 	}
 
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withAborter(abortRun)))
 	defer server.Close()
 
 	body := `{"runKey":"` + firstRow + `","issue":42}`

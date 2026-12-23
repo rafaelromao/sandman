@@ -264,7 +264,7 @@ func TestPortal_DiscoverActiveRuns_IssueMultiBatch_RunIDIsPerRow(t *testing.T) {
 	// public BatchId in both shape and value.
 	addBatchToIndex(t, repoRoot, onDiskDir, batchDir, []int{1699, 1700, 1701, 1702, 1703, 1704})
 
-	idx := getPortalRunsIndex(repoRoot)
+	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
 	active, err := idx.view.discoverActiveRuns(repoRoot, nil)
 	if err != nil {
 		t.Fatalf("discoverActiveRuns: %v", err)

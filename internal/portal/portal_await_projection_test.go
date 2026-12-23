@@ -97,10 +97,7 @@ func TestPortal_AwaitEventShowsWaiting(t *testing.T) {
 	}
 	assertPortalManagedCIWait(t, got)
 
-	previousStaleCleaner := portalStaleCleaner
-	portalStaleCleaner = func(string) error { return nil }
-	t.Cleanup(func() { portalStaleCleaner = previousStaleCleaner })
-	server := startPortalHTTPServer(t, newPortalHandler(repoRoot))
+	server := startPortalHTTPServer(t, newPortalHandler(repoRoot, withoutStaleCleanup))
 	responseRuns := readPortalRuns(t, server.URL)
 	var responseRun *portalRun
 	for i := range responseRuns {
@@ -239,8 +236,7 @@ func TestPortal_StartupPreservesAwaitingRunWithUnexpiredLease(t *testing.T) {
 	})
 
 	handler := newPortalHandler(repoRoot)
-	portal := handler.(*portalHandler)
-	portal.waitForStaleCleanup()
+	handler.waitForStaleCleanup()
 	server := startPortalHTTPServer(t, handler)
 	runs := readPortalRuns(t, server.URL)
 	var got *portalRun
