@@ -115,7 +115,7 @@ func TestIncidentReplay_ReadyReviewAndCIDoNotPreemptActiveVerification(t *testin
 	factory := &incidentReplayFactory{started: make(chan struct{}), release: make(chan struct{})}
 	factory.onMergeLaunch = func() {
 		client.update(func() {
-			pr.State, pr.Merged = "merged", true
+			pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main"
 			registered.Issues[42].State = "closed"
 		})
 	}

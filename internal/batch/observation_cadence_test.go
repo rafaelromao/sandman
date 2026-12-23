@@ -319,7 +319,9 @@ func runCadenceCIScenario(t *testing.T, polls int, mutate func(poll int, client 
 					mutate(poll, client)
 				}
 				if poll >= polls {
-					client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+					client.setPR("42-work", func(pr *github.PR) {
+						pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+					})
 				}
 				return ctx.Err()
 			},

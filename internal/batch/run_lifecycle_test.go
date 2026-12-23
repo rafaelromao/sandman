@@ -205,7 +205,7 @@ func TestRunExecutorLifecycleAwaitOwnsOnlyItsEndpoint(t *testing.T) {
 			t.Fatalf("await projection: %+v", state)
 		}
 	}
-	client.PRs["42-first"] = &github.PR{Number: 72, State: "closed", Merged: true, HeadRefName: "42-first", Body: "Closes #42"}
+	client.PRs["42-first"] = &github.PR{Number: 72, State: "closed", Merged: true, HeadRefName: "42-first", BaseRefName: "main", Body: "Closes #42"}
 	row.IssueNumber, row.Mode = 42, ModeContinue
 	result, started := executor.Execute(t.Context(), row)
 	if !started || result.Status != "success" {

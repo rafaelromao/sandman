@@ -706,7 +706,7 @@ func TestRunBatch_CancelWaitingRowAllowsSiblingSuccess(t *testing.T) {
 	client := &startupOrderedContentClient{startup: started, contentStarted: make(chan struct{}), fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{
 		1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
 	}, PRs: map[string]*github.PR{
-		"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
+		"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
 	}}}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},

@@ -327,7 +327,7 @@ func TestProductionReadyTakeoverPublishesOwnerBeforeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
-		"42-fix": {Number: 17, State: "open", HeadRefName: "42-fix", HeadRefOid: "head", StatusCheckRollup: "failure"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43"},
+		"42-fix": {Number: 17, State: "open", HeadRefName: "42-fix", HeadRefOid: "head", StatusCheckRollup: "failure"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43", BaseRefName: "main"},
 	}}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}
 	queued := make(chan struct{})
@@ -629,7 +629,7 @@ func TestReturnedWaitingIntentRenewsUntilBatchReleasesClaims(t *testing.T) {
 	pulses := map[string]chan time.Time{}
 	log := &spyEventLog{}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{41: {Number: 41, State: "open"}, 42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
-		"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43"},
+		"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43", BaseRefName: "main"},
 	}}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
@@ -838,7 +838,7 @@ func TestRunBatchRehydratesExternalAwaitAfterRestart(t *testing.T) {
 	}
 	client := &fakeGitHubClient{
 		Issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
-		PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch}},
+		PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch, BaseRefName: "main"}},
 	}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{}}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
@@ -939,8 +939,8 @@ func TestRunBatchRehydratesReadyContinuationAfterRestart(t *testing.T) {
 			issueBusy:  {Number: issueBusy, State: "open", Title: "Busy issue"},
 		},
 		PRs: map[string]*github.PR{
-			readyBranch: {Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: readyBranch},
-			busyBranch:  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: busyBranch},
+			readyBranch: {Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: readyBranch, BaseRefName: "main"},
+			busyBranch:  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: busyBranch, BaseRefName: "main"},
 		},
 	}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}

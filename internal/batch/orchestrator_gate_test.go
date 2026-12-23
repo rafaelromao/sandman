@@ -654,6 +654,7 @@ func TestRunSingle_MergedPRPrecedesMalformedRetainedReview(t *testing.T) {
 			Body:        "Closes #42",
 			HeadRefName: branch,
 			HeadRefOid:  "current-sha",
+			BaseRefName: "main",
 		}},
 	}}
 	o := NewOrchestrator(
@@ -714,6 +715,7 @@ func TestExternalGate_MergedPRWithoutClosingReferenceStillFailsVerification(t *t
 		Body:        "Refs #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
+		BaseRefName: "main",
 	}}}}
 	session := &runSession{
 		issueNumber: 42,
@@ -2550,6 +2552,8 @@ func TestExternalGate_MergedCompletionIgnoresStaleOrMalformedState(t *testing.T)
 			StatusCheckRollup: "success",
 			ReviewDecision:    "APPROVED",
 			MergeStateStatus:  "CLEAN",
+			BaseRefName:       "main",
+			Body:              "Closes #42",
 		}},
 	}
 	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
@@ -2777,6 +2781,7 @@ func TestExternalGate_MalformedRetainedClassificationBlocksStateErrorBeforeMerge
 				Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
 				PRs: map[string]*github.PR{gateTestBranch: {
 					Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
+					BaseRefName: "main",
 				}},
 			}),
 			errorLog: io.Discard,
@@ -2799,6 +2804,7 @@ func TestExternalGate_MergedRetainedRequestTakesPrecedenceOverFailedMetadata(t *
 			github: resolveGitHubRoles(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42}}, PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
 				StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING",
+				BaseRefName: "main",
 			}}}),
 			errorLog: io.Discard,
 		},
@@ -4510,6 +4516,7 @@ func TestConfirmExternalGateRejectsMergedPRWithoutClosingReference(t *testing.T)
 					State:       "closed",
 					Merged:      true,
 					HeadRefName: branch,
+					BaseRefName: "main",
 				}},
 			}),
 			errorLog: io.Discard,

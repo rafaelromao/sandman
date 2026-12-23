@@ -644,7 +644,7 @@ func TestWaitingContract_ReviewerLaunchHistoryCannotPreemptApproval(t *testing.T
 			launches := 0
 			factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 				launches++
-				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 				return AgentRunResult{IssueNumber: 42, Status: "success", Branch: gateTestBranch}
 			})}}
 			sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
@@ -755,7 +755,7 @@ func TestWaitingContract_DependencyAdmissionRequiresTerminalSuccessOnly(t *testi
 			initGitRepo(t, root)
 			client := &dependencyClosureClient{fakeGitHubClient: &fakeGitHubClient{
 				Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}, 43: {Number: 43, State: "closed"}},
-				PRs:    map[string]*github.PR{"42-parent": {Number: 17, State: "closed", Merged: true, HeadRefName: "42-parent", HeadRefOid: "head", Body: "Closes #42"}},
+				PRs:    map[string]*github.PR{"42-parent": {Number: 17, State: "closed", Merged: true, HeadRefName: "42-parent", HeadRefOid: "head", Body: "Closes #42", BaseRefName: "main"}},
 			}, closureState: tc.state, closureError: tc.readError}
 			log := &dependencyClosureLog{parentFinished: func() { client.parentFinished.Store(true) }}
 			factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{Status: "success", Branch: "42-parent"}}, 43: &controlledRunnable{result: AgentRunResult{Status: "success"}}}}
@@ -871,7 +871,7 @@ func TestWaitingContract_ObservedMergeFinishesWithoutExecutionSlot(t *testing.T)
 		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}},
 		PRs: map[string]*github.PR{
 			"42-await": {Number: 17, State: "open", Body: "Closes #42", HeadRefName: "42-await", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
-			"43-busy":  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: "43-busy"},
+			"43-busy":  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: "43-busy", BaseRefName: "main"},
 		},
 	}}
 	busyStarted := make(chan struct{})
@@ -890,7 +890,7 @@ func TestWaitingContract_ObservedMergeFinishesWithoutExecutionSlot(t *testing.T)
 			awaitWait: func(ctx context.Context, _ time.Duration) error {
 				select {
 				case <-busyStarted:
-					client.setPR("42-await", func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+					client.setPR("42-await", func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 					return nil
 				case <-ctx.Done():
 					return ctx.Err()
@@ -1024,7 +1024,7 @@ func TestWaitingContract_QuotaRecoveryReadmitsSibling(t *testing.T) {
 	seedContinuationTask(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}, 43: {Number: 43, State: "closed"}},
-		PRs:    map[string]*github.PR{"43-sibling": {Number: 43, State: "merged", Merged: true, Body: "Closes #43"}},
+		PRs:    map[string]*github.PR{"43-sibling": {Number: 43, State: "merged", Merged: true, Body: "Closes #43", BaseRefName: "main"}},
 	}}
 	var starts []int
 	var hookMu sync.Mutex
@@ -1039,7 +1039,7 @@ func TestWaitingContract_QuotaRecoveryReadmitsSibling(t *testing.T) {
 				return AgentRunResult{IssueNumber: 42, Branch: branch, Status: "failure", UsageLimitReached: true}
 			}
 			client.mu.Lock()
-			client.PRs[branch] = &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch}
+			client.PRs[branch] = &github.PR{Number: 42, State: "merged", Merged: true, BaseRefName: "main", Body: "Closes #42", HeadRefName: branch}
 			client.mu.Unlock()
 		}
 		return AgentRunResult{IssueNumber: issue.Number, Branch: branch, Status: "success"}
@@ -1083,7 +1083,7 @@ func TestWaitingContract_ParallelQuotaRecoveryReadmitsDeferredSibling(t *testing
 	initGitRepo(t, root)
 	log := &quotaParallelLog{limited: make(chan struct{}), deferred: make(chan struct{})}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}, 43: {Number: 43, State: "closed"}, 44: {Number: 44, State: "closed"}}, PRs: map[string]*github.PR{
-		"43-next": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-next", Body: "Closes #43"}, "44-busy": {Number: 44, State: "merged", Merged: true, HeadRefName: "44-busy", Body: "Closes #44"},
+		"43-next": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-next", Body: "Closes #43", BaseRefName: "main"}, "44-busy": {Number: 44, State: "merged", Merged: true, HeadRefName: "44-busy", Body: "Closes #44", BaseRefName: "main"},
 	}}}
 	var attempts atomic.Int32
 	busyStarted := make(chan struct{})
@@ -1110,7 +1110,7 @@ func TestWaitingContract_ParallelQuotaRecoveryReadmitsDeferredSibling(t *testing
 				return AgentRunResult{IssueNumber: 42, Status: "failure", Branch: "42-limit", UsageLimitReached: true}
 			}
 			client.mu.Lock()
-			client.PRs["42-limit"] = &github.PR{Number: 42, State: "merged", Merged: true, HeadRefName: "42-limit", Body: "Closes #42"}
+			client.PRs["42-limit"] = &github.PR{Number: 42, State: "merged", Merged: true, HeadRefName: "42-limit", BaseRefName: "main", Body: "Closes #42"}
 			client.mu.Unlock()
 			return AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-limit"}
 		}),
@@ -1185,7 +1185,7 @@ func (r *midRunQuotaRecovery) Run(ctx context.Context, _ prompt.IssueRenderer, _
 	case <-r.release:
 		if r.client != nil {
 			r.client.mu.Lock()
-			r.client.PRs["42-recovery"] = &github.PR{Number: 42, State: "merged", Merged: true, HeadRefName: "42-recovery", Body: "Closes #42"}
+			r.client.PRs["42-recovery"] = &github.PR{Number: 42, State: "merged", Merged: true, HeadRefName: "42-recovery", BaseRefName: "main", Body: "Closes #42"}
 			r.client.mu.Unlock()
 		}
 		r.doneOnce.Do(func() { close(r.recoveryDone) })
@@ -1216,8 +1216,8 @@ func TestWaitingContract_ModelProgressReadmitsSiblingBeforeRecoveryReturns(t *te
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}, 43: {Number: 43, State: "closed"}, 44: {Number: 44, State: "closed"}},
 		PRs: map[string]*github.PR{
-			"43-sibling": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-sibling", Body: "Closes #43"},
-			"44-busy":    {Number: 44, State: "merged", Merged: true, HeadRefName: "44-busy", Body: "Closes #44"},
+			"43-sibling": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-sibling", Body: "Closes #43", BaseRefName: "main"},
+			"44-busy":    {Number: 44, State: "merged", Merged: true, HeadRefName: "44-busy", Body: "Closes #44", BaseRefName: "main"},
 		},
 	}}
 	firstLimit := make(chan struct{})

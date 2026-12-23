@@ -350,7 +350,9 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 				wait, err := readRowWait(t, layout, log, runID)
 				firstWait, waitErr = &wait, err
 			}
-			client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+			client.setPR("42-work", func(pr *github.PR) {
+				pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+			})
 			return nil
 		},
 	}))

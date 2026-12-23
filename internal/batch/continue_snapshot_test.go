@@ -43,7 +43,7 @@ func TestRunBatch_ModeContinueCopiesOriginalTaskToRunFolder(t *testing.T) {
 	// overwrite the worktree's task.md before the snapshot block captures it.
 	client := &fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		PRs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}},
+		PRs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	o := NewOrchestrator(
 		client,

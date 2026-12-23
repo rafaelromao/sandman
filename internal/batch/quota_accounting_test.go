@@ -188,7 +188,7 @@ func TestQuotaAccountingUnavailableStillPermitsOrdinaryRecovery(t *testing.T) {
 				if launches == 1 {
 					return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "failure", UsageLimitReached: true}
 				}
-				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 				return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "success"}
 			})}}
 			sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}
@@ -226,7 +226,7 @@ func TestQuotaFailureDoesNotAssignSiblingOutcome(t *testing.T) {
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
-		"42-limit": {Number: 17, State: "open", HeadRefName: "42-limit"}, "43-own": {Number: 18, State: "merged", Merged: true, Body: "Closes #43"},
+		"42-limit": {Number: 17, State: "open", HeadRefName: "42-limit"}, "43-own": {Number: 18, State: "merged", Merged: true, Body: "Closes #43", BaseRefName: "main"},
 	}}
 	limited, sibling := 0, 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
@@ -294,7 +294,9 @@ func TestQuotaAccountingSurvivesSchedulerReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
-	sb := &usageLimitRetrySandbox{workDir: worktree, failures: 2, onSuccess: func() { client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }}
+	sb := &usageLimitRetrySandbox{workDir: worktree, failures: 2, onSuccess: func() {
+		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	waits := 0
 	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n"}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}), WithRunnableFactory(usageLimitRetryRunnableFactory{}), WithRunSessionOpts(runSessionOptions{
@@ -374,7 +376,7 @@ func TestHistoricalRepairCountCannotInvalidateCurrentHeadCIWait(t *testing.T) {
 	launches := 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 		launches++
-		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 		return AgentRunResult{IssueNumber: 42, Status: "success", Branch: gateTestBranch}
 	})}}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}

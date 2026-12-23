@@ -728,7 +728,7 @@ func TestCIRerunRecoveryBoundaryReusesOnePRReadForNormalLifecycle(t *testing.T) 
 		action lifecycleAction
 		reason string
 	}{
-		{"merged", func(pr *github.PR) { pr.State, pr.Merged = "merged", true }, lifecycleSuccess, ""},
+		{"merged", func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" }, lifecycleSuccess, ""},
 		{"different workflow failure", func(pr *github.PR) { pr.CIMultipleFailedWorkflows = true }, lifecycleResume, "CI_FAILURE"},
 		{"merge conflict", func(pr *github.PR) { pr.MergeStateStatus = "DIRTY" }, lifecycleResume, "MERGE_CONFLICT"},
 	} {

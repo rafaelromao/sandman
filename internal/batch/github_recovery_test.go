@@ -81,6 +81,7 @@ func newGitHubRecoveryFixture(t *testing.T) *githubRecoveryFixture {
 		OnFindPRByBranch: func() { f.lookups++ },
 		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 33, State: "merged", Merged: true, HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42",
+			BaseRefName: "main",
 		}},
 	}
 	_ = f.log.Log(events.Event{Type: "run.started", RunID: f.runID, Issue: 42, Timestamp: f.now.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}})

@@ -390,8 +390,11 @@ func (f *fakeGitHubClient) ClosePR(ctx context.Context, prNumber int) error {
 	return nil
 }
 
+// mergedPR is a pull request merged into main that closes the issue its branch
+// name starts with.
 func mergedPR(branch, sha string) *github.PR {
-	return &github.PR{Number: 1, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main"}
+	issue, _, _ := strings.Cut(branch, "-")
+	return &github.PR{Number: 1, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #" + issue}
 }
 
 func mergedPRForBase(branch, sha, base string) *github.PR {
@@ -1092,9 +1095,9 @@ func TestCheckPRMergedAtHead(t *testing.T) {
 	t.Parallel()
 	client := &fakeGitHubClient{PRs: map[string]*github.PR{
 		"open":     {Number: 1, State: "open", Merged: false, HeadRefName: "open", HeadRefOid: "open-sha"},
-		"merged":   {Number: 2, State: "open", Merged: true, HeadRefName: "merged", HeadRefOid: "merged-sha"},
+		"merged":   {Number: 2, State: "open", Merged: true, HeadRefName: "merged", HeadRefOid: "merged-sha", BaseRefName: "main"},
 		"closed":   {Number: 3, State: "closed", Merged: false, HeadRefName: "closed", HeadRefOid: "closed-sha"},
-		"explicit": {Number: 4, State: "merged", Merged: false, HeadRefName: "explicit", HeadRefOid: "explicit-sha"},
+		"explicit": {Number: 4, State: "merged", Merged: false, HeadRefName: "explicit", HeadRefOid: "explicit-sha", BaseRefName: "main"},
 	}}
 
 	if merged := checkPRMerged(context.Background(), nil, ""); merged {
@@ -1152,6 +1155,7 @@ func TestRunSingle_RetryLifecycleEndsWhenMergeWorkIsExhausted(t *testing.T) {
 			resetCalls = append(resetCalls, struct{ worktreePath, branch, baseBranch string }{sb.WorkDir(), branch, baseBranch})
 			if len(resetCalls) == 1 {
 				pr.Merged = true
+				pr.BaseRefName, pr.Body = "main", "Closes #42"
 			}
 			return nil
 		}},
@@ -1225,6 +1229,7 @@ func TestRunSingle_ClosedPRTerminalizesBeforeRetry(t *testing.T) {
 		runSessionOpts: runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			pr.Merged = true
+			pr.BaseRefName, pr.Body = "main", "Closes #42"
 			return nil
 		}},
 	}
@@ -1324,6 +1329,7 @@ func TestRunSingle_RetryUsesContinuationContextWithoutOpenPR(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 3 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -1423,6 +1429,7 @@ func TestRunSingle_RetryWithOpenPRFallsBackToEmptyTaskTemplate(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 5 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -1548,7 +1555,7 @@ func TestRunSingle_MergedPRSuccessRegardlessOfAgentExitCode(t *testing.T) {
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		renderer:        &retryRenderer{result: "rendered prompt"},
 		sandboxFactory:  sbFactory,
@@ -1684,7 +1691,7 @@ func TestRunSingle_ModeContinueMergedPRIsSuccess(t *testing.T) {
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "closed", Merged: true, HeadRefName: branch, Body: "Closes #42"}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "closed", Merged: true, HeadRefName: branch, Body: "Closes #42", BaseRefName: "main"}},
 		},
 		renderer:        &retryRenderer{result: "rendered prompt"},
 		sandboxFactory:  sbFactory,
@@ -1955,7 +1962,7 @@ func TestRunSingle_RetryWithMergedPRIncrementsRetriesTotal(t *testing.T) {
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		renderer:        &retryRenderer{result: "rendered prompt"},
 		sandboxFactory:  sbFactory,
@@ -1992,7 +1999,7 @@ func TestRunSingle_RetryWithMergedPRKeepsRetryCount(t *testing.T) {
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		renderer:        &retryRenderer{result: "rendered prompt"},
 		sandboxFactory:  &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}},
@@ -2039,6 +2046,7 @@ func TestRunSingle_PreRetryGuardShortCircuitsOnMergedPR(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 2 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -2165,6 +2173,7 @@ func TestRunSingle_RetryWithoutVerifiedMergeEndsWhenMergeWorkIsExhausted(t *test
 		runSessionOpts: runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			pr.Merged = true
+			pr.BaseRefName, pr.Body = "main", "Closes #42"
 			return nil
 		}},
 	}
@@ -2256,6 +2265,7 @@ func TestRunSingle_RetryUsesStageAwarePrompt(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 2 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -2346,6 +2356,7 @@ func TestRunSingle_RetryUsesPRReviewTaskPrompt(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 2 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -2436,6 +2447,7 @@ func TestRunSingle_LogsRetryCounters(t *testing.T) {
 				findPRCalls++
 				if findPRCalls >= 5 {
 					pr.Merged = true
+					pr.BaseRefName, pr.Body = "main", "Closes #42"
 				}
 			},
 		},
@@ -2492,7 +2504,7 @@ func TestRunSingle_LogsIssueTitleOnRunStarted(t *testing.T) {
 	o := &Orchestrator{
 		githubClient: &fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		renderer: &retryRenderer{result: "rendered prompt"},
 		errorLog: io.Discard,
@@ -2888,10 +2900,10 @@ func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
 			4: {Number: 4, Title: "Issue 4"},
 		},
 		PRs: map[string]*github.PR{
-			"1-issue-1": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-issue-1"},
-			"2-issue-2": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-issue-2"},
-			"3-issue-3": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-issue-3"},
-			"4-issue-4": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-issue-4"},
+			"1-issue-1": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-issue-1", BaseRefName: "main", Body: "Closes #1"},
+			"2-issue-2": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-issue-2", BaseRefName: "main", Body: "Closes #2"},
+			"3-issue-3": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-issue-3", BaseRefName: "main", Body: "Closes #3"},
+			"4-issue-4": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-issue-4", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 	factory := &fakeSandboxFactory{sandbox: &fakeSandbox{}}
@@ -3344,7 +3356,7 @@ func TestRunBatch_PreservesWorktreeOnSuccess(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		PRs: map[string]*github.PR{"42-fix-bug": {Number: 42, State: "closed", Merged: true, HeadRefName: "42-fix-bug"}},
+		PRs: map[string]*github.PR{"42-fix-bug": {Number: 42, State: "closed", Merged: true, HeadRefName: "42-fix-bug", BaseRefName: "main", Body: "Closes #42"}},
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
@@ -3392,7 +3404,7 @@ func TestRunBatch_LeavesWorktreeOnSuccess(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 
 	sb := &fakeSandbox{}
@@ -3693,7 +3705,7 @@ func TestRunBatch_FetchesSingleIssue(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
@@ -5804,9 +5816,9 @@ func TestRunBatch_StartDelay_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
 			4: {Number: 4, Title: "Dependent B", BlockedBy: []int{1}},
 		},
 		PRs: map[string]*github.PR{
-			"1-blocker":     {Number: 1, State: "closed", Merged: true, HeadRefName: "1-blocker"},
-			"3-dependent-a": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-dependent-a"},
-			"4-dependent-b": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-dependent-b"},
+			"1-blocker":     {Number: 1, State: "closed", Merged: true, HeadRefName: "1-blocker", BaseRefName: "main", Body: "Closes #1"},
+			"3-dependent-a": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-dependent-a", BaseRefName: "main", Body: "Closes #3"},
+			"4-dependent-b": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-dependent-b", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -6051,7 +6063,7 @@ func TestRunBatch_LogsPromptMetadataOnStartedEvent(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
@@ -6949,7 +6961,7 @@ func TestRunBatch_IssueDrivenImplementationRunOmitsReviewKey(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
@@ -7261,7 +7273,7 @@ func TestRunBatch_ChainedContinuationFlow(t *testing.T) {
 		"## Completed\nSecond continue.\n",
 	}}
 	log := &spyEventLog{}
-	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}, PRs: map[string]*github.PR{branch: {Merged: true, HeadRefName: branch}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}, PRs: map[string]*github.PR{branch: {Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}}}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: filepath.Join(".sandman", "worktrees"), Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Command: "true"}}}}, log,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}),
 		WithRunnableFactory(&continuationFlowRunnableFactory{state: state}),
@@ -7370,7 +7382,7 @@ func TestRunBatch_LogsModelOnStartedEvent(t *testing.T) {
 				Issues: map[int]*github.Issue{
 					42: {Number: 42, Title: "Fix bug"},
 				},
-				PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+				PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 			}
 			spyLog := &spyEventLog{}
 			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Model: tt.cfgModel}}}}, spyLog,
@@ -7401,7 +7413,7 @@ func TestRunBatch_LogsFinishedEventWithBranch(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
@@ -7430,7 +7442,7 @@ func TestRunBatch_LogsWorktreeStateDeletedOnSuccess(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
@@ -7546,7 +7558,7 @@ func TestRunBatch_LogsWorktreeStatePreservedOnSuccess(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
@@ -8090,8 +8102,8 @@ func TestRunBatch_ReusesIdleContainerWithinBatchAndStopsItAtEnd(t *testing.T) {
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	first := &fakeContainerForOrchestrator{id: "container-1"}
@@ -8142,8 +8154,8 @@ func TestRunBatch_ReplacesDeadContainerBeforeNextRun(t *testing.T) {
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	first := &fakeContainerForOrchestrator{id: "container-1"}
@@ -8197,8 +8209,8 @@ func TestRunBatch_MaxContainersAutoDoesNotOverprovisionWhileContainerStarts(t *t
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	first := &fakeContainerForOrchestrator{id: "container-1"}
@@ -8246,10 +8258,10 @@ func TestRunBatch_PrefersLeastLoadedContainerWhenReusingIdleCapacity(t *testing.
 			4: {Number: 4, Title: "Four"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 	starter := &fakeContainerStarter{containers: []sandbox.Container{
@@ -8334,8 +8346,8 @@ func TestRunBatch_QueuesEligibleRunsWhenAllContainerSlotsAreOccupied(t *testing.
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -8396,10 +8408,10 @@ func TestRunBatch_PreservesStartOrderWhenStartCapacityIsOne(t *testing.T) {
 			4: {Number: 4, Title: "Four"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -8548,8 +8560,8 @@ func TestRunBatch_ContainerCapacityOneStartsOneContainerPerConcurrentRun(t *test
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -8940,9 +8952,9 @@ func TestRunBatch_MaxContainersLimitRestrictsSharedContainerConcurrency(t *testi
 			3: {Number: 3, Title: "Three"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -9032,10 +9044,10 @@ func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
 			4: {Number: 4, Title: "Four"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -9078,8 +9090,8 @@ func TestRunBatch_UsesConfigContainerSettingsWhenRequestUnset(t *testing.T) {
 			2: {Number: 2, Title: "Two"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
+			"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -9124,10 +9136,10 @@ func TestEffectiveParallel_AutoContainerMode(t *testing.T) {
 			4: {Number: 4, Title: "D"},
 		},
 		PRs: map[string]*github.PR{
-			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a"},
-			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b"},
-			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c"},
-			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d"},
+			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a", BaseRefName: "main", Body: "Closes #1"},
+			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b", BaseRefName: "main", Body: "Closes #2"},
+			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c", BaseRefName: "main", Body: "Closes #3"},
+			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -9175,10 +9187,10 @@ func TestEffectiveParallel_ExplicitMaxContainers(t *testing.T) {
 			4: {Number: 4, Title: "D"},
 		},
 		PRs: map[string]*github.PR{
-			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a"},
-			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b"},
-			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c"},
-			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d"},
+			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a", BaseRefName: "main", Body: "Closes #1"},
+			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b", BaseRefName: "main", Body: "Closes #2"},
+			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c", BaseRefName: "main", Body: "Closes #3"},
+			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -9226,10 +9238,10 @@ func TestEffectiveParallel_UnlimitedParallel(t *testing.T) {
 			4: {Number: 4, Title: "D"},
 		},
 		PRs: map[string]*github.PR{
-			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a"},
-			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b"},
-			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c"},
-			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d"},
+			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a", BaseRefName: "main", Body: "Closes #1"},
+			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b", BaseRefName: "main", Body: "Closes #2"},
+			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c", BaseRefName: "main", Body: "Closes #3"},
+			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -9294,10 +9306,10 @@ func TestEffectiveParallel_NoRegressionWhenParallelEqualsCapacity(t *testing.T) 
 			4: {Number: 4, Title: "D"},
 		},
 		PRs: map[string]*github.PR{
-			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a"},
-			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b"},
-			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c"},
-			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d"},
+			"1-a": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-a", BaseRefName: "main", Body: "Closes #1"},
+			"2-b": {Number: 2, State: "closed", Merged: true, HeadRefName: "2-b", BaseRefName: "main", Body: "Closes #2"},
+			"3-c": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-c", BaseRefName: "main", Body: "Closes #3"},
+			"4-d": {Number: 4, State: "closed", Merged: true, HeadRefName: "4-d", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -9344,11 +9356,11 @@ func TestRunBatch_ContainerCapacityZeroInConfigMeansUnlimited(t *testing.T) {
 			5: {Number: 5, Title: "Five"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
-			"5-five":  {Number: 5, State: "closed", Merged: true, HeadRefName: "5-five"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
+			"5-five":  {Number: 5, State: "closed", Merged: true, HeadRefName: "5-five", BaseRefName: "main", Body: "Closes #5"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -9404,11 +9416,11 @@ func TestRunBatch_ContainerCapacityZeroRequestMeansUnlimited(t *testing.T) {
 			5: {Number: 5, Title: "Five"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
-			"5-five":  {Number: 5, State: "closed", Merged: true, HeadRefName: "5-five"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
+			"5-five":  {Number: 5, State: "closed", Merged: true, HeadRefName: "5-five", BaseRefName: "main", Body: "Closes #5"},
 		},
 	}
 	starter := &fakeContainerStarter{}
@@ -9453,7 +9465,7 @@ func TestRunBatch_WorktreeSandboxIgnoresContainerSettings(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	starter := &fakeContainerStarter{}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
@@ -9760,7 +9772,7 @@ func TestRunBatch_UsesXDGGitIdentityWhenDotGitconfigLacksIdentity(t *testing.T) 
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	store := &fakeConfigStore{
 		config: &config.Config{
@@ -9803,7 +9815,7 @@ func TestRunBatch_FallsBackToRepoLocalGitIdentity(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	store := &fakeConfigStore{
 		config: &config.Config{
@@ -11163,7 +11175,7 @@ func TestOrchestrator_AbortIssue_AlreadyFinishedReturnsErrNoSuchIssue(t *testing
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
 		},
-		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch}},
+		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 
@@ -11850,8 +11862,8 @@ func TestOrchestrator_AbortIssue_BlockedRun(t *testing.T) {
 			100: {Number: 100, Title: "Dependent", BlockedBy: []int{42}},
 		},
 		PRs: map[string]*github.PR{
-			"42-blocker":    {Number: 42, State: "closed", Merged: true, HeadRefName: "42-blocker"},
-			"100-dependent": {Number: 100, State: "closed", Merged: true, HeadRefName: "100-dependent"},
+			"42-blocker":    {Number: 42, State: "closed", Merged: true, HeadRefName: "42-blocker", BaseRefName: "main", Body: "Closes #42"},
+			"100-dependent": {Number: 100, State: "closed", Merged: true, HeadRefName: "100-dependent", BaseRefName: "main", Body: "Closes #100"},
 		},
 	}
 
@@ -12013,7 +12025,7 @@ func TestRunBatch_CallsRestoreHostPathsAfterSuccessfulRun(t *testing.T) {
 		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."},
 		},
-		PRs: map[string]*github.PR{"42-fix-bug": {Number: 42, State: "closed", Merged: true, HeadRefName: "42-fix-bug"}},
+		PRs: map[string]*github.PR{"42-fix-bug": {Number: 42, State: "closed", Merged: true, HeadRefName: "42-fix-bug", BaseRefName: "main", Body: "Closes #42"}},
 	}
 	sb := &fakeSandbox{}
 	factory := &fakeSandboxFactory{sandbox: sb}
@@ -12582,9 +12594,9 @@ func TestRunBatch_PerRowRunIDsShareBatchPrefix(t *testing.T) {
 			44: {Number: 44, Title: "Refactor"},
 		},
 		PRs: map[string]*github.PR{
-			"42-fix-bug":  {Number: 1, State: "closed", Merged: true, HeadRefName: "42-fix-bug"},
-			"43-improve":  {Number: 2, State: "closed", Merged: true, HeadRefName: "43-improve"},
-			"44-refactor": {Number: 3, State: "closed", Merged: true, HeadRefName: "44-refactor"},
+			"42-fix-bug":  {Number: 1, State: "closed", Merged: true, HeadRefName: "42-fix-bug", BaseRefName: "main", Body: "Closes #42"},
+			"43-improve":  {Number: 2, State: "closed", Merged: true, HeadRefName: "43-improve", BaseRefName: "main", Body: "Closes #43"},
+			"44-refactor": {Number: 3, State: "closed", Merged: true, HeadRefName: "44-refactor", BaseRefName: "main", Body: "Closes #44"},
 		},
 	}
 	factory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(workDir, "worktree")}}
@@ -12674,7 +12686,7 @@ func TestRunBatch_ContinuedRunReplaysPreviousRunID(t *testing.T) {
 
 	client := &fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		PRs:    map[string]*github.PR{"42-fix-bug": {Number: 1, State: "closed", Merged: true, HeadRefName: "42-fix-bug"}},
+		PRs:    map[string]*github.PR{"42-fix-bug": {Number: 1, State: "closed", Merged: true, HeadRefName: "42-fix-bug", BaseRefName: "main", Body: "Closes #42"}},
 	}
 	factory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(workDir, "worktree")}}
 	runnables := &fakeRunnableFactory{

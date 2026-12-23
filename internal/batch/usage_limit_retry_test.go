@@ -318,13 +318,17 @@ func runUsageLimitBatchCaseConfigured(t *testing.T, failures, idleTimeout, retri
 		case "pending-ci":
 			pr.StatusCheckRollup = "pending"
 		case "merged-during-quota":
-			sb.onAttempt = func(int) { client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }
+			sb.onAttempt = func(int) {
+				client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+			}
 		}
 	}
 	// A continued session needs a merged PR to finish successfully. A timeout
 	// test omits it so the ordinary retry reaches a fresh agent launch.
 	if failures < 31 || finishOnSuccess {
-		sb.onSuccess = func() { client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }
+		sb.onSuccess = func() {
+			client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+		}
 	}
 	clockNow := time.Now().UTC()
 	cfg := &config.Config{

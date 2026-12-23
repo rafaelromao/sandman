@@ -137,6 +137,7 @@ func (r *reviewWaitSchedulerRunnable) Run(ctx context.Context, _ prompt.IssueRen
 		f.client.setPR(r.branch, func(pr *github.PR) {
 			pr.State = "merged"
 			pr.Merged = true
+			pr.BaseRefName = "main"
 			pr.Body = "Closes #1"
 		})
 		f.client.mu.Lock()
@@ -177,9 +178,9 @@ func TestRunBatch_ReadyAwaitedRowPrecedesQueuedIndependentWork(t *testing.T) {
 		},
 		PRs: map[string]*github.PR{
 			"1-awaited":     {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
-			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent"},
-			"3-dependent":   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: "3-dependent"},
-			"4-independent": {Number: 4, State: "merged", Merged: true, Body: "Closes #4", HeadRefName: "4-independent"},
+			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent", BaseRefName: "main"},
+			"3-dependent":   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: "3-dependent", BaseRefName: "main"},
+			"4-independent": {Number: 4, State: "merged", Merged: true, Body: "Closes #4", HeadRefName: "4-independent", BaseRefName: "main"},
 		},
 	}}
 	independentStarted := make(chan struct{})
@@ -193,7 +194,7 @@ func TestRunBatch_ReadyAwaitedRowPrecedesQueuedIndependentWork(t *testing.T) {
 		allowIndependentFinish: allowIndependentFinish,
 		onFinish: func(issue, launches int) {
 			if issue == 1 && launches == 2 {
-				client.setPR("1-awaited", func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+				client.setPR("1-awaited", func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 				client.mu.Lock()
 				client.Issues[1].State = "closed"
 				client.mu.Unlock()
@@ -306,7 +307,7 @@ func TestRunBatch_AwaitingRowDoesNotLetDependentBlockIndependentWork(t *testing.
 		},
 		PRs: map[string]*github.PR{
 			"1-awaited":     {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
-			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent"},
+			"2-independent": {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: "2-independent", BaseRefName: "main"},
 		},
 	}
 	independentStarted := make(chan struct{})
@@ -395,7 +396,7 @@ func TestRunBatch_RecentAwaitingRowsDoNotStarveQueuedWork(t *testing.T) {
 			"1-awaited-one":   {Number: 1, State: "open", Body: "Closes #1", HeadRefName: "1-awaited-one", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"2-awaited-two":   {Number: 2, State: "open", Body: "Closes #2", HeadRefName: "2-awaited-two", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"3-awaited-three": {Number: 3, State: "open", Body: "Closes #3", HeadRefName: "3-awaited-three", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
-			"4-queued-work":   {Number: 4, State: "merged", Merged: true, Body: "Closes #4", HeadRefName: "4-queued-work"},
+			"4-queued-work":   {Number: 4, State: "merged", Merged: true, Body: "Closes #4", HeadRefName: "4-queued-work", BaseRefName: "main"},
 		},
 	}
 	ordinaryQueued := make(chan struct{})
@@ -496,8 +497,8 @@ func testManagedApprovalAdmission(t *testing.T, initialCI bool) {
 			},
 			PRs: map[string]*github.PR{
 				implBranch:  {Number: prNumber, State: "open", Body: "Closes #1", HeadRefName: implBranch, HeadRefOid: currentHead, StatusCheckRollup: "success", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED"},
-				independent: {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: independent},
-				dependent:   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: dependent},
+				independent: {Number: 2, State: "merged", Merged: true, Body: "Closes #2", HeadRefName: independent, BaseRefName: "main"},
+				dependent:   {Number: 3, State: "merged", Merged: true, Body: "Closes #3", HeadRefName: dependent, BaseRefName: "main"},
 			},
 		},
 	}

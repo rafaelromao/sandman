@@ -179,6 +179,7 @@ func TestLifecycleObservation_VerifiedMergeWinsOverRetainedReview(t *testing.T) 
 				PRs: map[string]*github.PR{gateTestBranch: {
 					Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
 					StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING",
+					BaseRefName: "main",
 				}},
 			}),
 			errorLog: io.Discard,
@@ -3309,7 +3310,7 @@ func TestLifecycleObservation_VerdictTable(t *testing.T) {
 		},
 		{
 			name: "verified merge completion",
-			pr: &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
+			pr: &github.PR{Number: 17, State: "merged", Merged: true, BaseRefName: "main", Body: "Closes #42", HeadRefOid: "current-sha",
 				StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING"},
 			wantAction: lifecycleSuccess,
 			wantKind:   lifecycleVerdictCompletion,

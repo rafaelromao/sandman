@@ -146,7 +146,9 @@ func TestCIRerunRemediationYieldsOnceThenCompletes(t *testing.T) {
 		releaseAwaitCapacity: true, now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil },
 		awaitWait: func(context.Context, time.Duration) error {
 			polls++
-			client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+			client.setPR("42-work", func(pr *github.PR) {
+				pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+			})
 			return nil
 		},
 	}))
@@ -228,7 +230,7 @@ func TestCIRerunPendingWaitFailureWithUnrelatedActivityRequiresRecordedRepairAnd
 				t.Fatalf("record merge command: %v: %s", err, output)
 			}
 			client.setPR(branch, func(pr *github.PR) {
-				pr.State, pr.Merged, pr.StatusCheckRollup = "merged", true, "success"
+				pr.State, pr.Merged, pr.BaseRefName, pr.StatusCheckRollup = "merged", true, "main", "success"
 				pr.ReviewDecision, pr.MergeStateStatus = "APPROVED", "CLEAN"
 			})
 		}
@@ -422,7 +424,9 @@ func TestCIRerunObservedWhileParkedPersistsLatestAwaitEvidence(t *testing.T) {
 			if polls == 1 {
 				client.setPR("42-work", func(pr *github.PR) { pr.CIExecutionID = "rerun-checks" })
 			} else {
-				client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+				client.setPR("42-work", func(pr *github.PR) {
+					pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+				})
 			}
 			return nil
 		},

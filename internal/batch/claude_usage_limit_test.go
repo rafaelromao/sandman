@@ -85,7 +85,7 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 		client.setPR(branch, func(pr *github.PR) {
 			pr.Number = 8 // Recovery publishes a new PR, rather than reopening history.
 			pr.HeadRefOid = "current-head"
-			pr.State, pr.Merged = "merged", true
+			pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main"
 		})
 	}
 	cfg := &config.Config{

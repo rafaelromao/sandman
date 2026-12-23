@@ -456,7 +456,7 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 	o := NewOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -503,7 +503,7 @@ func TestRunSingle_AlreadyResolvedMergedPRLifecycleWinsOverFailingVerification(t
 	o := NewOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch}},
+			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,

@@ -42,7 +42,7 @@ func TestAFKContinuityContract_OpenCodeLimitWithHistoricalClosedPR(t *testing.T)
 		defer client.mu.Unlock()
 		client.PRs[branch] = &github.PR{
 			Number: 8, State: "merged", Merged: true, HeadRefName: branch,
-			HeadRefOid: "current-head", Body: "Closes #42",
+			HeadRefOid: "current-head", BaseRefName: "main", Body: "Closes #42",
 		}
 	}
 	log := &spyEventLog{}
@@ -174,6 +174,9 @@ func TestHistoricalClosedPRObservation_AdmissionBoundaries(t *testing.T) {
 				eventLog = nil
 			}
 			pr := &github.PR{Number: 7, State: "closed", Merged: tt.merged, HeadRefOid: tt.prHead, UpdatedAt: tt.updated, ClosedAt: tt.closed, Body: "Closes #42"}
+			if tt.merged {
+				pr.BaseRefName = "main"
+			}
 			issueState := "open"
 			if tt.issueClosed {
 				issueState = "closed"

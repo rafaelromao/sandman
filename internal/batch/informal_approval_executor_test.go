@@ -101,7 +101,7 @@ func TestInformalApprovalExecutor_ReadyContinuationSurvivesGitHubTimeout(t *test
 func (f *informalApprovalMergeFactory) NewRunnable(issue *github.Issue, branch string, sb sandbox.Sandbox) Runnable {
 	run := f.fakeRunnableFactory.NewRunnable(issue, branch, sb)
 	if len(f.created) == 2 {
-		f.pr.State, f.pr.Merged, f.pr.Body = "merged", true, "Closes #42"
+		f.pr.State, f.pr.Merged, f.pr.BaseRefName, f.pr.Body = "merged", true, "main", "Closes #42"
 		f.client.Issues[42].State = "closed"
 	}
 	return run

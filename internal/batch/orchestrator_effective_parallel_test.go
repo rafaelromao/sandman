@@ -784,10 +784,10 @@ func TestRunBatch_StartGateUsesEffectiveParallelNotRawParallel(t *testing.T) {
 			4: {Number: 4, Title: "Four"},
 		},
 		PRs: map[string]*github.PR{
-			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
-			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two"},
-			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three"},
-			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four"},
+			"1-one":   {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
+			"2-two":   {Number: 2, State: "closed", Merged: true, HeadRefName: "2-two", BaseRefName: "main", Body: "Closes #2"},
+			"3-three": {Number: 3, State: "closed", Merged: true, HeadRefName: "3-three", BaseRefName: "main", Body: "Closes #3"},
+			"4-four":  {Number: 4, State: "closed", Merged: true, HeadRefName: "4-four", BaseRefName: "main", Body: "Closes #4"},
 		},
 	}
 
@@ -852,7 +852,7 @@ func TestRunBatch_ParallelEightCapacityFourAutoMode_PeakAndContainerCount(t *tes
 	for i := 1; i <= 8; i++ {
 		issues[i] = &github.Issue{Number: i, Title: fmt.Sprintf("Issue %d", i)}
 		branch := fmt.Sprintf("%d-issue-%d", i, i)
-		prs[branch] = &github.PR{Number: i, State: "closed", Merged: true, HeadRefName: branch}
+		prs[branch] = &github.PR{Number: i, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: fmt.Sprintf("Closes #%d", i)}
 	}
 
 	client := &fakeGitHubClient{Issues: issues, PRs: prs}

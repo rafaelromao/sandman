@@ -70,7 +70,7 @@ func TestRunSingle_ModeContinueCIFailureIgnoresHistoricalRepairBudget(t *testing
 		42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 			launches++
 			if launches == 4 {
-				client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+				client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 			}
 			if launches > 4 {
 				t.Fatal("launched again after verified completion")
@@ -156,7 +156,7 @@ func TestRunExecutorCIEntryResumeReceivesLatestWorktreeTask(t *testing.T) {
 	var delivered []string
 	factory := &taskPromptRunnableFactory{run: func(_ context.Context, cfg prompt.RenderConfig) AgentRunResult {
 		delivered = append(delivered, cfg.TaskPrompt)
-		client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+		client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 		return AgentRunResult{IssueNumber: 42, Branch: branch, Status: "success"}
 	}}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
@@ -1394,6 +1394,7 @@ func TestRunSingle_StaleReviewRequestFailsAfterHeadAdvance(t *testing.T) {
 			if lookups >= 6 {
 				pr.State = "merged"
 				pr.Merged = true
+				pr.BaseRefName = "main"
 				pr.Body = "Closes #42"
 			}
 		}

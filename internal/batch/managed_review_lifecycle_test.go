@@ -75,6 +75,7 @@ func (f *managedLifecycleFactory) NewRunnable(issue *github.Issue, branch string
 				f.client.setPR(branch, func(pr *github.PR) {
 					pr.State = "merged"
 					pr.Merged = true
+					pr.BaseRefName = "main"
 					pr.Body = "Closes #42"
 				})
 				f.client.mu.Lock()
@@ -85,6 +86,7 @@ func (f *managedLifecycleFactory) NewRunnable(issue *github.Issue, branch string
 			f.client.setPR(branch, func(pr *github.PR) {
 				pr.State = "merged"
 				pr.Merged = true
+				pr.BaseRefName = "main"
 				pr.Body = "Closes #42"
 			})
 			f.client.mu.Lock()
@@ -286,7 +288,7 @@ func TestManagedReviewLifecycle_ProductionPathRecoversAndReleasesDependency(t *t
 		},
 		PRs: map[string]*github.PR{
 			gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "success", MergeStateStatus: "BLOCKED"},
-			"43-dependent": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-dependent", Body: "Closes #43"},
+			"43-dependent": {Number: 43, State: "merged", Merged: true, HeadRefName: "43-dependent", Body: "Closes #43", BaseRefName: "main"},
 		},
 	}}
 	log := &events.JSONLLogger{Path: filepath.Join(root, ".sandman", "events.jsonl")}
