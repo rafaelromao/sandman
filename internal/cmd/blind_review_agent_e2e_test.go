@@ -263,7 +263,10 @@ Retain the round's prompt and report files for the caller's test verification.
 				prior = append(prior, comment)
 			}
 		}
-		priorExists, priorContext := review.PriorReviewContext(prior, nil, nil)
+		priorExists, priorContext, err := review.PriorReviewContext(ctx, prior, nil, nil, client)
+		if err != nil {
+			t.Fatal(err)
+		}
 		want, err := (&prompt.Engine{}).RenderReview(prompt.RenderConfig{}, prompt.PRData{
 			Number: 17, Title: "Review fixture", Body: "Closes #42",
 			AcceptanceCriteria: blindReviewFixtureCriteria, RunDir: runDir,
@@ -461,7 +464,9 @@ elif args and args[0] == "api":
             nodes=[dict(number=42)], pageInfo=dict(hasNextPage=False, endCursor=None)))))))
     elif endpoint.endswith("issues/17/comments"):
         emit([dict(id=c["id"], html_url=c["url"], body=c["body"], created_at=c["createdAt"],
-                   updated_at=c["createdAt"], user=dict(login="sandman")) for c in comments])
+                   updated_at=c["createdAt"], user=dict(login="operator", type="User")) for c in comments])
+    elif endpoint.endswith("collaborators/operator/permission"):
+        emit(dict(permission="write"))
     elif endpoint.endswith("pulls/17/reviews") or endpoint.endswith("pulls/17/comments"):
         emit([])
     else:

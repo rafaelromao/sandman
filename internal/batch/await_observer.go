@@ -139,7 +139,7 @@ func (e *runExecutor) persistObservedAwait(ctx context.Context, row RowSpec, ext
 	delete(extras, partialLedgerKey)
 	payload := mergeRetainedAwaitEvidence(previous, extras)
 	payload["await"], payload["branch"], payload["base_branch"], payload["batch_id"] = true, row.Branches[row.IssueNumber], row.BaseBranch, row.BatchID
-	if err := e.deps.eventLog.Log(events.Event{Type: "run.await", Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload}); err != nil {
+	if err := e.deps.eventLog.Log(events.Event{Type: events.TypeRunAwait, Timestamp: newRunSession(e, row).runtimeNow(), RunID: row.RunID, Issue: row.IssueNumber, IssueRef: issueRef(row.IssueNumber), Payload: payload}); err != nil {
 		return err
 	}
 	e.issueStatusLabels(row).holdTransition(ctx, row.IssueNumber, continuityHoldPayload(previous), continuityHoldPayload(payload))
@@ -161,10 +161,10 @@ func continuityLedgerChanged(previous, observed map[string]any) bool {
 func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]any {
 	payload := cloneLifecycleExtras(observed)
 	for _, operation := range []string{"ci_wait", "review_request"} {
-		if operation == "ci_wait" && payloadBoolValue(observed, ciWaitSupersededKey) {
+		if operation == "ci_wait" && events.PayloadFlag(observed, ciWaitSupersededKey) {
 			continue
 		}
-		if operation == "ci_wait" && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+		if operation == "ci_wait" && events.PayloadFlag(observed, daemon.CICompletedDuringReviewKey) {
 			delete(payload, operation)
 			continue
 		}
@@ -190,7 +190,7 @@ func mergeRetainedAwaitEvidence(previous, observed map[string]any) map[string]an
 }
 
 func awaitOperationChanged(previous, observed map[string]any) bool {
-	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, ciWaitSupersededKey) {
+	if _, retainedCI := previous["ci_wait"]; retainedCI && events.PayloadFlag(observed, ciWaitSupersededKey) {
 		if _, replacementCI := observed["ci_wait"]; !replacementCI {
 			return true
 		}
@@ -207,12 +207,12 @@ func awaitOperationChanged(previous, observed map[string]any) bool {
 	if previousRecovering || observedRecovering {
 		return previousRecovering != observedRecovering || previousRecovery != observedRecovery
 	}
-	if _, retainedCI := previous["ci_wait"]; retainedCI && payloadBoolValue(observed, daemon.CICompletedDuringReviewKey) {
+	if _, retainedCI := previous["ci_wait"]; retainedCI && events.PayloadFlag(observed, daemon.CICompletedDuringReviewKey) {
 		return true
 	}
 	if diagnostic, expired := deferredReviewDiagnostic(observed); expired {
 		oldDiagnostic, wasExpired := deferredReviewDiagnostic(previous)
-		if !wasExpired || payloadBoolValue(oldDiagnostic, liveReviewResolverKey) != payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		if !wasExpired || events.PayloadFlag(oldDiagnostic, liveReviewResolverKey) != events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 			return true
 		}
 	}
@@ -340,7 +340,7 @@ func logCapacityQueuedContinuationAt(log events.EventLog, timestamp time.Time, r
 		}
 	}
 	return log.Log(events.Event{
-		Type:      "run.capacity_queued",
+		Type:      events.TypeRunCapacityQueued,
 		Timestamp: timestamp,
 		RunID:     runID,
 		Issue:     issue,

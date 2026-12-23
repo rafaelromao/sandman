@@ -72,8 +72,25 @@ If the review subagent fails or returns no decision, preserve the failure and ne
 - Preserve the task document scaffold; do not replace it.
 - Put the plan in a top-level `## Plan` section inside the body.
 - Below the plan, add a `## Next Step` section set to the first `sandman-tdd` action, so the execution phase can start immediately.
+- Once consensus is reached on this exact plan text, append a `### Plan review` record at the end of `## Plan`:
+  - Work item: the current work item ID
+  - Plan digest: the sha256 of the plan text, computed with the block below
+  - Outcome: approved by subagent review
+- Write the record only after the review reached consensus on this exact text. A later edit to the plan needs a new review and a new record.
+- The comment posted on the work item is the plan without the `### Plan review` subsection.
 - Once consensus is reached and the plan is ready for implementation, post the exact `## Plan` content as a Markdown comment on the implementor's open work item.
 - Do not post a draft, a rejected review, or any content outside the approved plan. On a retry, check the existing comments first and do not post a duplicate approved plan.
+
+```bash
+# Digest of the plan text, without its "### Plan review" record. Checkbox
+# state and blank lines do not count.
+awk '
+  /^## / { in_plan = ($0 == "## Plan"); in_review = 0 }
+  /^### / { in_review = ($0 == "### Plan review") }
+  in_plan && !in_review && NF
+' .sandman/task.md | sed 's/\[[xX]\]/[ ]/g' |
+  { sha256sum 2>/dev/null || shasum -a 256; } | cut -d ' ' -f 1
+```
 
 ```bash
 # Write the approved plan with a file-writing tool (not shell interpolation).
@@ -95,6 +112,11 @@ Use this shape inside `.sandman/task.md`:
 
 ### Assumptions / risks
 - ...
+
+### Plan review
+- Work item: <ID>
+- Plan digest: <sha256>
+- Outcome: approved by subagent review
 ```
 
 ## Rules

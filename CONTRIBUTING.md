@@ -30,18 +30,21 @@ For suggestions related to agent behavior, prompts, or domain vocabulary, use th
 ### Pull Requests
 
 - Fill in the [required template](.github/PULL_REQUEST_TEMPLATE.md).
-- Change-request titles must follow [Conventional Commits](#conventional-commits) — this is enforced by the `CI / semantic-pull-request` status check. The full regex and allowed-types list are documented in [`AGENTS.md`](AGENTS.md#branching-and-versioning-rules).
+- Change-request titles must follow [Conventional Commits](#conventional-commits) — this is enforced by the `semantic-pull-request` status check. The full regex and allowed-types list are documented in [`AGENTS.md`](AGENTS.md#branching-and-versioning-rules).
 - Development is trunk-based on `main`; there is no `develop` branch. Branch from `main` unless working on a [feature-branch initiative](#feature-branches). Every change lands by pull request; direct pushes to `main` are blocked by the GitHub Ruleset.
 - Ensure the change-request description clearly describes the problem and solution.
 - Reference the issue this change request addresses in the body (`Closes #<n>`, `Fixes #<n>`, or `Resolves #<n>`), not in the title.
-- Run `make check` locally before pushing and ensure all CI checks pass. See the [main ruleset](.github/rulesets/main.json) for required checks and [Testing](docs/development/testing.md#quality-gate-and-protection-migration) for verifying active enforcement.
+- Run `make check` locally before pushing and ensure all CI checks pass. See the [main ruleset](.github/rulesets/main.json) for required checks and [Testing](docs/development/testing.md#verify-the-main-ruleset) for comparing the file with GitHub.
 - CI runs on pull requests to any branch, not only on pull requests targeting `main`, so stacked and feature-branch change requests receive the same checks before they reach `main`. Push CI runs only on `main`; pushing directly to a feature branch does not start a duplicate run.
 - For the post-merge release procedure and versioning policy, see the [Releasing guide](docs/development/releasing.md).
 
-When changing a CI gate, update `.github/workflows/go.yml` and
-`.github/rulesets/main.json`. When changing versioning or SemVer rules, update
-the [branching and versioning rules](AGENTS.md#branching-and-versioning-rules)
-and this guide.
+When changing a CI gate, update `.github/workflows/go.yml`. If the change adds,
+renames or removes a required check, an administrator must also change the
+[main ruleset](docs/development/testing.md#verify-the-main-ruleset) on GitHub;
+`.github/rulesets/main.json` is only an export of it. When changing versioning or
+SemVer rules, update the
+[branching and versioning rules](AGENTS.md#branching-and-versioning-rules) and
+this guide.
 
 ### Release automation
 
@@ -123,7 +126,7 @@ Before submitting a PR, always run `make check` locally.
 - Write tests for new functionality.
 - Keep the domain vocabulary in `CONTEXT.md` in mind when naming things.
 
-See [Quality gate and protection migration](docs/development/testing.md#quality-gate-and-protection-migration) for gate dependencies, CI reruns and verification of active protection.
+See [Quality gate and main ruleset](docs/development/testing.md#quality-gate-and-main-ruleset) for gate dependencies, CI reruns and verification of the live ruleset.
 
 ### Conventional Commits
 

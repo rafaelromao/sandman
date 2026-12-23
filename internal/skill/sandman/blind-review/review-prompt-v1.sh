@@ -1,7 +1,8 @@
 #!/bin/sh
 # GitHub calls: pr view --json number,title,body,state,headRefOid,baseRefName;
 # api graphql --paginate for native closing references; issue view --json body;
-# api --paginate for issue comments, pull reviews and pull inline comments.
+# api --paginate for issue comments, pull reviews and pull inline comments;
+# api for each history author's collaborator permission.
 # When GraphQL is unavailable (see github-v1.sh) the pull request and work item
 # are read over REST and the closing reference comes from the pull request body
 # alone. Every lookup fails closed.
@@ -117,22 +118,53 @@ gh api --paginate "repos/$repository/pulls/$pull_request/reviews" >"$tmp/reviews
   fail REVIEW_PROMPT_HISTORY_LOOKUP_FAILED
 gh api --paginate "repos/$repository/pulls/$pull_request/comments" >"$tmp/inline" ||
   fail REVIEW_PROMPT_HISTORY_LOOKUP_FAILED
-jq -jrns --rawfile template "$template" --arg run_dir "$run_dir" \
-  --slurpfile pr "$tmp/pr" --slurpfile issue "$tmp/issue" \
-  --slurpfile comments "$tmp/comments" --slurpfile reviews "$tmp/reviews" --slurpfile inline "$tmp/inline" '
-  def inert: gsub("\\{\\{"; "&#123;&#123;") | gsub("\\}\\}"; "&#125;&#125;");
-  def timestamp_key:
-    capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\\.(?<fraction>[0-9]{1,9}))?Z$") |
-    [(.base + "Z" | fromdateiso8601), (((.fraction // "") + "000000000")[:9])];
+# Only authors with write access reach the reviewer. Review requests are never
+# history, so they are dropped first. An app account, and a login no user
+# account can have, has no permission to look up.
+jq -cn --slurpfile comments "$tmp/comments" --slurpfile reviews "$tmp/reviews" --slurpfile inline "$tmp/inline" '
   def request:
     sub("^[ \\t\\r\\n]+"; "") |
     test("^(?:@\\S+\\s+)?/sandman(?:\\s+|$)"; "i") or
     (test("^[/@]") and test("review"; "i"));
+  def author:
+    if .user.type == "Bot" then ""
+    else (.user.login // "" | ascii_downcase | if test("[^a-z0-9_-]") then "" else . end) end;
+  {comments: ($comments | add | map(select(.body | request | not))),
+   reviews: ($reviews | add), inline: ($inline | add)} |
+  map_values(map(. + {author: author}))
+' >"$tmp/authored" || fail REVIEW_PROMPT_RENDER_FAILED
+logins=$(jq -r '[.[][].author | select(. != "")] | unique | .[]' "$tmp/authored") ||
+  fail REVIEW_PROMPT_RENDER_FAILED
+writers=''
+for login in $logins; do
+  if gh api "repos/$repository/collaborators/$login/permission" >"$tmp/permission" 2>"$tmp/permission-error"; then
+    permission=$(jq -er '.permission | select(type == "string" and length > 0) | ascii_downcase' "$tmp/permission") ||
+      fail REVIEW_PROMPT_AUTHOR_LOOKUP_FAILED
+  elif grep -q 'HTTP 404' "$tmp/permission-error"; then
+    permission=none # not a user GitHub knows
+  else
+    cat "$tmp/permission-error" >&2
+    fail REVIEW_PROMPT_AUTHOR_LOOKUP_FAILED
+  fi
+  case "$permission" in
+    admin | maintain | write) writers="$writers $login" ;;
+  esac
+done
+jq -jrns --rawfile template "$template" --arg run_dir "$run_dir" \
+  --slurpfile pr "$tmp/pr" --slurpfile issue "$tmp/issue" \
+  --slurpfile authored "$tmp/authored" --arg writers "$writers" '
+  def inert: gsub("\\{\\{"; "&#123;&#123;") | gsub("\\}\\}"; "&#125;&#125;");
+  def timestamp_key:
+    capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\\.(?<fraction>[0-9]{1,9}))?Z$") |
+    [(.base + "Z" | fromdateiso8601), (((.fraction // "") + "000000000")[:9])];
   def report_line: test("^[ \\t]*<!-- sandman-publication:[0-9a-f]{64} -->[ \\t]*$");
   def verdict_line: capture("^[ \\t]*<!-- sandman-verdict:(?<v>approved|changes_requested) -->[ \\t]*$").v;
+  [$writers | split(" ")[] | select(. != "")] as $allowed |
+  def writer: .author as $author | any($allowed[]; . == $author);
+  ($authored[0] | [.[][] | select(writer | not)] | length) as $ignored |
+  ($authored[0] | map_values(map(select(writer)))) as $supplied |
   (
-    ($comments | add | sort_by(.created_at | timestamp_key) |
-      map(select(.body | request | not)) |
+    ($supplied.comments | sort_by(.created_at | timestamp_key) |
       reduce .[] as $c ({reports: 0, entries: []};
         ($c.body | split("\n")) as $lines |
         if any($lines[]; report_line) then
@@ -144,13 +176,18 @@ jq -jrns --rawfile template "$template" --arg run_dir "$run_dir" \
         else
           .entries += ["### Comment (" + $c.created_at + ")\n\n" + $c.body]
         end) | .entries) +
-    ($reviews | add | map("### Formal review (" + .state + ")\n\n" + .body)) +
-    ($inline | add | map("### Inline review (" + .path +
+    ($supplied.reviews | map("### Formal review (" + .state + ")\n\n" + .body)) +
+    ($supplied.inline | map("### Inline review (" + .path +
       (if (.line // 0) > 0 then ":" + (.line | tostring) else "" end) + ")\n\n" + .body))
   ) as $entries |
-  (if ($entries | length) > 0 then
-    "## Authoritative prior review entries\n\n" + ($entries | join("\n\n---\n\n"))
-   else "" end) as $history |
+  ([
+    (if ($entries | length) > 0 then
+      "## Authoritative prior review entries\n\n" + ($entries | join("\n\n---\n\n"))
+     else empty end),
+    (if $ignored == 1 then "1 entry from an author without write access was ignored."
+     elif $ignored > 1 then ($ignored | tostring) + " entries from authors without write access were ignored."
+     else empty end)
+  ] | join("\n\n---\n\n")) as $history |
   {PR_NUMBER: ($pr[0].number | tostring), PR_TITLE: ($pr[0].title | inert),
    PR_BODY: ($pr[0].body | inert), ACCEPTANCE_CRITERIA: ($issue[0].body | inert),
    REVIEW_FOCUS: "", RUN_DIR: $run_dir,

@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -138,13 +139,16 @@ func TestPriorReviewContextLabelsReviewRounds(t *testing.T) {
 	first := reviewpub.Body("## Decision\n\n**CHANGES_REQUESTED**\n", "1@1", "aaa")
 	unknown := reviewpub.Body("## Decision\n\nPending.\n", "2@1", "bbb")
 	second := reviewpub.Body("## Decision\n\n**APPROVED**\n", "3@1", "ccc")
-	exists, history := PriorReviewContext([]github.PRComment{
-		{Body: second, CreatedAt: at(5)},
-		{Body: "/sandman review", CreatedAt: at(1)},
-		{Body: first, CreatedAt: at(2)},
-		{Body: "Round 7: one admission instead of three classifiers", CreatedAt: at(3)},
-		{Body: unknown, CreatedAt: at(4)},
-	}, nil, nil)
+	exists, history, err := PriorReviewContext(context.Background(), []github.PRComment{
+		{Body: second, AuthorLogin: "maintainer", CreatedAt: at(5)},
+		{Body: "/sandman review", AuthorLogin: "maintainer", CreatedAt: at(1)},
+		{Body: first, AuthorLogin: "maintainer", CreatedAt: at(2)},
+		{Body: "Round 7: one admission instead of three classifiers", AuthorLogin: "maintainer", CreatedAt: at(3)},
+		{Body: unknown, AuthorLogin: "maintainer", CreatedAt: at(4)},
+	}, nil, nil, fakePermissions{"maintainer": "maintain"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("prior review must exist")
 	}
@@ -163,4 +167,67 @@ func TestPriorReviewContextLabelsReviewRounds(t *testing.T) {
 	if !reflect.DeepEqual(labels, want) {
 		t.Fatalf("history labels = %q, want %q", labels, want)
 	}
+}
+
+// Only authors with write access reach the reviewer (ADR-0074). The rest are
+// counted, each distinct author is looked up once, and a failed lookup yields
+// no history.
+func TestPriorReviewContextDropsAuthorsWithoutWriteAccess(t *testing.T) {
+	permissions := &countingPermissions{fakePermissions: fakePermissions{
+		"admin": "admin", "keeper": "maintain", "writer": "write", "corp_writer": "write",
+		"triager": "triage", "reader": "read", "nobody": "none",
+	}}
+	var comments []github.PRComment
+	for i, login := range []string{"admin", "keeper", "writer", "Writer", "corp_writer", "triager", "reader", "reader", "nobody", "lint[bot]", ""} {
+		comments = append(comments, github.PRComment{
+			Body: "from <" + login + ">", AuthorLogin: login, CreatedAt: time.Date(2026, 12, 13, i, 0, 0, 0, time.UTC),
+		})
+	}
+	exists, history, err := PriorReviewContext(context.Background(), comments, nil,
+		[]github.PRReviewComment{{Path: "a.go", Body: "from <reader>", AuthorLogin: "reader"}}, permissions)
+	if err != nil || !exists {
+		t.Fatalf("exists = %t, err = %v", exists, err)
+	}
+	for _, login := range []string{"admin", "keeper", "writer", "Writer", "corp_writer"} {
+		if !strings.Contains(history, "from <"+login+">") {
+			t.Errorf("entry from %q is missing:\n%s", login, history)
+		}
+	}
+	for _, login := range []string{"triager", "reader", "nobody", "lint[bot]", ""} {
+		if strings.Contains(history, "from <"+login+">") {
+			t.Errorf("entry from %q reached the reviewer:\n%s", login, history)
+		}
+	}
+	if !strings.HasSuffix(history, "\n\n---\n\n7 entries from authors without write access were ignored.") {
+		t.Errorf("history does not end with the ignored count:\n%s", history)
+	}
+	if len(permissions.calls) != 7 {
+		t.Errorf("permission lookups = %v, want one per distinct author", permissions.calls)
+	}
+
+	one := []github.PRComment{{Body: "outsider", AuthorLogin: "reader"}}
+	exists, history, err = PriorReviewContext(context.Background(), one, nil, nil, permissions)
+	if err != nil || exists || history != "1 entry from an author without write access was ignored." {
+		t.Errorf("only ignored entries: exists = %t, history = %q, err = %v", exists, history, err)
+	}
+
+	unknown := append(comments, github.PRComment{Body: "x", AuthorLogin: "unlisted"})
+	for name, reader := range map[string]github.CollaboratorPermissionReader{
+		"failed lookup": permissions, "no permission": fakePermissions{"admin": ""}, "unsupported client": nil,
+	} {
+		exists, history, err := PriorReviewContext(context.Background(), unknown, nil, nil, reader)
+		if !errors.Is(err, errPriorReviewAuthorLookup) || exists || history != "" {
+			t.Errorf("%s: exists = %t, history = %q, err = %v; want a refusal", name, exists, history, err)
+		}
+	}
+}
+
+type countingPermissions struct {
+	fakePermissions
+	calls []string
+}
+
+func (p *countingPermissions) CollaboratorPermission(ctx context.Context, login string) (string, error) {
+	p.calls = append(p.calls, login)
+	return p.fakePermissions.CollaboratorPermission(ctx, login)
 }
