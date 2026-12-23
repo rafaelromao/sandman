@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,6 +45,16 @@ var preCodeReviewLayout string
 
 //go:embed legacy-layouts/pre-code-review-evals.txt
 var preCodeReviewEvalsLayout string
+
+// sessionExportHelpers are the retired files that listed and exported agent
+// sessions. An installation without a sync manifest may still carry them beside
+// an otherwise current tree.
+var sessionExportHelpers = []string{
+	"blind-review/opencode-parent-v2.jq",
+	"blind-review/permission-v1.jq",
+	"blind-review/spawn-opencode-v2.sh",
+	"blind-review/test_transport.py",
+}
 
 // DefaultSkill returns the embedded Sandman skill definition.
 func DefaultSkill() string {
@@ -189,6 +200,7 @@ func matchesLegacyManagedTree(targetDir string) (bool, error) {
 	}
 	layouts := [][]string{
 		previousFiles,
+		slices.Concat(previousFiles, sessionExportHelpers),
 		strings.Fields(preCodeReviewEvalsLayout),
 		strings.Fields(preCodeReviewLayout),
 	}
