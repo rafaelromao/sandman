@@ -459,7 +459,7 @@ func (s *runSession) withHeartbeat(ctx context.Context, runID string, attempt in
 		abortedByHeartbeat = true
 		if s.deps.eventLog != nil {
 			_ = s.deps.eventLog.Log(events.Event{
-				Type:      "run.idle_timeout",
+				Type:      events.TypeRunIdleTimeout,
 				Timestamp: time.Now(),
 				RunID:     runID,
 				Issue:     s.issueNumber,
@@ -614,7 +614,7 @@ func (s *runSession) emitAwait(ctx context.Context, runID string, result AgentRu
 		return "await"
 	}
 	event := events.Event{
-		Type:      "run.await",
+		Type:      events.TypeRunAwait,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     s.issueNumber,
@@ -703,7 +703,7 @@ func (s *runSession) emitTerminal(ctx context.Context, runID string, result Agen
 func (s *runSession) emitNormalizedTerminal(ctx context.Context, runID string, result AgentRunResult, extras map[string]any) string {
 	terminalEventType, terminalStatus := terminalRunEvent(ctx, result.Status)
 	if s.explicitAbort {
-		terminalEventType, terminalStatus = "run.aborted", "aborted"
+		terminalEventType, terminalStatus = events.TypeRunAborted, "aborted"
 	}
 	s.updateRunManifestStatus(runID, batchindex.RunManifestStatus(terminalStatus))
 	// The label follows the normalized terminal status, after the event: it
@@ -852,7 +852,7 @@ func (s *runSession) emitEarlyFailure(reason, branch string, underlyingErr error
 		payload["error_message"] = underlyingErr.Error()
 	}
 	_ = s.deps.eventLog.Log(events.Event{
-		Type:      "run.finished",
+		Type:      events.TypeRunFinished,
 		Timestamp: time.Now(),
 		RunID:     runID,
 		Issue:     s.issueNumber,

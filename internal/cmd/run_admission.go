@@ -103,7 +103,7 @@ func newRunAdmission(live github.Client, warnings io.Writer, flagBase, configBas
 	}
 	if continuing {
 		for _, event := range log {
-			if (event.Type == "run.started" || event.Type == "run.continued") && event.Issue > 0 {
+			if event.StartsExecution() && event.Issue > 0 {
 				a.lastRuns[event.Issue] = event
 			}
 		}
@@ -140,8 +140,8 @@ func (a *runAdmission) classifyContinuation(number int, r *admissionRow) {
 		return
 	}
 	r.priorRun = true
-	branch, _ := payloadString(last.Payload, "branch")
-	saved, _ := payloadString(last.Payload, "base_branch")
+	branch, _ := events.PayloadString(last.Payload, "branch")
+	saved, _ := events.PayloadString(last.Payload, "base_branch")
 	r.branch, r.savedBase = strings.TrimSpace(branch), strings.TrimSpace(saved)
 	switch {
 	case r.branch == "":
