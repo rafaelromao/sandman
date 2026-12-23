@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// These contracts cover the portable skill entry point. The legacy CLI fixtures
-// exercise only those adapters; they cannot prove native harness availability.
+// These contracts cover the portable skill entry point; they assert what the
+// skill instructs and cannot prove native harness availability.
 func TestBlindReviewUsesNativeDelegation(t *testing.T) {
 	data, err := os.ReadFile("SKILL.md")
 	if err != nil {
