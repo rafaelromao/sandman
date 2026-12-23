@@ -51,64 +51,17 @@ func badgeE2EConfig() *config.Config {
 	}
 }
 
-// badgeE2EIssueGitHubClient is a minimal GitHub client stub. The
-// orchestrator's RunBatch fetches the issue via FetchIssue before
-// invoking the runnable, so we hand back a valid issue. FindPRByBranch
-// returns a merged PR so the issue-driven run is treated as successful
-// after the fake runnable returns.
-type badgeE2EIssueGitHubClient struct{}
-
-func (badgeE2EIssueGitHubClient) FetchIssue(_ context.Context, num int) (*github.Issue, error) {
-	return &github.Issue{Number: num, Title: "Fix bug"}, nil
-}
-func (badgeE2EIssueGitHubClient) FetchIssueDependencies(_ context.Context, _ int) ([]int, error) {
-	return nil, nil
-}
-func (badgeE2EIssueGitHubClient) FetchPR(_ context.Context, _ int) (*github.PR, error) {
-	return &github.PR{Number: 1, State: "closed", Merged: true, BaseRefName: "main", Body: "Fixes #1"}, nil
-}
-func (badgeE2EIssueGitHubClient) SearchIssues(_ context.Context, _ string) ([]github.Issue, error) {
-	return nil, nil
-}
-func (badgeE2EIssueGitHubClient) FindPRByBranch(_ context.Context, branch string) (*github.PR, error) {
-	return &github.PR{Number: 1, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Fixes #1"}, nil
-}
-func (badgeE2EIssueGitHubClient) ListOpenPRs(_ context.Context) ([]github.PR, error) { return nil, nil }
-func (badgeE2EIssueGitHubClient) ListPRComments(_ context.Context, _ int) ([]github.PRComment, error) {
-	return nil, nil
-}
-func (badgeE2EIssueGitHubClient) AuthenticatedLogin(_ context.Context) (string, error) {
-	return "sandman", nil
-}
-func (badgeE2EIssueGitHubClient) ListIssueComments(_ context.Context, _ int) ([]github.IssueComment, error) {
-	return nil, nil
-}
-func (badgeE2EIssueGitHubClient) ListSubIssues(_ context.Context, _ int) ([]int, error) {
-	return nil, nil
-}
-func (badgeE2EIssueGitHubClient) RepoName(_ context.Context) (string, error) {
-	return "owner/repo", nil
-}
-func (badgeE2EIssueGitHubClient) EditComment(_ context.Context, _, _ string) error {
-	return nil
-}
-func (badgeE2EIssueGitHubClient) EditPRBody(_ context.Context, _ int, _ string) error {
-	return nil
-}
-func (badgeE2EIssueGitHubClient) AddCommentReaction(_ context.Context, _, _ string) (string, error) {
-	return "", nil
-}
-func (badgeE2EIssueGitHubClient) AddIssueReaction(_ context.Context, _ int, _ string) (string, error) {
-	return "", nil
-}
-func (badgeE2EIssueGitHubClient) RemoveCommentReaction(_ context.Context, _, _ string) error {
-	return nil
-}
-func (badgeE2EIssueGitHubClient) RemoveIssueReaction(_ context.Context, _ int, _ string) error {
-	return nil
-}
-func (badgeE2EIssueGitHubClient) ClosePR(_ context.Context, _ int) error {
-	return nil
+// badgeE2EGitHub finds every issue, and a merged pull request for every
+// branch, so an issue-driven run is successful once the fake runnable returns.
+func badgeE2EGitHub() *fakeGitHubClient {
+	return &fakeGitHubClient{
+		FetchIssueFunc: func(_ context.Context, number int) (*github.Issue, error) {
+			return &github.Issue{Number: number, Title: "Fix bug"}, nil
+		},
+		FindPRByBranchFunc: func(_ context.Context, branch string) (*github.PR, error) {
+			return &github.PR{Number: 1, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Fixes #1"}, nil
+		},
+	}
 }
 
 // badgeE2ENoopRenderer is a renderer that hands back the empty
@@ -134,7 +87,7 @@ func badgeE2EBuildOrchestrator(t *testing.T, lister PRLister, runner SandmanRunn
 	cfgStore := &fakeConfigStore{config: badgeE2EConfig()}
 
 	o := NewOrchestrator(
-		badgeE2EIssueGitHubClient{},
+		badgeE2EGitHub(),
 		badgeE2ENoopRenderer{},
 		cfgStore,
 		nil,

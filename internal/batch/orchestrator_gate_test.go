@@ -1399,8 +1399,8 @@ func TestExternalGate_LiveFailedStatePrecedesActionableEvidence(t *testing.T) {
 	if len(factory.created) != 2 {
 		t.Fatalf("agent launches = %d, want 2 (entry resume + in-session resume)", len(factory.created))
 	}
-	if client.EditPRBodyCalls != 0 {
-		t.Fatalf("PR body mutations = %d, want 0", client.EditPRBodyCalls)
+	if len(client.EditPRBodyCalls) != 0 {
+		t.Fatalf("PR body mutations = %d, want 0", len(client.EditPRBodyCalls))
 	}
 	logs, err := eventLog.Read()
 	if err != nil {
@@ -3173,8 +3173,8 @@ func TestExternalGate_LateCurrentHeadApprovalResumesMergeWorkBeforeEnding(t *tes
 	if len(factory.created) != 2 {
 		t.Fatalf("agent launches = %d, want 2 (entry resume + in-session resume)", len(factory.created))
 	}
-	if workItem := client.Issues[42]; client.EditPRBodyCalls != 0 || workItem == nil || github.IsIssueClosed(workItem) {
-		t.Fatalf("GitHub mutations = edit body %d, work item %+v, want none and an open work item", client.EditPRBodyCalls, workItem)
+	if workItem := client.Issues[42]; len(client.EditPRBodyCalls) != 0 || workItem == nil || github.IsIssueClosed(workItem) {
+		t.Fatalf("GitHub mutations = edit body %d, work item %+v, want none and an open work item", len(client.EditPRBodyCalls), workItem)
 	}
 	logs, err := eventLog.Read()
 	if err != nil {

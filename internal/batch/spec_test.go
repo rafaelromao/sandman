@@ -1604,8 +1604,8 @@ func TestSpecificationResolver_AcceptsUserTypedNumberInMixedBatch(t *testing.T) 
 
 func TestSpecificationResolver_PropagatesChildFetchError(t *testing.T) {
 	specBody := "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## User Stories\n\n1. U.\n\n## Child Issues\n\n- #10 child\n"
-	client := &fetchIssueErrorClient{
-		issues: map[int]*github.Issue{
+	client := &fakeGitHubClient{
+		Issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Specification", Body: specBody},
 		},
 	}

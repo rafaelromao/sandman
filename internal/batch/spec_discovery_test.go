@@ -4,51 +4,27 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/github/githubtest"
 )
 
-// discoveryClient is a fake github.Client used by the open-issue scan
-// tests. It implements the full Client interface plus the two
-// optional interfaces (OpenIssueLister, IssueCommentPoster) that the
-// new harvest step type-asserts against. Existing fakes in
-// spec_test.go / orchestrator_test.go do not implement those optional
-// interfaces, which is what keeps them unchanged: the new step
-// silently no-ops on them because the type assertion fails.
-//
-// The fake's tracking fields capture every observation the resolver
-// makes so tests can assert on call counts, arguments, and ordering.
+// discoveryClient is a client with the two optional capabilities of the
+// open-issue scan. It records how they are used.
 type discoveryClient struct {
-	mu sync.Mutex
+	*githubtest.Client
 
-	// Spec issue returned by FetchIssue for the parent number.
-	specIssue *github.Issue
-	// Sub-issues returned by ListSubIssues for the parent.
-	subIssues []int
-	// Comments returned by ListIssueComments for the parent.
-	specComments []github.IssueComment
-	// Search results returned by SearchIssues.
-	searchResults []github.Issue
-
-	// Open issues returned by ListOpenIssues.
+	// openIssues answers ListOpenIssues.
 	openIssues []github.Issue
-	// Posted comment bodies, in order.
-	postedComments []postedComment
-	// Forced error returned by PostIssueComment on the next call.
+	// forcePostError fails every PostIssueComment call.
 	forcePostError error
 
-	// Call counters / records.
-	listOpenIssuesCalls    int
-	postIssueCommentCalls  int
-	listIssueCommentsCalls int
-	listSubIssuesCalls     int
-	searchIssuesCalls      int
-	fetchIssueCalls        map[int]int
+	postedComments        []postedComment
+	listOpenIssuesCalls   int
+	postIssueCommentCalls int
 }
 
 type postedComment struct {
@@ -57,133 +33,18 @@ type postedComment struct {
 }
 
 func newDiscoveryClient() *discoveryClient {
-	return &discoveryClient{
-		fetchIssueCalls: make(map[int]int),
-	}
+	return &discoveryClient{Client: &githubtest.Client{}}
 }
 
-// --- Client interface methods ---
-
-func (c *discoveryClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.fetchIssueCalls[number]++
-	if c.specIssue != nil && c.specIssue.Number == number {
-		return c.specIssue, nil
-	}
-	// Look for an open issue with the same number — used to simulate
-	// FetchIssue on child candidates during the verifier pass.
-	for i := range c.openIssues {
-		if c.openIssues[i].Number == number {
-			issue := c.openIssues[i]
-			return &issue, nil
-		}
-	}
-	return nil, fmt.Errorf("issue #%d not found", number)
-}
-
-func (c *discoveryClient) FetchIssueDependencies(ctx context.Context, number int) ([]int, error) {
-	return nil, nil
-}
-
-func (c *discoveryClient) FetchPR(ctx context.Context, number int) (*github.PR, error) {
-	return nil, fmt.Errorf("not a PR")
-}
-
-func (c *discoveryClient) FindPRByBranch(ctx context.Context, branch string) (*github.PR, error) {
-	return nil, fmt.Errorf("no PR")
-}
-
-func (c *discoveryClient) SearchIssues(ctx context.Context, query string) ([]github.Issue, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.searchIssuesCalls++
-	out := make([]github.Issue, len(c.searchResults))
-	copy(out, c.searchResults)
-	return out, nil
-}
-
-func (c *discoveryClient) ListOpenPRs(ctx context.Context) ([]github.PR, error) {
-	return nil, nil
-}
-
-func (c *discoveryClient) ListPRComments(ctx context.Context, number int) ([]github.PRComment, error) {
-	return nil, nil
-}
-
-func (c *discoveryClient) AuthenticatedLogin(ctx context.Context) (string, error) {
-	return "test-user", nil
-}
-
-func (c *discoveryClient) ListIssueComments(ctx context.Context, number int) ([]github.IssueComment, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.listIssueCommentsCalls++
-	out := make([]github.IssueComment, len(c.specComments))
-	copy(out, c.specComments)
-	return out, nil
-}
-
-func (c *discoveryClient) ListSubIssues(ctx context.Context, parent int) ([]int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.listSubIssuesCalls++
-	out := make([]int, len(c.subIssues))
-	copy(out, c.subIssues)
-	return out, nil
-}
-
-func (c *discoveryClient) RepoName(ctx context.Context) (string, error) {
-	return "owner/repo", nil
-}
-
-func (c *discoveryClient) EditComment(ctx context.Context, commentID, body string) error {
-	return nil
-}
-
-func (c *discoveryClient) EditPRBody(ctx context.Context, prNumber int, body string) error {
-	return nil
-}
-
-func (c *discoveryClient) AddCommentReaction(ctx context.Context, commentID, content string) (string, error) {
-	return "1", nil
-}
-
-func (c *discoveryClient) AddIssueReaction(ctx context.Context, issueNumber int, content string) (string, error) {
-	return "1", nil
-}
-
-func (c *discoveryClient) RemoveCommentReaction(ctx context.Context, commentID, reactionID string) error {
-	return nil
-}
-
-func (c *discoveryClient) RemoveIssueReaction(ctx context.Context, issueNumber int, reactionID string) error {
-	return nil
-}
-
-func (c *discoveryClient) ClosePR(ctx context.Context, prNumber int) error {
-	return nil
-}
-
-// --- Optional interfaces ---
-
-func (c *discoveryClient) ListOpenIssues(ctx context.Context) ([]github.Issue, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *discoveryClient) ListOpenIssues(context.Context) ([]github.Issue, error) {
 	c.listOpenIssuesCalls++
-	out := make([]github.Issue, len(c.openIssues))
-	copy(out, c.openIssues)
-	return out, nil
+	return c.openIssues, nil
 }
 
-func (c *discoveryClient) PostIssueComment(ctx context.Context, issueNumber int, body string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *discoveryClient) PostIssueComment(_ context.Context, issueNumber int, body string) error {
 	c.postIssueCommentCalls++
 	if c.forcePostError != nil {
-		err := c.forcePostError
-		c.forcePostError = nil
-		return err
+		return c.forcePostError
 	}
 	c.postedComments = append(c.postedComments, postedComment{issueNumber: issueNumber, body: body})
 	return nil
@@ -220,7 +81,7 @@ func TestOpenIssueScan_FiresWhenCheaperSourcesEmpty(t *testing.T) {
 		Body:   "## Problem Statement\n\nUmbrella for v2.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	client.openIssues = []github.Issue{
 		{
 			Number: 232,
@@ -286,7 +147,7 @@ func TestOpenIssueScan_SkippedWhenCheaperSourcesReturnCandidates(t *testing.T) {
 		Body:   "## Children\n\n- #101\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	// Even with open issues ready, the scan should not fire because
 	// the body already declared #101 as a child.
 	client.openIssues = []github.Issue{
@@ -318,7 +179,7 @@ func TestOpenIssueScan_FilterUsesBroadenedParentMatcher(t *testing.T) {
 		Body:   "## Problem Statement\n\nUmbrella for the v2 effort.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	client.openIssues = []github.Issue{
 		{Number: 501, Body: "## Parent area\n\n#500\n"},
 		{Number: 502, Body: "## parent\n\n#500\n"},  // case-insensitive
@@ -354,7 +215,7 @@ func TestOpenIssueScan_FilterAcceptsMultiRefParentSection(t *testing.T) {
 		Body:   "## Problem Statement\n\nUmbrella.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	client.openIssues = []github.Issue{
 		{Number: 232, Body: "## Parent area\n\n#59\n#58\n"},
 	}
@@ -377,7 +238,7 @@ func TestOpenIssueScan_ExcludesSpecItself(t *testing.T) {
 		Body:   "## Problem Statement\n\nSelf-referential.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	// The spec itself appears in the open-issue list (the gh CLI
 	// returns it because it is open). It must be excluded.
 	client.openIssues = []github.Issue{
@@ -408,15 +269,13 @@ func TestOpenIssueScan_IdempotentMarkerComment(t *testing.T) {
 		Body:   "## Problem Statement\n\nUmbrella.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	client.openIssues = []github.Issue{
 		{Number: 232, Body: "## Parent\n\n#58\n"},
 	}
 	// Pre-existing marker comment — second run sees this and skips.
-	client.specComments = []github.IssueComment{
-		{
-			Body: "<!-- sandman-discovered-children -->\n\n## Discovered children\n\n- #232\n",
-		},
+	client.IssueComments = map[int][]github.IssueComment{
+		58: {{Body: "<!-- sandman-discovered-children -->\n\n## Discovered children\n\n- #232\n"}},
 	}
 
 	resolver := NewSpecificationResolver(client, io.Discard)
@@ -440,7 +299,7 @@ func TestOpenIssueScan_PostFailureDoesNotAbortResolver(t *testing.T) {
 		Body:   "## Problem Statement\n\nUmbrella.\n",
 	}
 	client := newDiscoveryClient()
-	client.specIssue = spec
+	client.Issues = map[int]*github.Issue{spec.Number: spec}
 	client.openIssues = []github.Issue{
 		{Number: 232, Body: "## Parent\n\n#58\n"},
 	}
@@ -460,107 +319,20 @@ func TestOpenIssueScan_PostFailureDoesNotAbortResolver(t *testing.T) {
 	}
 }
 
-// TestOpenIssueScan_NoOpWhenClientLacksOptionalInterfaces mirrors
-// the existing test fakes that do not implement OpenIssueLister /
-// IssueCommentPoster. The resolver must silently skip the new step
-// so those tests keep passing without modification.
+// TestOpenIssueScan_NoOpWhenClientLacksOptionalInterfaces pins that
+// the resolver silently skips the scan for a client without
+// OpenIssueLister and IssueCommentPoster.
 func TestOpenIssueScan_NoOpWhenClientLacksOptionalInterfaces(t *testing.T) {
 	t.Parallel()
 	spec := &github.Issue{
 		Number: 58,
 		Body:   "## Problem Statement\n\nUmbrella.\n",
 	}
-	// bareClient satisfies only the Client interface; no
-	// ListOpenIssues / PostIssueComment methods.
-	bare := &bareClient{specIssue: spec}
+	bare := &githubtest.Client{Issues: map[int]*github.Issue{spec.Number: spec}}
 
 	resolver := NewSpecificationResolver(bare, io.Discard)
 	got := resolver.collectCandidates(context.Background(), 58, spec.Body, nil)
 	if len(got) != 0 {
 		t.Errorf("expected no candidates from bare client; got %v", got)
 	}
-}
-
-// bareClient is the minimal Client implementation needed to prove
-// the new harvest step is a no-op when the optional interfaces are
-// absent. Only the methods collectCandidates actually invokes are
-// non-trivial; the rest return zero values so the fake satisfies
-// the interface without exercising those code paths.
-type bareClient struct {
-	specIssue *github.Issue
-}
-
-func (b *bareClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
-	if b.specIssue != nil && b.specIssue.Number == number {
-		return b.specIssue, nil
-	}
-	return nil, fmt.Errorf("issue #%d not found", number)
-}
-
-func (b *bareClient) FetchIssueDependencies(ctx context.Context, number int) ([]int, error) {
-	return nil, nil
-}
-
-func (b *bareClient) FetchPR(ctx context.Context, number int) (*github.PR, error) {
-	return nil, nil
-}
-
-func (b *bareClient) FindPRByBranch(ctx context.Context, branch string) (*github.PR, error) {
-	return nil, nil
-}
-
-func (b *bareClient) SearchIssues(ctx context.Context, query string) ([]github.Issue, error) {
-	return nil, nil
-}
-
-func (b *bareClient) ListOpenPRs(ctx context.Context) ([]github.PR, error) {
-	return nil, nil
-}
-
-func (b *bareClient) ListPRComments(ctx context.Context, number int) ([]github.PRComment, error) {
-	return nil, nil
-}
-
-func (b *bareClient) AuthenticatedLogin(ctx context.Context) (string, error) {
-	return "", nil
-}
-
-func (b *bareClient) ListIssueComments(ctx context.Context, number int) ([]github.IssueComment, error) {
-	return nil, nil
-}
-
-func (b *bareClient) ListSubIssues(ctx context.Context, parent int) ([]int, error) {
-	return nil, nil
-}
-
-func (b *bareClient) RepoName(ctx context.Context) (string, error) {
-	return "owner/repo", nil
-}
-
-func (b *bareClient) EditComment(ctx context.Context, commentID, body string) error {
-	return nil
-}
-
-func (b *bareClient) EditPRBody(ctx context.Context, prNumber int, body string) error {
-	return nil
-}
-
-func (b *bareClient) AddCommentReaction(ctx context.Context, commentID, content string) (string, error) {
-	return "", nil
-}
-
-func (b *bareClient) AddIssueReaction(ctx context.Context, issueNumber int, content string) (string, error) {
-	return "", nil
-}
-
-func (b *bareClient) RemoveCommentReaction(ctx context.Context, commentID, reactionID string) error {
-	return nil
-}
-
-func (b *bareClient) RemoveIssueReaction(ctx context.Context, issueNumber int, reactionID string) error {
-	return nil
-}
-
-func (b *bareClient) ClosePR(ctx context.Context, prNumber int) error {
-	return nil
 }

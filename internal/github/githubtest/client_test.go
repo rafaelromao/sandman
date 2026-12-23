@@ -258,6 +258,27 @@ func TestClientHooksReplaceTheAnswer(t *testing.T) {
 	}
 }
 
+func TestClientRunsOnFindPRByBranchBeforeEachAnswer(t *testing.T) {
+	t.Parallel()
+	pr := &github.PR{Number: 7, State: "open"}
+	client := &Client{PRs: map[string]*github.PR{"b": pr}}
+	lookups := 0
+	client.OnFindPRByBranch = func() {
+		if lookups++; lookups == 2 {
+			pr.State = "closed"
+		}
+	}
+	for _, want := range []string{"open", "closed"} {
+		if got, err := client.FindPRByBranch(t.Context(), "b"); err != nil || got.State != want {
+			t.Fatalf("lookup %d = %+v, %v, want state %q", lookups, got, err, want)
+		}
+	}
+	client.FindPRByBranchFunc = func(context.Context, string) (*github.PR, error) { return nil, nil }
+	if _, err := client.FindPRByBranch(t.Context(), "b"); err != nil || lookups != 3 {
+		t.Fatalf("lookups = %d, %v, want 3: the hook runs before a replaced answer too", lookups, err)
+	}
+}
+
 func TestClientIsSafeForConcurrentCalls(t *testing.T) {
 	t.Parallel()
 	client := &Client{PRs: map[string]*github.PR{"b": {Number: 1, State: "open"}}}

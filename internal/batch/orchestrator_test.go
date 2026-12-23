@@ -159,237 +159,6 @@ func (r *retryRenderer) RenderReview(cfg prompt.RenderConfig, data prompt.PRData
 	return "", nil
 }
 
-type fakeGitHubClient struct {
-	Issues                 map[int]*github.Issue
-	fetchRelease           map[int]<-chan struct{}
-	PRs                    map[string]*github.PR
-	IssueErr               error
-	FindPRErr              error
-	OnFindPRByBranch       func()
-	SearchResult           []github.Issue
-	SearchErr              error
-	SearchCalls            []string
-	IssueComments          map[int][]github.IssueComment
-	ListIssueCommentsCalls []int
-	SubIssues              map[int][]int
-	ListSubIssuesCalls     []int
-	SubIssuesErr           error
-	EditPRBodyCalls        int
-	ClosePRCalls           []int
-	closePRErr             error
-	closePRErrByNumber     map[int]error
-	findPRSequence         map[string][]*github.PR
-	findPRSeqIdx           map[string]int
-	findPRVerifyErr        error
-	verifyAfterClose       bool
-	// Permissions is each review author's repository permission. An author
-	// it does not name has write access, like the reviewer accounts the
-	// fixtures post as.
-	Permissions map[string]string
-	// PermissionErr fails every permission lookup, like a GitHub outage.
-	PermissionErr error
-}
-
-func (f *fakeGitHubClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
-	if f.IssueErr != nil {
-		return nil, f.IssueErr
-	}
-	if release := f.fetchRelease[number]; release != nil {
-		<-release
-	}
-	return f.Issues[number], nil
-}
-
-func (f *fakeGitHubClient) FetchIssueDependencies(ctx context.Context, number int) ([]int, error) {
-	if f.IssueErr != nil {
-		return nil, f.IssueErr
-	}
-	if issue := f.Issues[number]; issue != nil {
-		return issue.BlockedBy, nil
-	}
-	return nil, nil
-}
-
-func (f *fakeGitHubClient) FetchPR(ctx context.Context, number int) (*github.PR, error) {
-	return &github.PR{Number: number, State: "open"}, nil
-}
-
-func (f *fakeGitHubClient) SearchIssues(ctx context.Context, query string) ([]github.Issue, error) {
-	f.SearchCalls = append(f.SearchCalls, query)
-	if f.SearchErr != nil {
-		return nil, f.SearchErr
-	}
-	if f.SearchResult != nil {
-		return f.SearchResult, nil
-	}
-	return nil, nil
-}
-
-func (f *fakeGitHubClient) FindPRByBranch(ctx context.Context, branch string) (*github.PR, error) {
-	if f.OnFindPRByBranch != nil {
-		f.OnFindPRByBranch()
-	}
-	if f.findPRSequence != nil {
-		if seq, ok := f.findPRSequence[branch]; ok {
-			idx := f.findPRSeqIdx[branch]
-			if idx < len(seq) {
-				if f.findPRSeqIdx == nil {
-					f.findPRSeqIdx = map[string]int{}
-				}
-				f.findPRSeqIdx[branch] = idx + 1
-				return mainBaseForLegacyMergedFixture(seq[idx]), nil
-			}
-		}
-	}
-	if len(f.ClosePRCalls) > 0 && f.verifyAfterClose && f.findPRVerifyErr != nil {
-		return nil, f.findPRVerifyErr
-	}
-	if f.FindPRErr != nil {
-		return nil, f.FindPRErr
-	}
-	if f.PRs != nil {
-		if pr, ok := f.PRs[branch]; ok {
-			if pr == nil {
-				return nil, nil
-			}
-			if pr.Merged && strings.TrimSpace(pr.Body) == "" {
-				copy := *pr
-				refs := make([]string, 0, len(f.Issues))
-				for number := range f.Issues {
-					refs = append(refs, fmt.Sprintf("#%d", number))
-				}
-				copy.Body = "Closes " + strings.Join(refs, ", ")
-				return mainBaseForLegacyMergedFixture(&copy), nil
-			}
-			return mainBaseForLegacyMergedFixture(pr), nil
-		}
-		return nil, nil
-	}
-	if f.IssueErr != nil {
-		return nil, f.IssueErr
-	}
-	for _, issue := range f.Issues {
-		if BranchName(issue.Number, issue.Title, "") == branch {
-			return &github.PR{Number: issue.Number, State: "closed", Merged: false, HeadRefName: branch}, nil
-		}
-	}
-	return nil, nil
-}
-
-// mainBaseForLegacyMergedFixture keeps older tests that predate PR.BaseRefName
-// explicit on the standard test Base branch. Only a literally empty base is
-// filled in: tests for alternate bases use an explicit branch, and tests for an
-// unreadable base use a whitespace-only value, which is passed through as is.
-func mainBaseForLegacyMergedFixture(pr *github.PR) *github.PR {
-	if pr == nil {
-		return nil
-	}
-	copy := *pr
-	if (copy.Merged || strings.EqualFold(strings.TrimSpace(copy.State), "merged")) && copy.BaseRefName == "" {
-		copy.BaseRefName = "main"
-	}
-	return &copy
-}
-
-func (f *fakeGitHubClient) ListOpenPRs(ctx context.Context) ([]github.PR, error) {
-	return nil, nil
-}
-
-func (f *fakeGitHubClient) ListPRComments(ctx context.Context, number int) ([]github.PRComment, error) {
-	return nil, nil
-}
-
-func (f *fakeGitHubClient) CollaboratorPermission(_ context.Context, login string) (string, error) {
-	if f.PermissionErr != nil {
-		return "", f.PermissionErr
-	}
-	if permission, ok := f.Permissions[login]; ok {
-		return permission, nil
-	}
-	return "write", nil
-}
-
-func (f *fakeGitHubClient) AuthenticatedLogin(ctx context.Context) (string, error) {
-	return "sandman", nil
-}
-
-func (f *fakeGitHubClient) ListIssueComments(ctx context.Context, number int) ([]github.IssueComment, error) {
-	f.ListIssueCommentsCalls = append(f.ListIssueCommentsCalls, number)
-	if f.IssueComments == nil {
-		return nil, nil
-	}
-	return f.IssueComments[number], nil
-}
-
-func (f *fakeGitHubClient) ListSubIssues(ctx context.Context, parent int) ([]int, error) {
-	f.ListSubIssuesCalls = append(f.ListSubIssuesCalls, parent)
-	if f.SubIssuesErr != nil {
-		return nil, f.SubIssuesErr
-	}
-	if f.SubIssues == nil {
-		return []int{}, nil
-	}
-	return f.SubIssues[parent], nil
-}
-
-func (f *fakeGitHubClient) RepoName(ctx context.Context) (string, error) {
-	return "owner/repo", nil
-}
-
-func (f *fakeGitHubClient) EditComment(ctx context.Context, commentID, body string) error {
-	return nil
-}
-
-func (f *fakeGitHubClient) EditPRBody(ctx context.Context, prNumber int, body string) error {
-	f.EditPRBodyCalls++
-	return nil
-}
-
-func (f *fakeGitHubClient) AddCommentReaction(ctx context.Context, commentID, content string) (string, error) {
-	return "", nil
-}
-
-func (f *fakeGitHubClient) AddIssueReaction(ctx context.Context, issueNumber int, content string) (string, error) {
-	return "", nil
-}
-
-func (f *fakeGitHubClient) RemoveCommentReaction(ctx context.Context, commentID, reactionID string) error {
-	return nil
-}
-
-func (f *fakeGitHubClient) RemoveIssueReaction(ctx context.Context, issueNumber int, reactionID string) error {
-	return nil
-}
-
-func (f *fakeGitHubClient) ClosePR(ctx context.Context, prNumber int) error {
-	f.ClosePRCalls = append(f.ClosePRCalls, prNumber)
-	if f.closePRErr != nil {
-		return f.closePRErr
-	}
-	if err := f.closePRErrByNumber[prNumber]; err != nil {
-		return err
-	}
-	if f.findPRVerifyErr != nil {
-		f.verifyAfterClose = true
-	}
-	if f.PRs != nil {
-		for branch, pr := range f.PRs {
-			if pr.Number == prNumber {
-				f.PRs[branch] = &github.PR{Number: prNumber, State: "closed", HeadRefName: branch}
-			}
-		}
-	}
-	if f.findPRSequence != nil {
-		for _, seq := range f.findPRSequence {
-			if len(seq) > 0 && seq[0] != nil && seq[0].Number == prNumber {
-				// Mark that close was called, so next Find will return closed
-				f.verifyAfterClose = true
-			}
-		}
-	}
-	return nil
-}
-
 // mergedPR is a pull request merged into main that closes the issue its branch
 // name starts with.
 func mergedPR(branch, sha string) *github.PR {
@@ -4074,11 +3843,10 @@ func TestRunBatch_OverrideClearsExistingBranchesAndProceeds(t *testing.T) {
 }
 
 func TestCloseOpenPRForBranch_SuccessClosesOpenPR(t *testing.T) {
-	client := &fakeGitHubClient{
-		findPRSequence: map[string][]*github.PR{
-			"42-fix": {{Number: 10, State: "open", HeadRefName: "42-fix"}, nil},
-		},
-	}
+	client := &fakeGitHubClient{}
+	findPRsInTurn(client, map[string][]*github.PR{
+		"42-fix": {{Number: 10, State: "open", HeadRefName: "42-fix"}, nil},
+	})
 	if err := closeOpenPRForBranch(context.Background(), "42-fix", client); err != nil {
 		t.Fatalf("expected nil, got %v", err)
 	}
@@ -4113,10 +3881,8 @@ func TestCloseOpenPRForBranch_ClosedPRIsNoop(t *testing.T) {
 
 func TestCloseOpenPRForBranch_CloseError(t *testing.T) {
 	client := &fakeGitHubClient{
-		findPRSequence: map[string][]*github.PR{
-			"42-fix": {{Number: 10, State: "open", HeadRefName: "42-fix"}},
-		},
-		closePRErr: errors.New("gh pr close failed"),
+		PRs:         map[string]*github.PR{"42-fix": {Number: 10, State: "open", HeadRefName: "42-fix"}},
+		ClosePRFunc: func(context.Context, int) error { return errors.New("gh pr close failed") },
 	}
 	if err := closeOpenPRForBranch(context.Background(), "42-fix", client); err == nil {
 		t.Fatal("expected error")
@@ -4125,9 +3891,8 @@ func TestCloseOpenPRForBranch_CloseError(t *testing.T) {
 
 func TestCloseOpenPRForBranch_StillOpenAfterClose(t *testing.T) {
 	client := &fakeGitHubClient{
-		findPRSequence: map[string][]*github.PR{
-			"42-fix": {{Number: 10, State: "open", HeadRefName: "42-fix"}, {Number: 10, State: "open", HeadRefName: "42-fix"}},
-		},
+		PRs:         map[string]*github.PR{"42-fix": {Number: 10, State: "open", HeadRefName: "42-fix"}},
+		ClosePRFunc: func(context.Context, int) error { return nil },
 	}
 	err := closeOpenPRForBranch(context.Background(), "42-fix", client)
 	if err == nil {
@@ -4139,12 +3904,14 @@ func TestCloseOpenPRForBranch_StillOpenAfterClose(t *testing.T) {
 }
 
 func TestCloseOpenPRForBranch_VerifyError(t *testing.T) {
-	client2 := &fakeGitHubClient{
-		PRs:              map[string]*github.PR{"42-fix": {Number: 10, State: "open", HeadRefName: "42-fix"}},
-		verifyAfterClose: true,
-		findPRVerifyErr:  errors.New("network error"),
+	client := &fakeGitHubClient{
+		PRs: map[string]*github.PR{"42-fix": {Number: 10, State: "open", HeadRefName: "42-fix"}},
 	}
-	err := closeOpenPRForBranch(context.Background(), "42-fix", client2)
+	client.ClosePRFunc = func(context.Context, int) error {
+		client.FindPRErr = errors.New("network error")
+		return nil
+	}
+	err := closeOpenPRForBranch(context.Background(), "42-fix", client)
 	if err == nil {
 		t.Fatal("expected error for verify fetch failure")
 	}
@@ -4162,10 +3929,10 @@ func TestRunBatch_OverrideClosesOpenPRBeforeCleanup(t *testing.T) {
 	client := &fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 		PRs:    map[string]*github.PR{branch: mergedPR(branch, "current-sha")},
-		findPRSequence: map[string][]*github.PR{
-			branch: {{Number: 100, State: "open", HeadRefName: branch}, nil},
-		},
 	}
+	findPRsInTurn(client, map[string][]*github.PR{
+		branch: {{Number: 100, State: "open", HeadRefName: branch}, nil},
+	})
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 	var logBuf bytes.Buffer
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
@@ -4220,12 +3987,17 @@ func TestRunBatch_OverrideFailedClosePreventsDeletion(t *testing.T) {
 
 	client := &fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		findPRSequence: map[string][]*github.PR{
-			firstBranch:  {{Number: 100, State: "open", HeadRefName: firstBranch}, nil},
-			secondBranch: {{Number: 101, State: "open", HeadRefName: secondBranch}},
+		ClosePRFunc: func(_ context.Context, number int) error {
+			if number == 101 {
+				return errors.New("gh pr close: permission denied")
+			}
+			return nil
 		},
-		closePRErrByNumber: map[int]error{101: errors.New("gh pr close: permission denied")},
 	}
+	findPRsInTurn(client, map[string][]*github.PR{
+		firstBranch:  {{Number: 100, State: "open", HeadRefName: firstBranch}, nil},
+		secondBranch: {{Number: 101, State: "open", HeadRefName: secondBranch}},
+	})
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 	var logBuf bytes.Buffer
 	eventLog := &spyEventLog{events: []events.Event{{Type: "prior", Issue: 42, Payload: map[string]any{"branch": firstBranch}}}}
@@ -4274,10 +4046,9 @@ func TestRunBatch_OverrideStillOpenPreventsDeletion(t *testing.T) {
 	runGit(t, dir, "worktree", "add", filepath.Join(".sandman", "worktrees", branch), branch)
 
 	client := &fakeGitHubClient{
-		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-		findPRSequence: map[string][]*github.PR{
-			branch: {{Number: 100, State: "open", HeadRefName: branch}, {Number: 100, State: "open", HeadRefName: branch}},
-		},
+		Issues:      map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+		PRs:         map[string]*github.PR{branch: {Number: 100, State: "open", HeadRefName: branch}},
+		ClosePRFunc: func(context.Context, int) error { return nil },
 	}
 	factory := &fakeRunnableFactory{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
@@ -5570,13 +5341,16 @@ func TestRunBatch_RechecksExternalBlockerStateBeforeDependentStart(t *testing.T)
 			100: {Number: 100, Title: "Blocked", BlockedBy: []int{7}},
 			7:   {Number: 7, Title: "External blocker", State: "open"},
 		},
-		fetchRelease: map[int]<-chan struct{}{
-			7: releaseExternalFetch,
-		},
 		PRs: map[string]*github.PR{
 			"42-runnable": mergedPR("42-runnable", ""),
 			"100-blocked": mergedPR("100-blocked", ""),
 		},
+	}
+	client.FetchIssueFunc = func(_ context.Context, number int) (*github.Issue, error) {
+		if number == 7 {
+			<-releaseExternalFetch
+		}
+		return client.Issues[number], nil
 	}
 
 	spyLog := &spyEventLog{}

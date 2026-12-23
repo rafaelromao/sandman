@@ -49,6 +49,10 @@ type Client struct {
 	SubIssuesErr  error
 	PermissionErr error
 
+	// OnFindPRByBranch runs before each FindPRByBranch answer, so a test can
+	// count the lookups or change the fixtures between two of them.
+	OnFindPRByBranch func()
+
 	// Each hook replaces the answer of its method. The call is still recorded.
 	FetchIssueFunc             func(ctx context.Context, number int) (*github.Issue, error)
 	FetchIssueDependenciesFunc func(ctx context.Context, number int) ([]int, error)
@@ -130,6 +134,9 @@ func (c *Client) FetchPR(ctx context.Context, number int) (*github.PR, error) {
 }
 
 func (c *Client) FindPRByBranch(ctx context.Context, branch string) (*github.PR, error) {
+	if c.OnFindPRByBranch != nil {
+		c.OnFindPRByBranch()
+	}
 	if c.FindPRByBranchFunc != nil {
 		return c.FindPRByBranchFunc(ctx, branch)
 	}
@@ -242,14 +249,14 @@ func (c *Client) AddCommentReaction(ctx context.Context, commentID, content stri
 	if c.AddCommentReactionFunc != nil {
 		return c.AddCommentReactionFunc(ctx, commentID, content)
 	}
-	return "", nil
+	return "reaction", nil
 }
 
 func (c *Client) AddIssueReaction(ctx context.Context, issueNumber int, content string) (string, error) {
 	if c.AddIssueReactionFunc != nil {
 		return c.AddIssueReactionFunc(ctx, issueNumber, content)
 	}
-	return "", nil
+	return "reaction", nil
 }
 
 func (c *Client) RemoveCommentReaction(ctx context.Context, commentID, reactionID string) error {

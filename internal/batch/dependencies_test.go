@@ -199,9 +199,12 @@ func TestDependencyResolverResolve_MarksOpenExternalBlockersWithoutFallingOutOfB
 }
 
 func TestDependencyResolverResolve_StillErrorsOnUnfetchableBlockers(t *testing.T) {
-	client := &fetchIssueErrorClient{
-		issues: map[int]*github.Issue{
-			100: {Number: 100, Title: "Feature", BlockedBy: []int{999}},
+	client := &fakeGitHubClient{
+		FetchIssueFunc: func(_ context.Context, number int) (*github.Issue, error) {
+			if number == 999 {
+				return nil, errors.New("boom")
+			}
+			return &github.Issue{Number: number, Title: "Feature", BlockedBy: []int{999}}, nil
 		},
 	}
 
@@ -215,88 +218,6 @@ func TestDependencyResolverResolve_StillErrorsOnUnfetchableBlockers(t *testing.T
 	if err.Error() != "missing blockers: #999" {
 		t.Fatalf("expected missing blocker error for #999, got %q", err)
 	}
-}
-
-type fetchIssueErrorClient struct {
-	issues map[int]*github.Issue
-}
-
-func (c *fetchIssueErrorClient) FetchIssue(ctx context.Context, number int) (*github.Issue, error) {
-	if number == 999 {
-		return nil, errors.New("boom")
-	}
-	return c.issues[number], nil
-}
-
-func (c *fetchIssueErrorClient) FetchIssueDependencies(ctx context.Context, number int) ([]int, error) {
-	if issue := c.issues[number]; issue != nil {
-		return issue.BlockedBy, nil
-	}
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) FetchPR(ctx context.Context, number int) (*github.PR, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) SearchIssues(ctx context.Context, query string) ([]github.Issue, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) FindPRByBranch(ctx context.Context, branch string) (*github.PR, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) ListOpenPRs(ctx context.Context) ([]github.PR, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) ListPRComments(ctx context.Context, number int) ([]github.PRComment, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) AuthenticatedLogin(ctx context.Context) (string, error) {
-	return "sandman", nil
-}
-
-func (c *fetchIssueErrorClient) ListIssueComments(ctx context.Context, number int) ([]github.IssueComment, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) ListSubIssues(ctx context.Context, parent int) ([]int, error) {
-	return nil, nil
-}
-
-func (c *fetchIssueErrorClient) RepoName(ctx context.Context) (string, error) {
-	return "owner/repo", nil
-}
-
-func (c *fetchIssueErrorClient) EditComment(ctx context.Context, commentID, body string) error {
-	return nil
-}
-
-func (c *fetchIssueErrorClient) EditPRBody(ctx context.Context, prNumber int, body string) error {
-	return nil
-}
-
-func (c *fetchIssueErrorClient) AddCommentReaction(ctx context.Context, commentID, content string) (string, error) {
-	return "", nil
-}
-
-func (c *fetchIssueErrorClient) AddIssueReaction(ctx context.Context, issueNumber int, content string) (string, error) {
-	return "", nil
-}
-
-func (c *fetchIssueErrorClient) RemoveCommentReaction(ctx context.Context, commentID, reactionID string) error {
-	return nil
-}
-
-func (c *fetchIssueErrorClient) RemoveIssueReaction(ctx context.Context, issueNumber int, reactionID string) error {
-	return nil
-}
-
-func (c *fetchIssueErrorClient) ClosePR(ctx context.Context, prNumber int) error {
-	return nil
 }
 
 func TestDependencyResolverResolve_IgnoresClosedBlockers(t *testing.T) {
