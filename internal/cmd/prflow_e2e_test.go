@@ -528,7 +528,7 @@ func (f *prFlowParallelSandboxFakeRunner) RunBatch(_ context.Context, req batch.
 					Timestamp: now,
 					RunID:     fmt.Sprintf("parallel-%d", spec.issue),
 					Issue:     spec.issue,
-					IssueRef:  intPtr(spec.issue),
+					IssueRef:  &spec.issue,
 					Payload: map[string]any{
 						"initial_admission": true,
 						"blocked_by":        spec.blockedBy,
@@ -549,7 +549,7 @@ func (f *prFlowParallelSandboxFakeRunner) RunBatch(_ context.Context, req batch.
 				Timestamp: now.Add(time.Duration(i) * 10 * time.Millisecond),
 				RunID:     fmt.Sprintf("parallel-%d", spec.issue),
 				Issue:     spec.issue,
-				IssueRef:  intPtr(spec.issue),
+				IssueRef:  &spec.issue,
 				Payload: map[string]any{
 					"branch":      spec.branch,
 					"agent":       f.agentName,
@@ -635,7 +635,7 @@ func Double(n int) int {
 				Timestamp: now.Add(time.Duration(len(running)+i) * 10 * time.Millisecond),
 				RunID:     fmt.Sprintf("parallel-%d", spec.issue),
 				Issue:     spec.issue,
-				IssueRef:  intPtr(spec.issue),
+				IssueRef:  &spec.issue,
 				Payload: map[string]any{
 					"branch": spec.branch,
 					"status": "success",
@@ -1816,34 +1816,17 @@ func TestE2E_QueuedIssuesPersistAfterBatchCompletes(t *testing.T) {
 			t.Fatalf("expected run.queued for issue %d, got queued issues: %v", parallelIssue152, queuedIssues)
 		}
 
-		deps := prFlowDeps(repoDir)
-		root := NewRootCmd(deps)
-		root.SetOut(io.Discard)
+		root := NewRootCmd(prFlowDeps(repoDir))
 		root.SetErr(io.Discard)
+		root.SetArgs([]string{"portal", "--port", "0"})
+		portal := startPortalWith(t, func(ctx context.Context, out io.Writer) error {
+			root.SetOut(out)
+			return root.ExecuteContext(ctx)
+		})
+		runs := fetchPortalRuns(t, portal.url)
+		portal.stop()
 
-		var buf bytes.Buffer
-		root.SetArgs([]string{"portal"})
-		root.SetOut(&buf)
-		root.SetErr(&buf)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		t.Cleanup(cancel)
-
-		go func() {
-			_ = root.ExecuteContext(ctx)
-		}()
-
-		if conn := waitForTCPAddrTB(t, "127.0.0.1:5000", 5*time.Second); conn != nil {
-			_ = conn.Close()
-		}
-		cancel()
-
-		runs, err := (&portalRunsView{}).compute(repoDir, &events.JSONLLogger{Path: filepath.Join(repoDir, ".sandman", "events.jsonl")})
-		if err != nil {
-			t.Fatalf("load portal runs after batch: %v", err)
-		}
-
-		byIssue := map[int]portalRun{}
+		byIssue := map[int]portalAPIRun{}
 		for _, run := range runs {
 			byIssue[run.IssueNumber] = run
 		}

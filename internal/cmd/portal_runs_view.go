@@ -1874,7 +1874,7 @@ func (v *portalRunsView) runFromActiveBatchIssue(repoRoot string, active portalA
 		SocketPath:  active.SocketPath,
 		LogPath:     logPath,
 		LogURL:      logURL,
-		Log:         QueuedMarker,
+		Log:         portalQueuedMarker,
 		BatchKey:    batchKey,
 		RunDir:      activeRunDir(active),
 	}

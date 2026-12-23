@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,6 +20,13 @@ import (
 	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/socketpath"
 )
+
+// olderReleaseSocket is where releases without per-user socket directories
+// bound a long logical path.
+func olderReleaseSocket(logical string) string {
+	hash := sha256.Sum256([]byte(logical))
+	return "/tmp/sandman-" + hex.EncodeToString(hash[:12]) + ".sock"
+}
 
 // abortSpy records AbortIssue invocations the per-run command socket
 // forwards to the orchestrator. It is intentionally trivial: the
@@ -203,7 +212,7 @@ func portalAbortBatchKindsFixture(t *testing.T, opts portalAbortBatchKindsOpts) 
 
 	batchSock := daemon.BatchSocketPath(batchDir)
 	if opts.olderRelease {
-		batchSock = olderReleaseAddress(filepath.Join(batchDir, "batch.sock"))
+		batchSock = olderReleaseSocket(filepath.Join(batchDir, "batch.sock"))
 	}
 	createUnixRunSocket(t, batchSock)
 	idx := &batchindex.Index{Version: batchindex.IndexVersion, Batches: []batchindex.Batch{
@@ -519,7 +528,7 @@ func testAbortNonCanonicalRowOnLongPath(t *testing.T, olderRelease bool) {
 	perRunDir := filepath.Join(repoRoot, ".sandman", "batches", batchDirName, "runs", targetRunID)
 	perRunSock := daemon.CommandSocketPath(perRunDir)
 	if olderRelease {
-		perRunSock = olderReleaseAddress(filepath.Join(perRunDir, "run.sock"))
+		perRunSock = olderReleaseSocket(filepath.Join(perRunDir, "run.sock"))
 	}
 	if !strings.HasPrefix(perRunSock, "/tmp/sandman-") {
 		t.Fatalf("long command socket = %q, want short mapped path", perRunSock)

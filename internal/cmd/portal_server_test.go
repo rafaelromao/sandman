@@ -30,6 +30,12 @@ import (
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
+// The path of a Unix socket has a short limit, so the tests keep their temporary
+// directories under /tmp.
+func init() {
+	_ = os.Setenv("TMPDIR", "/tmp")
+}
+
 type portalTestOutput struct {
 	mu    sync.Mutex
 	buf   bytes.Buffer
@@ -1496,7 +1502,7 @@ func TestPortal_PageWiresPortalViewStatePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(body)
-	for _, want := range []string{"SandmanPortalState", PortalStateStorageKeyPrefix + ":", "persistPortalViewState", "normalizePortalViewState", "const visibleRuns = state.runs.filter(shouldShowRun);", "getSelectedTab"} {
+	for _, want := range []string{"SandmanPortalState", portalStateStorageKeyPrefix + ":", "persistPortalViewState", "normalizePortalViewState", "const visibleRuns = state.runs.filter(shouldShowRun);", "getSelectedTab"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("page missing %q\n%s", want, content[:min(800, len(content))])
 		}
@@ -3387,7 +3393,13 @@ func TestPortal_StaleCleanerRecoversDeadBatchBeforeFirstPoll(t *testing.T) {
 
 	createdAt := time.Date(2026, 6, 9, 10, 0, 0, 0, time.UTC)
 	started := createdAt.Add(2 * time.Minute)
-	writeBatchManifest(t, repoRoot, "dead-batch", []int{42}, createdAt)
+	batchDir := filepath.Join(repoRoot, ".sandman", "batches", "dead-batch")
+	if err := os.MkdirAll(batchDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.WriteManifest(batchDir, daemon.BatchManifest{Issues: []int{42}, CreatedAt: createdAt}); err != nil {
+		t.Fatal(err)
+	}
 	writePortalLog(t, filepath.Join(repoRoot, ".sandman", "events.jsonl"), []events.Event{
 		{Type: "run.started", RunID: "run-42-dead", Issue: 42, Timestamp: started, Payload: map[string]any{"branch": "42-fix"}},
 	})
@@ -3939,7 +3951,7 @@ func TestPortal_RunsAPI_OrphanActiveRunWithLiveBatchSocket(t *testing.T) {
 // path would normally run, but `discoverActiveRuns` will not find the
 // batch in the index.
 func TestPortal_OrphanActiveBatch_AllRowsRender(t *testing.T) {
-	repoRoot := shortTempDir(t)
+	repoRoot := testenv.MkdirShort(t, "sm-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -4025,7 +4037,7 @@ func TestPortal_OrphanActiveBatch_AllRowsRender(t *testing.T) {
 // B must not be silently dropped by dedupRuns just because a previous
 // terminal run for the same issue exists from a different batch A.
 func TestPortal_QueuedAndTerminalSameIssue_NotCollapsed(t *testing.T) {
-	repoRoot := shortTempDir(t)
+	repoRoot := testenv.MkdirShort(t, "sm-")
 	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -4357,7 +4369,7 @@ func TestPortal_ActiveMixedBatch_AllIssuesRenderedAcrossStatuses(t *testing.T) {
 	// package-level sync.Map keyed by repoRoot; collisions across
 	// tests would serve stale snapshots, so clear the entry for this
 	// isolated dir before constructing the handler.
-	repoRoot := shortTempDir(t)
+	repoRoot := testenv.MkdirShort(t, "sm-")
 	portalRunsIndexes.Delete(repoRoot)
 
 	// The portal handler spawns a stale-run cleaner on startup that

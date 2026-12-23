@@ -7,19 +7,19 @@ import (
 	"time"
 )
 
-// PortalStateStorageKeyPrefix is the sessionStorage key prefix used by
+// portalStateStorageKeyPrefix is the sessionStorage key prefix used by
 // the portal's persistPortalViewState / normalizePortalViewState pair.
 // The :%s suffix scopes the key by repoRoot so different repos get
 // independent storage. When the schema next needs a breaking change,
 // bump the suffix (v1 → v2) and re-test sessionStorage migration.
-const PortalStateStorageKeyPrefix = "sandman.portal.view-state.v1"
+const portalStateStorageKeyPrefix = "sandman.portal.view-state.v1"
 
-// QueuedMarker is the server-side fallback string stamped into run.Log
+// portalQueuedMarker is the server-side fallback string stamped into run.Log
 // when a state-less active batch issue has not yet received any real
 // output. The portal strips it on stream open; keep the writer
 // (portal_runs_view.go) and the reader (portal.html) in sync via this
 // single constant.
-const QueuedMarker = "Queued. Waiting to start."
+const portalQueuedMarker = "Queued. Waiting to start."
 
 type portalPageData struct {
 	RepoRoot              string
@@ -52,7 +52,7 @@ func buildPortalPageData(repoRoot string) (*portalPageData, error) {
 		RefreshPath:           "/api/runs",
 		PortalTitle:           "Sleep while your agents code",
 		PortalSubtitle:        "AFK coding agents orchestration in isolated sandboxes.",
-		PortalStateStorageKey: fmt.Sprintf("%s:%s", PortalStateStorageKeyPrefix, repoRoot),
+		PortalStateStorageKey: fmt.Sprintf("%s:%s", portalStateStorageKeyPrefix, repoRoot),
 		ThemeOptionsHTML:      portalThemeOptionsHTML,
 		SupportedThemesJSON:   portalSupportedThemesJSON,
 		PortalStateJS:         portalStateJS,
@@ -60,6 +60,6 @@ func buildPortalPageData(repoRoot string) (*portalPageData, error) {
 		PortalDiffJS:          portalDiffJS,
 		PortalLogJS:           portalLogJS,
 		PortalAbortSupported:  portalAbortSupported(),
-		QueuedMarker:          template.JS(strconv.Quote(QueuedMarker)),
+		QueuedMarker:          template.JS(strconv.Quote(portalQueuedMarker)),
 	}, nil
 }

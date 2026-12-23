@@ -155,7 +155,7 @@ func TestReviewWaitStabilization_CIFailureFixReviewMerge(t *testing.T) {
 	if got := countReviewWaitEvents(logs, 42, "run.finished"); got != 0 {
 		t.Fatalf("run finished before delegated review resolved: %d", got)
 	}
-	waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+	waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 		return run.Status == "waiting" && run.SocketPath != "" && run.FinishedAt == nil
 	})
 
@@ -181,7 +181,7 @@ func TestReviewWaitStabilization_CIFailureFixReviewMerge(t *testing.T) {
 		t.Fatalf("run.finished events = %d, want 1", countReviewWaitEvents(logs, 42, "run.finished"))
 	}
 	assertReviewWaitWorktreeReclaimed(t, repoDir, "42-parent", logs, stdout.String()+stderr.String())
-	terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+	terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 		return run.Status == "success" && run.FinishedAt != nil
 	})
 	if terminalRun.Kind != "completed" {
@@ -268,7 +268,7 @@ func runReviewWaitScenario(t *testing.T, binPath string, cancelPending bool) {
 	waitForReviewWaitEvent(t, eventsPath, 42, "run.await")
 	waitForFile(t, agentStartedPath)
 	waitForReviewWaitSocket(t, repoDir)
-	pendingRun := waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+	pendingRun := waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 		return run.Status == "waiting" && run.SocketPath != "" && run.FinishedAt == nil
 	})
 	if pendingRun.Status != "waiting" {
@@ -304,7 +304,7 @@ func runReviewWaitScenario(t *testing.T, binPath string, cancelPending bool) {
 		case <-time.After(20 * time.Second):
 			t.Fatal("canceled sandman run did not exit")
 		}
-		terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+		terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 			return run.Status == "aborted" && run.FinishedAt != nil
 		})
 		if terminalRun.FinishedAt == nil {
@@ -336,7 +336,7 @@ func runReviewWaitScenario(t *testing.T, binPath string, cancelPending bool) {
 	case <-time.After(150 * time.Second):
 		t.Fatal("sandman run did not finish after pull-request resolution")
 	}
-	terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+	terminalRun := waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 		return run.Status == "success" && run.FinishedAt != nil
 	})
 	if terminalRun.FinishedAt == nil {
@@ -396,7 +396,7 @@ func assertReviewWaitRemainsPending(t *testing.T, eventsPath, repoDir, portalURL
 		if len(sockets) == 0 {
 			t.Fatal("batch socket disappeared during foreground observation")
 		}
-		run := waitForPortalRun(t, portalURL, 42, func(run portalRun) bool {
+		run := waitForPortalRun(t, portalURL, 42, func(run portalAPIRun) bool {
 			return run.Status == "waiting" && run.SocketPath != "" && run.FinishedAt == nil
 		})
 		if run.LastOutputAt == nil || time.Since(*run.LastOutputAt) > 5*time.Second {

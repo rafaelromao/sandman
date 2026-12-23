@@ -294,7 +294,7 @@ func writeArchivableIssueRun(t *testing.T) (string, string) {
 	}
 	batchID := fixtureBatchID("42")
 	runID := fixtureRunID("42")
-	recordTerminalLifecycle(t, repoRoot, runID)
+	recordFinishedRuns(t, repoRoot, runID)
 	batchDir := filepath.Join(repoRoot, ".sandman", "batches", batchID)
 	if err := os.MkdirAll(filepath.Join(batchDir, "runs", runID), 0o755); err != nil {
 		t.Fatal(err)

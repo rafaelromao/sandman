@@ -1,10 +1,8 @@
 package cmd
 
 import (
-	"bytes"
 	"encoding/json"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +11,8 @@ import (
 
 // Exercise the actual saved-event -> Portal JSON -> browser clock path. Waiting
 // and capacity admission must not restart a row's start time or execution clock.
+// TestStatus_RunClockContinuity in internal/cmd reads the same history and must
+// show the same durations: change both together.
 func TestPortal_RunClockContinuity(t *testing.T) {
 	root := t.TempDir()
 	start := time.Date(2026, 10, 9, 15, 0, 0, 0, time.UTC)
@@ -25,17 +25,6 @@ func TestPortal_RunClockContinuity(t *testing.T) {
 		{Type: "run.continued", Timestamp: start.Add(15 * time.Minute), RunID: "clock", Issue: 42, Payload: map[string]any{"batch_id": "second", "previous_run_id": "clock"}},
 	}
 	writePortalLog(t, log.Path, history)
-	statusAt := func(now time.Time) string {
-		t.Helper()
-		var output bytes.Buffer
-		cmd := newStatusCmd(log, func() time.Time { return now })
-		cmd.SetOut(&output)
-		cmd.SetErr(&output)
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("status at %s: %v", now, err)
-		}
-		return output.String()
-	}
 	assertRow := func(now time.Time, duration string, since *time.Time) portalRun {
 		t.Helper()
 		// A new view rehydrates the clock from saved events on every observation.
@@ -57,18 +46,12 @@ func TestPortal_RunClockContinuity(t *testing.T) {
 	if active.ActiveDurationSeconds != 300 {
 		t.Fatalf("resumed baseline=%d, want 300", active.ActiveDurationSeconds)
 	}
-	if got := statusAt(start.Add(17 * time.Minute)); !strings.Contains(got, "elapsed 7m0s") {
-		t.Fatalf("status duration = %q, want the Portal active duration 7m0s", got)
-	}
 	if err := log.Log(events.Event{Type: "run.await", Timestamp: start.Add(17 * time.Minute), RunID: "clock", Issue: 42}); err != nil {
 		t.Fatal(err)
 	}
 	waiting := assertRow(start.Add(time.Hour), "7m0s", nil)
 	if !waiting.Waiting {
 		t.Fatal("waiting Portal row did not preserve its event-derived waiting lifecycle")
-	}
-	if got := statusAt(start.Add(time.Hour)); !strings.Contains(got, "elapsed 7m0s") {
-		t.Fatalf("waiting status duration = %q, want the frozen Portal duration 7m0s", got)
 	}
 	resumeAt := start.Add(2 * time.Hour)
 	if err := log.Log(events.Event{Type: "run.continued", Timestamp: resumeAt, RunID: "clock", Issue: 42, Payload: map[string]any{"batch_id": "third", "previous_run_id": "clock"}}); err != nil {
@@ -77,9 +60,6 @@ func TestPortal_RunClockContinuity(t *testing.T) {
 	resumed := assertRow(resumeAt.Add(2*time.Minute), "9m0s", &resumeAt)
 	if resumed.Waiting || resumed.ActiveDurationSeconds != 420 {
 		t.Fatalf("resumed Portal clock = waiting %v baseline %d, want waiting false baseline 420", resumed.Waiting, resumed.ActiveDurationSeconds)
-	}
-	if got := statusAt(resumeAt.Add(2 * time.Minute)); !strings.Contains(got, "elapsed 9m0s") {
-		t.Fatalf("resumed status duration = %q, want the Portal duration 9m0s", got)
 	}
 	finishedAt := resumeAt.Add(7 * time.Minute)
 	if err := log.Log(events.Event{Type: "run.finished", Timestamp: finishedAt, RunID: "clock", Issue: 42, Payload: map[string]any{"status": "success"}}); err != nil {

@@ -56,10 +56,10 @@ func buildPortalReproPage(t *testing.T, stateJSON string, runsJSON []byte, body 
 	page = strings.ReplaceAll(page, "{{.ThemeOptionsHTML}}", `<option value="sandman">Sandman</option>`)
 	page = strings.ReplaceAll(page, "{{.RefreshPath}}", "/api/runs")
 	page = strings.ReplaceAll(page, "{{.PortalAbortSupported}}", "false")
-	page = strings.ReplaceAll(page, "{{.PortalStateStorageKey}}", PortalStateStorageKeyPrefix)
+	page = strings.ReplaceAll(page, "{{.PortalStateStorageKey}}", portalStateStorageKeyPrefix)
 	page = strings.ReplaceAll(page, "{{.PollInterval}}", "600000")
 	page = strings.ReplaceAll(page, "{{.QueuedMarker}}", `"Queued. Waiting to start."`)
-	body = strings.ReplaceAll(body, "__PORTAL_STORAGE_KEY__", PortalStateStorageKeyPrefix)
+	body = strings.ReplaceAll(body, "__PORTAL_STORAGE_KEY__", portalStateStorageKeyPrefix)
 	injection := fmt.Sprintf(`<script>
     try { sessionStorage.setItem('%s', %s); } catch (err) {}
     window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 0); };
@@ -124,7 +124,7 @@ func buildPortalReproPage(t *testing.T, stateJSON string, runsJSON []byte, body 
       }, 0);
     };
 %s
-    const apiPath = "/api/runs";`, PortalStateStorageKeyPrefix, strconv.Quote(stateJSON), string(runsJSON), string(runsJSON), body)
+    const apiPath = "/api/runs";`, portalStateStorageKeyPrefix, strconv.Quote(stateJSON), string(runsJSON), string(runsJSON), body)
 	page = strings.Replace(page, "<script>\n    const apiPath = \"/api/runs\";", injection, 1)
 	return page
 }
@@ -624,7 +624,7 @@ func TestPortalSummaryPoll_UsesIfNoneMatchAndKeepsRowsOn304(t *testing.T) {
 	page = strings.ReplaceAll(page, "{{.ThemeOptionsHTML}}", `<option value="sandman">Sandman</option>`)
 	page = strings.ReplaceAll(page, "{{.RefreshPath}}", "/api/runs")
 	page = strings.ReplaceAll(page, "{{.PortalAbortSupported}}", "false")
-	page = strings.ReplaceAll(page, "{{.PortalStateStorageKey}}", PortalStateStorageKeyPrefix)
+	page = strings.ReplaceAll(page, "{{.PortalStateStorageKey}}", portalStateStorageKeyPrefix)
 	page = strings.ReplaceAll(page, "{{.PollInterval}}", "600000")
 	page = strings.ReplaceAll(page, "{{.QueuedMarker}}", `"Queued. Waiting to start."`)
 	injection := `<script>

@@ -53,11 +53,9 @@ func TestPortal_LiveOutputReturnsTailForLongStream(t *testing.T) {
 	}
 	suffix := "\n[issue-1] 12:59:59 final output\n"
 
-	readyPath := filepath.Join(repoRoot, "server-ready")
+	ready := make(chan struct{})
 	go func() {
-		if err := os.WriteFile(readyPath, []byte("ok"), 0644); err != nil {
-			return
-		}
+		close(ready)
 		conn, err := ln.Accept()
 		if err != nil {
 			return
@@ -73,7 +71,7 @@ func TestPortal_LiveOutputReturnsTailForLongStream(t *testing.T) {
 		_, _ = conn.Write([]byte(suffix))
 	}()
 
-	waitForPathTB(t, readyPath, 2*time.Second)
+	<-ready
 	output := (&portalRunsView{}).readPortalSocketOutput(sockPath)
 
 	if len(output) != portalReadLimit {

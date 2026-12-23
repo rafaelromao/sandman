@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -78,7 +79,7 @@ func TestPortal_E2E_AbortStopsOneIssueAndBatchContinues(t *testing.T) {
 	if os.Getenv("CI") != "" && !testenv.FullRegression() {
 		t.Skip("skip e2e in CI")
 	}
-	if !portalAbortSupported() {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("skip abort e2e on unsupported platform")
 	}
 
@@ -101,7 +102,7 @@ func TestPortal_E2E_AbortStopsOneIssueAndBatchContinues(t *testing.T) {
 
 	// Initial admission is unfinished and remains cancellation-aware until
 	// the later run.started event admits execution.
-	waitForPortalRun(t, portalURL, 2, func(run portalRun) bool {
+	waitForPortalRun(t, portalURL, 2, func(run portalAPIRun) bool {
 		return run.Kind == "active" && run.Status == "queued" && run.FinishedAt == nil
 	})
 
@@ -113,7 +114,7 @@ func TestPortal_E2E_AbortStopsOneIssueAndBatchContinues_Container(t *testing.T) 
 	if os.Getenv("CI") != "" && !testenv.FullRegression() {
 		t.Skip("skip e2e in CI")
 	}
-	if !portalAbortSupported() {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("skip abort e2e on unsupported platform")
 	}
 	if !containerRuntimeAvailable(t) {
@@ -160,7 +161,7 @@ func abortIssueOneAndVerifyBatchContinues(t *testing.T, portalURL, repoDir strin
 
 	// A run serves aborts once it is running. The fake agent itself signals
 	// that it started, which is after its sandbox recorded its process group.
-	abortRun := waitForPortalRunWithin(t, portalURL, 1, startup, func(run portalRun) bool {
+	abortRun := waitForPortalRunWithin(t, portalURL, 1, startup, func(run portalAPIRun) bool {
 		return run.Kind == "active" && run.Status == "running"
 	})
 	waitForFakeAgentStarted(t, repoDir, startup)
@@ -181,12 +182,12 @@ func abortIssueOneAndVerifyBatchContinues(t *testing.T, portalURL, repoDir strin
 		t.Fatalf("unexpected abort response: %v", abortResp)
 	}
 
-	waitForPortalRun(t, portalURL, 1, func(run portalRun) bool {
+	waitForPortalRun(t, portalURL, 1, func(run portalAPIRun) bool {
 		return run.Kind == "completed" && run.Status == "aborted"
 	})
 	waitForRunProcessesGone(t, abortRun.RunID)
 	// Issue 2's fake agent blocks, so it starts and keeps running.
-	waitForPortalRunWithin(t, portalURL, 2, startup, func(run portalRun) bool {
+	waitForPortalRunWithin(t, portalURL, 2, startup, func(run portalAPIRun) bool {
 		return run.Kind == "active" && run.Status == "running"
 	})
 
@@ -314,7 +315,7 @@ func TestPortal_E2E_MixedBatchShowsBatchMembershipAndFiltersSiblingLogs(t *testi
 	waitForRunCount(t, portalURL, 2)
 	for _, issue := range []int{860, 854} {
 		ownTimestamp := fmt.Sprintf("18:51:0%d", issue%10)
-		waitForPortalRun(t, portalURL, issue, func(run portalRun) bool {
+		waitForPortalRun(t, portalURL, issue, func(run portalAPIRun) bool {
 			return strings.Contains(run.Log, ownTimestamp)
 		})
 	}
@@ -363,7 +364,7 @@ func TestPortal_E2E_MixedBatchShowsBatchMembershipAndFiltersSiblingLogs(t *testi
 }
 
 func TestPortal_E2E_AbortReturns404ForUnknownRun(t *testing.T) {
-	if !portalAbortSupported() {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("skip abort e2e on unsupported platform")
 	}
 
@@ -545,12 +546,12 @@ func startSandmanRun(t *testing.T, binPath, repoDir, shimDir string, args ...str
 // preparation.
 const portalRunWait = 20 * time.Second
 
-func waitForPortalRun(t *testing.T, baseURL string, issue int, match func(portalRun) bool) portalRun {
+func waitForPortalRun(t *testing.T, baseURL string, issue int, match func(portalAPIRun) bool) portalAPIRun {
 	t.Helper()
 	return waitForPortalRunWithin(t, baseURL, issue, portalRunWait, match)
 }
 
-func waitForPortalRunWithin(t *testing.T, baseURL string, issue int, timeout time.Duration, match func(portalRun) bool) portalRun {
+func waitForPortalRunWithin(t *testing.T, baseURL string, issue int, timeout time.Duration, match func(portalAPIRun) bool) portalAPIRun {
 	t.Helper()
 
 	deadline := time.Now().Add(timeout)
@@ -564,11 +565,11 @@ func waitForPortalRunWithin(t *testing.T, baseURL string, issue int, timeout tim
 	}
 	runs := fetchPortalRuns(t, baseURL)
 	t.Fatalf("timed out waiting for issue %d to match; runs=%#v", issue, runs)
-	return portalRun{}
+	return portalAPIRun{}
 }
 
-func portalRunsByIssue(runs []portalRun) map[int]portalRun {
-	byIssue := make(map[int]portalRun, len(runs))
+func portalRunsByIssue(runs []portalAPIRun) map[int]portalAPIRun {
+	byIssue := make(map[int]portalAPIRun, len(runs))
 	for _, run := range runs {
 		byIssue[run.IssueNumber] = run
 	}
@@ -828,40 +829,4 @@ func waitForRunCount(t *testing.T, baseURL string, want int) {
 	}
 	runs := fetchPortalRuns(t, baseURL)
 	t.Fatalf("expected at least %d runs after polling, got %d: %v", want, len(runs), runs)
-}
-
-func fetchPortalRuns(t *testing.T, baseURL string) []portalRun {
-	resp, err := http.Get(baseURL + "/api/runs")
-	if err != nil {
-		t.Fatalf("fetch runs: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var payload struct {
-		Runs []portalRun `json:"runs"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatalf("decode runs: %v", err)
-	}
-	return payload.Runs
-}
-
-func fetchPortalInstances(t *testing.T, baseURL string) []portalInstance {
-	resp, err := http.Get(baseURL + "/api/instances")
-	if err != nil {
-		t.Fatalf("fetch instances: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var payload struct {
-		Instances []portalInstance `json:"instances"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatalf("decode instances: %v", err)
-	}
-	return payload.Instances
 }

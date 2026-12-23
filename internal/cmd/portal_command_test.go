@@ -1,16 +1,12 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strings"
 	"testing"
-	"time"
 )
 
 func TestPortal_DefaultPortFlag(t *testing.T) {
@@ -55,39 +51,19 @@ func TestPortalCommand_ServesTheRepositoryUntilCanceled(t *testing.T) {
 	t.Chdir(subdir)
 	t.Setenv("SANDMAN_PORTAL_HOST", "localhost")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	out, in := io.Pipe()
-	cmd := NewPortalCmd(Dependencies{})
-	cmd.SetOut(in)
-	cmd.SetArgs([]string{"--port", "0"})
-	done := make(chan error, 1)
-	go func() {
-		err := cmd.ExecuteContext(ctx)
-		_ = in.CloseWithError(io.EOF)
-		done <- err
-	}()
-
-	line, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil {
-		t.Fatalf("read the address line: %v", err)
-	}
-	match := regexp.MustCompile(`^Portal listening on (http://localhost:\d+)\n$`).FindStringSubmatch(line)
-	if match == nil {
-		t.Fatalf("address line = %q, want the host from SANDMAN_PORTAL_HOST", line)
-	}
-	resp, err := http.Get(match[1] + "/api/instances")
-	if err != nil {
-		t.Fatal(err)
+	portal := startPortalWith(t, func(ctx context.Context, out io.Writer) error {
+		cmd := NewPortalCmd(Dependencies{})
+		cmd.SetOut(out)
+		cmd.SetArgs([]string{"--port", "0"})
+		return cmd.ExecuteContext(ctx)
+	})
+	if !strings.HasPrefix(portal.url, "http://localhost:") {
+		t.Fatalf("Portal address = %q, want the host from SANDMAN_PORTAL_HOST", portal.url)
 	}
 	var payload struct {
 		RepoRoot string `json:"repoRoot"`
 	}
-	err = json.NewDecoder(resp.Body).Decode(&payload)
-	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/instances = %d, %v", resp.StatusCode, err)
-	}
+	fetchPortalJSON(t, portal.url+"/api/instances", &payload)
 	served, err := os.Stat(payload.RepoRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -98,15 +74,5 @@ func TestPortalCommand_ServesTheRepositoryUntilCanceled(t *testing.T) {
 	}
 	if !os.SameFile(served, want) {
 		t.Fatalf("served %s, want the repository that contains the working directory", payload.RepoRoot)
-	}
-
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("command stopped with %v, want a clean exit", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("command did not stop")
 	}
 }

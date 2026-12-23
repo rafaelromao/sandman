@@ -549,7 +549,7 @@ func TestPortalStateStorageKeySync(t *testing.T) {
 	if match == nil {
 		t.Fatal("could not find DEFAULT_STORAGE_KEY assignment in portal_state.js")
 	}
-	if match[1] != PortalStateStorageKeyPrefix {
-		t.Fatalf("JS DEFAULT_STORAGE_KEY %q != Go PortalStateStorageKeyPrefix %q", match[1], PortalStateStorageKeyPrefix)
+	if match[1] != portalStateStorageKeyPrefix {
+		t.Fatalf("JS DEFAULT_STORAGE_KEY %q != Go portalStateStorageKeyPrefix %q", match[1], portalStateStorageKeyPrefix)
 	}
 }
