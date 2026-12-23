@@ -384,3 +384,23 @@ func TestNewBatch_CollisionGuard_AllCollisionsExhausted(t *testing.T) {
 		t.Error("NewBatch() want error when all 16 shortids collide, got nil")
 	}
 }
+
+func TestBatchPrefix(t *testing.T) {
+	const ts, sid = "260618113825", "abcd"
+	for name, tt := range map[string]struct{ runID, want string }{
+		"issue":                  {NewRunID(KindIssue, "42", ts, sid), ts + "-" + sid},
+		"review of an issue":     {NewRunID(KindReview, "1551-PR42", ts, sid), ts + "-" + sid},
+		"review without issue":   {NewRunID(KindReview, "PR42", ts, sid), ts + "-" + sid},
+		"prompt-only":            {NewRunID(KindPromptOnly, "", ts, sid), ts + "-" + sid},
+		"prompt-only with an id": {NewRunID(KindPromptOnly, "my-id", ts, sid), ts + "-" + sid},
+		"no subject":             {ts + "-" + sid, ts + "-" + sid},
+		"legacy without dashes":  {"legacy", "legacy"},
+		"empty":                  {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := BatchPrefix(tt.runID); got != tt.want {
+				t.Fatalf("BatchPrefix(%q) = %q, want %q", tt.runID, got, tt.want)
+			}
+		})
+	}
+}

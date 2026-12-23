@@ -345,22 +345,6 @@ type runLocator struct {
 	dir     string
 }
 
-func batchIDFromRunID(runID string) string {
-	if runID == "" {
-		return ""
-	}
-	dashCount := 0
-	for i := 0; i < len(runID); i++ {
-		if runID[i] == '-' {
-			dashCount++
-			if dashCount == 2 {
-				return runID[:i]
-			}
-		}
-	}
-	return runID
-}
-
 func batchKeyForActive(active portalActiveRun) string {
 	// BatchID is the public BatchId sourced from batch.json.batchId
 	// (= on-disk directory basename; with "+<N>" for multi-issue).
@@ -2146,7 +2130,7 @@ func (v *portalRunsView) runFromState(repoRoot string, runState events.RunState,
 		if active != nil && active.BatchID != "" {
 			batchID = active.BatchID
 		} else {
-			batchID = batchIDFromRunID(runID)
+			batchID = runid.BatchPrefix(runID)
 		}
 	}
 	activeSocket := active != nil && strings.TrimSpace(active.SocketPath) != ""

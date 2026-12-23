@@ -19,6 +19,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/runid"
 )
 
 const portalRunsSnapshotTTL = 250 * time.Millisecond
@@ -309,7 +310,7 @@ func portalSummarySourceKey(repoRoot string, runStates []events.RunState, active
 				if active.BatchID != "" {
 					batchID = active.BatchID
 				} else {
-					batchID = batchIDFromRunID(runID)
+					batchID = runid.BatchPrefix(runID)
 				}
 			}
 		}

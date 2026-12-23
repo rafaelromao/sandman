@@ -12,6 +12,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/spf13/cobra"
 )
 
@@ -309,7 +310,7 @@ func previousRunBatchID(event events.Event) string {
 	if batchID, ok := events.PayloadString(event.Payload, "batch_id"); ok && strings.TrimSpace(batchID) != "" {
 		return strings.TrimSpace(batchID)
 	}
-	return batchIDFromRunID(event.RunID)
+	return runid.BatchPrefix(event.RunID)
 }
 
 func lastRunPerIssue(eventsList []events.Event, issues []int) map[int]events.Event {

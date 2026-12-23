@@ -480,7 +480,7 @@ func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
 
 	t.Run("recovered>0 prints message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ paths.Layout, _ []events.Event, _ events.EventLog) (int, int, error) {
+		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
 			return 1, 0, nil
 		}
 		repoRoot := t.TempDir()
@@ -497,7 +497,7 @@ func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
 
 	t.Run("recovered==0, deadDirs>0 suppresses message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ paths.Layout, _ []events.Event, _ events.EventLog) (int, int, error) {
+		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
 			return 0, 1, nil
 		}
 		repoRoot := t.TempDir()
@@ -514,7 +514,7 @@ func TestPortalStaleCleaner_MessageSuppressedWhenNoRecoveredRuns(t *testing.T) {
 
 	t.Run("both zero suppresses message", func(t *testing.T) {
 		buf.Reset()
-		portalRunCleanStale = func(_ paths.Layout, _ []events.Event, _ events.EventLog) (int, int, error) {
+		portalRunCleanStale = func(_ string, _ []events.Event, _ events.EventLog) (int, int, error) {
 			return 0, 0, nil
 		}
 		repoRoot := t.TempDir()

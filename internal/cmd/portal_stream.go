@@ -90,7 +90,7 @@ func validatePortalSavedLogPath(repoRoot string, run portalRun) error {
 		return nil
 	}
 	layout := paths.NewLayout(nil, repoRoot)
-	if err := validateOwnedPath(run.LogPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
+	if err := paths.ValidateOwned(run.LogPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
 		return err
 	}
 	if filepath.Base(run.LogPath) != "run.log" || filepath.Base(filepath.Dir(run.LogPath)) != run.RunID || filepath.Base(filepath.Dir(filepath.Dir(run.LogPath))) != "runs" {

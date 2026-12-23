@@ -68,7 +68,7 @@ var portalStaleCleaner = func(repoRoot string) error {
 	if err != nil {
 		return fmt.Errorf("read event log: %w", err)
 	}
-	recovered, deadDirs, err := portalRunCleanStale(layout, eventsList, logPathLogger)
+	recovered, deadDirs, err := portalRunCleanStale(layout.SandmanDir, eventsList, logPathLogger)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ var portalStaleCleaner = func(repoRoot string) error {
 }
 
 // portalRunCleanStale is a package-level var so tests can substitute it.
-var portalRunCleanStale = runCleanStale
+var portalRunCleanStale = daemon.RecoverStaleRuns
 
 type portalInstance struct {
 	Name       string `json:"name"`

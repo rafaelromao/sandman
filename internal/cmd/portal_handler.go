@@ -283,7 +283,7 @@ func (h *portalHandler) handleLogs(w http.ResponseWriter, r *http.Request) {
 	// The name alone does not say where the log is: a symbolic link may lead
 	// out of the folder it names, or be the log itself.
 	layout := paths.NewLayout(nil, h.repoRoot)
-	if err := validateOwnedPath(absPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
+	if err := paths.ValidateOwned(absPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
