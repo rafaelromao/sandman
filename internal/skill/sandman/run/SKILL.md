@@ -27,6 +27,7 @@ them to every capability this workflow loads:
 | Implementation branch | the caller → the checked-out branch when it is not the base branch → the branch `sandman-implement` creates |
 | Delegated review response timeout (`REVIEW_TIMEOUT`) | the caller → `review_timeout` in `.sandman/config.yaml` → 1800 seconds |
 | Merge mode | the caller → `standalone_merge` in `.sandman/config.yaml` → `manual` |
+| Pull-request footer | the caller → `standalone_pr_footer` in `.sandman/config.yaml` → off |
 
 An explicitly empty or whitespace-only command is a value: preserve it as the
 blind-review selection instead of falling through to another source.
@@ -79,8 +80,9 @@ one:
    self-review, base-branch merge, commit, push, and pull-request creation. Give
    it the resolved base branch and implementation branch. It owns the same
    publication checkpoint: require meaningful Summary and actual Verification
-   evidence, honor the target repository's pull-request template, preserve
-   existing substantive content, and keep one final linked Sandman footer. The
+   evidence, honor the target repository's pull-request template, and
+   preserve existing substantive content. Pass it the pull-request footer
+   value; it adds the linked Sandman footer only when that is on. The
    implementation capability ends at the verified PR-created checkpoint.
 2. Once an open pull request exists, load `sandman-review-cycle` with the
    resolved review command and review timeout. It delivers

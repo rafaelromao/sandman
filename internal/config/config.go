@@ -77,6 +77,10 @@ type Config struct {
 	// skill applies when it reaches a mergeable pull request. Only the
 	// standalone skill reads it; empty means "manual".
 	StandaloneMerge string `yaml:"standalone_merge,omitempty"`
+	// StandalonePRFooter opts in to the promotional "Built with Sandman"
+	// footer the standalone skill appends to pull-request bodies. It is
+	// opt-in, so nil means off.
+	StandalonePRFooter *bool `yaml:"standalone_pr_footer,omitempty"`
 	// TaskCompactBytes is the continuation Task size above which a launch
 	// compacts it; nil means the default and 0 disables compaction.
 	TaskCompactBytes *int             `yaml:"task_compact_bytes,omitempty"`
@@ -356,6 +360,7 @@ func SupportedKeys() []string {
 		"cleanup_worktrees",
 		"status_labels",
 		"standalone_merge",
+		"standalone_pr_footer",
 		"task_compact_bytes",
 		"git.base_branch",
 	}
@@ -392,6 +397,7 @@ func Load(path string) (*Config, error) {
 		CleanupWorktrees      *bool                `yaml:"cleanup_worktrees"`
 		StatusLabels          yaml.Node            `yaml:"status_labels"`
 		StandaloneMerge       string               `yaml:"standalone_merge"`
+		StandalonePRFooter    yaml.Node            `yaml:"standalone_pr_footer"`
 		TaskCompactBytes      yaml.Node            `yaml:"task_compact_bytes"`
 		Agents                map[string]yaml.Node `yaml:"agents"`
 		Git                   struct {
@@ -475,6 +481,13 @@ func Load(path string) (*Config, error) {
 		if err := ValidateStandaloneMerge(cfg.StandaloneMerge); err != nil {
 			return nil, fmt.Errorf("validate config: %w", err)
 		}
+	}
+	if node := raw.StandalonePRFooter; node.Kind != 0 && node.Tag != "!!null" {
+		enabled, err := strconv.ParseBool(node.Value)
+		if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" || err != nil {
+			return nil, fmt.Errorf("validate config: standalone_pr_footer must be a boolean")
+		}
+		cfg.StandalonePRFooter = &enabled
 	}
 	if raw.RunIdleTimeout == nil {
 		cfg.RunIdleTimeout = DefaultRunIdleTimeout
@@ -879,6 +892,8 @@ func (c *Config) GetValue(key string) (string, error) {
 		return strconv.FormatBool(c.EffectiveStatusLabels()), nil
 	case "standalone_merge":
 		return c.EffectiveStandaloneMerge(), nil
+	case "standalone_pr_footer":
+		return strconv.FormatBool(c.EffectiveStandalonePRFooter()), nil
 	case "task_compact_bytes":
 		return strconv.Itoa(c.EffectiveTaskCompactBytes()), nil
 	case "git.base_branch":
@@ -978,6 +993,12 @@ func (c *Config) SetValue(key, value string) error {
 			return err
 		}
 		c.StandaloneMerge = mode
+	case "standalone_pr_footer":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("invalid value for standalone_pr_footer: %w", err)
+		}
+		c.StandalonePRFooter = &enabled
 	case "task_compact_bytes":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil {
@@ -1038,6 +1059,13 @@ func (c *Config) EffectiveStandaloneMerge() string {
 		return "manual"
 	}
 	return c.StandaloneMerge
+}
+
+// EffectiveStandalonePRFooter reports whether the standalone skill appends the
+// promotional "Built with Sandman" footer to pull-request bodies. It is
+// opt-in, so an unset key means off.
+func (c *Config) EffectiveStandalonePRFooter() bool {
+	return c != nil && c.StandalonePRFooter != nil && *c.StandalonePRFooter
 }
 
 // EffectiveCleanupWorktrees returns whether successful implementation worktrees
