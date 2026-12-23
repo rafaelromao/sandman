@@ -265,7 +265,7 @@ an `EBADENGINE` warning at install time and still installs.
 | worktree | macOS or Linux | The host login (macOS Keychain or `~/.claude/.credentials.json`), or `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` exported in your shell | Worktree runs inherit the host environment |
 | container | macOS or Linux (recommended) | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, exported in the shell that runs Sandman | The container receives the variable by name only; its value never appears on a command line or under `.sandman/`, and `~/.claude/.credentials.json` stays out of the snapshot |
 | container | Linux | `~/.claude/.credentials.json` rides along in the `~/.claude` snapshot and is reconciled with the host around every launch | The snapshot lives under `.sandman/batches/<batch-id>/config/` and is kept with the batch; keep `.sandman/` gitignored |
-| container | macOS | The Keychain never reaches a container. Export the token as above, set it in the agent's env (below), or use `ANTHROPIC_API_KEY` | An agent env value is in no process's arguments: the container receives it by name only. It is stored in plain text in `.sandman/config.yaml`, and the same user and root can read it in the environment of the agent's processes and of the `docker` or `podman` command that starts them |
+| container | macOS | The Keychain never reaches a container. Export the token as above, or pass `ANTHROPIC_API_KEY` with `pass_env` (below) | A passed value is in no process's arguments and in no file under `.sandman/`. The same user and root can read it in the environment of the agent's processes and of the `docker` or `podman` command that starts them |
 
 Subscription sign-ins refresh with single-use refresh tokens: whichever copy
 of `.credentials.json` refreshes first invalidates every other copy. Without
@@ -287,23 +287,26 @@ credentials, then the run stops with reason `AGENT_AUTHENTICATION` instead of
 spending its retries; sign in again or export the token, then resume it with
 `sandman run --continue`.
 
-Alternatively, add the token to `.sandman/config.yaml`:
+The token needs no configuration. Any other host variable reaches a container
+when `pass_env` lists its name:
 
 ```yaml
 agents:
   claude:
-    preset: claude
-    env:
-      CLAUDE_CODE_OAUTH_TOKEN: sk-ant-oat01-...
+    pass_env: [ANTHROPIC_API_KEY]
 ```
+
+Sandman never passes `ANTHROPIC_API_KEY` unasked, because it takes precedence
+over a subscription and would move container runs to API billing. See
+[Configuration > Credentials](configuration.md#credentials) for the rules, and
+for why `.sandman/config.yaml` cannot hold the value itself.
 
 Without a token, a macOS container run fails at once with `Not logged in · Please run /login` (the stream's `system/init` record shows `"apiKeySource":"none"`); see [Troubleshooting > Claude Code runs fail in containers](../help/troubleshooting.md#claude-code-runs-fail-in-containers). If `claude` is not on your `PATH` but the Claude desktop app is installed, run `claude setup-token` with the copy the app manages under `~/Library/Application Support/Claude/claude-code/<version>/claude.app/Contents/MacOS/claude`.
 
 `claude setup-token` creates a one-year token for your subscription (Pro, Max,
 Team, or Enterprise); it is not refreshed automatically, and an expired token
-fails the run like any other authentication error. Treat `.sandman/config.yaml`
-as a secret when it carries a token. `keychain_auth: true` is rejected in
-container mode for every preset.
+fails the run like any other authentication error. `keychain_auth: true` is
+rejected in container mode for every preset.
 
 Inside Claude Code, a cloud provider configuration wins over
 `ANTHROPIC_AUTH_TOKEN`, which wins over `ANTHROPIC_API_KEY`, then `apiKeyHelper`,
@@ -361,7 +364,6 @@ permission handling that you can replace:
 ```yaml
 agents:
   claude:
-    preset: claude
     permission_mode: acceptEdits
 ```
 
@@ -583,7 +585,7 @@ Both built-in presets support worktree and container-backed sandboxing.
 To use an agent inside a container:
 
 1. Disable OS keychain integration for the agent CLI
-2. Use file-based authentication (e.g., API keys stored in config files) or a token in the agent's `env`
+2. Use the agent's own file-based authentication, or export a token and list its name in the agent's [`pass_env`](configuration.md#credentials)
 3. Sandman resolves config files and directories into the container via a temporary copy
 
 OpenCode reads `CLAUDE.md` and `.claude/skills/` if they exist. Sandman resolves `~/.claude` into the container automatically so those files are available to the agent.

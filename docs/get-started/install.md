@@ -137,7 +137,7 @@ npm install -g @anthropic-ai/claude-code
 claude   # then /login once
 ```
 
-Initialize the project with `sandman init --agent claude`. Worktree runs use your host login. Container runs need file-based credentials (`~/.claude/.credentials.json` on Linux) or a token from `claude setup-token` in the agent's env on macOS, because the macOS Keychain never reaches a container. See [Agent Compatibility](../usage/agent-compatibility.md#claude-code) for authentication, permissions, usage limits, and limitations.
+Initialize the project with `sandman init --agent claude`. Worktree runs use your host login. Container runs need file-based credentials (`~/.claude/.credentials.json` on Linux) or, on macOS, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` exported in the shell that runs Sandman, because the macOS Keychain never reaches a container. See [Agent Compatibility](../usage/agent-compatibility.md#claude-code) for authentication, permissions, usage limits, and limitations.
 
 ## Initialize a project
 
