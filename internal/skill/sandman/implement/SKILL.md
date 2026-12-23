@@ -178,6 +178,8 @@ Commit messages never contain closing keywords: the closing reference belongs on
 
 For literal shell text, use single quotes and replace each apostrophe with `'\''`; alternatively write the commit message with a file-writing tool and use `git commit -F`. The example below uses the fallback format.
 
+Before staging, review the working tree: run `git status --porcelain=v1 --untracked-files=all` and check every listed path. Stage only the paths that belong to this change, naming each one; never stage everything at once. If a listed path is unexpected — a credential or `.env` file, build output, a dependency directory, or an editor or agent file — do not stage it. If a path the change needs is present but its origin is unclear, record the blocker in `.sandman/task.md` and stop.
+
 ```bash
 COMMIT_TYPE="<type>"
 COMMIT_SCOPE="<scope-or-empty>"
@@ -198,7 +200,7 @@ else
   COMMIT_HEADER="$COMMIT_TYPE${BREAKING_MARK}: $COMMIT_SUBJECT"
 fi
 
-git add -A
+git add '<path>' '<path>'
 git commit -m "$COMMIT_HEADER"
 ```
 
@@ -213,7 +215,7 @@ git commit -m "$COMMIT_HEADER"
 - Apply fixes, format the code, run all tests, including smoke and e2e, and commit:
 
 ```bash
-git add -A
+git add '<path>' '<path>'
 git commit -m "refactor: self-review fixes"
 ```
 
@@ -222,7 +224,7 @@ git commit -m "refactor: self-review fixes"
 - Fix the code in case any of the tests fail. Commit again:
 
 ```bash
-git add -A
+git add '<path>' '<path>'
 git commit -m "refactor: self-review fixes"
 ```
 
