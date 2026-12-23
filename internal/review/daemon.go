@@ -1868,10 +1868,12 @@ func (d *Daemon) processPR(ctx context.Context, prNumber int) (operationErr erro
 		}
 	}
 
+	permissions, _ := d.GitHub.(github.CollaboratorPermissionReader)
 	selection, err := selectReviewTriggers(ctx, triggerSelectionInput{
 		Comments:             comments,
 		FormalReviews:        formalReviews,
 		InlineReviewComments: inlineReviews,
+		Permissions:          permissions,
 		AuthenticatedLogin:   d.authenticatedLogin,
 		Now:                  d.now(),
 		ReconcileRevision: func(_ context.Context, comment github.PRComment, key string) error {

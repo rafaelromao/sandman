@@ -100,7 +100,7 @@ func PlanOrphanedTestBatches(sandmanDir string, log events.EventLog, isActive fu
 func collectRunStartedIDs(eventList []events.Event) map[string]struct{} {
 	ids := make(map[string]struct{})
 	for _, ev := range eventList {
-		if ev.Type != "run.started" {
+		if ev.Type != events.TypeRunStarted {
 			continue
 		}
 		if ev.RunID == "" {

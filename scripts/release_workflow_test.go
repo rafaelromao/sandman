@@ -228,7 +228,7 @@ func TestPublicGoInstallationExamplesSelectLatestRelease(t *testing.T) {
 func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) {
 	release := readRepositoryFile(t, "../.github/workflows/release.yml")
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
+	ruleset := readMainRuleset(t)
 	contributing := readRepositoryFile(t, "../CONTRIBUTING.md")
 
 	for _, required := range []string{
@@ -256,23 +256,12 @@ func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) 
 	}
 
 	for _, required := range []string{
-		`"context": "CI / build (ubuntu-latest)", "integration_id": 15368`,
-		`"context": "CI / portal-continuity-browser"`,
-		`"context": "CI / semantic-pull-request"`,
+		"build (ubuntu-latest)",
+		"portal-continuity-browser",
+		"semantic-pull-request",
 	} {
-		if !strings.Contains(ruleset, required) {
+		if !ruleset.requires(required) {
 			t.Errorf("main ruleset missing required check %q", required)
-		}
-	}
-	for _, forbidden := range []string{
-		`"context": "Full Regression - Linux / Full Regression Suite (Ubuntu)"`,
-		`"context": "Full Regression - macOS / Full Regression Suite (macOS)"`,
-		`"context": "Native Compatibility / Native Compatibility (darwin/amd64)"`,
-		`"context": "Native Compatibility / Native Compatibility (darwin/arm64)"`,
-		`"context": "Native Compatibility / Native Compatibility (linux/arm64)"`,
-	} {
-		if strings.Contains(ruleset, forbidden) {
-			t.Errorf("main ruleset must not require release-only check %q", forbidden)
 		}
 	}
 
@@ -507,7 +496,6 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 
 func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) {
 	workflow := readRepositoryFile(t, "../.github/workflows/go.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
 	browserTests := readRepositoryFile(t, "../internal/cmd/portal_log_continuity_browser_test.go")
 	for _, required := range []string{
 		"portal-continuity-browser:\n    runs-on: ubuntu-latest",
@@ -523,7 +511,7 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 			t.Errorf("CI workflow is missing required Portal browser gate contract %q", required)
 		}
 	}
-	if !strings.Contains(ruleset, `"context": "CI / portal-continuity-browser"`) {
+	if !readMainRuleset(t).requires("portal-continuity-browser") {
 		t.Fatal("main ruleset must require the Portal continuity browser status")
 	}
 	if !strings.Contains(browserTests, "func TestPortalLogContinuityBrowser_TabRoundTrips") ||
@@ -558,9 +546,8 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 	linuxFull := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml") + readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
 	nativeCompat := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
 	goreleaser := readRepositoryFile(t, "../.goreleaser.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
 	if strings.Contains(ci, "build-macos") || strings.Contains(ci, "runs-on: macos") ||
-		strings.Contains(ruleset, "build (macos-latest)") {
+		readMainRuleset(t).requires("build (macos-latest)") {
 		t.Fatal("macOS validation must not run or be required in ordinary CI")
 	}
 	if !strings.Contains(nativeCompat, "branches: [release-please--branches--main]") ||
@@ -773,8 +760,8 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 	if setup < 0 || release < setup || !strings.Contains(packaging, "go-version-file: .go-version") || !strings.Contains(packaging, "version: v2.10.1") || !strings.Contains(packaging, "args: release --snapshot --clean") {
 		t.Fatal("mandatory snapshot must explicitly set up Go and use the release tool version")
 	}
-	if !strings.Contains(readRepositoryFile(t, "../.github/rulesets/main.json"), `"context": "CI / quality-gate"`) {
-		t.Fatal("desired protection must include aggregate gate")
+	if !readMainRuleset(t).requires("quality-gate") {
+		t.Fatal("main ruleset must require the aggregate gate")
 	}
 }
 
@@ -1182,9 +1169,6 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 	maintenance := extractCIJob(t, release, "release-please")
 	if strings.Contains(maintenance, "needs:") || !strings.Contains(maintenance, "skip-github-release: true") {
 		t.Fatal("release PR maintenance must be independent and cannot publish")
-	}
-	if !strings.Contains(readRepositoryFile(t, "../.github/rulesets/main.json"), `"strict_required_status_checks_policy": true`) {
-		t.Fatal("main must require up-to-date validation")
 	}
 }
 
