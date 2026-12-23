@@ -276,7 +276,7 @@ func latestContinuityEvidence(log events.EventLog, runID string) (stalled []stri
 		} else if signature := legacyResumedRequestSignature(event); signature != "" {
 			known = signature
 		}
-		if event.Type == "run.await" {
+		if event.Type == events.TypeRunAwait {
 			bindRequestlessEntries(bindings, event.Payload, known)
 		}
 	}
@@ -359,7 +359,7 @@ func repairRound(evidence map[string]any, liveHead string) string {
 // its review_request and that request's head, in merge-conflict form. It
 // returns "" when the event carries no such request.
 func legacyResumedRequestSignature(event events.Event) string {
-	if event.Type != "run.resumed" {
+	if event.Type != events.TypeRunResumed {
 		return ""
 	}
 	request, ok := event.Payload["review_request"].(map[string]any)

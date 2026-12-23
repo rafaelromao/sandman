@@ -37,10 +37,40 @@ sys.stderr.write(config.get("output", ""))
 sys.exit(config.get("exit", 0))
 """
 
+# The toolchain the fixture's .go-version names, and a newer Go that a contributor has on PATH.
+# Both are synthetic, so nothing passes by naming the repository's real version.
+PINNED_GO = "1.90.2"
+NEWER_GO = "1.91.0"
+
+# Selects a toolchain as the real command does: GOTOOLCHAIN picks one unless modules are off, and an
+# inherited GOROOT survives only when no switch happens.
+STUB_GO = """#!/bin/sh
+own=go@VERSION@
+goroot=${GOROOT:-$STUB_DIR/toolchains/$own}
+case "$GO111MODULE/$GOTOOLCHAIN" in
+  off/* | */ | */auto | */local | */"$own") ;;
+  *)
+    goroot=$STUB_DIR/toolchains/$GOTOOLCHAIN
+    if [ ! -d "$goroot" ]; then
+      echo "go: download $GOTOOLCHAIN: toolchain not available" >&2
+      exit 1
+    fi
+    ;;
+esac
+[ "$*" = "env GOROOT" ] || exit 2
+echo "$goroot"
+"""
+
 STUB_GOVULNCHECK = """#!/bin/sh
 echo govulncheck >> "$STUB_DIR/govulncheck.calls"
+basename "$(go env GOROOT)" >> "$STUB_DIR/govulncheck.libraries"
 echo "$STUB_OUTPUT" >&2
 exit "$STUB_GOVULNCHECK_EXIT"
+"""
+
+STUB_GOFMT = """#!/bin/sh
+echo "@VERSION@ $*" >> "$STUB_DIR/gofmt.calls"
+@FLAGGED@
 """
 
 
@@ -62,6 +92,7 @@ class Workspace:
         self.install_tooling(self.repo, exceptions)
         self.configure_gitleaks()
         self.configure_govulncheck()
+        self.configure_go(NEWER_GO)
 
     def close(self):
         self._tmp.cleanup()
@@ -72,6 +103,7 @@ class Workspace:
             target = Path(repo, relative)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / relative, target)
+        Path(repo, ".go-version").write_text(PINNED_GO + "\n")
         Path(repo, ".github").mkdir(exist_ok=True)
         Path(repo, ".github/security-exceptions.json").write_text(exceptions)
 
@@ -95,12 +127,52 @@ class Workspace:
         tool.chmod(0o755)
         self._govulncheck = {"STUB_GOVULNCHECK_EXIT": str(exit_code), "STUB_OUTPUT": output}
 
+    def configure_go(self, version, available=(PINNED_GO,)):
+        """Put a Go of this version on PATH, with its gofmt, that can switch to the available toolchains.
+
+        Every gofmt but the pinned one flags a file, as a newer release does here.
+        """
+        shutil.rmtree(self.stubs / "toolchains", ignore_errors=True)
+        for toolchain in {version, *available}:
+            (self.stubs / "toolchains" / f"go{toolchain}" / "bin").mkdir(parents=True)
+            self.configure_gofmt(toolchain, flagged="" if toolchain == PINNED_GO else "formatted_differently.go")
+        go = self.stubs / "go"
+        go.write_text(STUB_GO.replace("@VERSION@", version))
+        go.chmod(0o755)
+        (self.stubs / "gofmt").unlink(missing_ok=True)
+        (self.stubs / "gofmt").symlink_to(self.stubs / "toolchains" / f"go{version}" / "bin/gofmt")
+
+    def configure_gofmt(self, version, flagged=""):
+        formatter = self.stubs / "toolchains" / f"go{version}" / "bin/gofmt"
+        output = f"echo {flagged}" if flagged else ""
+        formatter.write_text(STUB_GOFMT.replace("@VERSION@", version).replace("@FLAGGED@", output))
+        formatter.chmod(0o755)
+
+    def inherited_go_settings(self):
+        """Settings in a contributor's environment that steer the real go command to another toolchain."""
+        return {
+            "local toolchain only": {"GOTOOLCHAIN": "local"},
+            "another toolchain": {"GOTOOLCHAIN": f"go{NEWER_GO}"},
+            "modules off": {"GO111MODULE": "off"},
+            "another GOROOT": {"GOROOT": str(self.stubs / "toolchains" / f"go{NEWER_GO}")},
+        }
+
     def scanner_calls(self):
         path = self.stubs / "gitleaks.calls"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def govulncheck_calls(self):
         path = self.stubs / "govulncheck.calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def scanned_libraries(self):
+        """The toolchain whose standard library each govulncheck run loaded."""
+        path = self.stubs / "govulncheck.libraries"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def gofmt_calls(self):
+        """Each gofmt run as its Go version and arguments."""
+        path = self.stubs / "gofmt.calls"
         return path.read_text().splitlines() if path.exists() else []
 
     def _without_scanner(self, entry):

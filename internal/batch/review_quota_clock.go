@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/daemon"
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/reviewquota"
 	"github.com/rafaelromao/sandman/internal/reviewtrigger"
 )
@@ -90,7 +91,7 @@ func withoutManagedReviewClock(evidence map[string]any) map[string]any {
 
 func reviewRequestOperationDeadline(request map[string]any) (time.Time, bool) {
 	base, ok := lifecycleDeadlineSeconds(request["deadline_unix_seconds"])
-	if !ok || payloadBoolValue(request, reviewQuotaPausedKey) {
+	if !ok || events.PayloadFlag(request, reviewQuotaPausedKey) {
 		return time.Time{}, false
 	}
 	deadline := time.Unix(base, 0)
@@ -129,13 +130,13 @@ func unresolvedDaemonReviewRequest(extras map[string]any) bool {
 	request, ok := extras["review_request"].(map[string]any)
 	if !ok {
 		diagnostic, expired := deferredReviewDiagnostic(extras)
-		if !expired || !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		if !expired || !events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 			return false
 		}
 		request, _ = diagnostic["evidence"].(map[string]any)
 	}
 	return confirmedReviewExpiryEvidence(request) && daemonReviewRequest(stringEvidence(request, "trigger_prefix")) &&
-		!payloadBoolValue(request, "operation_resolved")
+		!events.PayloadFlag(request, "operation_resolved")
 }
 
 func deferredReviewDiagnostic(extras map[string]any) (map[string]any, bool) {

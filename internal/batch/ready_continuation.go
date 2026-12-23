@@ -63,8 +63,8 @@ func quotaWaitScheduleStartedAt(event *events.Event) time.Time {
 	if event == nil {
 		return time.Time{}
 	}
-	if payloadBoolValue(event.Payload, "usage_limit_ownership_recovery") {
-		if startedAt := payloadStringValue(event.Payload, "usage_limit_wait_started_at"); startedAt != "" {
+	if events.PayloadFlag(event.Payload, "usage_limit_ownership_recovery") {
+		if startedAt := events.PayloadText(event.Payload, "usage_limit_wait_started_at"); startedAt != "" {
 			if parsed, err := time.Parse(time.RFC3339Nano, startedAt); err == nil && !parsed.IsZero() {
 				return parsed.UTC()
 			}
@@ -106,7 +106,7 @@ func FindReadyContinuationsAt(eventLog []events.Event, layout paths.Layout, now 
 		event := state.CapacityQueuedEvent
 		batchID := state.BatchID()
 		if state.IsCapacityQueued() && event != nil {
-			batchID = strings.TrimSpace(payloadStringValue(event.Payload, "batch_id"))
+			batchID = strings.TrimSpace(events.PayloadText(event.Payload, "batch_id"))
 		}
 		if batchID == "" {
 			batchID = state.BatchID()
@@ -175,18 +175,18 @@ func FindReadyContinuationsAt(eventLog []events.Event, layout paths.Layout, now 
 			}
 			continue
 		}
-		if !state.IsCapacityQueued() || event == nil || !payloadBoolValue(event.Payload, "ready_continuation") {
+		if !state.IsCapacityQueued() || event == nil || !events.PayloadFlag(event.Payload, "ready_continuation") {
 			continue
 		}
 		legacyWait, valid := legacyRecoveryWait(state)
 		if !valid || !legacyWait.RecoverableAt(now) {
 			continue
 		}
-		previousRunID := strings.TrimSpace(payloadStringValue(event.Payload, "previous_run_id"))
+		previousRunID := strings.TrimSpace(events.PayloadText(event.Payload, "previous_run_id"))
 		if previousRunID == "" {
 			previousRunID = state.RunID
 		}
-		previousBatchID := strings.TrimSpace(payloadStringValue(event.Payload, "previous_run_batch_id"))
+		previousBatchID := strings.TrimSpace(events.PayloadText(event.Payload, "previous_run_batch_id"))
 		if previousBatchID == "" {
 			previousBatchID = batchID
 		}
@@ -196,9 +196,9 @@ func FindReadyContinuationsAt(eventLog []events.Event, layout paths.Layout, now 
 			PreviousRunID:      previousRunID,
 			PreviousRunBatchID: previousBatchID,
 			BatchID:            batchID,
-			Branch:             strings.TrimSpace(payloadStringValue(event.Payload, "branch")),
-			BaseBranch:         strings.TrimSpace(payloadStringValue(event.Payload, "base_branch")),
-			IssueTitle:         strings.TrimSpace(payloadStringValue(event.Payload, "issue_title")),
+			Branch:             strings.TrimSpace(events.PayloadText(event.Payload, "branch")),
+			BaseBranch:         strings.TrimSpace(events.PayloadText(event.Payload, "base_branch")),
+			IssueTitle:         strings.TrimSpace(events.PayloadText(event.Payload, "issue_title")),
 			Wait:               &legacyWait,
 		})
 	}
@@ -231,7 +231,7 @@ func reconcileRecoveryWait(record daemon.RunWait, state events.RunState) (daemon
 			record.NextPollAt = state.CapacityQueuedEvent.Timestamp
 		} else {
 			eventSchedule := quotaWaitDueAt(evidence, quotaWaitScheduleStartedAt(state.AwaitEvent))
-			if payloadBoolValue(state.AwaitEvent.Payload, "usage_limit_ownership_recovery") &&
+			if events.PayloadFlag(state.AwaitEvent.Payload, "usage_limit_ownership_recovery") &&
 				!previous.NextPollAt.IsZero() && quotaSchedulesMatch(previous.NextPollAt, eventSchedule) {
 				record.NextPollAt = previous.NextPollAt
 			} else {
@@ -280,7 +280,7 @@ func quotaAwaitRecoveryWait(state events.RunState, evidence map[string]any) (dae
 	}
 	batchID := state.BatchID()
 	branch := state.Branch()
-	baseBranch := strings.TrimSpace(payloadStringValue(event.Payload, "base_branch"))
+	baseBranch := strings.TrimSpace(events.PayloadText(event.Payload, "base_branch"))
 	if batchID == "" || branch == "" || baseBranch == "" {
 		return daemon.RunWait{}, false
 	}
@@ -311,8 +311,8 @@ func probeFirstClaimedBy(state events.RunState, batchID string) bool {
 	if event == nil || batchID == "" || !state.IsAwaiting() || state.IsCapacityQueued() {
 		return false
 	}
-	return payloadBoolValue(event.Payload, "usage_limit_probe_first") &&
-		strings.TrimSpace(payloadStringValue(event.Payload, "batch_id")) == batchID
+	return events.PayloadFlag(event.Payload, "usage_limit_probe_first") &&
+		strings.TrimSpace(events.PayloadText(event.Payload, "batch_id")) == batchID
 }
 
 func ciRecoveryAwaitWait(state events.RunState) (daemon.RunWait, bool) {
@@ -326,7 +326,7 @@ func ciRecoveryAwaitWait(state events.RunState) (daemon.RunWait, bool) {
 	}
 	batchID := state.BatchID()
 	branch := state.Branch()
-	baseBranch := strings.TrimSpace(payloadStringValue(event.Payload, "base_branch"))
+	baseBranch := strings.TrimSpace(events.PayloadText(event.Payload, "base_branch"))
 	if batchID == "" || branch == "" || baseBranch == "" {
 		return daemon.RunWait{}, false
 	}
@@ -361,11 +361,11 @@ func recoveryWaitFromEvent(state events.RunState) (daemon.RunWait, bool) {
 
 func legacyRecoveryWait(state events.RunState) (daemon.RunWait, bool) {
 	event := state.CapacityQueuedEvent
-	if !state.IsCapacityQueued() || event == nil || event.Timestamp.IsZero() || !payloadBoolValue(event.Payload, "ready_continuation") {
+	if !state.IsCapacityQueued() || event == nil || event.Timestamp.IsZero() || !events.PayloadFlag(event.Payload, "ready_continuation") {
 		return daemon.RunWait{}, false
 	}
-	record := daemon.RunWait{Protocol: "run-wait/v1", RunID: state.RunID, BatchID: state.BatchID(), Issue: state.IssueNumber(), Branch: state.Branch(), BaseBranch: strings.TrimSpace(payloadStringValue(event.Payload, "base_branch")), AdmissionMode: int(ModeContinue), Ready: true, OperationID: "capacity", LeaseExpiresAt: event.Timestamp.Add(daemon.RunRecoveryGrace), RecoveryEventAt: event.Timestamp}
-	if payloadBoolValue(event.Payload, "usage_limit_probe") {
+	record := daemon.RunWait{Protocol: "run-wait/v1", RunID: state.RunID, BatchID: state.BatchID(), Issue: state.IssueNumber(), Branch: state.Branch(), BaseBranch: strings.TrimSpace(events.PayloadText(event.Payload, "base_branch")), AdmissionMode: int(ModeContinue), Ready: true, OperationID: "capacity", LeaseExpiresAt: event.Timestamp.Add(daemon.RunRecoveryGrace), RecoveryEventAt: event.Timestamp}
+	if events.PayloadFlag(event.Payload, "usage_limit_probe") {
 		record.UsageLimitProbe = true
 		record.OperationID = "quota:" + state.RunID
 		record.NextPollAt = event.Timestamp
@@ -513,21 +513,11 @@ func ApplyReadyContinuations(req *Request, ready []ReadyContinuation, layout pat
 
 func changesRunLifecycle(eventType string) bool {
 	switch eventType {
-	case "run.started", "run.continued", "run.queued", "run.capacity_queued", "run.blocked", "run.await", "run.resumed", "run.retry", "run.finished", "run.aborted", "run.cancelled":
+	case events.TypeRunStarted, events.TypeRunContinued, events.TypeRunQueued, events.TypeRunCapacityQueued, events.TypeRunBlocked, events.TypeRunAwait, events.TypeRunResumed, events.TypeRunRetry, events.TypeRunFinished, events.TypeRunAborted, events.TypeRunCancelled:
 		return true
 	default:
 		return false
 	}
-}
-
-func payloadStringValue(payload map[string]any, key string) string {
-	value, _ := payload[key].(string)
-	return value
-}
-
-func payloadBoolValue(payload map[string]any, key string) bool {
-	value, _ := payload[key].(bool)
-	return value
 }
 
 func requestContainsIssue(issues []int, target int) bool {

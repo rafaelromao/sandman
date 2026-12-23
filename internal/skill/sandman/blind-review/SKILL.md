@@ -48,6 +48,10 @@ or silently post a delegated-review trigger.
 3. Run `review-prompt-v1.sh` with `--repository`, `--pull-request`, `--head-sha`
    and `--run-dir` (the temporary directory). Save its exact stdout as the prompt.
    A failed lookup or render ends this round without publication.
+   The prompt quotes earlier comments and reviews only from authors with write
+   access to the repository and states how many others it ignored. When an
+   author's permission cannot be read, the helper prints no prompt and reports
+   `REVIEW_PROMPT_AUTHOR_LOOKUP_FAILED`. Never add ignored text to the prompt.
    Keep that file as the authoritative input throughout delivery.
 4. Spawn one fresh general-purpose subagent through that native capability,
    in the current worktree and without conversation inheritance. Use only

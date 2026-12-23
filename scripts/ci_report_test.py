@@ -56,7 +56,13 @@ class ReportTests(unittest.TestCase):
             source = root / 'bad.go'
             source.write_text('package bad;func bad(){}')
             before = source.read_bytes()
-            formatter = root / 'gofmt'
+            # The target runs the gofmt of the toolchain that go selects for .go-version.
+            (root / '.go-version').write_text('1.90.2\n')
+            go = root / 'go'
+            go.write_text(f'#!/bin/sh\necho "{root}"\n')
+            go.chmod(0o755)
+            formatter = root / 'bin/gofmt'
+            formatter.parent.mkdir()
             formatter.write_text('#!/bin/sh\necho bad.go\n')
             formatter.chmod(0o755)
             env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH']}
@@ -69,6 +75,7 @@ class ReportTests(unittest.TestCase):
             result = subprocess.run(['make', 'fmt-check'], cwd=root, env=env,
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Error 7', result.stderr)
 
     def test_termination_exit(self):
         _, summary = self.run_report('terminated', 143)
