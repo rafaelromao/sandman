@@ -663,11 +663,21 @@ func TestSplitTaskSections_ClosesFencesAsTheParserDoes(t *testing.T) {
 		"indented by a tab":           {"```text\n\t```\n## Visible\n", "## Visible"},
 		"indented by three":           {"```text\n## code\n   ```\n## Visible\n", "## Visible"},
 		"a non-breaking space before": {"```text\n ```\n## Visible\n", "## Visible"},
-		"a raw tag's closer":          {"<pre>\n## code\n</PRE >\n## Visible\n", "## code|## Visible"},
+		"a raw tag's closer":          {"<pre>\n## code\n</PRE>\n## Visible\n", "## Visible"},
 	} {
 		if got := strings.Join(headingsIn(tc.content), "|"); got != tc.want {
 			t.Errorf("%s: headings = %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// Goldmark 1.8.8 treats a standalone closing raw tag as a type-7
+// block. A spaced closer is not a type-1 closure; the new block runs
+// through the next blank line without interpreting its contents as headings.
+func TestSplitTaskSections_StandaloneClosingRawTag(t *testing.T) {
+	content := "<pre>\n## code\n</PRE >\n## still HTML\n\n## Visible\n"
+	if got, want := strings.Join(headingsIn(content), "|"), "## code|## Visible"; got != want {
+		t.Fatalf("headings = %q, want %q", got, want)
 	}
 }
 
