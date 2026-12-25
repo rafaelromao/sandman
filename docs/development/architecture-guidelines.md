@@ -8,44 +8,21 @@ Use these rules when changing Sandman's implementation. They describe the curren
 
 Run status is derived from the append-only event log. Do not add mutable status fields as shortcuts when status should be projected from events.
 
-The canonical [AgentRun state machine](../architecture/run-state-machine.md)
-defines every lifecycle/admission transition. Initial queues are unfinished;
-started capacity-ready work remains waiting. Same RunID keeps its duration and
-current ownership across batches. Preserve managed CI/review hard deadlines and
-completed quota-wait accounting across executor re-entry. Implementation quota
-waits use validated strategy-owned provider reset evidence when available and
-ten-minute fallback otherwise; variable scheduled duration is counted only
-after a successful wait, capped by the remaining five-hour allowance. Quota
-exhaustion estimates are diagnostic, not schedule/ownership deadlines;
-cancellation/interruption, downtime, and capacity delay consume no allowance.
-Persist `NextPollAt` and reconstruct it from current event evidence only when the
-checkpoint is missing; a continuation that takes over another batch's quota wait
-probes once before honoring it (`usage_limit_probe_first`, keyed by batch).
-Reviewer quota recovery remains daemon-wide, schedules at the review agent's
-trusted provider reset or ten minutes, and probes once after a daemon restart.
-Quota phrases come only from `.sandman/agent-quota.md`, loaded per launch and
-passed to the agent strategy; never add phrase literals or package-level phrase
-state. Retry a failed PR read once immediately, then every ten minutes
-(`github-unavailable`), with githubstatus.com gating and a 24-hour per-RunID bound before
-`GATE_LOOKUP_FAILED`; `--continue` opens a fresh window. Failed agent attempts
-without an established CI/review wait do not consume ordinary retries while
-GitHub is unavailable; normal retry handling resumes after recovery. Recognized
-usage-limit failures remain on quota recovery. Keep the historical three in-session relaunches (entry
-excluded), standalone CI's 60-minute/three-fix invocation-local bounds, and
-configured ordinary retries. Obsolete cumulative repair ledgers cannot deny
-execution. See the [AFK exit baseline](afk-exit-regression-baseline.md) when
-evaluating added exit conditions. RunID claims fence lease renewal,
-takeover and terminal cancellation; lease/schedule data is not a status record.
-A live owner retries transient renewal I/O failures while its last renewal's
-uncapped recovery grace outlasts the next renewal; invalid ownership fails
-closed at once. Claim files may be unlinked only while held and only for
-event-terminal Runs; claimants revalidate the locked inode against the path.
-Diagnosed CI recovery is separate from PR lookup recovery. Follow
-[ADR-0064](../adr/0064-bound-runtime-ci-recovery.md): qualify from matching
-confirmed receipts, preserve the ten-minute schedule and hard bound on restart,
-and append intent before mutation. Unreadable history authorizes no rerun.
-Verified hosted-runner shortages qualify without a receipt under ADR-0064's
-shortage path. Its intent fence also applies across manual continuations.
+The [AgentRun state machine](../architecture/run-state-machine.md) defines
+lifecycle and admission rules, including
+[budgets and reset boundaries](https://github.com/rafaelromao/sandman/blob/main/docs/architecture/run-state-machine.md#budgets-and-reset-boundaries).
+Consult the [AFK exit baseline](afk-exit-regression-baseline.md) before adding
+exit conditions and [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md) when
+changing how Sandman authorizes CI reruns.
+
+Keep lease and schedule data separate from Run status. Follow the
+[cancellation and restart rules](https://github.com/rafaelromao/sandman/blob/main/docs/architecture/run-state-machine.md#cancellation-and-restart)
+for RunID claims. Revalidate the locked inode against the path and unlink a
+claim file only while holding the claim for an event-terminal Run.
+
+Load quota phrases from `.sandman/agent-quota.md` at each launch and pass them
+to the agent strategy. Never add phrase literals or package-level phrase state.
+
 Tests must cover composed quota → recovery → CI/review and wait → restart/abort
 paths, including reset/fallback schedules, completed and interrupted waits,
 missing/stale checkpoints, reviewer cadence/scope, and concurrent launch-boundary
