@@ -176,6 +176,7 @@ internal/
   events/                    # Event log interface + JSONL implementation
   github/                    # GitHub client interface + gh CLI implementation
   paths/                     # Layout struct for all on-disk path resolution
+  portal/                    # The Portal server: request handling, row projection, log streaming, embedded page
   prompt/                    # Prompt template engine and renderers
   review/                    # Daemon-side redaction layer (RedactBody) and review daemon
   runid/                     # NewRunID, Kind, batch/run ID generation

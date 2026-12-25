@@ -91,7 +91,7 @@ serves the pinned base image digest as `bookworm-slim` for both architectures. S
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash
-go test ./internal/events ./internal/daemon ./internal/cmd -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
+go test ./internal/events ./internal/daemon ./internal/cmd ./internal/portal -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
 ```
 
 The CLI/Portal/archive/restart tracer bullet uses a real JSONL log and persisted
@@ -156,7 +156,7 @@ workflow-level failed-jobs request without live Actions mutations.
 For OpenCode context rollover changes, the hermetic production-path coverage is:
 
 ```bash
-go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd
+go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd ./internal/portal
 ```
 
 For continuation checkpoint and current review-setting changes, run:
@@ -175,7 +175,7 @@ runtime-owned review settings.
 For OpenCode session reuse, the focused production-path coverage is:
 
 ```bash
-go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd
+go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd ./internal/portal
 ```
 
 These tests cover structured output capture, atomic per-Run identity metadata,
@@ -186,7 +186,7 @@ For agent strategy or `claude` preset changes, the focused coverage is:
 
 ```bash
 go test -run 'Strategy|AgentSelection|Claude|UsageLimit|RenderCommand' ./internal/batch
-go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd
+go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd ./internal/portal
 ```
 
 For quota phrase, provider reset, or probe-first changes:
@@ -409,15 +409,15 @@ pause and expiry after recovery.
 E2E tests exercise multi-session behavior such as continuing a previous run, batch orchestration, and subagent permission boundaries. They require the `e2e` build tag and are slower than smoke tests.
 
 Implementation pull-request lifecycle changes must keep the production-path
-regression slice green with `go test ./internal/batch ./internal/cmd`. This
-slice covers merged completion precedence, recoverable awaits, continuation
-re-evaluation, retained review evidence, and portal projection. Wait admission
-is restricted to current-head CI queued/running, a confirmed in-deadline
-delegated-review request (which counts as active from delivery, before the
-reviewer starts), or a recognised provider usage limit with quota-reset polling.
-The suite also pins failure for absent PRs, idle/generic
-gates, stale heads, lookup/state errors, and the historical exhausted in-session
-relaunch allowance. The AFK continuity contract replays same-head review
+regression slice green with
+`go test ./internal/batch ./internal/cmd ./internal/portal`. This slice covers
+merged completion precedence, recoverable awaits, continuation re-evaluation,
+retained review evidence, and portal projection. Wait admission is restricted to
+current-head CI queued/running, a confirmed in-deadline delegated-review request
+(which counts as active from delivery, before the reviewer starts), or a
+recognised provider usage limit with quota-reset polling. The suite also pins
+failure for absent PRs, idle/generic gates, stale heads, lookup/state errors, and
+the historical exhausted in-session relaunch allowance. The AFK continuity contract replays same-head review
 re-requests through scheduler waits: three feedback relaunches exhaust the
 allowance, but a current-head approval still resumes merge work. It also replays
 the approval override: a contradicted daemon approval is relaunched and ended
@@ -486,7 +486,7 @@ Expensive scenarios are selected with `SANDMAN_E2E_GATES`. The value can be a si
 | `continue_multi` | `internal/cmd` | none: no gated test currently references this scenario |
 | `badge` | `internal/cmd` | badge scenario tests |
 | `pathlen` | `internal/cmd` | path-length scenario tests |
-| `batch_id_rules` | `internal/cmd` | `TestBatchIDRules_*` |
+| `batch_id_rules` | `internal/cmd`, `internal/portal` | `TestBatchIDRules_*` |
 | `preset_matrix` | `internal/cmd` | none gated by this constant; the e2e-tagged preset-matrix harness (`preset_matrix_harness_e2e_test.go`) runs through `scripts/run-preset-matrix.sh` |
 | `base_branch_feature` | `internal/batch` | `TestRunBatch_BaseBranchFeature_CutsWorktreeFromFeatureBranch` |
 | `review_daemon` | `internal/cmd` | `TestReviewDaemonE2E_CannedReviewerTriggerToPost` |
@@ -912,7 +912,7 @@ through the security response process, not an exception.
 write it as one literal.
 
 - When the run ID grammar matters, compose it from its semantic parts:
-  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/cmd` delegate to
+  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/portal` delegate to
   `runid.NewRunID` and `runid.NewBatchID` with a pinned instant and short ID, so
   the value is deterministic and realistic.
 - When only distinctness matters, use a plainly synthetic label such as
@@ -926,11 +926,12 @@ write it as one literal.
 
 `TestFixtureIDs_JSPreludeMatchesGoHelpers` keeps the script helper and the Go
 helpers identical, and `TestFixtureIDs_ReproduceTheIdentitiesTheMigratedFixturesUsed`
-pins that migrating a fixture changed no value. Two migrated files run only
-under special conditions: `portal_subject_switch_repro_test.go` needs Chromium
-and `batch_id_rules_e2e_test.go` needs `-tags e2e`. For those, these two tests,
-`go vet -tags e2e ./internal/cmd` and the CI browser and e2e jobs are the
-evidence.
+pins that migrating a fixture changed no value. Some migrated files run only
+under special conditions: `portal_subject_switch_repro_test.go` needs Chromium,
+and the batch ID rules (`batch_id_rules_e2e_test.go` in `internal/cmd` and
+`portal_batch_id_rules_e2e_test.go` in `internal/portal`) need `-tags e2e`. For
+those, these two tests, `go vet -tags e2e ./internal/cmd ./internal/portal` and
+the CI browser and e2e jobs are the evidence.
 
 **Diagnose a finding.** Install the pinned scanner with `go install
 github.com/zricethezav/gitleaks/v8@v8.24.3`, then run:

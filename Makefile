@@ -58,7 +58,7 @@ test-ci:
 	go test -race -covermode=atomic -coverprofile=reports/coverage.out -json -skip '$(PORTAL_BROWSER_TESTS)' -timeout=20m ./...
 
 test-browser:
-	SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/cmd -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m
+	SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/portal -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m
 
 # Local-only live-provider scenarios (they use real agent CLIs, Podman and
 # provider quota, so the script refuses to run under CI or GITHUB_ACTIONS).

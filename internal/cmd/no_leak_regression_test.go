@@ -8,17 +8,16 @@
 // whose source files do NOT call t.TempDir() — those are the only tests that
 // could potentially write to the real .sandman/ directory.
 //
-// Contract: no test in internal/cmd may write into .sandman/batches/ relative
-// to the test process's cwd. When `go test` runs a test in this package, it
-// chdirs to the package directory (internal/cmd), so the test process's cwd
-// IS internal/cmd. If a test writes to .sandman/batches/ from that cwd, the
-// write lands in internal/cmd/.sandman/batches/ — a "real" .sandman/ that
-// would persist on disk and pollute the repo.
+// Contract: no test in internal/cmd or internal/portal may write into
+// .sandman/batches/ relative to the test process's cwd. `go test` runs a test in
+// its package's directory, so a write to .sandman/batches/ from that cwd lands
+// in, say, internal/cmd/.sandman/batches/ — a "real" .sandman/ that would
+// persist on disk and pollute the repo.
 //
-// This guard catches the regression: it snapshots the cwd-relative
-// .sandman/batches/ count, runs only potentially-leaking tests as a
-// subprocess, and fails with the leaked entry names printed to the log if the
-// count grew.
+// This guard catches the regression: for each package it snapshots the
+// .sandman/batches/ count in the package's directory, runs only
+// potentially-leaking tests as a subprocess, and fails with the leaked entry
+// names printed to the log if the count grew.
 //
 // Performance note (#2114): tests using t.TempDir() are inherently isolated
 // from the real .sandman/ — t.TempDir() creates a temp directory and the
@@ -84,7 +83,7 @@ func batchesDirNames(t *testing.T, base string) []string {
 }
 
 // realRepoRoot returns the absolute path of the git worktree top-level so the
-// subprocess can resolve ./internal/cmd/... regardless of where the parent
+// subprocess can resolve ./<package>/... regardless of where the parent
 // test was invoked.
 func realRepoRoot(t *testing.T) string {
 	t.Helper()
@@ -100,8 +99,12 @@ func realRepoRoot(t *testing.T) string {
 	return root
 }
 
-// testsInFilesWithoutTempDir returns all test names from test files that do
-// NOT call t.TempDir(). These are the tests that could potentially write to
+// leakGuardedPackages are the packages whose tests the guard runs, relative to
+// the repository root.
+var leakGuardedPackages = []string{"internal/cmd", "internal/portal"}
+
+// testsInFilesWithoutTempDir returns all test names from pkg's test files that
+// do NOT call t.TempDir(). These are the tests that could potentially write to
 // the real .sandman/ directory and are the only ones that need to run in
 // the leak guard's subprocess.
 //
@@ -114,12 +117,12 @@ func realRepoRoot(t *testing.T) string {
 //   - Enumerate all tests via "go test -list"
 //   - Find test files that don't contain "t.TempDir()"
 //   - Return all tests from those files
-func testsInFilesWithoutTempDir(t *testing.T) []string {
+func testsInFilesWithoutTempDir(t *testing.T, pkg string) []string {
 	t.Helper()
 
 	root := realRepoRoot(t)
 
-	cmd := exec.Command("go", "test", "-list", ".*", "./internal/cmd/...")
+	cmd := exec.Command("go", "test", "-list", ".*", "./"+pkg+"/...")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -138,7 +141,7 @@ func testsInFilesWithoutTempDir(t *testing.T) []string {
 		return nil
 	}
 
-	files, err := filepath.Glob(filepath.Join(root, "internal/cmd", "*_test.go"))
+	files, err := filepath.Glob(filepath.Join(root, pkg, "*_test.go"))
 	if err != nil {
 		t.Fatalf("filepath.Glob: %v", err)
 	}
@@ -165,7 +168,7 @@ func testsInFilesWithoutTempDir(t *testing.T) []string {
 
 	var filtered []string
 	for _, test := range allTests {
-		srcFile := sourceFileForTest(t, root, test)
+		srcFile := sourceFileForTest(t, root, pkg, test)
 		if srcFile == "" {
 			continue
 		}
@@ -178,11 +181,11 @@ func testsInFilesWithoutTempDir(t *testing.T) []string {
 }
 
 // sourceFileForTest returns the source file path for a given test name by
-// searching for the test function definition in the cmd test files.
+// searching for the test function definition in pkg's test files.
 // Returns a path relative to root (e.g., "internal/cmd/model_test.go").
-func sourceFileForTest(t *testing.T, root, testName string) string {
+func sourceFileForTest(t *testing.T, root, pkg, testName string) string {
 	t.Helper()
-	absFiles, err := filepath.Glob(filepath.Join(root, "internal/cmd", "*_test.go"))
+	absFiles, err := filepath.Glob(filepath.Join(root, pkg, "*_test.go"))
 	if err != nil || len(absFiles) == 0 {
 		return ""
 	}
@@ -220,10 +223,15 @@ func TestNoLeakToRealBatchesDir(t *testing.T) {
 	scratch := t.TempDir()
 	t.Setenv("TMPDIR", scratch)
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("os.Getwd: %v", err)
+	for _, pkg := range leakGuardedPackages {
+		t.Run(pkg, func(t *testing.T) { assertNoLeakToRealBatchesDir(t, pkg) })
 	}
+}
+
+func assertNoLeakToRealBatchesDir(t *testing.T, pkg string) {
+	t.Helper()
+	root := realRepoRoot(t)
+	cwd := filepath.Join(root, pkg)
 
 	before := batchesDirCount(t, cwd)
 	beforeNames := batchesDirNames(t, cwd)
@@ -232,26 +240,27 @@ func TestNoLeakToRealBatchesDir(t *testing.T) {
 		beforeSet[n] = struct{}{}
 	}
 
-	potentiallyLeaking := testsInFilesWithoutTempDir(t)
+	potentiallyLeaking := testsInFilesWithoutTempDir(t, pkg)
 	t.Logf("running leak guard against %d tests (from files without t.TempDir) out of total enumerated", len(potentiallyLeaking))
-
-	root := realRepoRoot(t)
 
 	var cmd *exec.Cmd
 	if len(potentiallyLeaking) == 0 {
 		t.Log("no tests without t.TempDir found; skipping subprocess run")
 	} else {
 		pattern := "^(" + strings.Join(potentiallyLeaking, "|") + ")$"
-		cmd = exec.Command("go", "test", "-count=1", "-timeout", "8m", "-run", pattern, "./internal/cmd/...")
+		cmd = exec.Command("go", "test", "-count=1", "-timeout", "8m", "-run", pattern, "./"+pkg+"/...")
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "SANDMAN_NO_LEAK_GUARD_SKIP=1")
+		cmd.Env = append(os.Environ(), "SANDMAN_NO_LEAK_GUARD_SKIP=1",
+			// `go test ./...` runs a guarded package's own tests at the same time,
+			// and both would write the same performance baselines.
+			"PERFPORTAL_BASELINE_DIR="+t.TempDir())
 		var stdout, stderr strings.Builder
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
 			t.Logf("subprocess stdout:\n%s", stdout.String())
 			t.Logf("subprocess stderr:\n%s", stderr.String())
-			t.Fatalf("subprocess `go test -run <pattern> ./internal/cmd/...` failed: %v", err)
+			t.Fatalf("subprocess `go test -run <pattern> ./%s/...` failed: %v", pkg, err)
 		}
 	}
 
@@ -270,7 +279,8 @@ func TestNoLeakToRealBatchesDir(t *testing.T) {
 	}
 	sort.Strings(leaked)
 
-	t.Fatalf("cmd-package test leaked %d new entr%s into %s/.sandman/batches/ (before=%d after=%d):\n  %s",
+	t.Fatalf("%s test leaked %d new entr%s into %s/.sandman/batches/ (before=%d after=%d):\n  %s",
+		pkg,
 		len(leaked),
 		plural(len(leaked)),
 		cwd,

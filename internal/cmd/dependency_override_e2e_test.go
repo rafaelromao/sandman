@@ -116,7 +116,7 @@ func runDependencyOverrideReplacementPhase(t *testing.T, repoDir, binPath, shimD
 	portalURL := startPortalBinary(t, binPath, repoDir, shimDir)
 	waitForPortalReady(t, portalURL)
 	rows := fetchPortalRuns(t, portalURL)
-	var oldRow, newRow *portalRun
+	var oldRow, newRow *portalAPIRun
 	for i := range rows {
 		row := rows[i]
 		if row.IssueNumber != dependencyOverrideDependent {
@@ -140,7 +140,7 @@ func runDependencyOverrideReplacementPhase(t *testing.T, repoDir, binPath, shimD
 		t.Fatalf("replacement Portal BatchKey = %q, want %q", newRow.BatchKey, newBatchID)
 	}
 	for _, row := range rows {
-		if row.IssueNumber == dependencyOverrideDependent && isSyntheticDeadBatchRow(row) {
+		if row.IssueNumber == dependencyOverrideDependent && isFabricatedPortalRow(row) {
 			t.Fatalf("Portal preferred fabricated failure-like row after override: %#v", row)
 		}
 	}
@@ -444,7 +444,13 @@ func assertDependencyOverrideAgentCalls(t *testing.T, path string, wantCount int
 	}
 }
 
-func assertDependencyOverridePortalRow(t *testing.T, row portalRun, batchID, runID string) {
+// isFabricatedPortalRow reports whether the Portal made the row up from a dead
+// batch's manifest: it has an issue, but no events and no known outcome.
+func isFabricatedPortalRow(row portalAPIRun) bool {
+	return row.IssueNumber > 0 && len(row.Events) == 0 && row.Kind == "completed" && row.Status == "unknown"
+}
+
+func assertDependencyOverridePortalRow(t *testing.T, row portalAPIRun, batchID, runID string) {
 	t.Helper()
 	if row.RunID != runID || row.BatchKey != batchID {
 		t.Fatalf("Portal row identity = run %q/batch %q, want run %q/batch %q", row.RunID, row.BatchKey, runID, batchID)
@@ -452,7 +458,7 @@ func assertDependencyOverridePortalRow(t *testing.T, row portalRun, batchID, run
 	if row.Status != "blocked" || len(row.Events) == 0 {
 		t.Fatalf("Portal row is not event-backed blocked history: %#v", row)
 	}
-	var blockedEvent *portalEvent
+	var blockedEvent *portalAPIEvent
 	for i := range row.Events {
 		if row.Events[i].Type == "run.blocked" {
 			blockedEvent = &row.Events[i]
@@ -465,7 +471,7 @@ func assertDependencyOverridePortalRow(t *testing.T, row portalRun, batchID, run
 	if !strings.Contains(fmt.Sprint(blockedEvent.Payload["blocked_by"]), "42") {
 		t.Fatalf("Portal row lost blocker cause: %#v", blockedEvent.Payload)
 	}
-	if isSyntheticDeadBatchRow(row) {
+	if isFabricatedPortalRow(row) {
 		t.Fatalf("Portal row was fabricated as a dead-batch failure: %#v", row)
 	}
 }

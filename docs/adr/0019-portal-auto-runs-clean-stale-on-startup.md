@@ -26,6 +26,15 @@ Concretely:
 
 The `baseDir` for the recovery stays hardcoded as `".sandman"` in the helper, matching the CLI flag's existing assumption. The portal passes `repoRoot` to the events log path (which is resolved up front by `runPortalServer`) so the goroutine reads the right file even when the user launched `sandman portal` from a subdirectory of the worktree.
 
+> **Later change (annotated 2026-12-23, #3151):** The Portal moved to
+> `internal/portal`, and the package variables named above became fields of its
+> server (`cleanStaleRuns` for `portalStaleCleaner`); `portalSignalProcess` had
+> no caller left and was removed. `runPortalServer` is now `portal.Serve`, and
+> the command resolves the repository before it calls it. Building a server no
+> longer starts the recovery: serving starts it once, after the address is
+> printed. The `runCleanStale` wrapper is gone too, so `sandman clean --stale`
+> and the Portal each call `daemon.RecoverStaleRuns`.
+
 ## Consequences
 
 ### Positive

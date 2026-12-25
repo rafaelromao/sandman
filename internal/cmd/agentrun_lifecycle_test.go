@@ -2,11 +2,8 @@ package cmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
-	"github.com/rafaelromao/sandman/internal/paths"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +14,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 )
 
 func recordTerminalLifecycle(t *testing.T, root string, ids ...string) {
@@ -88,31 +86,15 @@ func TestAgentRunLifecycle_ArchiveRestart(t *testing.T) {
 		if !strings.Contains(history.String(), "#42  success") {
 			t.Fatalf("history: %s", &history)
 		}
-		response := httptest.NewRecorder()
-		// A new Portal process has no per-repository snapshot cache.
-		portalRunsIndexes.Delete(root)
-		newPortalHandler(root).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs", nil))
-		if response.Code != http.StatusOK {
-			t.Fatalf("Portal: %d %s", response.Code, response.Body)
+		portal := startPortal(t, root)
+		defer portal.stop()
+		row := portalRunByID(t, fetchPortalRuns(t, portal.url), id)
+		if row.Archived != archived || row.SourceExists != available {
+			t.Fatalf("artifact facts: want %v/%v; row=%+v", archived, available, row)
 		}
-		var payload struct {
-			Runs []portalRun `json:"runs"`
+		if row.Status != "success" || row.FinishedAt == nil || !row.FinishedAt.Equal(start.Add(time.Second)) {
+			t.Fatalf("outcome changed: %+v", row)
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range payload.Runs {
-			if row.RunID == id && row.Status == "success" {
-				if row.Archived != archived || row.SourceExists != available {
-					t.Fatalf("artifact facts: want %v/%v; row=%+v", archived, available, row)
-				}
-				if row.FinishedAt == nil || !row.FinishedAt.Equal(start.Add(time.Second)) {
-					t.Fatalf("finish changed: %+v", row)
-				}
-				return
-			}
-		}
-		t.Fatalf("Portal lost terminal run: %+v", payload.Runs)
 	}
 	assertReaders(false, true)
 	deps := newTestDeps(t)
@@ -345,37 +327,6 @@ func TestCleanAll_ProtectsEventOnlyPhysicalAlias(t *testing.T) {
 	}
 }
 
-func TestPortal_LifecycleIsNotInferredFromDeadArtifacts(t *testing.T) {
-	root := newSandmanDir(t)
-	batchID := "260618113825-abcd-42+1"
-	id := "260618113825-abcd-42"
-	batchDir := filepath.Join(root, ".sandman", "batches", batchID)
-	created := time.Now().UTC().Add(-time.Minute)
-	if err := os.MkdirAll(batchDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := daemon.WriteManifest(batchDir, daemon.BatchManifest{Issues: []int{42, 43}, CreatedAt: created, RunTS: "260618113825", RunShortID: "abcd"}); err != nil {
-		t.Fatal(err)
-	}
-	writeRunDirForArchive(t, batchDir, id, batchindex.RunManifest{Status: batchindex.RunManifestStatusSuccess})
-	writeBatchIndexForArchive(t, root, []batchindex.Batch{{ID: batchID, Path: batchDir, Status: batchindex.StatusActive, Issues: []int{42, 43}}})
-	list := []events.Event{{Type: "run.started", RunID: id, Issue: 42, Timestamp: created.Add(time.Second), Payload: map[string]any{"batch_id": batchID}}}
-	rows, err := (&portalRunsView{}).computeFromEvents(root, list)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := make(map[int]portalRun)
-	for _, row := range rows {
-		seen[row.IssueNumber] = row
-	}
-	if row := seen[42]; row.Status != "running" || row.FinishedAt != nil {
-		t.Fatalf("dead artifacts invented terminal outcome: %+v", row)
-	}
-	if row := seen[43]; row.Status != "unknown" || row.FinishedAt != nil {
-		t.Fatalf("missing events invented lifecycle: %+v", row)
-	}
-}
-
 func TestArchive_EventAuthorityAcrossBoundaries(t *testing.T) {
 	for _, boundary := range []string{"run", "batch", "older-than", "stale", "http"} {
 		t.Run(boundary, func(t *testing.T) {
@@ -416,10 +367,9 @@ func TestArchive_EventAuthorityAcrossBoundaries(t *testing.T) {
 						}
 					}
 					if boundary == "http" {
-						response := httptest.NewRecorder()
-						request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/runs/archive", strings.NewReader(`{"runId":"`+id+`"}`))
-						request.Header.Set("Content-Type", "application/json")
-						newPortalHandler(root).ServeHTTP(response, request)
+						portal := startPortal(t, root)
+						status, body := archivePortalRun(t, portal.url, id)
+						portal.stop()
 						want := http.StatusConflict
 						if terminal {
 							want = http.StatusOK
@@ -427,8 +377,8 @@ func TestArchive_EventAuthorityAcrossBoundaries(t *testing.T) {
 						if phase == "read-error" {
 							want = http.StatusInternalServerError
 						}
-						if response.Code != want {
-							t.Fatalf("HTTP=%d %s, want %d", response.Code, response.Body, want)
+						if status != want {
+							t.Fatalf("HTTP=%d %s, want %d", status, body, want)
 						}
 					} else {
 						deps := newTestDeps(t)
@@ -464,37 +414,6 @@ func TestArchive_EventAuthorityAcrossBoundaries(t *testing.T) {
 	}
 }
 
-func TestPortal_QueuedTerminalityControlsReviewPromotion(t *testing.T) {
-	for _, phase := range []string{"run.queued", "run.capacity_queued"} {
-		t.Run(phase, func(t *testing.T) {
-			root := newSandmanDir(t)
-			at := time.Now().UTC()
-			list := []events.Event{
-				{Type: "run.started", RunID: "parent", Issue: 42, Timestamp: at, Payload: map[string]any{"batch_id": "implementation"}},
-				{Type: phase, RunID: "parent", Issue: 42, Timestamp: at.Add(time.Second), Payload: map[string]any{"batch_id": "implementation"}},
-				{Type: "run.started", RunID: "review", Issue: 42, Timestamp: at.Add(2 * time.Second), Payload: map[string]any{"batch_id": "review-batch", "review": true, "pr_number": 99}},
-			}
-			rows, err := (&portalRunsView{}).computeFromEvents(root, list)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, row := range rows {
-				if row.RunID != "parent" {
-					continue
-				}
-				// Neither readiness nor stale initial-queue evidence terminalizes
-				// a started parent or hides its associated live review.
-				want := "reviewing"
-				if row.Status != want {
-					t.Fatalf("phase %s parent=%+v, want %s", phase, row, want)
-				}
-				return
-			}
-			t.Fatal("missing implementation parent")
-		})
-	}
-}
-
 func TestArchiveRun_MissingSnapshotDoesNotChangeTerminality(t *testing.T) {
 	root := newSandmanDir(t)
 	id := "row"
@@ -513,23 +432,5 @@ func TestArchiveRun_MissingSnapshotDoesNotChangeTerminality(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".sandman", "archive", "batch", "runs", id)); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestPortal_TerminalQueuedReviewRetainsOutcome(t *testing.T) {
-	root := newSandmanDir(t)
-	id := "260618113825-abcd-42-PR99"
-	batchID := "260618113825-abcd-PR99"
-	at := time.Now().UTC()
-	list := []events.Event{{Type: "run.queued", RunID: id, Issue: 42, Timestamp: at, Payload: map[string]any{"batch_id": batchID, "review": true, "pr_number": 99, "terminal_placeholder": true}}}
-	view := &portalRunsView{}
-	rows, err := view.computeWithActiveRuns(root, list, view.groupEventsByRun(list), []portalActiveRun{{
-		Key: id, RunID: id, BatchID: batchID, IssueNumber: 42, IssueNumbers: []int{42}, PRNumber: 99, StartedAt: at,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Status != "queued" || rows[0].FinishedAt == nil {
-		t.Fatalf("review queue outcome revised: %+v", rows)
 	}
 }
