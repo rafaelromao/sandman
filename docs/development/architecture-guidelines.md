@@ -15,9 +15,13 @@ Consult the [AFK exit baseline](afk-exit-regression-baseline.md) before adding
 exit conditions and [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md) when
 changing how Sandman authorizes CI reruns.
 
-Keep lease and schedule data separate from Run status. Load quota phrases from
-`.sandman/agent-quota.md` at each launch and pass them to the agent strategy.
-Never add phrase literals or package-level phrase state.
+Keep lease and schedule data separate from Run status. Follow the
+[cancellation and restart rules](../architecture/run-state-machine.md#cancellation-and-restart)
+for RunID claims. Revalidate the locked inode against the path and unlink a
+claim file only while holding the claim for an event-terminal Run.
+
+Load quota phrases from `.sandman/agent-quota.md` at each launch and pass them
+to the agent strategy. Never add phrase literals or package-level phrase state.
 
 Tests must cover composed quota → recovery → CI/review and wait → restart/abort
 paths, including reset/fallback schedules, completed and interrupted waits,
