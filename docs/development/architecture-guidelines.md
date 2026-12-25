@@ -10,13 +10,13 @@ Run status is derived from the append-only event log. Do not add mutable status 
 
 The [AgentRun state machine](../architecture/run-state-machine.md) defines
 lifecycle and admission rules, including
-[budgets and reset boundaries](../architecture/run-state-machine.md#budgets-and-reset-boundaries).
+[budgets and reset boundaries](https://github.com/rafaelromao/sandman/blob/main/docs/architecture/run-state-machine.md#budgets-and-reset-boundaries).
 Consult the [AFK exit baseline](afk-exit-regression-baseline.md) before adding
 exit conditions and [ADR-0064](../adr/0064-bound-runtime-ci-recovery.md) when
 changing how Sandman authorizes CI reruns.
 
 Keep lease and schedule data separate from Run status. Follow the
-[cancellation and restart rules](../architecture/run-state-machine.md#cancellation-and-restart)
+[cancellation and restart rules](https://github.com/rafaelromao/sandman/blob/main/docs/architecture/run-state-machine.md#cancellation-and-restart)
 for RunID claims. Revalidate the locked inode against the path and unlink a
 claim file only while holding the claim for an event-terminal Run.
 
