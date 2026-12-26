@@ -1132,17 +1132,19 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 	}
 }
 
-func TestPRReleaseValidationOnlySupersedesEligibleRegressions(t *testing.T) {
+func TestPRReleaseValidationIgnoresUnrelatedLabels(t *testing.T) {
 	source := readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml")
 	var workflow struct {
 		On map[string]struct {
 			Types []string `yaml:"types"`
 		} `yaml:"on"`
-		Concurrency yaml.Node `yaml:"concurrency"`
-		Jobs        map[string]struct {
-			If          string         `yaml:"if"`
-			Uses        string         `yaml:"uses"`
-			Concurrency map[string]any `yaml:"concurrency"`
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			If   string `yaml:"if"`
+			Uses string `yaml:"uses"`
 		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
@@ -1157,21 +1159,22 @@ func TestPRReleaseValidationOnlySupersedesEligibleRegressions(t *testing.T) {
 	if job.Uses != "./.github/workflows/full-regression-linux.yml" {
 		t.Errorf("unexpected regression workflow: %q", job.Uses)
 	}
-	const want = "github.event.pull_request.head.repo.full_name == github.repository && " +
-		"contains(github.event.pull_request.labels.*.name, 'release-validation') && " +
-		"(github.event.action != 'labeled' || github.event.label.name == 'release-validation')"
-	if got := strings.Join(strings.Fields(job.If), " "); got != want {
-		t.Errorf("regression condition = %q, want %q", got, want)
+	const relevantEvent = "(github.event.action != 'labeled' || github.event.label.name == 'release-validation')"
+	const condition = "github.event.pull_request.head.repo.full_name == github.repository && " +
+		"contains(github.event.pull_request.labels.*.name, 'release-validation') && " + relevantEvent
+	if got := strings.Join(strings.Fields(job.If), " "); got != condition {
+		t.Errorf("regression condition = %q, want %q", got, condition)
 	}
-	if !workflow.Concurrency.IsZero() {
-		t.Error("workflow-level concurrency lets unrelated labels cancel an active regression")
+
+	// After opt-out, synchronize and reopened still cancel a stale regression.
+	// Only unrelated labels must leave both running and pending work alone.
+	const group = "pr-release-validation-${{ " + relevantEvent +
+		" && github.event.pull_request.number || format('ignored-{0}', github.run_id) }}"
+	if got := strings.Join(strings.Fields(workflow.Concurrency.Group), " "); got != group {
+		t.Errorf("workflow concurrency group = %q, want %q", got, group)
 	}
-	const group = "pr-release-validation-${{ github.event.pull_request.number }}"
-	if got := job.Concurrency["group"]; got != group {
-		t.Errorf("regression concurrency group = %v, want %q", got, group)
-	}
-	if got := job.Concurrency["cancel-in-progress"]; got != true {
-		t.Errorf("regression cancel-in-progress = %v, want true", got)
+	if !workflow.Concurrency.CancelInProgress {
+		t.Error("PR release validation must cancel superseded runs")
 	}
 }
 
