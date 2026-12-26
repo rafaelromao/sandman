@@ -13,6 +13,17 @@ on:
 permissions:
   contents: read
 
+# workflow_call inherits the caller's event and workflow ref, even on a push.
+# Group only direct pushes by ref. Give calls and manual runs their own run ID.
+concurrency:
+  group: >-
+    full-regression-linux-${{ github.event_name == 'push' &&
+    github.workflow_ref == format('{0}/.github/workflows/full-regression-linux.yml@{1}', github.repository, github.ref) &&
+    github.ref || github.run_id }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'push' &&
+    github.workflow_ref == format('{0}/.github/workflows/full-regression-linux.yml@{1}', github.repository, github.ref) }}
+
 jobs:
   unit:
     uses: ./.github/workflows/release-regression-tier.yml
