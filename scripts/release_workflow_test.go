@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/scaffold"
+	"gopkg.in/yaml.v3"
 )
 
 func TestReleaseConfigUsesAutomaticRCVersioningAfterRC1(t *testing.T) {
@@ -1127,6 +1129,49 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 	if !strings.Contains(extractCIJob(t, release, "regression"), "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}") ||
 		strings.Count(release, "secrets.OPENCODE_API_KEY") != 1 {
 		t.Error("publication must forward only the OpenCode secret to its regression job")
+	}
+}
+
+func TestPRReleaseValidationOnlySupersedesEligibleRegressions(t *testing.T) {
+	source := readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml")
+	var workflow struct {
+		On map[string]struct {
+			Types []string `yaml:"types"`
+		} `yaml:"on"`
+		Concurrency yaml.Node `yaml:"concurrency"`
+		Jobs        map[string]struct {
+			If          string         `yaml:"if"`
+			Uses        string         `yaml:"uses"`
+			Concurrency map[string]any `yaml:"concurrency"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	types := workflow.On["pull_request"].Types
+	slices.Sort(types)
+	if len(workflow.On) != 1 || !slices.Equal(types, []string{"labeled", "reopened", "synchronize"}) {
+		t.Errorf("unexpected PR release validation triggers: %v", workflow.On)
+	}
+	job := workflow.Jobs["regression"]
+	if job.Uses != "./.github/workflows/full-regression-linux.yml" {
+		t.Errorf("unexpected regression workflow: %q", job.Uses)
+	}
+	const want = "github.event.pull_request.head.repo.full_name == github.repository && " +
+		"contains(github.event.pull_request.labels.*.name, 'release-validation') && " +
+		"(github.event.action != 'labeled' || github.event.label.name == 'release-validation')"
+	if got := strings.Join(strings.Fields(job.If), " "); got != want {
+		t.Errorf("regression condition = %q, want %q", got, want)
+	}
+	if !workflow.Concurrency.IsZero() {
+		t.Error("workflow-level concurrency lets unrelated labels cancel an active regression")
+	}
+	const group = "pr-release-validation-${{ github.event.pull_request.number }}"
+	if got := job.Concurrency["group"]; got != group {
+		t.Errorf("regression concurrency group = %v, want %q", got, group)
+	}
+	if got := job.Concurrency["cancel-in-progress"]; got != true {
+		t.Errorf("regression cancel-in-progress = %v, want true", got)
 	}
 }
 
