@@ -11583,7 +11583,7 @@ func (r *worktreeSleepRunnable) Run(ctx context.Context, _ prompt.IssueRenderer,
 		return AgentRunResult{Status: "failure"}
 	}
 	absReady := abs + ".ready"
-	cmd := fmt.Sprintf("echo $ > %s && touch %s && sleep 60", shellenv.Quote(abs), shellenv.Quote(absReady))
+	cmd := fmt.Sprintf("echo $$ > %s && touch %s && sleep 60", shellenv.Quote(abs), shellenv.Quote(absReady))
 	if err := r.sb.ExecInteractive(ctx, cmd); err != nil {
 		return AgentRunResult{Status: "failure"}
 	}
