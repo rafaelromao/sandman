@@ -38,12 +38,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # Dependabot has not proposed updates for this monorepo tag: bump the pin
-      # by hand. Whatever the pin, the action installs the newest OpenCode
-      # release at run time.
+      # The legacy GitHub agent was removed from OpenCode 2.x. Use a
+      # reviewed, digest-pinned release rather than the upstream action's
+      # moving installer; do not expose the provider key during installation.
+      - name: Install verified OpenCode GitHub CLI
+        id: install
+        run: bash scripts/install_opencode_github.sh
       - name: Run opencode
-        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19 (upstream "latest" on 2026-12-21)
+        run: '"$OPENCODE_EXECUTABLE" github run'
         env:
+          OPENCODE_EXECUTABLE: ${{ steps.install.outputs.executable }}
+          MODEL: opencode/big-pickle
+          USE_GITHUB_TOKEN: 'false'
+          OPENCODE_DISABLE_AUTOUPDATE: 'true'
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        with:
-          model: opencode/big-pickle

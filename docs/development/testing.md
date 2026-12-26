@@ -883,7 +883,45 @@ expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
 Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
+retain full action commit pins with readable version comments.
+
+### Updating the OpenCode GitHub comment bot
+
+The comment-triggered bot is separate from the OpenCode 2.x CLI pinned for
+Sandman's regression tests. The upstream GitHub Action was [retired](https://github.com/anomalyco/opencode/pull/59032),
+and the v2 CLI does not currently implement `opencode github run`. The bot
+therefore uses the last compatible v1 release reviewed for this use, with
+its Linux x64 archive SHA-256 committed in `scripts/opencode_github_pin.json`.
+The installer downloads only that exact release, checks the digest before
+extracting or executing anything, verifies the version and GitHub command,
+and disables automatic upgrades. The provider key is only passed to the
+subsequent bot invocation; the existing GitHub App OIDC permissions are unchanged.
+The legacy App is no longer supported upstream; a compatible binary is not
+proof that the external App token exchange will continue to work.
+
+To update, pick an explicit stable release after reviewing its upstream notes,
+source and [security advisories](https://github.com/anomalyco/opencode/security/advisories).
+From the repository root, generate a candidate pin for the exact version:
+
+```sh
+bash scripts/install_opencode_github.sh --candidate 1.19.6
+```
+
+This read-only command prints the GitHub release asset's published SHA-256
+and version. It never edits the lock, selects `latest`, or runs the binary.
+Review the release identity, asset and checksum independently, then update
+both values in `scripts/opencode_github_pin.json` in a normal reviewed PR.
+Validate the installer on a clean Linux x64 runner without provider credentials
+(using temporary `RUNNER_TEMP` and `GITHUB_OUTPUT`), and run
+`make workflow-check` and `go test ./scripts`. Verify the new version still
+provides `github run`; do not switch to a version that only prints top-level
+help. Never accept a missing or mismatched digest by falling back to the upstream
+installer. The reviewed digest pins the artifact bytes; it does not by itself
+prove upstream provenance or establish that the release is vulnerability-free. If no supported compatible version is
+available, migrate the integration in a separate reviewed change instead of
+silently switching to a newer CLI or weakening the job's permissions.
+
+Release automation
 retains write permissions; validation defaults to contents read and semantic title
 validation gets pull-request read. Existing protection contexts remain in place.
 

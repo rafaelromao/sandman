@@ -18,13 +18,16 @@ const commentAuthorGate = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'
 const openCodeWorkflowPath = "../.github/workflows/opencode.yml"
 
 type openCodeStep struct {
+	ID   string            `yaml:"id"`
+	Run  string            `yaml:"run"`
 	Uses string            `yaml:"uses"`
 	With map[string]string `yaml:"with"`
 	Env  map[string]string `yaml:"env"`
 }
 
 type openCodeJob struct {
-	If          string `yaml:"if"`
+	If          string            `yaml:"if"`
+	Permissions map[string]string `yaml:"permissions"`
 	Concurrency struct {
 		Group            string `yaml:"group"`
 		CancelInProgress *bool  `yaml:"cancel-in-progress"`
@@ -128,26 +131,37 @@ func TestOpenCodeWorkflowRunsOnlyForTrustedCommenters(t *testing.T) {
 	}
 }
 
-func TestOpenCodeWorkflowPassesOnlyInputsTheActionDefines(t *testing.T) {
-	// The inputs of action.yml in anomalyco/opencode/github at the pinned
-	// github-v1.2.19 commit. Revisit this list when the pin moves.
-	defined := []string{"model", "agent", "share", "prompt", "use_github_token", "mentions", "variant", "oidc_base_url"}
-	step := openCodeActionStep(t, readOpenCodeJob(t))
-	for input := range step.With {
-		if !slices.Contains(defined, input) {
-			t.Errorf("the opencode action does not define input %s", input)
-		}
+func TestOpenCodeWorkflowInstallsVerifiedCLIThenRunsIt(t *testing.T) {
+	job := readOpenCodeJob(t)
+	if want := (map[string]string{"id-token": "write", "contents": "read", "pull-requests": "read", "issues": "read"}); !reflect.DeepEqual(job.Permissions, want) {
+		t.Fatalf("opencode permissions = %v, want %v", job.Permissions, want)
 	}
-	if step.With["model"] != "opencode/big-pickle" {
-		t.Errorf("model = %q, want opencode/big-pickle", step.With["model"])
+	if len(job.Steps) != 3 {
+		t.Fatalf("opencode job must only check out, install and run; got %d steps", len(job.Steps))
+	}
+	checkout, install, run := job.Steps[0], job.Steps[1], job.Steps[2]
+	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") || checkout.With["persist-credentials"] != "false" {
+		t.Error("opencode checkout must not persist credentials")
+	}
+	if install.ID != "install" || install.Run != "bash scripts/install_opencode_github.sh" || install.Uses != "" || len(install.Env) != 0 {
+		t.Errorf("opencode must install the checked-in pin without provider credentials; got %+v", install)
+	}
+	if run.Uses != "" || run.Run != `"$OPENCODE_EXECUTABLE" github run` {
+		t.Errorf("opencode must execute the verified CLI directly; got %+v", run)
 	}
 }
 
 func TestOpenCodeWorkflowExposesOnlyTheModelProviderSecret(t *testing.T) {
 	// The opencode provider of the configured opencode/ model reads this key.
-	want := map[string]string{"OPENCODE_API_KEY": "${{ secrets.OPENCODE_API_KEY }}"}
+	want := map[string]string{
+		"OPENCODE_API_KEY":            "${{ secrets.OPENCODE_API_KEY }}",
+		"OPENCODE_EXECUTABLE":         "${{ steps.install.outputs.executable }}",
+		"MODEL":                       "opencode/big-pickle",
+		"USE_GITHUB_TOKEN":            "false",
+		"OPENCODE_DISABLE_AUTOUPDATE": "true",
+	}
 	if env := openCodeActionStep(t, readOpenCodeJob(t)).Env; !reflect.DeepEqual(env, want) {
-		t.Errorf("opencode step env = %v, want only %v", env, want)
+		t.Errorf("opencode step env = %v, want %v", env, want)
 	}
 	data, err := os.ReadFile(openCodeWorkflowPath)
 	if err != nil {
@@ -182,15 +196,14 @@ func TestOpenCodeWorkflowNeverRunsTwoJobsForOneIssueOrPullRequest(t *testing.T) 
 	}
 }
 
-// openCodeActionStep finds the step by action path, not by SHA or comment, so
-// a pin bump does not break the contract.
+// openCodeActionStep locates the invocation without depending on the pinned version.
 func openCodeActionStep(t *testing.T, job openCodeJob) openCodeStep {
 	t.Helper()
 	for _, step := range job.Steps {
-		if strings.HasPrefix(step.Uses, "anomalyco/opencode/github@") {
+		if step.Run == `"$OPENCODE_EXECUTABLE" github run` {
 			return step
 		}
 	}
-	t.Fatal("the opencode job does not run anomalyco/opencode/github")
+	t.Fatal("the opencode job does not run the verified executable")
 	return openCodeStep{}
 }
