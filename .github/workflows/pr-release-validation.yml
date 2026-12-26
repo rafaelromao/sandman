@@ -7,14 +7,23 @@ on:
 permissions:
   contents: read
 
-# Maintainers can validate a release repair before merging it. Ordinary PRs
-# do not run these tiers; none require model-provider credentials.
+# An unrelated label must not displace running or pending validation.
+# Keep synchronize and reopened in the PR group even after opt-out.
 concurrency:
-  group: pr-release-validation-${{ github.event.pull_request.number }}
+  group: >-
+    pr-release-validation-${{
+      (github.event.action != 'labeled' || github.event.label.name == 'release-validation') &&
+      github.event.pull_request.number || format('ignored-{0}', github.run_id)
+    }}
   cancel-in-progress: true
 
+# Maintainers can validate a release repair before merging it. Ordinary PRs
+# do not run these tiers; none require model-provider credentials.
 jobs:
   regression:
-    if: github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'release-validation') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'release-validation')
     uses: ./.github/workflows/full-regression-linux.yml
 
