@@ -11488,7 +11488,7 @@ func TestOrchestrator_AbortIssue_ActiveRunWorktree_KillsSleepChild(t *testing.T)
 	if err != nil {
 		t.Fatalf("abs pidfile: %v", err)
 	}
-	waitForChildReadyFileTB(t, absPidFile, 5*time.Second)
+	waitForChildReadyFileTB(t, absPidFile+".ready", 5*time.Second)
 
 	pidBytes, err := os.ReadFile(pidFile)
 	if err != nil {
@@ -11543,7 +11543,7 @@ func TestOrchestrator_AbortIssue_ActiveRunWorktree_KillsSleepChild(t *testing.T)
 // worktreeSleepRunnableFactory is the fake runnable factory used by
 // TestOrchestrator_AbortIssue_ActiveRunWorktree_KillsSleepChild. The
 // runnable it produces calls sb.ExecInteractive(ctx, "sh -c 'echo $$ >
-// pidfile; touch ready; sleep 60'") and lets the production waitCmd
+// pidfile && touch ready && sleep 60'") and lets the production waitCmd
 // path (ctx-cancel → negative-PGID SIGKILL) do the killing. The pidfile
 // lets the test observe the child was forked before asserting it is
 // gone after abort.
@@ -11583,7 +11583,7 @@ func (r *worktreeSleepRunnable) Run(ctx context.Context, _ prompt.IssueRenderer,
 		return AgentRunResult{Status: "failure"}
 	}
 	absReady := abs + ".ready"
-	cmd := fmt.Sprintf("echo $$ > %s; touch %s; sleep 60", shellenv.Quote(abs), shellenv.Quote(absReady))
+	cmd := fmt.Sprintf("echo $ > %s && touch %s && sleep 60", shellenv.Quote(abs), shellenv.Quote(absReady))
 	if err := r.sb.ExecInteractive(ctx, cmd); err != nil {
 		return AgentRunResult{Status: "failure"}
 	}
