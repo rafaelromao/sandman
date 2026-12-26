@@ -54,7 +54,7 @@ func runIDFor(n int) string {
 func TestMain(m *testing.M) {
 	branchExists = func(string, string) bool { return false }
 	branchValidationEnabled = false
-	os.Exit(m.Run())
+	os.Exit(runOutsideRepository(m))
 }
 
 func initGitRepo(t *testing.T, dir string) {
@@ -89,6 +89,18 @@ func initGitRepo(t *testing.T, dir string) {
 	if out, err := push.CombinedOutput(); err != nil {
 		t.Fatalf("push main: %v: %s", err, out)
 	}
+}
+
+// chdirTempRepo gives the test its own Git repository and makes it the working
+// directory. NewOrchestrator takes its repository root from the working
+// directory, so a test that starts a Run without this writes to the repository
+// the suite runs in. It cannot be used in a parallel test.
+func chdirTempRepo(t *testing.T) string {
+	t.Helper()
+	dir := testenv.MkdirShort(t, "sm-orch-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+	return dir
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -2880,6 +2892,8 @@ func TestRunPromptOnlySingle_PrefixesOutputPromptOnlyWhenNotReview(t *testing.T)
 }
 
 func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "Issue 1"},
@@ -2930,6 +2944,8 @@ func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
 }
 
 func TestRunBatch_SendsSIGTERMOnCancel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -2964,6 +2980,8 @@ func TestRunBatch_SendsSIGTERMOnCancel(t *testing.T) {
 }
 
 func TestRunBatch_LogsAbortedEventOnCancel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -3009,6 +3027,8 @@ func TestRunBatch_LogsAbortedEventOnCancel(t *testing.T) {
 }
 
 func TestRunBatch_ReturnsAbortedStatusOnCancel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -3050,6 +3070,8 @@ func TestRunBatch_ReturnsAbortedStatusOnCancel(t *testing.T) {
 }
 
 func TestRunBatch_PreservesSuccessfulRunWhenContextCancelsLate(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -3087,6 +3109,8 @@ func TestRunBatch_PreservesSuccessfulRunWhenContextCancelsLate(t *testing.T) {
 }
 
 func TestRunBatch_LogsAbortedEventOnPromptOnlyCancel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{}
 
 	proc := makeFakeProcess()
@@ -3125,6 +3149,8 @@ func TestRunBatch_LogsAbortedEventOnPromptOnlyCancel(t *testing.T) {
 }
 
 func TestRunBatch_ReturnsAbortedStatusOnPromptOnlyCancel(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{}
 
 	proc := makeFakeProcess()
@@ -3300,6 +3326,8 @@ func TestRunBatch_PromptOnlyCommandSocketRejectsAbort(t *testing.T) {
 }
 
 func TestRunBatch_PreservesWorktreeOnInterrupt(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -3387,6 +3415,8 @@ func TestRunBatch_DoesNotCallStopOnSuccess(t *testing.T) {
 }
 
 func TestRunBatch_LeavesWorktreeOnSuccess(t *testing.T) {
+	chdirTempRepo(t)
+
 	branch := "42-fix-bug"
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
@@ -3413,6 +3443,8 @@ func TestRunBatch_LeavesWorktreeOnSuccess(t *testing.T) {
 }
 
 func TestRunBatch_ModelPrecedenceAndDefaultBehavior(t *testing.T) {
+	chdirTempRepo(t)
+
 	tests := []struct {
 		name     string
 		agent    string
@@ -3481,6 +3513,8 @@ func TestRunBatch_ModelPrecedenceAndDefaultBehavior(t *testing.T) {
 }
 
 func TestRunBatch_UsesVariantInCommandAndImplementationEvent(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
 		prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
@@ -3518,6 +3552,8 @@ func TestRunBatch_UsesVariantInCommandAndImplementationEvent(t *testing.T) {
 }
 
 func TestRunBatch_ExplicitEmptyVariantOmitsCommandFlagAndEventPayload(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
 		prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
@@ -3559,6 +3595,8 @@ func TestRunBatch_ExplicitEmptyVariantOmitsCommandFlagAndEventPayload(t *testing
 }
 
 func TestRunBatch_ReviewVariantReachesCommandAndStartEvent(t *testing.T) {
+	chdirTempRepo(t)
+
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
 	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
@@ -3603,6 +3641,8 @@ func TestRunBatch_ReviewVariantReachesCommandAndStartEvent(t *testing.T) {
 }
 
 func TestRunBatch_EmptyReviewVariantOmitsCommandFlagAndEventPayload(t *testing.T) {
+	chdirTempRepo(t)
+
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
 	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
@@ -3648,6 +3688,8 @@ func TestRunBatch_EmptyReviewVariantOmitsCommandFlagAndEventPayload(t *testing.T
 }
 
 func TestRunBatch_SendsSIGKILLAfterTimeout(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -4452,6 +4494,8 @@ func TestRunBatch_MixedContinuePropagatesPerIssueModeMap(t *testing.T) {
 }
 
 func TestRunBatch_FetchError(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{err: errors.New("github api error")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
@@ -4462,6 +4506,8 @@ func TestRunBatch_FetchError(t *testing.T) {
 }
 
 func TestRunBatch_LifecycleErrorsPrintedToStderr(t *testing.T) {
+	chdirTempRepo(t)
+
 	var buf bytes.Buffer
 	client := &fakeGitHubClient{err: errors.New("github api error")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
@@ -4474,6 +4520,8 @@ func TestRunBatch_LifecycleErrorsPrintedToStderr(t *testing.T) {
 }
 
 func TestRunBatch_SandboxStartErrorPrintedToStderr(t *testing.T) {
+	chdirTempRepo(t)
+
 	var buf bytes.Buffer
 	sb := &fakeSandbox{startErr: errors.New("sandbox start failure")}
 	factory := &fakeSandboxFactory{sandbox: sb}
@@ -4646,6 +4694,8 @@ func findEventByIssue(events []events.Event, eventType string, issue int) *event
 }
 
 func TestRunBatch_NoIssues(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
@@ -4660,6 +4710,8 @@ func TestRunBatch_NoIssues(t *testing.T) {
 }
 
 func TestRunBatch_SyncsBaseBranchBeforeEachAgentRunStarts(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "One"},
@@ -4742,6 +4794,8 @@ func TestRunBatch_RendersPromptForIssue(t *testing.T) {
 }
 
 func TestRunBatch_RenderError(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -6046,6 +6100,8 @@ func TestRunBatch_UpdatesRunManifestStatusToTerminal(t *testing.T) {
 }
 
 func TestRunBatch_LogsPromptMetadataOnStartedEvent(t *testing.T) {
+	chdirTempRepo(t)
+
 	branch := BranchName(42, "Fix bug", "")
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
@@ -6944,6 +7000,8 @@ func TestRunBatch_PromptOnlyImplementationRunOmitsReviewKey(t *testing.T) {
 }
 
 func TestRunBatch_IssueDrivenImplementationRunOmitsReviewKey(t *testing.T) {
+	chdirTempRepo(t)
+
 	branch := BranchName(42, "Fix bug", "")
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
@@ -6983,6 +7041,8 @@ func payloadKeys(payload map[string]any) []string {
 }
 
 func TestRunBatch_LogsContinuedEventWithPreviousRunID(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -7046,6 +7106,8 @@ func TestRunBatch_LogsContinuedEventWithPreviousRunID(t *testing.T) {
 }
 
 func TestRunBatch_ContinuationUsesPerIssuePrompts(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			1: {Number: 1, Title: "One"},
@@ -7110,6 +7172,8 @@ func TestRunBatch_ContinuationUsesPerIssuePrompts(t *testing.T) {
 }
 
 func TestRunBatch_PerIssuePreviousRunIDLookup(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -7159,6 +7223,8 @@ func TestRunBatch_PerIssuePreviousRunIDLookup(t *testing.T) {
 }
 
 func TestRunBatch_MultiIssueContinuationLogsPerIssuePreviousRunID(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug A"},
@@ -7207,6 +7273,8 @@ func TestRunBatch_MultiIssueContinuationLogsPerIssuePreviousRunID(t *testing.T) 
 }
 
 func TestRunBatch_ContinuationSkipsBaseBranchSync(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -7344,6 +7412,8 @@ func TestRunBatch_ModeContinueAgentSuccessUnmergedPROpenGate(t *testing.T) {
 }
 
 func TestRunBatch_LogsModelOnStartedEvent(t *testing.T) {
+	chdirTempRepo(t)
+
 	tests := []struct {
 		name      string
 		cfgModel  string
@@ -7477,6 +7547,8 @@ func TestRunBatch_LogsWorktreeStatePreservedOnFailure(t *testing.T) {
 }
 
 func TestRunBatch_DebugPrintsWorktreePathOnFailure(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -7507,6 +7579,8 @@ func TestRunBatch_DebugPrintsWorktreePathOnFailure(t *testing.T) {
 }
 
 func TestRunBatch_RecordsWorktreePathOnFailure(t *testing.T) {
+	chdirTempRepo(t)
+
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "Fix bug"},
@@ -7984,6 +8058,8 @@ func (f *trackingRunnableFactory) NewRunnable(issue *github.Issue, branch string
 }
 
 func TestRunBatch_PassesStartOptionsToContainerRuntime(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8077,6 +8153,8 @@ func TestRunBatch_PassesStartOptionsToContainerRuntime(t *testing.T) {
 }
 
 func TestRunBatch_ReusesIdleContainerWithinBatchAndStopsItAtEnd(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8129,6 +8207,8 @@ func TestRunBatch_ReusesIdleContainerWithinBatchAndStopsItAtEnd(t *testing.T) {
 }
 
 func TestRunBatch_ReplacesDeadContainerBeforeNextRun(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8184,6 +8264,8 @@ func TestRunBatch_ReplacesDeadContainerBeforeNextRun(t *testing.T) {
 }
 
 func TestRunBatch_MaxContainersAutoDoesNotOverprovisionWhileContainerStarts(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8231,6 +8313,8 @@ func TestRunBatch_MaxContainersAutoDoesNotOverprovisionWhileContainerStarts(t *t
 }
 
 func TestRunBatch_PrefersLeastLoadedContainerWhenReusingIdleCapacity(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8321,6 +8405,8 @@ func TestRunBatch_PrefersLeastLoadedContainerWhenReusingIdleCapacity(t *testing.
 }
 
 func TestRunBatch_QueuesEligibleRunsWhenAllContainerSlotsAreOccupied(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8381,6 +8467,8 @@ func TestRunBatch_QueuesEligibleRunsWhenAllContainerSlotsAreOccupied(t *testing.
 }
 
 func TestRunBatch_PreservesStartOrderWhenStartCapacityIsOne(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8747,6 +8835,8 @@ func TestContainerPool_RespectsCapacityAndMaxUnderContention(t *testing.T) {
 }
 
 func TestRunBatch_PreservesStartOrderWhenSkippedDependency(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8806,6 +8896,8 @@ func TestRunBatch_PreservesStartOrderWhenSkippedDependency(t *testing.T) {
 }
 
 func TestRunBatch_PreservesStartOrderWhenSkippedDependentHasHigherTurn(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8865,6 +8957,8 @@ func TestRunBatch_PreservesStartOrderWhenSkippedDependentHasHigherTurn(t *testin
 }
 
 func TestRunBatch_PreservesStartOrderWhenOutOfOrderSkips(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -8926,6 +9020,8 @@ func TestRunBatch_PreservesStartOrderWhenOutOfOrderSkips(t *testing.T) {
 }
 
 func TestRunBatch_MaxContainersLimitRestrictsSharedContainerConcurrency(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9017,6 +9113,8 @@ func TestRunBatch_MaxContainersLimitRestrictsSharedContainerConcurrency(t *testi
 }
 
 func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9065,6 +9163,8 @@ func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
 }
 
 func TestRunBatch_UsesConfigContainerSettingsWhenRequestUnset(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9328,6 +9428,8 @@ func TestEffectiveParallel_NoRegressionWhenParallelEqualsCapacity(t *testing.T) 
 }
 
 func TestRunBatch_ContainerCapacityZeroInConfigMeansUnlimited(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9388,6 +9490,8 @@ func TestRunBatch_ContainerCapacityZeroInConfigMeansUnlimited(t *testing.T) {
 }
 
 func TestRunBatch_ContainerCapacityZeroRequestMeansUnlimited(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9448,6 +9552,8 @@ func TestRunBatch_ContainerCapacityZeroRequestMeansUnlimited(t *testing.T) {
 }
 
 func TestRunBatch_WorktreeSandboxIgnoresContainerSettings(t *testing.T) {
+	chdirTempRepo(t)
+
 	branch := BranchName(42, "Fix bug", "")
 	client := &fakeGitHubClient{
 		issues: map[int]*github.Issue{
@@ -9554,6 +9660,8 @@ func TestRunBatch_RejectsKeychainAuthAgent(t *testing.T) {
 }
 
 func TestRunBatch_DefaultSandbox_ResolvesToPodman(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	podmanPath := filepath.Join(dir, "podman")
 	if err := os.WriteFile(podmanPath, []byte("#!/bin/sh\n"), 0755); err != nil {
@@ -9582,6 +9690,8 @@ func TestRunBatch_DefaultSandbox_ResolvesToPodman(t *testing.T) {
 }
 
 func TestRunBatch_PodmanMissingFallsBackToDocker(t *testing.T) {
+	chdirTempRepo(t)
+
 	dir := t.TempDir()
 	dockerPath := filepath.Join(dir, "docker")
 	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {

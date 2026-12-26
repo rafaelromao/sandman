@@ -566,6 +566,8 @@ func TestPermissionFlagIsClaudeOnly(t *testing.T) {
 // A configured permission mode reaches the launched command of both
 // implementation and review rows.
 func TestRunBatch_ConfiguredPermissionModeReachesClaudeLaunches(t *testing.T) {
+	chdirTempRepo(t)
+
 	newOrchestrator := func(sb *fakeSandbox) *Orchestrator {
 		client := &fakeGitHubClient{
 			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},

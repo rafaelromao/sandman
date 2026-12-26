@@ -12,6 +12,8 @@ import (
 // The container keeps .sandman read-only and mounts the worktree directory
 // writable over it, so it must know the configured worktree_dir.
 func TestRunBatch_PassesConfiguredWorktreeDirToContainers(t *testing.T) {
+	chdirTempRepo(t)
+
 	fakeRuntimePath(t, "podman")
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
 	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
