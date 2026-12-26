@@ -94,6 +94,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PR publication guidance appends and verifies a linked Built with Sandman logo at the end of implementation and badge-proposal descriptions, preserving closing references and existing body content.
 - Build and scan with Go 1.26.11 to address the standard-library vulnerability GO-2026-6859.
 
+## [1.0.0-rc.4](https://github.com/rafaelromao/sandman/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **skill:** stop standalone runs before the merge by default ([#3209](https://github.com/rafaelromao/sandman/issues/3209))
+* **config:** a .sandman/config.yaml whose agents.<name>.env holds a credential fails to load. Remove the line, export the variable in the shell that starts Sandman and, unless it is Claude's CLAUDE_CODE_OAUTH_TOKEN, list its name in agents.<name>.pass_env.
+* **agents:** remove custom agent providers and custom agent commands ([#3111](https://github.com/rafaelromao/sandman/issues/3111))
+* **agents:** remove OpenCode v1 and rename the opencode-v2 preset to opencode ([#3108](https://github.com/rafaelromao/sandman/issues/3108))
+
+### Features
+
+* **agents:** remove custom agent providers and custom agent commands ([#3111](https://github.com/rafaelromao/sandman/issues/3111)) ([251fa1f](https://github.com/rafaelromao/sandman/commit/251fa1f1b115414ed6b047d4fbb9e6abc943553f))
+* **agents:** remove OpenCode v1 and rename the opencode-v2 preset to opencode ([#3108](https://github.com/rafaelromao/sandman/issues/3108)) ([3b0689c](https://github.com/rafaelromao/sandman/commit/3b0689caffba9d224db077be777d5a16c873c23b))
+* **config:** keep credentials out of the configuration file ([#3202](https://github.com/rafaelromao/sandman/issues/3202)) ([16de4e0](https://github.com/rafaelromao/sandman/commit/16de4e0bb34518dec99d343249b22d699b4e5c73))
+* **run:** skip implemented work items during selection and Specification expansion ([#3083](https://github.com/rafaelromao/sandman/issues/3083)) ([ce45a52](https://github.com/rafaelromao/sandman/commit/ce45a520d6afe284140246c554750717bdb428f4))
+* **scaffold:** install a repository-chosen set of agents and run Claude models through OpenCode ([c2e1f6f](https://github.com/rafaelromao/sandman/commit/c2e1f6f5b8d0caa807d2b0d8100c47e1ae85b564))
+* **skill:** make the standalone pull request footer opt-in ([#3212](https://github.com/rafaelromao/sandman/issues/3212)) ([dcc70a1](https://github.com/rafaelromao/sandman/commit/dcc70a1acb37efed862813f9702633b6eb0e82fb))
+* **skill:** stop standalone runs before the merge by default ([#3209](https://github.com/rafaelromao/sandman/issues/3209)) ([71a4401](https://github.com/rafaelromao/sandman/commit/71a440139e0201e0c598a1833d3b0596740ca0bb))
+
+
+### Bug Fixes
+
+* **batch:** pass configured agent environment values outside the command line ([#3194](https://github.com/rafaelromao/sandman/issues/3194)) ([ed203a4](https://github.com/rafaelromao/sandman/commit/ed203a4b2c0363a183029e56bdce02c460f2764f))
+* **batch:** publish continuation task snapshots atomically ([#3114](https://github.com/rafaelromao/sandman/issues/3114)) ([d8cb235](https://github.com/rafaelromao/sandman/commit/d8cb235caa91257f74bcd8627d2fa5b9cd33c3ed))
+* **install:** harden the installer script ([#3192](https://github.com/rafaelromao/sandman/issues/3192)) ([80ab0ba](https://github.com/rafaelromao/sandman/commit/80ab0ba3f6dae8f0d3827cb64bce42214d5daca5))
+* **portal:** escape untokenized log text and validate Host and Origin on Portal requests ([#3181](https://github.com/rafaelromao/sandman/issues/3181)) ([38ead25](https://github.com/rafaelromao/sandman/commit/38ead254101e72bd21c79c926b0aad5bb29d329a))
+* **portal:** remove the inlined Prism block that never parsed ([#3182](https://github.com/rafaelromao/sandman/issues/3182)) ([019787e](https://github.com/rafaelromao/sandman/commit/019787e1f31d17efb1c4da33abe69e57c117a453))
+* **portal:** serve only regular, owned log files from /api/logs ([#3189](https://github.com/rafaelromao/sandman/issues/3189)) ([764e99b](https://github.com/rafaelromao/sandman/commit/764e99b1f78bf6e3689853ed2523bbfe9efafd1a))
+* **release:** replace assert-based release gates with explicit failures ([#3195](https://github.com/rafaelromao/sandman/issues/3195)) ([a4e0d2b](https://github.com/rafaelromao/sandman/commit/a4e0d2b8e55635f4c67ba85da0ffbbb4afbe028a))
+* **review:** accept review evidence only from authors with write access ([#3184](https://github.com/rafaelromao/sandman/issues/3184)) ([17a477a](https://github.com/rafaelromao/sandman/commit/17a477a8fde9bacd4d784a965754b14b311131b2))
+* **review:** back-merge a behind pull request before requesting review ([#3107](https://github.com/rafaelromao/sandman/issues/3107)) ([c507b89](https://github.com/rafaelromao/sandman/commit/c507b8988f43a4a7c5b754a01f911719286fa8bf))
+* **review:** count reviews from managed user accounts in standalone runs ([#3213](https://github.com/rafaelromao/sandman/issues/3213)) ([3848c94](https://github.com/rafaelromao/sandman/commit/3848c94812036b4ed85852b39a740d2545e28284))
+* **review:** deliver and verify the architectural escalation contract ([#3125](https://github.com/rafaelromao/sandman/issues/3125)) ([0c94b2d](https://github.com/rafaelromao/sandman/commit/0c94b2db113a51370509cc0664d1afd5fb54e32b))
+* **review:** fail closed when the daemon login is unknown ([#3123](https://github.com/rafaelromao/sandman/issues/3123)) ([68bb49b](https://github.com/rafaelromao/sandman/commit/68bb49b8cddc32d411e23d0954d28442b421ca65))
+* **review:** handle requested changes before enforcing the pass limit ([#3116](https://github.com/rafaelromao/sandman/issues/3116)) ([a4371d8](https://github.com/rafaelromao/sandman/commit/a4371d89c078006f7afe396f1f0514fa8ae7acf4))
+* **review:** keep authors without write access out of the review prompt ([#3203](https://github.com/rafaelromao/sandman/issues/3203)) ([6ac2dc2](https://github.com/rafaelromao/sandman/commit/6ac2dc2e4d574f5e09d31371ac4ebfec9887a69c))
+* **review:** recognize zero severe findings in compact tallies ([#3176](https://github.com/rafaelromao/sandman/issues/3176)) ([ebe7445](https://github.com/rafaelromao/sandman/commit/ebe7445f691ade5882661411f6feb461013550e6))
+* **run:** resolve worktree paths through checkout symlinks ([#3120](https://github.com/rafaelromao/sandman/issues/3120)) ([5856327](https://github.com/rafaelromao/sandman/commit/5856327fcdb8c7754d2c5f6f9c2c6e97482cc473))
+* **sandbox:** protect repository control files from the container and harden host-side git ([#3183](https://github.com/rafaelromao/sandman/issues/3183)) ([b46cb56](https://github.com/rafaelromao/sandman/commit/b46cb56281e639cc49c2dbe717ca052411ab19c1))
+* **scaffold:** validate resolved toolchain versions before rendering Dockerfile instructions ([#3185](https://github.com/rafaelromao/sandman/issues/3185)) ([3dddc6d](https://github.com/rafaelromao/sandman/commit/3dddc6d3913f6e10dc07a5c5c18b695434c70970))
+* **security:** warn before secret-scan exceptions expire and renew them ([#3180](https://github.com/rafaelromao/sandman/issues/3180)) ([e6935e2](https://github.com/rafaelromao/sandman/commit/e6935e2e223cbf8d338f70938d58e99a1fe16877))
+* **skill:** skip the plan review only for a plan recorded as reviewed ([#3205](https://github.com/rafaelromao/sandman/issues/3205)) ([fd1a46b](https://github.com/rafaelromao/sandman/commit/fd1a46b2a7ad5baa34dd863eb6edefc3de8feafa))
+* **skill:** stage reviewed paths by name instead of everything ([#3206](https://github.com/rafaelromao/sandman/issues/3206)) ([166b63a](https://github.com/rafaelromao/sandman/commit/166b63aaa9d45d89b11d632215e4f39ac5431876))
+* **skill:** treat work item, comment and pull request text as data ([#3207](https://github.com/rafaelromao/sandman/issues/3207)) ([4c87552](https://github.com/rafaelromao/sandman/commit/4c87552d4ffa4edafba1ab8a5f92604f19a2bba5))
+* **socket:** keep the fallback socket in a per-user directory and verify the peer ([#3193](https://github.com/rafaelromao/sandman/issues/3193)) ([3df5106](https://github.com/rafaelromao/sandman/commit/3df51065fe2cf9ae525c53105b09060b678a7312))
+* **test:** support macOS Bash in local provider diagnostics ([#3117](https://github.com/rafaelromao/sandman/issues/3117)) ([293dad6](https://github.com/rafaelromao/sandman/commit/293dad6bc4b0a48c1406772060b9bcd12237c5e9))
+* **verify:** run acceptance-criteria test commands without a shell and inside the sandbox ([#3179](https://github.com/rafaelromao/sandman/issues/3179)) ([fd98b12](https://github.com/rafaelromao/sandman/commit/fd98b12c105e5bb024804bdb1611a2d987dc9762))
+
+
+### Performance Improvements
+
+* **quota:** schedule claude-agent recovery under OpenCode at Claude's reset ([#3130](https://github.com/rafaelromao/sandman/issues/3130)) ([e36a4f6](https://github.com/rafaelromao/sandman/commit/e36a4f663b33f3d56aa7b88f43032e1c0253b9c9))
+
 ## [1.0.0-rc.3](https://github.com/rafaelromao/sandman/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-13)
 
 
