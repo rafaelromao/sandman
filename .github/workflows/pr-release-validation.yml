@@ -9,12 +9,15 @@ permissions:
 
 # Maintainers can validate a release repair before merging it. Ordinary PRs
 # do not run these tiers; none require model-provider credentials.
-concurrency:
-  group: pr-release-validation-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   regression:
-    if: github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'release-validation') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'release-validation')
+    # Keep unrelated label events out of the PR's cancellation group.
+    concurrency:
+      group: pr-release-validation-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     uses: ./.github/workflows/full-regression-linux.yml
 
