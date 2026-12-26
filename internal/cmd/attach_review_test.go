@@ -159,7 +159,7 @@ func TestAttach_FindsLongPathReviewSock(t *testing.T) {
 
 	logical := filepath.Join(dir, ".sandman", "reviews", "review.sock")
 	effective := socketpath.Path(logical)
-	listener, err := net.Listen("unix", effective)
+	listener, err := socketpath.Listen(effective)
 	if err != nil {
 		t.Fatalf("listen on effective review socket %q: %v", effective, err)
 	}

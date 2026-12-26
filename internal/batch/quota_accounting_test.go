@@ -309,7 +309,7 @@ func TestQuotaAccountingSurvivesSchedulerReconstruction(t *testing.T) {
 	}
 	var recoveredAwait *events.Event
 	for _, event := range log.snapshot() {
-		if event.Type == "run.await" && payloadBoolValue(event.Payload, "usage_limit_ownership_recovery") {
+		if event.Type == "run.await" && events.PayloadFlag(event.Payload, "usage_limit_ownership_recovery") {
 			recoveredAwait = &event
 			break
 		}

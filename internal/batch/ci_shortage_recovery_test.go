@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -285,7 +286,10 @@ func TestShortageRecovery_IncidentReRunsFailedJobsInsteadOfRepair(t *testing.T) 
 		t.Fatalf("reruns = %+v, want exactly one request for the source attempt", h.client.reruns)
 	}
 	types := h.eventTypes()
-	want := []string{"run.started", ciShortageWindowEvent, ciShortageStatusEvent, ciShortageIntentEvent, ciShortageOutcomeEvent}
+	want := []string{
+		"run.started", "ci.shortage_recovery.window_opened", "ci.shortage_recovery.status_check",
+		"ci.shortage_recovery.rerun_intent", "ci.shortage_recovery.rerun_outcome",
+	}
 	if len(types) != len(want) {
 		t.Fatalf("events = %v, want %v", types, want)
 	}
@@ -404,7 +408,7 @@ func TestShortageRecovery_RevalidatesBeforeTheRequest(t *testing.T) {
 		t.Fatalf("recovery evidence = %#v, want the pre-mutation change recorded", verdict.Evidence)
 	}
 	for _, event := range h.log.events {
-		if event.Type == ciShortageIntentEvent {
+		if event.Type == "ci.shortage_recovery.rerun_intent" {
 			t.Fatal("an intent was recorded although no request was sent")
 		}
 	}
@@ -590,6 +594,9 @@ func TestShortageRecovery_RetiresRegisteredWaitOnBaseChange(t *testing.T) {
 			if _, old := managedCIReplacementWait(got.Evidence); old || got.Evidence["reason"] == "CI_WAIT_TIMEOUT" || len(h.client.reruns) != 1 {
 				t.Fatalf("superseded replacement retained: %+v", got)
 			}
+			if types := h.eventTypes(); !slices.Contains(types, "ci.shortage_recovery.binding_retired") {
+				t.Fatalf("events = %v, want the retirement recorded", types)
+			}
 			// Restart before the new await is persisted; the retirement is
 			// durable even though the old replacement await is still latest.
 			h.client.findPRErr = errors.New("PR lookup unavailable after base change")
@@ -659,7 +666,7 @@ func TestShortageRecovery_RestartBetweenIntentAndOutcomeDoesNotReplay(t *testing
 	}
 	intent := ciShortageIntent{ID: state.Source.id(), Source: state.Source, StartedUnixSeconds: h.now.Unix()}
 	state.Intent = &intent
-	for _, eventType := range []string{ciShortageWindowEvent, ciShortageIntentEvent} {
+	for _, eventType := range []string{"ci.shortage_recovery.window_opened", "ci.shortage_recovery.rerun_intent"} {
 		if err := h.log.Log(events.Event{Type: eventType, Timestamp: h.now, RunID: shortageRunID, Issue: 42,
 			Payload: map[string]any{ciShortageRecoveryKey: state.payload()}}); err != nil {
 			t.Fatal(err)

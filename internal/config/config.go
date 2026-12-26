@@ -73,6 +73,14 @@ type Config struct {
 	// StatusLabels opts in to the informational GitHub status labels the
 	// runtime projects from Run outcomes; nil means off.
 	StatusLabels *bool `yaml:"status_labels,omitempty"`
+	// StandaloneMerge is the merge mode ("manual" or "auto") the standalone
+	// skill applies when it reaches a mergeable pull request. Only the
+	// standalone skill reads it; empty means "manual".
+	StandaloneMerge string `yaml:"standalone_merge,omitempty"`
+	// StandalonePRFooter opts in to the promotional "Built with Sandman"
+	// footer the standalone skill appends to pull-request bodies. It is
+	// opt-in, so nil means off.
+	StandalonePRFooter *bool `yaml:"standalone_pr_footer,omitempty"`
 	// TaskCompactBytes is the continuation Task size above which a launch
 	// compacts it; nil means the default and 0 disables compaction.
 	TaskCompactBytes *int             `yaml:"task_compact_bytes,omitempty"`
@@ -101,9 +109,12 @@ type Agent struct {
 	ModelProvider string            `yaml:"-"`
 	ModelName     string            `yaml:"-"`
 	Env           map[string]string `yaml:"env,omitempty"`
-	ConfigDirs    []string          `yaml:"config_dirs,omitempty"`
-	ConfigFiles   []string          `yaml:"config_files,omitempty"`
-	KeychainAuth  bool              `yaml:"keychain_auth,omitempty"`
+	// PassEnv names host environment variables the launch receives. Only the
+	// names are configuration: the values are read when a batch starts.
+	PassEnv      []string `yaml:"pass_env,omitempty"`
+	ConfigDirs   []string `yaml:"config_dirs,omitempty"`
+	ConfigFiles  []string `yaml:"config_files,omitempty"`
+	KeychainAuth bool     `yaml:"keychain_auth,omitempty"`
 	// PermissionMode is the operator's permission mode for agents whose
 	// command line takes one (the preset's PermissionModes). Unset keeps the
 	// preset's built-in permission handling; set, it is the custom mode every
@@ -348,6 +359,8 @@ func SupportedKeys() []string {
 		"sandbox_host_ports",
 		"cleanup_worktrees",
 		"status_labels",
+		"standalone_merge",
+		"standalone_pr_footer",
 		"task_compact_bytes",
 		"git.base_branch",
 	}
@@ -383,6 +396,8 @@ func Load(path string) (*Config, error) {
 		SandboxHostPorts      yaml.Node            `yaml:"sandbox_host_ports"`
 		CleanupWorktrees      *bool                `yaml:"cleanup_worktrees"`
 		StatusLabels          yaml.Node            `yaml:"status_labels"`
+		StandaloneMerge       string               `yaml:"standalone_merge"`
+		StandalonePRFooter    yaml.Node            `yaml:"standalone_pr_footer"`
 		TaskCompactBytes      yaml.Node            `yaml:"task_compact_bytes"`
 		Agents                map[string]yaml.Node `yaml:"agents"`
 		Git                   struct {
@@ -396,6 +411,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
+	if err := validateAgentVariables(raw.Agents); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
 	agents, err := parseAgents(raw.Agents)
 	if err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
@@ -457,6 +475,19 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("validate config: status_labels must be a boolean")
 		}
 		cfg.StatusLabels = &enabled
+	}
+	cfg.StandaloneMerge = strings.TrimSpace(raw.StandaloneMerge)
+	if cfg.StandaloneMerge != "" {
+		if err := ValidateStandaloneMerge(cfg.StandaloneMerge); err != nil {
+			return nil, fmt.Errorf("validate config: %w", err)
+		}
+	}
+	if node := raw.StandalonePRFooter; node.Kind != 0 && node.Tag != "!!null" {
+		enabled, err := strconv.ParseBool(node.Value)
+		if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" || err != nil {
+			return nil, fmt.Errorf("validate config: standalone_pr_footer must be a boolean")
+		}
+		cfg.StandalonePRFooter = &enabled
 	}
 	if raw.RunIdleTimeout == nil {
 		cfg.RunIdleTimeout = DefaultRunIdleTimeout
@@ -774,8 +805,9 @@ func (p AgentPreset) Agent(preset string) Agent {
 }
 
 // AgentWithOverrides returns the preset's agent with the tuning fields of
-// override applied: model, env, config_dirs, config_files, keychain_auth and
-// permission_mode. The command always stays the preset's built-in command.
+// override applied: model, env, pass_env, config_dirs, config_files,
+// keychain_auth and permission_mode. The command always stays the preset's
+// built-in command.
 func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 	agent := p.Agent(preset)
 	if override.Model != "" {
@@ -787,6 +819,9 @@ func (p AgentPreset) AgentWithOverrides(preset string, override Agent) Agent {
 		} else {
 			maps.Copy(agent.Env, override.Env)
 		}
+	}
+	if len(override.PassEnv) > 0 {
+		agent.PassEnv = slices.Clone(override.PassEnv)
 	}
 	if len(override.ConfigDirs) > 0 {
 		agent.ConfigDirs = append([]string(nil), override.ConfigDirs...)
@@ -855,6 +890,10 @@ func (c *Config) GetValue(key string) (string, error) {
 		return strconv.FormatBool(c.EffectiveCleanupWorktrees()), nil
 	case "status_labels":
 		return strconv.FormatBool(c.EffectiveStatusLabels()), nil
+	case "standalone_merge":
+		return c.EffectiveStandaloneMerge(), nil
+	case "standalone_pr_footer":
+		return strconv.FormatBool(c.EffectiveStandalonePRFooter()), nil
 	case "task_compact_bytes":
 		return strconv.Itoa(c.EffectiveTaskCompactBytes()), nil
 	case "git.base_branch":
@@ -948,6 +987,18 @@ func (c *Config) SetValue(key, value string) error {
 			return fmt.Errorf("invalid value for status_labels: %w", err)
 		}
 		c.StatusLabels = &enabled
+	case "standalone_merge":
+		mode := strings.TrimSpace(value)
+		if err := ValidateStandaloneMerge(mode); err != nil {
+			return err
+		}
+		c.StandaloneMerge = mode
+	case "standalone_pr_footer":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("invalid value for standalone_pr_footer: %w", err)
+		}
+		c.StandalonePRFooter = &enabled
 	case "task_compact_bytes":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil {
@@ -989,6 +1040,32 @@ func (c *Config) EffectiveTaskCompactBytes() int {
 // status labels. They are opt-in, so an unset key means off.
 func (c *Config) EffectiveStatusLabels() bool {
 	return c != nil && c.StatusLabels != nil && *c.StatusLabels
+}
+
+// ValidateStandaloneMerge accepts only the two standalone merge modes,
+// "manual" and "auto".
+func ValidateStandaloneMerge(mode string) error {
+	if trimmed := strings.TrimSpace(mode); trimmed != "manual" && trimmed != "auto" {
+		return fmt.Errorf("standalone_merge must be manual or auto")
+	}
+	return nil
+}
+
+// EffectiveStandaloneMerge reports the merge mode the standalone skill
+// applies at a mergeable pull request. An unset key means "manual", the
+// mode that leaves the merge to a person.
+func (c *Config) EffectiveStandaloneMerge() string {
+	if c == nil || c.StandaloneMerge == "" {
+		return "manual"
+	}
+	return c.StandaloneMerge
+}
+
+// EffectiveStandalonePRFooter reports whether the standalone skill appends the
+// promotional "Built with Sandman" footer to pull-request bodies. It is
+// opt-in, so an unset key means off.
+func (c *Config) EffectiveStandalonePRFooter() bool {
+	return c != nil && c.StandalonePRFooter != nil && *c.StandalonePRFooter
 }
 
 // EffectiveCleanupWorktrees returns whether successful implementation worktrees

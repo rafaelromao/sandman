@@ -1,16 +1,17 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/daemon"
+	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/spf13/cobra"
 )
 
@@ -29,7 +30,7 @@ func NewAttachCmd() *cobra.Command {
 				return err
 			}
 
-			conn, err := net.Dial("unix", sockPath)
+			conn, err := socketpath.Dial(context.Background(), sockPath, 0)
 			if err != nil {
 				return fmt.Errorf("connect to daemon: %w", err)
 			}
@@ -45,7 +46,7 @@ func NewAttachCmd() *cobra.Command {
 }
 
 func resolveRepoRoot() (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	cmd := hostgit.Command("", "rev-parse", "--show-toplevel")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return strings.TrimSpace(string(out)), nil

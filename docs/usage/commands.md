@@ -311,11 +311,17 @@ sandman config set <key> <value>
 | `sandbox_host_ports` | comma-separated ints | `18080,11435` (unset by default; podman only) |
 | `cleanup_worktrees` | bool | `true` |
 | `status_labels` | bool | `false` (opt-in `sandman:implemented` and `sandman:needs-attention` labels on issue-driven work items; see [Configuration > Status labels](configuration.md#status-labels)) |
+| `standalone_merge` | string | `manual` (a standalone skill run stops at "Approved, ready to merge"; `auto` lets it merge after approval; see [Configuration > Standalone merge mode](configuration.md#standalone-merge-mode)) |
+| `standalone_pr_footer` | bool | `false` (a standalone skill run adds the "Built with Sandman" badge to its pull request only when `true`; see [Configuration > Standalone pull-request footer](configuration.md#standalone-pull-request-footer)) |
 | `git.base_branch` | string | unset (`sandman init` records the repository's default branch; a Run with none uses the default branch GitHub reports) |
 
 `review_command` may be an empty string. An absent, empty, or whitespace-only
 value selects blind review; a non-empty value selects delegated review. Setting
 it explicitly to `""` is a real selection, not a request to restore the default.
+
+`standalone_merge` accepts only `manual` (the default when the key is absent)
+and `auto`; `sandman config set standalone_merge <other>` is rejected and
+leaves the file unchanged.
 
 `sandman config set agent|review_agent|model|review_model` refuses, in container sandbox mode, an agent that the Dockerfile's `installed-agents` header does not list and a `claude-agent/<model>` whose owner (`claude`) is not listed, leaving the file unchanged and naming `sandman init --install-agents`; other keys, such as `sandbox`, are never blocked by it.
 

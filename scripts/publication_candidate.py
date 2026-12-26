@@ -17,7 +17,8 @@ def candidate(current, previous):
 
 if __name__ == '__main__':
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    assert sha == os.environ['GITHUB_SHA']
+    if sha != os.environ['GITHUB_SHA']:
+        raise ValueError('checkout does not match GITHUB_SHA')
     previous = json.loads(subprocess.check_output(
         ['git', 'show', sha + '^:.release-please-manifest.json'], text=True))
     tag = candidate(json.loads(Path('.release-please-manifest.json').read_text()), previous)

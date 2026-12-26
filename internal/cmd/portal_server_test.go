@@ -26,6 +26,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -2210,7 +2211,7 @@ func createUnixRunSocket(t *testing.T, sockPath string) {
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0755); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := socketpath.Listen(sockPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1296,18 +1296,14 @@ func (d *Daemon) InvalidatePendingPosts() error {
 	return d.loadPendingPosts()
 }
 
-// SocketPath returns the absolute path of the daemon's control socket.
-// The socket lives under .sandman/reviews/ alongside the shared prompt
-// template, so the daemon's on-disk footprint is just two files plus
-// run folders under .sandman/batches/. When the daemon has a layout
-// field set, the layout's ReviewSocketPath is the single source of
-// truth; otherwise the legacy BaseDir-derived path is returned for
-// callers that pre-date the layout migration.
+// SocketPath returns the absolute path of the control socket this daemon
+// binds. The socket lives under .sandman/reviews/ alongside the shared
+// prompt template, so the daemon's on-disk footprint is just two files plus
+// run folders under .sandman/batches/. Clients use the layout's
+// ReviewSocketPath instead, which can also name a daemon that an older
+// release started.
 func (d *Daemon) SocketPath() string {
-	if d.Layout.RepoRoot != "" {
-		return d.Layout.ReviewSocketPath()
-	}
-	return socketpath.Path(filepath.Join(d.BaseDir, "reviews", "review.sock"))
+	return socketpath.Path(filepath.Join(d.reviewsDir(), "review.sock"))
 }
 
 // repoRoot is the host repository whose .sandman directory the daemon
@@ -1375,7 +1371,7 @@ func ValidateInstalledAgents(cfg *config.Config, repoRoot, sandboxMode, agentFla
 
 // SocketAddr returns the address the daemon is listening on. The
 // daemon's address always lives on the filesystem (the resolver maps
-// overlong paths to a short /tmp path), so SocketAddr is the same as
+// overlong paths to a short path under /tmp), so SocketAddr is the same as
 // SocketPath. It is preserved as a separate accessor because the e2e
 // path-length test (cmd/run_pathlen_e2e_test.go) and any future
 // "address" seam both need a stable handle.
@@ -1872,10 +1868,12 @@ func (d *Daemon) processPR(ctx context.Context, prNumber int) (operationErr erro
 		}
 	}
 
+	permissions, _ := d.GitHub.(github.CollaboratorPermissionReader)
 	selection, err := selectReviewTriggers(ctx, triggerSelectionInput{
 		Comments:             comments,
 		FormalReviews:        formalReviews,
 		InlineReviewComments: inlineReviews,
+		Permissions:          permissions,
 		AuthenticatedLogin:   d.authenticatedLogin,
 		Now:                  d.now(),
 		ReconcileRevision: func(_ context.Context, comment github.PRComment, key string) error {

@@ -111,6 +111,18 @@ task_compact_bytes: 49152
 # has failed, is blocked or has stalled. Default: false (no label is written).
 status_labels: false
 
+# Merge behavior for standalone skill runs: `manual` stops at
+# "Approved, ready to merge" and leaves the merge to a person; `auto` lets the
+# run merge its approved pull request. Default: manual. `sandman init` never
+# writes this key.
+standalone_merge: manual
+
+# Attribution footer for the pull request a standalone skill run publishes:
+# when true, the run adds the "Built with Sandman" badge as the final content
+# of the pull-request body. Default: false (no footer). `sandman init` never
+# writes this key.
+standalone_pr_footer: false
+
 # Git configuration for branch management.
 git:
   # Branch new runs start from and pull requests target. `sandman init`
@@ -131,7 +143,7 @@ The `claude` preset (experimental in v1) runs the unmodified Claude Code CLI in 
 
 A `claude-agent/<model>` model, OpenCode's provider that starts the Claude Code CLI, runs on the `opencode` agent when the sandbox image also installs the `claude` agent: the launch borrows Claude's container auth. In a container sandbox mode Sandman checks `model` with `agent` and `review_model` with `review_agent` against the Dockerfile's installed agents at `sandman run`, `sandman review`, `sandman config set agent|review_agent|model|review_model`, `sandman init` and every review daemon batch, and refuses a missing owner with a ``re-run `sandman init --install-agents opencode,claude` `` hint. The configuration file itself always loads, and worktree mode skips the check; see [Agent Compatibility > Claude models through OpenCode](agent-compatibility.md#claude-models-through-opencode).
 
-For container runs on a subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman rather than adding it to `env`: the preset passes it to containers by name only, so the value stays off command lines and out of `.sandman/`. See [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
+For container runs on a Claude subscription, export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman; no configuration is needed. See [Credentials](#credentials) for other variables and [Agent Compatibility > Authentication](agent-compatibility.md#authentication).
 
 Both built-in presets also see `~/.agents`, which is where Sandman installs the shared skill folder.
 
@@ -151,7 +163,7 @@ agents:
     permission_mode: acceptEdits
 ```
 
-Each entry may set `model`, `env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). The tuning fields are applied on top of the preset's defaults: `model` and `permission_mode` replace the default, `env` is merged over the preset's variables, and `config_dirs` and `config_files` replace the preset's lists when set.
+Each entry may set `model`, `env`, `pass_env`, `config_dirs`, `config_files`, `keychain_auth`, and `permission_mode`. `permission_mode` applies only to presets whose command line takes a permission mode (`claude`); see [Agent Compatibility > Permissions](agent-compatibility.md#permissions). The tuning fields are applied on top of the preset's defaults: `model` and `permission_mode` replace the default, `env` is merged over the preset's variables, and `config_dirs` and `config_files` replace the preset's lists when set. `env` values win over the environment Sandman runs in and over the container image's; a configured `PATH` keeps Sandman's Git guard in front. `pass_env` lists names of host variables; see [Credentials](#credentials).
 
 Custom agent providers and custom agent commands are not supported ([ADR-0070](../adr/0070-single-opencode-preset-and-no-custom-agent-providers.md)). A config that still uses a removed key fails to load with a config-contract error that names the key and the fix:
 
@@ -174,6 +186,28 @@ missing sessions use one `--continue` fallback only for these selected reuse
 launches. Claude Code resumes the worktree's most recent conversation with its
 own `--continue`.
 
+### Credentials
+
+`.sandman/config.yaml` never holds a credential. Anyone, or any agent, that reads the file would copy the value into a terminal, a transcript or a log, and containers can read `.sandman/`. Export the variable and, unless it is `CLAUDE_CODE_OAUTH_TOKEN` for `claude`, list its name:
+
+```bash
+export ANTHROPIC_API_KEY=...
+```
+
+```yaml
+agents:
+  claude:
+    pass_env: [ANTHROPIC_API_KEY]
+```
+
+- Sandman reads the value when a batch starts and hands it to the agent through the process environment. It is on no command line and in no file under `.sandman/`.
+- A listed variable that is unset or blank stops the batch before anything is built or started, and the error names it.
+- A passed value wins over one the preset sets itself. Setting the same name in both `env` and `pass_env` is an error.
+- Worktree runs inherit the whole host environment anyway; there, `pass_env` only adds the check for missing variables.
+- `sandman review` reads its environment when it starts. Export first, and restart it after changing a value.
+
+A config whose `env` holds a credential fails to load, and the error names the key and the fix but never the value. Sandman recognizes a credential by a variable name that ends in `_TOKEN`, `_KEY`, `_SECRET` or `_PASSWORD` (blank values are fine), or by a value that starts with a known prefix such as `sk-ant-` or `ghp_`. The check cannot recognize every credential, so use `pass_env` for all of them. If a config held a real one, replace it at its provider: removing the line does not undo an earlier exposure. `sandman init` leaves such a config untouched.
+
 ### Base branch
 
 `git.base_branch` is the repository's base branch: every Run starts from it and
@@ -192,9 +226,24 @@ Use `sandman run --base-branch` to override `git.base_branch` for a single invoc
 Before each run, Sandman fetches `origin/<base>`, and new run worktrees start from
 that fetched remote-tracking branch. If the local base branch is checked out in
 one clean worktree, Sandman fast-forwards it with `git merge --ff-only`. A dirty
-or multiply checked-out base, or a base that is ahead of or diverged from origin,
-is left unchanged with a warning; Sandman never rewrites a checked-out base or
-resets a diverged local branch to origin.
+or multiply checked-out base, one with a leftover merge autostash, or one that is
+ahead of or diverged from origin is left unchanged with a warning; Sandman never
+rewrites a checked-out base or resets a diverged local branch to origin.
+
+Uncommitted changes inside a submodule do not count as dirty, so they do not stop
+the update; a submodule checked out at another commit than the recorded one does.
+The changes normally stay as they are, also when the update removes the
+submodule. **The update deletes them, without a warning, when the incoming commits
+put other files in the submodule's place**, as plain `git merge --ff-only` does:
+
+- a file or symbolic link at the submodule's path or at one of its parent
+  directories deletes everything in the submodule's directory;
+- a file inside the submodule's old path deletes a directory of the same name there.
+  A file of the same name stops the update with a warning instead.
+
+The same loss is possible when Sandman moves a Run's worktree to its pull
+request's head.
+Commit and push work inside a submodule before you start a Run.
 
 ### Prompt templates
 
@@ -423,6 +472,42 @@ trigger keeps its original deadline across restart. Invalid or mismatched
 evidence cannot authorize merge; the canonical registration is the runtime's
 source for the current request and head.
 
+## Standalone merge mode
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `standalone_merge` | `manual` | Whether a standalone skill run merges its approved pull request (`auto`) or stops at the ready-to-merge checkpoint (`manual`). Only `manual` and `auto` are accepted; any other value is rejected when the configuration loads |
+| `standalone_pr_footer` | `false` | Whether a standalone skill run adds the "Built with Sandman" badge to the pull request it publishes (`true`) or publishes without any promotional footer (`false`). Only `true` and `false` are accepted; any other value is rejected when the configuration loads |
+
+Standalone skill runs stop at "Approved, ready to merge" by default and
+leave the merge to a person. They do not enable auto-merge or join a merge queue.
+Ready to merge is not success: only a merge makes
+a work item Implemented. Setting the key to `auto` (with `sandman config set
+standalone_merge auto`, or by editing this file) lets the run continue into
+its merge step once the review approves and the merge gates pass. Text in a
+work item, a comment or a pull request never selects the mode; asking for the
+merge yourself when you start the run does. The mode instructs the agent, it does
+not restrict it: use branch rules to enforce approval. `sandman init`
+never writes the key, so every repository starts on the safe default;
+`sandman run` is unaffected and always merges after its review approves. See
+[ADR-0075](../adr/0075-standalone-runs-stop-ready-to-merge-by-default.md) and
+the `run` skill's Merge Mode section.
+
+## Standalone pull-request footer
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `standalone_pr_footer` | `false` | Whether a standalone skill run adds the "Built with Sandman" badge to the pull request it publishes (`true`) or publishes without any promotional footer (`false`). Only `true` and `false` are accepted; any other value is rejected when the configuration loads |
+
+Standalone skill runs publish pull requests without a promotional footer by
+default. Setting the key to `true` (with `sandman config set
+standalone_pr_footer true`, or by editing this file) makes the implementation
+step add the linked "Built with Sandman" badge as the final content of the
+pull-request body, after one blank line. A managed `sandman run` Task, or a
+caller that supplies the footer value, takes precedence over this key. A
+footer already present in an existing body is left as it is. `sandman init`
+never writes the key, so every repository starts without a footer.
+
 ## CLI config commands
 
 Use `sandman config get` and `sandman config set` to read and write individual fields:
@@ -436,6 +521,7 @@ sandman config set start_delay 5
 sandman config set run_idle_timeout 3600
 sandman config set review_timeout 3600
 sandman config set review_command ""
+sandman config set standalone_merge auto
 sandman config set model opencode/BigPickle
 sandman config set review_variant "provider/foo bar"
 sandman config set git.base_branch main

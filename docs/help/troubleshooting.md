@@ -42,6 +42,19 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 - Confirm `keychain_auth: false` on the active agent preset. **Keychain auth is explicitly rejected in container mode** — see [Agent Compatibility > Container auth model](../usage/agent-compatibility.md#container-auth-model).
 - `scaffold metadata drift: Dockerfile installed-agents [...] does not include agent "claude"` means the run's agent is not installed in the image. Re-run `sandman init --install-agents opencode,claude` (list every agent the image should install), or add the agent's install line and list it in the `# sandman installed-agents:` header (see [Scaffolding > Agents in the image](../usage/scaffolding.md#agents-in-the-image)).
 
+## A run stops with `SANDMAN_AGENT_ENV_…: parameter not set`
+
+The agent never started. The run log shows this line from the shell, with the name of one of the agent's variables after `SANDMAN_AGENT_ENV_`; some shells print `parameter null or not set`.
+
+Sandman passes the variables of an agent, those in `agents.<preset>.env`, those `pass_env` lists and those the preset sets itself, through the process environment, and to a container by name only. Something between Sandman and the agent removed them, usually a `docker` or `podman` wrapper that clears its environment, such as a script that calls `sudo docker`.
+
+Let the wrapper keep the variables whose names start with `SANDMAN_AGENT_ENV_`, or make the container runtime work without the wrapper. See [Container mode refuses to start](#container-mode-refuses-to-start) for the runtime checks.
+
+## The config file must not store a credential
+
+- `the config file must not store a credential: agents.claude.env.<NAME> looks like one`: remove that line, export the variable in the shell that starts Sandman, and list its name in `pass_env` when the message says so. Do not re-create the file: `sandman init` stops on this error to keep your other settings. If the value was real, replace it at its provider. See [Configuration > Credentials](../usage/configuration.md#credentials).
+- `agents.claude.pass_env lists <NAME>, but the environment Sandman runs in does not set it`: export the variable in the shell that starts Sandman, or remove its name from `pass_env`. A running `sandman review` must be restarted to see it.
+
 ## Claude Code runs fail in containers
 
 - `--dangerously-skip-permissions cannot be used with root/sudo privileges`: podman runs the agent as root. The `claude` preset exports `IS_SANDBOX=1` for this check; if your Claude Code version still refuses, switch to the pre-approved-tools command in [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
@@ -55,17 +68,13 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 
      If `claude` is not on your `PATH` but the Claude desktop app is installed, run the copy the app manages instead, adjusting the version folder to the one present: `"$HOME/Library/Application Support/Claude/claude-code/<version>/claude.app/Contents/MacOS/claude" setup-token`.
 
-  2. Add the token to `.sandman/config.yaml`, keeping `preset: claude` so the entry still inherits the preset:
+  2. Export the token in the shell that starts Sandman, for example from your shell profile:
 
-     ```yaml
-     agents:
-       claude:
-         preset: claude
-         env:
-           CLAUDE_CODE_OAUTH_TOKEN: sk-ant-oat01-...
+     ```bash
+     export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
      ```
 
-  `.sandman/` is gitignored and Sandman writes the config with owner-only permissions, but treat the file as a secret. The token is exported on the agent's command line and is visible to `ps` on the host during a run. When it expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
+  No configuration is needed, and `.sandman/config.yaml` refuses to hold the token. The container receives it by name only, so it stays off command lines. Restart a running `sandman review` so it sees the variable. When the token expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
 - `Failed to authenticate: OAuth session expired and could not be refreshed`, and the run stops with reason `AGENT_AUTHENTICATION`: another copy of your subscription sign-in (the host's Claude Code, or a container of another batch) refreshed first and spent the refresh token this copy held. Export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman so containers need no refresh, or sign in again with `claude` and `/login`; then resume with `sandman run --continue`. See [Agent Compatibility > Authentication](../usage/agent-compatibility.md#authentication).
 - `⚠ Sandbox disabled: sandbox is enabled but dependencies are missing: bubblewrap (bwrap) not installed, socat not installed` at the top of every run: your `~/.claude/settings.json` enables Claude Code's own sandbox, and the image lacks its tools. The container already isolates the run, so this is harmless; add `bubblewrap socat` to the Dockerfile's `apt-get install` line to enable it anyway.
 - `Permission denied: Bash` with `This Bash command contains multiple operations`: a Claude Code safety check that still applies in bypass mode to some compound commands. The agent normally retries with simpler commands; nothing to fix in Sandman.
@@ -79,13 +88,13 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 
 Symptom: a container run stops with `build image from .sandman/Dockerfile: exit status 127`, and the build log ends with `RUN mise use -g --pin ...` and `/bin/sh: 1: mise: not found`. Scroll up to the `RUN curl https://mise.run | ... sh` step: it printed `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
 
-Dockerfiles scaffolded by current Sandman versions download the installer to a file instead, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace it with:
+Dockerfiles scaffolded by current Sandman versions download mise to a file first, so the build stops at the mise install step itself with the `curl` error. Older Dockerfiles keep the piped line, because `sandman init` is the only thing that rewrites `.sandman/Dockerfile`. Replace the piped line and the `# sandman mise-version:` header with the ones from a new Dockerfile, which also checks the download. To get one without touching yours, run `sandman init` in an empty directory:
 
-```dockerfile
-RUN curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_VERSION=<version> MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh && rm -f /tmp/mise-install.sh && /usr/local/bin/mise --version
+```bash
+mkdir /tmp/sandman-new && cd /tmp/sandman-new && sandman init --build-tools generic
 ```
 
-Keep the `<version>` from the `# sandman mise-version:` header. Changing the line also makes the next build rerun that step instead of reusing the cached layer that has no `mise`. To keep the old line, rebuild once with `podman build --no-cache -f .sandman/Dockerfile .sandman` instead; a later failed download can still pass silently and poison the cache again.
+Changing the line also makes the next build rerun that step instead of reusing the cached layer that has no `mise`. To keep the old line, rebuild once with `podman build --no-cache -f .sandman/Dockerfile .sandman` instead; a later failed download can still pass silently and poison the cache again.
 
 Cause: HTTPS traffic from the container build is re-signed by a certificate authority the Debian base image does not trust, usually a corporate TLS-inspection proxy. The host trusts that authority, so the same URLs work outside the container, and `apt-get` still works because Debian mirrors use plain HTTP. With the piped line, the mise step only looks successful: `curl` fails, `sh` reads empty input and exits 0, the build caches that layer, and the missing `mise` surfaces at the first step that uses it, on every later build too.
 
@@ -127,6 +136,20 @@ Manual fallback, for a hand-maintained Dockerfile:
 - A `.dockerignore` or `.containerignore` that excludes `.sandman/` breaks both the manual `COPY` and `--ca-cert`.
 - To run without the image while you fix it, use a worktree run, which uses the agent CLI installed on the host: `sandman run <issue> --sandbox worktree`. The `claude` preset also needs `--dangerously-skip-permissions` there; see [Agent Compatibility > Permissions](../usage/agent-compatibility.md#permissions).
 
+## Podman builds the sandbox image for the wrong architecture
+
+Symptom: the build prints `WARNING: image platform (linux/amd64) does not match the expected platform (linux/arm64)` (or the reverse), and the image is very slow or its tools crash, for example with `fatal error: lfstack.push`.
+
+Cause: `.sandman/Dockerfile` pins the base image by a digest that covers every architecture. When Podman has already stored that base image for another architecture, for example after a `podman build --platform linux/amd64` of any project based on it, it can pick the stored one although it does not match this machine.
+
+First thing to try: name this machine's platform in the `FROM` line of `.sandman/Dockerfile`. The next run rebuilds the image:
+
+```dockerfile
+FROM --platform=linux/arm64 debian@sha256:<digest already in the file>
+```
+
+`sandman init` regenerates `.sandman/Dockerfile`, so re-apply this after a re-init. Removing the stored image of the other architecture with `podman rmi <image id>` also works; `podman images --digests` lists both with the same digest.
+
 ## `sandman init` pinned a different version than the one on this machine
 
 Symptom: the generated `.sandman/Dockerfile` pins a bundled version, such as `# sandman rtk-version: v1.3.0` or an older `# sandman node-version:`, although another version is installed on this machine, and the interactive picker does not offer `host`.
@@ -135,11 +158,11 @@ Cause: `init` uses a host version only when the image generated for it can build
 
 - A `--tool-version` or a repository version hint (such as `go.mod` or `.nvmrc`) takes precedence over the host.
 - The host version is below the floor for its toolchain (for example Rust before 1.31, .NET before 6.0, Node before 18), or is a pre-release or an unrecognized format.
-- The host RTK's Linux archive, or the Elixir/OTP build records mise needs, cannot be confirmed: the release is not published, or this machine is offline.
+- The checksums of the host mise, RTK or PMD release, or the Elixir/OTP build records mise needs, cannot be read: the release is not published, this machine is offline, or GitHub's hourly limit for requests without a sign-in is used up. Running `init` again later can then pick the host version.
 - The host mise is older than the one bundled with your Sandman release.
 - The tool is Python, Ruby or Java, which never follow the host.
 
-First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image.
+First thing to try: read the rule for your tool in [Scaffolding > Host versions](../usage/scaffolding.md#host-versions). To choose a version yourself, pass `--tool-version`, or edit both the `# sandman <tool>-version:` header and the install line in `.sandman/Dockerfile` and rebuild the image. For mise, RTK and PMD the install step also contains the SHA-256 of each release file, which must change with the version; see [Confirming a release](../usage/scaffolding.md#confirming-a-release).
 
 ## Portal shows unknown rows after upgrading Sandman
 
@@ -182,6 +205,21 @@ Interrupted or failed e2e runs leave worktrees, orphaned batch directories, and 
 - Use `sandman portal --host 0.0.0.0` (or set `SANDMAN_PORTAL_HOST=0.0.0.0`).
 - Confirm any firewall allows the chosen port (default 5000).
 - See [Portal > Expose the portal on another interface](../usage/portal.md#expose-the-portal-on-another-interface).
+
+## `socket directory /tmp/sandman-<uid> ...` when a run or review daemon starts
+
+When the path of a socket is too long for the operating system, Sandman binds it in `/tmp/sandman-<uid>/`, where `<uid>` is your user id. Anyone can create a directory in `/tmp`, so Sandman uses an existing one only if it is a real directory that belongs to you and that nobody else can enter.
+
+What happens otherwise depends on the socket:
+
+- `create control socket: socket directory ...`: the batch or the review daemon does not start.
+- `start command server ...: create command socket: socket directory ...`: the run continues, but you cannot abort it from the Portal. The path of this socket is the longest one, so it can be the only one affected.
+
+The rest of the message says what to fix:
+
+- `is open to other users`: look at what is in the directory. If it holds only sockets, run `chmod 700 /tmp/sandman-<uid>`.
+- `is not a directory`: remove the file or symbolic link.
+- `belongs to another user`: only its owner or an administrator can remove it. Until then, move the repository to a shorter path, so that its sockets fit inside `.sandman/`.
 
 ## Sandbox container image changes don't take effect
 

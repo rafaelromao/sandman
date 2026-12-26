@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,13 @@ type opencodeSequenceSandbox struct {
 	fakeSandbox
 	results  []opencodeExecResult
 	commands []string
+	// envs holds the environment values handed over with each command.
+	envs []map[string]string
+}
+
+func (s *opencodeSequenceSandbox) ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, _ func()) error {
+	s.envs = append(s.envs, env)
+	return s.Exec(ctx, command, stdout, stderr)
 }
 
 func TestOpenCodeOutput_ModelProgressOnlyReportsPositiveStdoutText(t *testing.T) {
@@ -133,8 +141,8 @@ func TestAgentRun_ReusesMissingSessionWithOneTimeFallback(t *testing.T) {
 		t.Errorf("exact command = %q, want session selector", sb.commands[0])
 	}
 	for i, command := range sb.commands {
-		if !strings.HasPrefix(command, "export TEST_ENV=test-value; ") {
-			t.Errorf("command %d = %q, want configured environment", i, command)
+		if !reflect.DeepEqual(sb.envs[i], run.env) || strings.Contains(command, "test-value") {
+			t.Errorf("command %d = %q with environment %q, want %q outside the command", i, command, sb.envs[i], run.env)
 		}
 	}
 	if strings.Contains(sb.commands[1], "--session") || !strings.Contains(sb.commands[1], "--continue") {

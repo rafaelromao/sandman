@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,7 @@ type fakeSandbox struct {
 	execCalled             bool
 	execInteractiveCalled  bool
 	execCommand            string
+	execEnv                map[string]string
 	execError              error
 	execStdout             string
 	execStderr             string
@@ -132,6 +134,20 @@ func (f *fakeSandbox) Exec(ctx context.Context, command string, stdout, stderr i
 		stderr.Write([]byte(stderrStr))
 	}
 	return execErr
+}
+
+// envFakeSandbox is a fakeSandbox that takes environment values and records
+// the last ones in execEnv. The method is not on fakeSandbox itself: doubles
+// that embed it and override Exec would lose their override.
+type envFakeSandbox struct {
+	*fakeSandbox
+}
+
+func (s envFakeSandbox) ExecWithEnv(ctx context.Context, command string, env map[string]string, stdout, stderr io.Writer, _ func()) error {
+	s.mu.Lock()
+	s.execEnv = env
+	s.mu.Unlock()
+	return s.Exec(ctx, command, stdout, stderr)
 }
 
 func TestAgentRun_ClaudeWiresQuotaSignalsThroughRawParser(t *testing.T) {
@@ -905,12 +921,12 @@ func TestAgentRun_Run_InjectsPromptFileIntoCommandTemplate(t *testing.T) {
 
 func TestAgentRun_Run_PassesEnvAndPromptFileThroughFullChain(t *testing.T) {
 	issue := &github.Issue{Number: 7, Title: "Fix auth", Body: "OAuth is broken."}
-	sb := &fakeSandbox{workDir: "/tmp/worktrees/fix-auth"}
+	sb := envFakeSandbox{&fakeSandbox{workDir: "/tmp/worktrees/fix-auth"}}
 	spy := &spyRenderer{result: "rendered prompt for auth fix"}
 
 	run := NewAgentRun(issue, "7-fix-auth", sb)
 	run.baseBranch = "main"
-	run.env = map[string]string{"API_KEY": "sk-test123", "MODEL": "gpt-4"}
+	run.env = map[string]string{"API_KEY": "invented-key", "MODEL": "gpt-4"}
 
 	res := run.Run(context.Background(), spy, "opencode run {{.PromptFile}}", prompt.RenderConfig{
 		PromptFile: ".sandman/prompt.md",
@@ -949,21 +965,16 @@ func TestAgentRun_Run_PassesEnvAndPromptFileThroughFullChain(t *testing.T) {
 	if !sb.execCalled {
 		t.Fatal("expected Exec to be called")
 	}
-	// shellenv.Build only quotes values that contain shell-special
-	// characters; safe alphanumeric env values (letters, digits,
-	// dash, dot, slash, colon, plus, comma, at, equals, underscore)
-	// appear unquoted in the exported command. This is shell-safe
-	// and matches the typed-enum contract, but it is a visible
-	// change from the historical "always single-quoted" output the
-	// pre-slice-7 applyAgentEnv produced.
-	wantPrefix := "export API_KEY=sk-test123; export MODEL=gpt-4; opencode run .sandman/task.md"
-	if sb.execCommand != wantPrefix {
-		t.Errorf("exec command:\ngot:  %q\nwant: %q", sb.execCommand, wantPrefix)
+	if want := "opencode run .sandman/task.md"; sb.execCommand != want {
+		t.Errorf("exec command = %q, want %q without the environment", sb.execCommand, want)
+	}
+	if !maps.Equal(sb.execEnv, run.env) {
+		t.Errorf("environment = %q, want %q", sb.execEnv, run.env)
 	}
 }
 
 type gitGuardProviderTestSandbox struct {
-	*fakeSandbox
+	envFakeSandbox
 	guardPath string
 	guardErr  error
 }
@@ -972,23 +983,90 @@ func (s *gitGuardProviderTestSandbox) AgentGitGuardPath() (string, error) {
 	return s.guardPath, s.guardErr
 }
 
-func TestAgentRun_PrependEnvKeepsGitGuardAheadOfConfiguredPath(t *testing.T) {
+func TestAgentRun_Run_KeepsGitGuardAheadOfConfiguredPath(t *testing.T) {
 	sb := &gitGuardProviderTestSandbox{
-		fakeSandbox: &fakeSandbox{workDir: t.TempDir()},
-		guardPath:   "/workspace/.sandman/agent-bin",
+		envFakeSandbox: envFakeSandbox{&fakeSandbox{workDir: t.TempDir()}},
+		guardPath:      "/workspace/.sandman/agent-bin",
 	}
 	run := NewAgentRun(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb)
 	run.env = map[string]string{"PATH": "/custom/tools"}
 
-	command, err := run.prependEnv("opencode run")
-	if err != nil {
-		t.Fatalf("prependEnv: %v", err)
+	run.Run(context.Background(), &spyRenderer{result: "prompt"}, "opencode run", prompt.RenderConfig{})
+
+	if want := "/workspace/.sandman/agent-bin:/custom/tools"; sb.execEnv["PATH"] != want {
+		t.Errorf("PATH = %q, want the guard ahead of configured tools: %q", sb.execEnv["PATH"], want)
 	}
-	if !strings.Contains(command, `export PATH=/workspace/.sandman/agent-bin:/custom/tools`) {
-		t.Errorf("PATH does not put the guard ahead of configured tools: %q", command)
+	if want := "export SANDMAN_GIT_GUARD_DIR='/workspace/.sandman/agent-bin'; opencode run"; sb.execCommand != want {
+		t.Errorf("command = %q, want the guard directory exported to agent children: %q", sb.execCommand, want)
 	}
-	if !strings.Contains(command, `export SANDMAN_GIT_GUARD_DIR=/workspace/.sandman/agent-bin`) {
-		t.Errorf("guard directory is not exported to agent children: %q", command)
+	if run.env["PATH"] != "/custom/tools" {
+		t.Errorf("the configured environment was changed: %q", run.env)
+	}
+}
+
+// A real shell sees the configured values in both sandbox modes, and
+// configuration cannot take the Git guard away.
+func TestAgentRun_Run_AgentSeesConfiguredEnvironmentBehindTheGitGuard(t *testing.T) {
+	for name, wrap := range map[string]func(t *testing.T, worktree sandbox.Sandbox, repo string) sandbox.Sandbox{
+		"worktree": func(_ *testing.T, worktree sandbox.Sandbox, _ string) sandbox.Sandbox { return worktree },
+		"container": func(t *testing.T, worktree sandbox.Sandbox, repo string) sandbox.Sandbox {
+			// This runtime runs the launch command, its last argument, here.
+			runtime := filepath.Join(t.TempDir(), "docker")
+			if err := os.WriteFile(runtime, []byte("#!/bin/sh\nfor command; do :; done\nexec /bin/sh -c \"$command\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return sandbox.NewContainerSandbox(worktree, &fakeContainerForOrchestrator{id: "ctr-42"}, runtime, repo)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			worktree := sandbox.NewWorktreeSandbox(repo, filepath.Join(repo, "worktrees"), "42-env", "main")
+			if err := os.MkdirAll(worktree.WorkDir(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			sb := wrap(t, worktree, repo)
+			guardDir, err := sb.(sandbox.AgentGitGuardProvider).AgentGitGuardPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("DEMO_VALUE", "inherited")
+			run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Env"}, "42-env", sb, paths.NewLayout(&config.Config{}, repo))
+			run.env = map[string]string{
+				"DEMO_VALUE":            "it's\n\"configured\"",
+				"PATH":                  "/configured tools:/usr/bin:/bin",
+				"SANDMAN_GIT_GUARD_DIR": "/configured/guard",
+			}
+			seenFile := filepath.Join(t.TempDir(), "seen")
+
+			res := run.Run(context.Background(), &spyRenderer{result: "prompt"},
+				`printf '%s\n' "$DEMO_VALUE" "$PATH" "$SANDMAN_GIT_GUARD_DIR" > `+shellenv.Quote(seenFile), prompt.RenderConfig{})
+
+			if res.Status != "success" {
+				t.Fatalf("status = %q, want success", res.Status)
+			}
+			seen, err := os.ReadFile(seenFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "it's\n\"configured\"\n" + guardDir + ":/configured tools:/usr/bin:/bin\n" + guardDir + "\n"
+			if string(seen) != want {
+				t.Errorf("the agent sees\n%s\nwant\n%s", seen, want)
+			}
+		})
+	}
+}
+
+// Without a way to hand the values over, the launch is refused: they must not
+// end up on a command line.
+func TestAgentRun_Run_RefusesASandboxThatTakesNoEnvironment(t *testing.T) {
+	sb := &fakeSandbox{workDir: t.TempDir()}
+	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb, paths.NewLayout(&config.Config{}, t.TempDir()))
+	run.env = map[string]string{"DEMO_TOKEN": "invented-token"}
+
+	res := run.Run(context.Background(), &spyRenderer{result: "prompt"}, "opencode run", prompt.RenderConfig{})
+
+	if res.Status != "failure" || sb.execCalled || run.launcherStarted {
+		t.Errorf("status = %q, command run = %v, launcher started = %v, want a refused launch", res.Status, sb.execCalled, run.launcherStarted)
 	}
 }
 
@@ -1147,38 +1225,16 @@ func TestAgentRun_Run_EmptyEnvLeavesCommandUnchanged(t *testing.T) {
 	}
 }
 
-func TestAgentRun_Run_ExportsSortedQuotedVariables(t *testing.T) {
-	dir := t.TempDir()
-	issue := &github.Issue{Number: 42, Title: "Fix bug"}
-	sb := &fakeSandbox{workDir: dir}
-	spy := &spyRenderer{result: "rendered prompt"}
-
-	run := NewAgentRun(issue, "42-fix-bug", sb)
-	run.env = map[string]string{
-		"BETA":  "two words",
-		"ALPHA": "it's fine",
-	}
-	res := run.Run(context.Background(), spy, "opencode run {{.PromptFile}}", prompt.RenderConfig{})
-
-	if res.Status != "success" {
-		t.Fatalf("expected success, got %s", res.Status)
-	}
-	want := "export ALPHA='it'\"'\"'s fine'; export BETA='two words'; opencode run .sandman/task.md"
-	if sb.execCommand != want {
-		t.Errorf("expected sorted quoted exports, got:\n%s", sb.execCommand)
-	}
-}
-
 func TestAgentRun_OpenCodeColdClaudeModel(t *testing.T) {
-	sb := &fakeSandbox{workDir: t.TempDir()}
+	sb := envFakeSandbox{&fakeSandbox{workDir: t.TempDir()}}
 	run := NewAgentRun(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb)
 	run.preset = "opencode"
 	run.model = "claude-agent/claude-haiku-4-5-20251001#high"
 	shared := map[string]string{"OPENCODE_CONFIG_CONTENT": `{"small_model":"claude-agent/haiku"}`}
 	run.env = shared
 	run.Run(context.Background(), &spyRenderer{result: "prompt"}, `opencode run {{.ModelFlag}}`, prompt.RenderConfig{})
-	if !strings.Contains(sb.execCommand, `OPENCODE_CONFIG_CONTENT='{"providers":{"claude-agent":{"models":{"claude-haiku-4-5-20251001":{}}}},"small_model":"claude-agent/haiku"}'`) {
-		t.Fatalf("cold OpenCode launch lacks the requested model: %s", sb.execCommand)
+	if got, want := sb.execEnv["OPENCODE_CONFIG_CONTENT"], `{"providers":{"claude-agent":{"models":{"claude-haiku-4-5-20251001":{}}}},"small_model":"claude-agent/haiku"}`; got != want {
+		t.Fatalf("cold OpenCode launch lacks the requested model: %s", got)
 	}
 	if strings.Contains(shared["OPENCODE_CONFIG_CONTENT"], "providers") {
 		t.Fatal("model declaration leaked into shared agent environment")
@@ -1188,7 +1244,7 @@ func TestAgentRun_OpenCodeColdClaudeModel(t *testing.T) {
 func TestAgentRun_Run_OpenCodeExportsConfiguredEnvironmentUnfiltered(t *testing.T) {
 	dir := t.TempDir()
 	issue := &github.Issue{Number: 42, Title: "Fix bug"}
-	sb := &fakeSandbox{workDir: dir}
+	sb := envFakeSandbox{&fakeSandbox{workDir: dir}}
 	spy := &spyRenderer{result: "rendered prompt"}
 
 	run := NewAgentRun(issue, "42-fix-bug", sb)
@@ -1202,28 +1258,44 @@ func TestAgentRun_Run_OpenCodeExportsConfiguredEnvironmentUnfiltered(t *testing.
 	if res.Status != "success" {
 		t.Fatalf("expected success, got %s", res.Status)
 	}
-	if !strings.HasPrefix(sb.execCommand, "export OPENCODE_PERMISSION='") {
-		t.Fatalf("expected the configured environment to be exported without permission flags, got:\n%s", sb.execCommand)
+	if !maps.Equal(sb.execEnv, run.env) || sb.execCommand != "opencode run .sandman/task.md" {
+		t.Fatalf("environment = %q, command = %q, want the configured environment and no permission flags", sb.execEnv, sb.execCommand)
 	}
 }
 
 func TestAgentRun_Run_InvalidEnvKeyFails(t *testing.T) {
-	issue := &github.Issue{Number: 42, Title: "Fix bug"}
-	sb := &fakeSandbox{workDir: t.TempDir()}
-	spy := &spyRenderer{result: "rendered prompt"}
-
-	run := NewAgentRun(issue, "42-fix-bug", sb)
+	root := t.TempDir()
+	// The names are checked before the guard, whose lookup writes to disk.
+	sb := &gitGuardProviderTestSandbox{
+		envFakeSandbox: envFakeSandbox{&fakeSandbox{workDir: filepath.Join(root, "worktree")}},
+		guardErr:       errors.New("the guard was prepared before the names were checked"),
+	}
+	run := NewAgentRunWithLayout(&github.Issue{Number: 42, Title: "Fix bug"}, "42-fix-bug", sb, paths.NewLayout(&config.Config{}, root))
+	run.runFolder = filepath.Join(root, "run")
 	run.env = map[string]string{
-		"FOO; rm -rf /": "danger",
+		"FOO; rm -rf /": "invented-token",
+		"1BAD":          "invented-token",
+		"GOOD":          "invented-token",
 	}
 
-	res := run.Run(context.Background(), spy, "opencode run {{.PromptFile}}", prompt.RenderConfig{})
+	_, _, err := run.launchEnv("opencode run")
+	invalid, ok := err.(*shellenv.InvalidKeyError)
+	if !ok || len(invalid.Keys) != 2 || strings.Contains(err.Error(), "invented-token") {
+		t.Errorf("launchEnv error = %#v, want a *shellenv.InvalidKeyError naming both keys and no value", err)
+	}
+
+	res := run.Run(context.Background(), &spyRenderer{}, "opencode run {{.PromptFile}}", prompt.RenderConfig{TaskPrompt: "continue"})
 
 	if res.Status != "failure" {
 		t.Errorf("expected failure for invalid env key, got %s", res.Status)
 	}
 	if sb.execCalled {
 		t.Error("expected Exec not to be called when env validation fails")
+	}
+	for _, path := range []string{filepath.Join(run.runFolder, "run.log"), filepath.Join(sb.workDir, ".sandman", "task.md")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s was written before the names were checked (stat: %v)", path, err)
+		}
 	}
 }
 

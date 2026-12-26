@@ -16,6 +16,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 	"github.com/rafaelromao/sandman/internal/reviewquota"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -142,7 +143,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	observer := newLifecycleObserver(session)
 	verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: "success"})
 	request, _ := verdict.Evidence["review_request"].(map[string]any)
-	if !pauseCommitted || !payloadBoolValue(request, reviewQuotaPausedKey) {
+	if !pauseCommitted || !events.PayloadFlag(request, reviewQuotaPausedKey) {
 		t.Fatalf("observation did not see the committed pause: %+v", verdict)
 	}
 	if verdict.Action != lifecycleAwait || request["trigger_id"] != "trigger-1001" {
@@ -297,7 +298,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 				if err := atomicfs.WriteAtomicJSON(reviewquota.Path(layout.ReviewsDir()), quota, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				listener, err = net.Listen("unix", layout.ReviewSocketPath())
+				listener, err = socketpath.Listen(layout.ReviewSocketPath())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -390,7 +391,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", layout.ReviewSocketPath())
+	listener, err := socketpath.Listen(layout.ReviewSocketPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +456,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	}
 	verdict = observe()
 	diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
-	if verdict.Action != lifecycleAwait || !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+	if verdict.Action != lifecycleAwait || !events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 		t.Fatalf("matching live retry past the adjusted deadline: got %s (%s), diagnostic %v", verdict.status(), verdict.Evidence["reason"], diagnostic)
 	}
 	request, _ := diagnostic["evidence"].(map[string]any)

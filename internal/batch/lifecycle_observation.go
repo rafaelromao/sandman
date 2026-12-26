@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -1972,8 +1973,7 @@ func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lif
 }
 
 func stringEvidence(evidence map[string]any, key string) string {
-	value, _ := evidence[key].(string)
-	return value
+	return events.PayloadText(evidence, key)
 }
 
 func (o *lifecycleObserver) resumeUnavailable(ctx context.Context, verdict lifecycleVerdict, nextAction string) lifecycleVerdict {

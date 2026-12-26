@@ -344,6 +344,8 @@ func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
 	}{
 		{"status cleanup race", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
 		{"status persistent error", "status", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
+		{"hook lookup cleanup race", "lookup", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", false, 2, false},
+		{"hook lookup persistent error", "lookup", "fatal: Invalid path '/example/.git/worktrees': No such file or directory", true, 2, true},
 		{"status unrelated error", "status", "fatal: Invalid path '/example/unrelated/.git/index': No such file or directory", false, 1, true},
 		{"list cleanup race", "list", "fatal: failed to read '.git/worktrees/7-independent/locked': No such file or directory", false, 2, false},
 		{"list persistent error", "list", "fatal: failed to read '/example/.git/worktrees/7-independent/locked': No such file or directory", true, 2, true},
@@ -374,9 +376,23 @@ func TestSyncBaseBranchWorktreeReadRetry(t *testing.T) {
 			t.Setenv("SANDMAN_TEST_READ_CALLS", calls)
 			t.Setenv("SANDMAN_TEST_READ_DIAGNOSTIC", tc.diagnostic)
 			t.Setenv("SANDMAN_TEST_READ_PERSISTENT", strconv.FormatBool(tc.persistent))
+			// Sandman's host git commands start with -c options; match the
+			// subcommand after them. hostgit looks up the hook names before
+			// status; that is the first lookup after the first list, and its
+			// retry the second. Later lookups are for other commands.
 			shim := `#!/bin/sh
-if { [ "$SANDMAN_TEST_READ_COMMAND" = status ] && [ "$1" = status ] && [ "$2" = --porcelain ]; } ||
-   { [ "$SANDMAN_TEST_READ_COMMAND" = list ] && [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ]; }; then
+is_read() {
+  while [ "${1-}" = -c ]; do shift 2; done
+  case "$SANDMAN_TEST_READ_COMMAND" in
+  status) [ "${1-}" = status ] && [ "${2-}" = --porcelain ] ;;
+  list) [ "${1-}" = worktree ] && [ "${2-}" = list ] && [ "${3-}" = --porcelain ] ;;
+  lookup)
+    if [ "${1-}" = worktree ]; then touch "$SANDMAN_TEST_READ_CALLS.listed"; fi
+    [ -f "$SANDMAN_TEST_READ_CALLS.listed" ] && [ "${1-}" = config ] && [ "${4-}" = --get-regexp ] &&
+      [ "$(cat "$SANDMAN_TEST_READ_CALLS" 2>/dev/null | wc -l)" -lt 2 ] ;;
+  esac
+}
+if is_read "$@"; then
     previous=
     if [ -f "$SANDMAN_TEST_READ_CALLS" ]; then previous=yes; fi
     echo read >> "$SANDMAN_TEST_READ_CALLS"
@@ -768,8 +784,14 @@ func TestSyncBaseBranchAtSameCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	shimDir := t.TempDir()
+	// Sandman's host git commands start with -c options; match the
+	// subcommand after them.
 	const shim = `#!/bin/sh
-if [ "$1" = status ] && [ ! -e "$SANDMAN_TEST_STATUS_SEEN" ]; then
+is_status() {
+  while [ "${1-}" = -c ]; do shift 2; done
+  [ "${1-}" = status ]
+}
+if is_status "$@" && [ ! -e "$SANDMAN_TEST_STATUS_SEEN" ]; then
   touch "$SANDMAN_TEST_STATUS_SEEN"
   printf "fatal: Invalid path '%s/.sandman/worktrees/removed-sibling': No such file or directory\n" "$PWD" >&2
   exit 128

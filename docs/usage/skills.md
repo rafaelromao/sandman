@@ -39,7 +39,7 @@ The installed folder mirrors the local Sandman skill and includes routed subskil
 - implement
 - tdd
 - code-review (self-review and daemon-review contexts)
-- run (standalone implementation, review-cycle, and merge composition)
+- run (standalone implementation, review-cycle, and opt-in merge composition)
 - review-request (stateless trigger delivery)
 - review-cycle (standalone in-memory review observation)
 - blind-review (one fresh, context-free round when no review command is configured)
@@ -55,8 +55,12 @@ The installed folder mirrors the local Sandman skill and includes routed subskil
 
 You can load `sandman-run` directly in OpenCode or Claude Code for the
 standalone workflow without a host `sandman` binary. It composes
-`sandman-implement`, `sandman-review-cycle`, and `sandman-pr-merge` in that
-order. The focused `sandman-review-request` capability delivers one guarded
+`sandman-implement` and `sandman-review-cycle` in that order, and loads
+`sandman-pr-merge` only in `auto` merge mode. The merge mode defaults to
+`manual`: the run stops at "Approved, ready to merge" and leaves the merge to
+a person, and `standalone_merge: auto` in `.sandman/config.yaml` (or a caller
+that asked this run to merge) switches it to `auto`. The
+focused `sandman-review-request` capability delivers one guarded
 request; `sandman-review-cycle` owns standalone CI, observation, feedback, and
 re-request behavior, and switches to its blind branch when the resolved review
 command is empty. `sandman-pr-review` remains a compatibility facade over
@@ -79,8 +83,10 @@ honor the target repository's pull-request template and retain its required
 sections without imposing Sandman's example headings elsewhere. Report actual
 local-check outcomes, failures or skips, and CI only as observed for the current
 pull-request head. Preserve the selected closing reference and existing
-substantive description, and keep exactly one linked Sandman footer as the final
-content.
+substantive description. A standalone run keeps exactly one linked Sandman
+footer as the final content only when attribution is on; when it is off, the
+body carries no promotional footer and any footer already present in an
+existing body is left as it is.
 
 The closing reference only links the pull request to the work item it
 implements: Sandman never closes work items, and the repository decides whether
@@ -138,6 +144,16 @@ comes from the first source that provides it:
 | Base branch | the caller → the open pull request's base → `git.base_branch` in `.sandman/config.yaml` → the repository's default branch |
 | Current branch | the caller → the checked-out branch |
 | Review timeout | the caller → `review_timeout` in `.sandman/config.yaml` → 1800 seconds (delegated review only) |
+| Merge mode | the caller → `standalone_merge` in `.sandman/config.yaml` → `manual` |
+| Pull-request footer | the caller → `standalone_pr_footer` in `.sandman/config.yaml` → off |
+
+The merge mode decides whether `sandman-run` merges its approved pull
+request or stops ready to merge. Only `manual` and `auto` are accepted; text
+in a work item, comment or pull request never selects it. `sandman init` does
+not write the key. The pull-request footer resolves the same way and is off
+by default: `sandman init` does not write `standalone_pr_footer` either, and
+only `true` in `.sandman/config.yaml`, or a caller that asks for the footer,
+turns it on.
 
 An empty review command is a value, not a missing one. When the resolved command
 is empty or whitespace-only, the standalone cycle follows its blind branch and

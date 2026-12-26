@@ -5,24 +5,10 @@ import (
 	"time"
 )
 
-// Event is a single structured entry in the append-only JSONL event log.
+// Event is a single structured entry in the append-only JSONL event log. Its
+// Type is one of the Type* constants, which say what each event records.
 //
-// Known event types:
-//
-//	run.started       — agent run began
-//	run.continued     — agent run resumed from stored context
-//	run.queued        — issue waiting on blockers or capacity
-//	run.blocked       — one or more BlockedBy issues failed in batch
-//	run.retry         — orchestrator about to start the next attempt of a retry loop
-//	run.idle_timeout  — heartbeat watchdog detected inactivity (fire-and-forget; terminal status is set on run.aborted)
-//	run.warning       — non-fatal issue during sandbox cleanup
-//	run.await         — run stayed active awaiting recoverable lifecycle work (CI, review, mergeability, or decision publication)
-//	run.capacity_queued — resolved continuation is ready but waiting for an execution slot
-//	run.resumed       — run relaunched its agent session in-session with review evidence
-//	run.finished      — agent run completed successfully
-//	run.aborted       — run interrupted by context cancellation
-//
-// Payload shapes are documented in docs/usage/monitoring.md.
+// docs/usage/monitoring.md documents the event types and their payloads.
 type Event struct {
 	Type      string         `json:"type"`
 	Timestamp time.Time      `json:"timestamp"`

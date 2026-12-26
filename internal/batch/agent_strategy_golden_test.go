@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -123,6 +125,9 @@ func runAgentLaunchGoldenCase(t *testing.T, tc agentLaunchGoldenCase) string {
 	fmt.Fprintf(&b, "== %s\n", tc.name)
 	for i, command := range sb.commands {
 		fmt.Fprintf(&b, "command[%d]: %s\n", i, command)
+		for _, name := range slices.Sorted(maps.Keys(sb.envs[i])) {
+			fmt.Fprintf(&b, "env[%d]: %s=%s\n", i, name, sb.envs[i][name])
+		}
 	}
 	fmt.Fprintf(&b, "status: %s\n", result.Status)
 	fmt.Fprintf(&b, "usage_limit_reached: %t\n", result.UsageLimitReached)

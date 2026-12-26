@@ -1,10 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +14,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/paths"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 )
 
 // IsRunActive reports whether a batch directory is currently owned by a live
@@ -40,10 +41,13 @@ func IsRunActive(batchPath string) bool {
 	return false
 }
 
+// isConnectableSocket reports whether anything accepts on the socket. A peer
+// that Dial refuses still counts: callers recover, clean and archive batches
+// that have none, and a refusal does not prove that the daemon is gone.
 func isConnectableSocket(sockPath string) bool {
-	conn, err := net.DialTimeout("unix", sockPath, 100*time.Millisecond)
+	conn, err := socketpath.Dial(context.Background(), sockPath, 100*time.Millisecond)
 	if err != nil {
-		return false
+		return errors.Is(err, socketpath.ErrUntrustedPeer)
 	}
 	_ = conn.Close()
 	return true
@@ -391,7 +395,7 @@ func RecoverStaleRuns(baseDir string, eventsList []events.Event, log events.Even
 				if _, ok := recoveredRunIDs[run.RunID]; ok {
 					continue
 				}
-				if run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+				if run.IsTerminal() || !run.HasStarted() {
 					continue
 				}
 				// Batch-identity guard: when the candidate run was
@@ -456,7 +460,7 @@ func recoverPersistedBatchRuns(baseDir string, layout paths.Layout, idx *batchin
 	var recovered int
 	for _, batch := range dead {
 		for _, run := range runs {
-			if run.IsCapacityQueued() || run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+			if run.IsCapacityQueued() || run.IsTerminal() || !run.HasStarted() {
 				continue
 			}
 			// A persisted awaiting run can outlive its coordinator. Check its
@@ -511,12 +515,7 @@ func latestTerminalForIssues(issues []int, byIssue map[int][]events.RunState) ti
 	var latest time.Time
 	for _, issue := range issues {
 		for _, run := range byIssue[issue] {
-			if run.Finished == nil {
-				continue
-			}
-			switch run.Finished.Type {
-			case "run.finished", "run.aborted", "run.cancelled":
-			default:
+			if run.Finished == nil || !run.Finished.EndsExecution() {
 				continue
 			}
 			if run.Finished.Timestamp.After(latest) {
@@ -574,7 +573,7 @@ func recoverOrphanActiveRuns(layout paths.Layout, idx *batchindex.Index, locatio
 		}
 		// Diagnostics without a start/continuation are unknown lifecycle,
 		// not execution that recovery can declare aborted.
-		if run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+		if run.IsTerminal() || !run.HasStarted() {
 			continue
 		}
 		if _, ok := skipRunIDs[run.RunID]; ok {
@@ -705,7 +704,7 @@ func emitRecoveredAbort(baseDir, batchDir string, run events.RunState, issueNumb
 	if issueNumber > 0 {
 		issueRef = &issueNumber
 	}
-	event := events.Event{Type: "run.aborted", Timestamp: recoveredAt, RunID: run.RunID, Issue: issueNumber, IssueRef: issueRef, Payload: map[string]any{"recovered": true}}
+	event := events.Event{Type: events.TypeRunAborted, Timestamp: recoveredAt, RunID: run.RunID, Issue: issueNumber, IssueRef: issueRef, Payload: map[string]any{"recovered": true}}
 	if err := log.Log(event); err != nil {
 		return false, fmt.Errorf("log run.aborted for orphan %q: %w", run.RunID, err)
 	}

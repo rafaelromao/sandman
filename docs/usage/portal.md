@@ -268,13 +268,15 @@ Serves the run log file at the requested path. Used by the portal UI to download
 
 The path must be inside `.sandman/` and match the permitted pattern (`batches/<batchId>/runs/<runId>/run.log` or `archive/<batchId>/runs/<runId>/run.log`).
 
-**Response** `200 OK` — `application/octet-stream`
+The log must be a regular file. A symbolic link in place of `run.log`, or a linked folder that leads out of the `batches/` or `archive/` folder named in the path, is refused as an invalid `path`.
+
+**Response** `200 OK` — a text type, normally `text/plain`
 
 The log file is served as an attachment with `Content-Disposition: attachment; filename="run.log"`.
 
 | Status | Meaning |
 |--------|---------|
-| `400` | Missing or invalid `path` |
+| `400` | Missing or invalid `path`, including a log that is not a regular file or lies outside the folder it names |
 | `404` | File not found |
 
 ### `POST /api/runs/abort`

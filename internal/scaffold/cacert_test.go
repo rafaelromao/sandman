@@ -131,7 +131,7 @@ func TestScaffold_NoCACertsKeepsDockerfileUnchangedForEveryPreset(t *testing.T) 
 	for _, preset := range KnownBuildToolsPresets {
 		t.Run(preset, func(t *testing.T) {
 			s := &Scaffolder{}
-			p := BuildToolsPreset{Name: preset, BaseImage: "debian:bookworm-slim", SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
+			p := BuildToolsPreset{Name: preset, BaseImage: bookwormSlimTag, BaseDigest: bookwormSlimDigest, SharedPackages: []string{"curl"}, MiseVersion: DefaultMISEVersion}
 			without := s.renderBuildToolsDockerfile(p, []agentInstall{{name: "opencode", version: "1.0.0"}}, "1.25.0", "8.0", "22", "3.12", "1.17", "27", "3.3", "1.80", "21", nil)
 			if strings.Contains(without, "sandman ca-certs") || strings.Contains(without, "update-ca-certificates") {
 				t.Fatalf("no-cert Dockerfile mentions CA certificates:\n%s", without)

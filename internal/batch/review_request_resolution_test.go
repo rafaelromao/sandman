@@ -2,7 +2,6 @@ package batch
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/reviewpub"
+	"github.com/rafaelromao/sandman/internal/socketpath"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -19,7 +19,7 @@ func TestExpiredReviewRequestResolutionUsesConfirmedTriggerWithoutClassification
 	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", layout.ReviewSocketPath())
+	listener, err := socketpath.Listen(layout.ReviewSocketPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestExpiredReviewRequestResolutionIgnoresAnotherTriggersReview(t *testing.T
 	if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", layout.ReviewSocketPath())
+	listener, err := socketpath.Listen(layout.ReviewSocketPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestExpiredReviewRequestResolutionScopesResolverToRequest(t *testing.T) {
 			if err := os.MkdirAll(layout.ReviewsDir(), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			listener, err := net.Listen("unix", layout.ReviewSocketPath())
+			listener, err := socketpath.Listen(layout.ReviewSocketPath())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,5 +149,11 @@ func TestExpiredReviewRequestResolutionScopesResolverToRequest(t *testing.T) {
 					got, tc.wantExpired, tc.wantObserved, tc.wantLive)
 			}
 		})
+	}
+}
+
+func TestReviewDaemonAccepting_RefusesSocketOfAnotherUser(t *testing.T) {
+	if reviewDaemonAccepting(testenv.ForeignSocket(t, "review.sock", "")) {
+		t.Fatal("reviewDaemonAccepting() = true for a daemon of another user")
 	}
 }
