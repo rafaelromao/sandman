@@ -883,7 +883,11 @@ expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
 Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
+retain full action commit pins with readable version comments. The retired
+upstream OpenCode GitHub comment action is not used by Sandman; `/oc` and
+`/opencode` no longer trigger a workflow in this repository. OpenCode v2
+regression and Review Smoke validation remain independent of that integration.
+Release automation
 retains write permissions; validation defaults to contents read and semantic title
 validation gets pull-request read. Existing protection contexts remain in place.
 
