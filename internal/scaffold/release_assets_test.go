@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -67,11 +68,12 @@ func TestConfirmCatalogRecordReadsOnlyThePublishedShape(t *testing.T) {
 	mux.HandleFunc("/missing", http.NotFound)
 	mux.HandleFunc("/limited", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) })
 	mux.HandleFunc("/broken", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	// Keep the response blocked until the client has observed its timeout.
+	// Returning on request cancellation can race with the client deadline and
+	// implicitly send an empty HTTP 200 before the timeout error is observed.
+	slowResponse := make(chan struct{})
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-time.After(2 * time.Second):
-		case <-r.Context().Done():
-		}
+		<-slowResponse
 	})
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
@@ -93,7 +95,6 @@ func TestConfirmCatalogRecordReadsOnlyThePublishedShape(t *testing.T) {
 		{"catalog not found", "/missing#OTP-27.2.1", false, true},
 		{"catalog behind a redirect", "/moved-catalog#OTP-27.2.1", false, true},
 		{"catalog larger than the bound", "/big#OTP-27.2.1", false, true},
-		{"catalog slower than the bound", "/slow#OTP-27.2.1", false, true},
 		{"catalog server error", "/broken#OTP-27.2.1", false, true},
 		{"catalog not modified", "/not-modified#OTP-27.2.1", false, true},
 		{"catalog throttled", "/limited#OTP-27.2.1", false, true},
@@ -105,6 +106,13 @@ func TestConfirmCatalogRecordReadsOnlyThePublishedShape(t *testing.T) {
 			}
 		})
 	}
+	t.Run("catalog slower than the bound", func(t *testing.T) {
+		defer close(slowResponse)
+		got, err := confirmCatalogRecord(srv.Client(), srv.URL+"/slow#OTP-27.2.1", 300*time.Millisecond)
+		if got || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, %v; want false, deadline exceeded", got, err)
+		}
+	})
 	t.Run("unreachable", func(t *testing.T) {
 		client, url := srv.Client(), srv.URL+"/catalog#OTP-27.2.1"
 		srv.Close()
