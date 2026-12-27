@@ -11,6 +11,9 @@
 //     replacing a file by rename or publishing a new one by hard link, never
 //     outside the root.
 //
+//   - OpenDirIn: opens a directory inside an os.Root without following a
+//     symbolic link, for callers that delete what they find in it.
+//
 //   - OpenAppend: O_APPEND-style atomicity, where the file is opened with
 //     O_APPEND|O_CREATE|O_WRONLY. The kernel positions every write at the
 //     current EOF atomically, which is what makes multi-process writers
@@ -48,6 +51,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -186,4 +190,35 @@ func OpenAppend(path string, perm os.FileMode) (*os.File, error) {
 		return nil, fmt.Errorf("open append %s: %w", path, err)
 	}
 	return f, nil
+}
+
+// ErrNotDir reports a name that is not a directory itself, such as a symbolic
+// link to one.
+var ErrNotDir = errors.New("not a directory")
+
+// OpenDirIn opens the directory name directly inside root. Unlike
+// os.Root.OpenRoot it never follows a symbolic link, not even one that
+// replaces the directory while it is being opened.
+func OpenDirIn(root *os.Root, name string) (*os.Root, error) {
+	listed, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !listed.IsDir() {
+		return nil, fmt.Errorf("%s: %w", name, ErrNotDir)
+	}
+	dir, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := dir.Stat(".")
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	if !os.SameFile(listed, opened) {
+		_ = dir.Close()
+		return nil, fmt.Errorf("%s changed while it was opened: %w", name, ErrNotDir)
+	}
+	return dir, nil
 }
