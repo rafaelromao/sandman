@@ -24,6 +24,8 @@ The opt-in `status_labels` GitHub labels are one more projection of the event lo
 
 Individual archive moves only an event-terminal Run. Whole-batch archive additionally requires a dead batch daemon and terminal projections for all members known from Run directories, index records, and event batch identity. Cleanup retains its manifest/path ownership checks in addition to event terminality. If a run's displayed status looks wrong, start by tracing its events.
 
+The Portal projects these files in its own package, `internal/portal`, which holds the server, the row projection, the log source and the page. `sandman portal` in `internal/cmd` finds the repository and calls `portal.Serve`; the Portal never depends on the command package. Each server keeps its own short-lived snapshot of the projected rows. It recovers stale runs once when it starts, marks batches whose folder is gone as unavailable, and aborts or archives a run when asked to; everything else it does is reading.
+
 The event types are documented in [Monitoring](../usage/monitoring.md#event-log).
 
 External-wait bounds and execution allowances are distinct. Managed CI/review

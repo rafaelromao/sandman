@@ -255,7 +255,11 @@ func olderReleaseAddress(logical string) string {
 
 func TestRequireReviewDaemon_AcceptsDaemonOfAnOlderReleaseOnLongPath(t *testing.T) {
 	sandmanDir := longSandmanDirIn(t, testenv.MkdirShort(t, "sm-rguard-"))
-	createUnixRunSocket(t, olderReleaseAddress(ReviewSocketPath(sandmanDir)))
+	listener, err := net.Listen("unix", olderReleaseAddress(ReviewSocketPath(sandmanDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
 
 	if err := requireReviewDaemon("/sandman review", sandmanDir); err != nil {
 		t.Fatalf("the guard missed a live daemon of an older release: %v", err)

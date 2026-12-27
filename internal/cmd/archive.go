@@ -115,7 +115,7 @@ func runArchiveStale(cmd *cobra.Command, deps Dependencies) error {
 		repoRoot = "."
 	}
 	layout := paths.NewLayout(&config.Config{}, repoRoot)
-	recovered, _, err := runCleanStale(layout, eventsList, deps.EventLog)
+	recovered, _, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
 	if err != nil {
 		return fmt.Errorf("recover stale runs: %w", err)
 	}

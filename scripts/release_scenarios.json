@@ -103,12 +103,12 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_PortalBatchLabelAndDetailsRenderPublicBatchId",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_PortalLiveVsSavedVsArchivedLog",
       "tier": "integration"
     },
@@ -133,7 +133,7 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_ArchiveRunAlreadyArchivedReturns409",
       "tier": "integration"
     },
@@ -188,22 +188,22 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_ContinueSubjectPickerExposesPreviousRun",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_ContinuePickerSwitchesToPreviousRun",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_ContinueDoesNotRenderContinuationChip",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestBatchIDRules_AbortResolvesByRunID",
       "tier": "integration"
     },
@@ -248,32 +248,32 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_RetriesContract_RetryRunCarriesCountsAndEvents",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_RetriesContract_CleanRunOmitsFields",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_RetriesContract_LegacyFinishedRunDefaultsToZero",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_RowCarriesLiveAttemptAndRetryReason",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_CleanRunOmitsAttemptsAndLastRetryReason",
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_E2E_ParentSuccWithLiveChild",
       "tier": "integration"
     },
@@ -651,152 +651,152 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalBatchMetadata_RendersBatchAboveRun",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogContinuityBrowser_DurationSortUsesActiveGroupedDuration",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogContinuityBrowser_TabRoundTrips",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogContinuityBrowser_WaitingAbort",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogContinuityBrowser_WaitingDuration",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogFrontend_LateParentDetailCannotClearSelectedReviewLoadingState",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogFrontend_SourceModelWinsBothDetailFetchCompletionOrders",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogFrontend_StructuredFramesRenderRecordsNotEnvelope",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalLogPane_SubjectSwitchReusesCachedPane",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefreshHydratesRestoredExpandedRunDetail",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_ActiveEventsTabHydratesDetail",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_DiscardsQueuedExpandedStateBeforeDetailFetch",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_ExpandedDetailsTabShowsLoadingCursorWhileDetailFetchPending",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_ExpandedRunShowsLoadingCursorWhileDetailFetchPending",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_IgnoresEmptyExpandedStateBeforeDetailFetch",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_LocksRowIdentityAcrossMixedBatchPayloads",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_LogTabSwitchShowsLoadingCursorForMismatchedRunIdentity",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRefresh_LogTabSwitchShowsLoadingCursorWhileDetailFetchPending",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalReviewSubjectSwitch_GroupBeforeFilterKeepsParentIssueVisible",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalReviewSubjectSwitch_HydratesSelectedSubjectDetail",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalReviewSubjectSwitch_PreservesPendingPerRunOutputAcrossRoundTrip",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalReviewSubjectSwitch_PreservesSelectedSubjectAcrossRefresh",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalReviewSubjectSwitch_ReusesCachedParentPaneAcrossRoundTrip",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalRowClick_IgnoresForcedToggleAttrsOnQueuedRun",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalSubjectSwitch_ContinuationRowExposesPreviousRun",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalSubjectSwitch_IgnoresEmptySelectionChange",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalSummaryPoll_UsesIfNoneMatchAndKeepsRowsOn304",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_Visual_MetaLineDoesNotForceColumnWidth",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_Visual_NoHorizontalScrollAt1280px",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_Visual_RunRowStaysShortOnMobileViewport",
       "tier": "unit"
     },
@@ -836,7 +836,7 @@
       "tier": "native"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestResolvePortalPeerPIDReturnsCallerPID",
       "tier": "native",
       "platforms": [
@@ -845,12 +845,12 @@
       ]
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestDiscoverPortalInstances_LongPathBindsAndDials",
       "tier": "native"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortal_RunStream_BridgesControlSocketToSSE",
       "tier": "native"
     },
@@ -905,17 +905,17 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalStatePersistsCommandFormCollapsed",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalScrollCaptureAndRestore",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestReproNormalize_DiscardsQueuedExpandedState",
       "tier": "unit"
     },
@@ -1070,12 +1070,12 @@
       "tier": "integration"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalBuiltBinary_ServesEmbeddedLogOwnerAndTerminalSavedLog",
       "tier": "unit"
     },
     {
-      "package": "github.com/rafaelromao/sandman/internal/cmd",
+      "package": "github.com/rafaelromao/sandman/internal/portal",
       "test": "TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart",
       "tier": "unit"
     }
