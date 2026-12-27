@@ -288,7 +288,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
 		fakeGitHubClient: fakeGitHubClient{
-			prs: map[string]*github.PR{continuityBranch: pr},
+			PRs: map[string]*github.PR{continuityBranch: pr},
 		},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: triggeredAt,
@@ -298,8 +298,8 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		opts: runSessionOptions{
@@ -406,13 +406,13 @@ func TestExpiredCIWaitPrecedesInDeadlineReview(t *testing.T) {
 	pr := continuityProbePR()
 	pr.HeadRefOid = "current-sha"
 	pr.StatusCheckRollup = "pending"
-	client := &fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}}
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}}
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(client),
+			layout:   paths.NewLayout(nil, workDir),
+			errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		opts: runSessionOptions{
@@ -516,10 +516,10 @@ func TestWaitForTransition_ExhaustedCIWaitTimeoutHoldPersistsOneIntactAwaitPerPo
 		issueNumber: 42,
 		runID:       runID,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
-			layout:       layout,
-			eventLog:     log,
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}}),
+			layout:   layout,
+			eventLog: log,
+			errorLog: io.Discard,
 		},
 		opts: runSessionOptions{
 			now:         func() time.Time { return now },
@@ -608,13 +608,13 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 		return &runSession{
 			issueNumber: 42,
 			deps: runDeps{
-				githubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs: map[string]*github.PR{gateTestBranch: {
+				github: resolveGitHubRoles(&fakeGitHubClient{
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: rollup,
 						ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
 					}},
-				},
+				}),
 				eventLog: log,
 				errorLog: io.Discard,
 			},

@@ -91,8 +91,8 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 		{IssueNumber: 42, Status: attemptStatus, UsageLimitReached: usageLimit, Branch: gateTestBranch},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{gateTestBranch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
 	if mode == ModeContinue {
@@ -142,6 +142,7 @@ func TestLifecycle_VerifiedMergeWinsOverFailedAgentAttempt(t *testing.T) {
 		Number:      42,
 		State:       "merged",
 		Merged:      true,
+		BaseRefName: "main",
 		Body:        "Closes #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
@@ -166,6 +167,7 @@ func TestLifecycle_MergedWithoutClosingIntentFailsAfterFailedAgentAttempt(t *tes
 		Number:      42,
 		State:       "merged",
 		Merged:      true,
+		BaseRefName: "main",
 		Body:        "Refs #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
@@ -299,6 +301,7 @@ func TestLifecycle_MergedWithoutClosingIntentUsageLimitRemainsTerminalFailure(t 
 		Number:      42,
 		State:       "merged",
 		Merged:      true,
+		BaseRefName: "main",
 		Body:        "Refs #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
@@ -367,7 +370,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 				session := &runSession{
 					issueNumber: 42,
 					deps: runDeps{
-						githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+						github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 							Number:            17,
 							State:             "open",
 							HeadRefName:       gateTestBranch,
@@ -375,7 +378,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 							StatusCheckRollup: "success",
 							ReviewDecision:    tc.reviewDecision,
 							MergeStateStatus:  "CLEAN",
-						}}},
+						}}}),
 						errorLog: io.Discard,
 					},
 					opts: runSessionOptions{
@@ -794,6 +797,7 @@ func TestLifecycle_MergedWithClosingIntentTerminalizesWithoutBlocker(t *testing.
 		Number:      42,
 		State:       "merged",
 		Merged:      true,
+		BaseRefName: "main",
 		Body:        "Closes #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
@@ -829,6 +833,7 @@ func TestLifecycle_MergedWithoutClosingReferenceTerminalizesFailure(t *testing.T
 		Number:      42,
 		State:       "merged",
 		Merged:      true,
+		BaseRefName: "main",
 		Body:        "Refs #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
@@ -873,6 +878,7 @@ func TestLifecycle_MergedDeterministicAcrossFreshAndContinue(t *testing.T) {
 			Number:      42,
 			State:       "merged",
 			Merged:      true,
+			BaseRefName: "main",
 			Body:        body,
 			HeadRefOid:  "current-sha",
 			HeadRefName: gateTestBranch,
@@ -958,12 +964,12 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 	}{
 		{
 			name: "merged with closing intent",
-			pr:   &github.PR{Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha", HeadRefName: branch},
+			pr:   &github.PR{Number: 42, State: "merged", Merged: true, BaseRefName: "main", Body: "Closes #42", HeadRefOid: "current-sha", HeadRefName: branch},
 			want: "success",
 		},
 		{
 			name: "merged without closing reference",
-			pr:   &github.PR{Number: 42, State: "merged", Merged: true, Body: "Refs #42", HeadRefOid: "current-sha", HeadRefName: branch},
+			pr:   &github.PR{Number: 42, State: "merged", Merged: true, BaseRefName: "main", Body: "Refs #42", HeadRefOid: "current-sha", HeadRefName: branch},
 			want: "failure",
 		},
 	}
@@ -972,8 +978,8 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 			factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: branch}}}
 			eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 			client := &fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-				prs:    map[string]*github.PR{branch: tc.pr},
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+				PRs:    map[string]*github.PR{branch: tc.pr},
 			}
 			o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 				WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
@@ -1023,14 +1029,14 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 func TestLifecycle_VerifiedMergedCompletionSurvivesLaterLegacyLookup(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacyErr:        errors.New("legacy lookup unavailable"),
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        gateTestRunOptions(),
 	}
 	observedLifecycle870 := session.observeLifecycleForTest(context.Background(), workDir, gateTestBranch, "", "run-test")
@@ -1066,7 +1072,7 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -1137,7 +1143,7 @@ func TestLifecycle_FreshRunKeepsMergedFailureBeforeLegacyArbitration(t *testing.
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	client := &immutableMergedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		merged:           &github.PR{Number: 17, State: "merged", Merged: true, Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", BaseRefName: "main"},
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -1230,9 +1236,9 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 			log := &spyEventLog{}
 			session := &runSession{
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{
-						prs: map[string]*github.PR{gateTestBranch: tc.pr},
-					},
+					github: resolveGitHubRoles(&fakeGitHubClient{
+						PRs: map[string]*github.PR{gateTestBranch: tc.pr},
+					}),
 					eventLog: log,
 					errorLog: io.Discard,
 					layout:   paths.NewLayout(&config.Config{}, t.TempDir()),

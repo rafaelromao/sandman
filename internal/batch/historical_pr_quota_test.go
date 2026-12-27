@@ -24,8 +24,8 @@ func TestAFKContinuityContract_OpenCodeLimitWithHistoricalClosedPR(t *testing.T)
 		Body: "Closes #42", UpdatedAt: time.Now().Add(-24 * time.Hour),
 	}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Recover from quota", State: "open"}},
-		prs:    map[string]*github.PR{branch: historical},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Recover from quota", State: "open"}},
+		PRs:    map[string]*github.PR{branch: historical},
 	}}
 	assertHistorical := func() {
 		t.Helper()
@@ -40,9 +40,9 @@ func TestAFKContinuityContract_OpenCodeLimitWithHistoricalClosedPR(t *testing.T)
 		// Publish a different PR; the historical object remains closed forever.
 		client.mu.Lock()
 		defer client.mu.Unlock()
-		client.prs[branch] = &github.PR{
+		client.PRs[branch] = &github.PR{
 			Number: 8, State: "merged", Merged: true, HeadRefName: branch,
-			HeadRefOid: "current-head", Body: "Closes #42",
+			HeadRefOid: "current-head", BaseRefName: "main", Body: "Closes #42",
 		}
 	}
 	log := &spyEventLog{}
@@ -174,6 +174,9 @@ func TestHistoricalClosedPRObservation_AdmissionBoundaries(t *testing.T) {
 				eventLog = nil
 			}
 			pr := &github.PR{Number: 7, State: "closed", Merged: tt.merged, HeadRefOid: tt.prHead, UpdatedAt: tt.updated, ClosedAt: tt.closed, Body: "Closes #42"}
+			if tt.merged {
+				pr.BaseRefName = "main"
+			}
 			issueState := "open"
 			if tt.issueClosed {
 				issueState = "closed"
@@ -181,8 +184,8 @@ func TestHistoricalClosedPRObservation_AdmissionBoundaries(t *testing.T) {
 			session := &runSession{
 				issueNumber: 42, issueState: issueState, baseBranch: "main",
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
-					eventLog:     eventLog, errorLog: io.Discard,
+					github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: pr}}),
+					eventLog: eventLog, errorLog: io.Discard,
 				},
 				opts: runSessionOptions{currentHead: func(string) (string, error) { return tt.head, tt.headErr }},
 			}
@@ -252,8 +255,8 @@ func TestHistoricalClosedPRObservation_ContinuationChain(t *testing.T) {
 			session := &runSession{
 				issueNumber: 42, issueState: "open",
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
-					eventLog:     log, errorLog: io.Discard,
+					github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: pr}}),
+					eventLog: log, errorLog: io.Discard,
 				},
 				// No commits: the worktree head is the base branch head.
 				opts: runSessionOptions{currentHead: func(string) (string, error) { return "base-head", nil }},

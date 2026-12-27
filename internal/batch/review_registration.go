@@ -325,7 +325,7 @@ func (s *runSession) registerReviewRequest(ctx context.Context, workDir string, 
 	if !strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(currentHead)) {
 		return fmt.Errorf("%w: current pull-request head changed during registration", errReviewRegistrationHeadChanged)
 	}
-	if s.deps.githubClient == nil {
+	if s.deps.github.client == nil {
 		return fmt.Errorf("GitHub client is unavailable")
 	}
 	prefix := strings.TrimSpace(s.renderCfg.ReviewCommand)
@@ -334,7 +334,7 @@ func (s *runSession) registerReviewRequest(ctx context.Context, workDir string, 
 		// registration and must not accidentally match every PR comment.
 		return nil
 	}
-	comments, err := s.deps.githubClient.ListPRComments(ctx, pr.Number)
+	comments, err := s.deps.github.client.ListPRComments(ctx, pr.Number)
 	if err != nil {
 		return fmt.Errorf("list review triggers: %w", err)
 	}
@@ -343,7 +343,7 @@ func (s *runSession) registerReviewRequest(ctx context.Context, workDir string, 
 		return nil
 	}
 	s.reviewRegistrationObserved = true
-	repository, err := s.deps.githubClient.RepoName(ctx)
+	repository, err := s.deps.github.client.RepoName(ctx)
 	if err != nil {
 		return fmt.Errorf("resolve repository for review registration: %w", err)
 	}
@@ -497,7 +497,7 @@ func (s *runSession) importLegacyReviewEvidence(ctx context.Context, workDir, re
 			}
 		}
 	}
-	if comments, listErr := s.deps.githubClient.ListPRComments(ctx, pr.Number); listErr == nil {
+	if comments, listErr := s.deps.github.client.ListPRComments(ctx, pr.Number); listErr == nil {
 		handoff, observeErr := s.observeCurrentReviewEvidence(ctx, existing.Request, pr, comments)
 		if errors.Is(observeErr, errReviewAuthorLookup) {
 			// The responses cannot be judged without their authors'
@@ -605,7 +605,7 @@ func (s *runSession) verifyCurrentReviewHead(ctx context.Context, pr *github.PR,
 	if branch == "" {
 		return nil
 	}
-	livePR, err := s.deps.githubClient.FindPRByBranch(ctx, branch)
+	livePR, err := s.deps.github.client.FindPRByBranch(ctx, branch)
 	if err != nil {
 		return fmt.Errorf("revalidate pull-request head: %w", err)
 	}
@@ -819,7 +819,7 @@ func (s *runSession) ensureReviewRegistrationForPR(ctx context.Context, workDir 
 	if s.blindReviewMode() {
 		return nil
 	}
-	if s.deps.githubClient == nil {
+	if s.deps.github.client == nil {
 		return nil
 	}
 	if pr == nil || pr.Number <= 0 || strings.TrimSpace(pr.HeadRefName) == "" || strings.TrimSpace(currentHead) == "" {
@@ -856,7 +856,7 @@ func (s *runSession) probeRetainedReviewAuthors(ctx context.Context, workDir str
 	if strings.TrimSpace(s.renderCfg.ReviewCommand) == "" {
 		return nil
 	}
-	repository, err := s.deps.githubClient.RepoName(ctx)
+	repository, err := s.deps.github.client.RepoName(ctx)
 	if err != nil || strings.TrimSpace(repository) == "" {
 		return nil
 	}

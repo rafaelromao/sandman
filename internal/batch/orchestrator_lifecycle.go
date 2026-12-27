@@ -1156,7 +1156,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 	s.managedCIShortage = nil
 	s.shortageProgress = false
 	s.managedCIIdentityChanged = false
-	if s.deps.githubClient == nil {
+	if s.deps.github.client == nil {
 		return lifecycleAttemptSnapshot{stage: attemptNotObserved}
 	}
 	workDir, branch, runID, hostPathsReady := request.WorkDir, request.Branch, request.RunID, request.HostPathsReady
@@ -1260,7 +1260,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 		gate = lifecycleGate(checkPRExternalGateForPR(pr, headSHA, true))
 	}
 	if err == nil && pr != nil && (pr.CIFailedWorkflow != nil || strings.TrimSpace(pr.CIActiveFailedWorkflowRunID) != "" || (afterAgentAttempt && ciRerunAction != nil)) {
-		if name, repoErr := s.deps.githubClient.RepoName(ctx); repoErr == nil {
+		if name, repoErr := s.deps.github.client.RepoName(ctx); repoErr == nil {
 			repository = strings.TrimSpace(name)
 		}
 	}
@@ -1319,7 +1319,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 			// Registration may observe comments and persist while the live PR
 			// changes. Refresh after a confirmed head change or successful
 			// observation before allowing the gate to terminalize.
-			refreshedPR, refreshErr := lookupPRForExternalGate(ctx, s.deps.githubClient, branch)
+			refreshedPR, refreshErr := lookupPRForExternalGate(ctx, s.deps.github.client, branch)
 			if refreshErr != nil {
 				refreshedPR, refreshErr = s.retryPRRead(ctx, branch, refreshErr)
 			}
@@ -1346,7 +1346,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 		gate = lifecycleGate(checkPRExternalGateForPR(pr, headSHA, true))
 	}
 	if err == nil && pr != nil && !pr.Merged && strings.EqualFold(strings.TrimSpace(pr.State), "open") {
-		if _, capable := s.shortageRerunner(); capable && s.deps.eventLog != nil && runID != "" {
+		if _, capable := s.deps.github.managedCIReruns.get(); capable && s.deps.eventLog != nil && runID != "" {
 			fold, foldErr := shortageRecoveryFold(s.deps.eventLog, runID, pr.Number, headSHA)
 			if foldErr != nil {
 				return shortageHistoryUnavailable(foldErr)
@@ -2129,7 +2129,7 @@ func (s *runSession) lifecyclePRForBranch(ctx context.Context, branch string) (*
 			return pr, nil
 		}
 	}
-	return lookupPRForExternalGate(ctx, s.deps.githubClient, branch)
+	return lookupPRForExternalGate(ctx, s.deps.github.client, branch)
 }
 
 // historicalClosedPR excludes an old, unmerged PR on a reused branch from

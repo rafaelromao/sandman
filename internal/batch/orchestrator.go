@@ -1989,7 +1989,7 @@ func (o *Orchestrator) runSingleRow(ctx context.Context, parentCtx context.Conte
 // the row's own Base branch: a Run cut from another Base is not released by a
 // blocker Implemented elsewhere. A failed read fails the launch rather than
 // guessing a verdict.
-func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers []int, baseBranch string) ([]int, error) {
+func recheckBlockedBy(ctx context.Context, roles githubRoles, blockers []int, baseBranch string) ([]int, error) {
 	blockers = uniqueIssues(blockers)
 	if len(blockers) == 0 {
 		return nil, nil
@@ -2001,14 +2001,14 @@ func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers 
 			return nil, err
 		}
 
-		state, err := fetchIssueState(ctx, githubClient, blocker)
+		state, err := roles.issueState.FetchIssueState(ctx, blocker)
 		if err != nil {
 			return nil, fmt.Errorf("fetch blocker issue %d: %w", blocker, err)
 		}
 		states[blocker] = state
 	}
 
-	satisfied, err := newBlockerSatisfaction(githubClient, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
+	satisfied, err := newBlockerSatisfaction(roles.implementedPRs, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
 	if err != nil {
 		return nil, err
 	}
@@ -2019,27 +2019,6 @@ func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers 
 		}
 	}
 	return blockedBy, nil
-}
-
-func fetchIssueContent(ctx context.Context, client github.Client, number int) (*github.Issue, error) {
-	if contentClient, ok := client.(github.IssueContentFetcher); ok {
-		return contentClient.FetchIssueContent(ctx, number)
-	}
-	return client.FetchIssue(ctx, number)
-}
-
-func fetchIssueState(ctx context.Context, client github.Client, number int) (string, error) {
-	if stateClient, ok := client.(github.IssueStateFetcher); ok {
-		return stateClient.FetchIssueState(ctx, number)
-	}
-	issue, err := client.FetchIssue(ctx, number)
-	if err != nil {
-		return "", err
-	}
-	if issue == nil {
-		return "", nil
-	}
-	return issue.State, nil
 }
 
 func resetRetryBranch(opts runSessionOptions, ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {

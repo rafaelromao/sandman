@@ -304,11 +304,11 @@ func runUsageLimitBatchCaseConfigured(t *testing.T, failures, idleTimeout, retri
 	}
 	var waits []time.Duration
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Usage limit", State: "closed"}},
-		prs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Usage limit", State: "closed"}},
+		PRs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
 	}}
 	if len(gate) > 0 {
-		pr := client.prs[branch]
+		pr := client.PRs[branch]
 		pr.HeadRefOid = "current-sha"
 		switch gate[0] {
 		case "ci-failure":
@@ -318,13 +318,17 @@ func runUsageLimitBatchCaseConfigured(t *testing.T, failures, idleTimeout, retri
 		case "pending-ci":
 			pr.StatusCheckRollup = "pending"
 		case "merged-during-quota":
-			sb.onAttempt = func(int) { client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }
+			sb.onAttempt = func(int) {
+				client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+			}
 		}
 	}
 	// A continued session needs a merged PR to finish successfully. A timeout
 	// test omits it so the ordinary retry reaches a fresh agent launch.
 	if failures < 31 || finishOnSuccess {
-		sb.onSuccess = func() { client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }
+		sb.onSuccess = func() {
+			client.setPR(branch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+		}
 	}
 	clockNow := time.Now().UTC()
 	cfg := &config.Config{

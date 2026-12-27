@@ -57,7 +57,7 @@ Command code should stay testable through explicit dependencies. `RunBatch` owns
 When writing tests, fake the documented boundary rather than mocking deep implementation details.
 
 Use `cmd.Dependencies` (`internal/cmd/root.go`) for top-level command injection.
-The per-run executor holds `runDeps`: `github.Client`, `prompt.IssueRenderer`,
+The per-run executor holds `runDeps`: `githubRoles`, `prompt.IssueRenderer`,
 `events.EventLog`, `RunnableFactory`, `SandboxFactory`, `paths.Layout`,
 `heartbeatTickInterval`, `errorLog`, `runSessionOptions`, `verifyPath`, and
 `githubStatus`. Test the orchestrator through `OrchestratorOpt` options on
@@ -71,6 +71,17 @@ row-driver, executor, and gate interfaces or the documented factory interfaces.
 `RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
 the per-Run `Sandbox`. New implementations plug in by satisfying those
 interfaces without changing the orchestrator.
+
+`githubRoles` (`internal/batch/github_roles.go`) holds the core `github.Client`
+and one role per optional GitHub capability. Constructors resolve the roles
+once; `RepositoryDefaultBranch` takes a client, so it resolves them for its
+argument. No other non-test code in `internal/batch` may type-assert a
+GitHub client, and `github_role_guard_test.go` enforces that. To use a new
+capability, add a role with its no-op, and pin what each caller does without it
+in `github_capability_test.go`. Fake GitHub with `githubtest.Client`
+(`internal/github/githubtest`). For each optional capability the test needs,
+embed its adapter, or write the method on a type that embeds the client when the
+answer depends on that type's state.
 
 The Portal's seams are fields of `portalServer` (`internal/portal/portal_server.go`):
 abort, archive, liveness, peer process, stale recovery and the log stream

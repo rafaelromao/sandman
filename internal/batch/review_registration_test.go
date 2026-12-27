@@ -185,8 +185,8 @@ func TestReviewRegistration_RegistersOnePendingCurrentHeadRecord(t *testing.T) {
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -288,7 +288,7 @@ func TestReviewRegistration_ImportsValidatedLegacyObservationOnce(t *testing.T) 
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -368,7 +368,7 @@ func TestReviewRegistration_ImportsEquivalentNumericAndURLTriggerIdentity(t *tes
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -421,7 +421,7 @@ func TestReviewRegistration_PersistsDirectCurrentHeadObservation(t *testing.T) {
 		reviews:          []github.PRReview{{ID: "2001", State: "APPROVED", CommitID: "current-sha", CreatedAt: now.Add(time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return now.Add(2 * time.Minute) },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -457,7 +457,7 @@ func TestReviewRegistration_ReplacesEditedDecisionObservation(t *testing.T) {
 		},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -491,7 +491,7 @@ func TestReviewRegistration_ReplacesDismissedApprovalObservation(t *testing.T) {
 		reviews:          []github.PRReview{{ID: "2001", State: "APPROVED", CommitID: "current-sha", CreatedAt: now.Add(time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -525,7 +525,7 @@ func TestReviewRegistration_EmptySnapshotClearsDeletedApproval(t *testing.T) {
 		reviews:          []github.PRReview{{ID: "2001", State: "APPROVED", CommitID: "current-sha", CreatedAt: now.Add(time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -577,7 +577,7 @@ func TestReviewRegistration_AdvancesPastAcknowledgementToApproval(t *testing.T) 
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		opts:                   runSessionOptions{now: func() time.Time { return currentNow }},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
@@ -612,7 +612,7 @@ func TestReviewRegistration_AdvancesPastAcknowledgementToFeedback(t *testing.T) 
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		opts:                   runSessionOptions{now: func() time.Time { return currentNow }},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
@@ -650,7 +650,7 @@ func TestReviewRegistration_MigratedPendingGenerationAdvancesToApproval(t *testi
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -689,7 +689,7 @@ func TestReviewRegistration_MigratedPendingGenerationIgnoresLaterLegacyApproval(
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -722,7 +722,7 @@ func TestReviewRegistration_MigratedPendingGenerationAdvancesToFeedback(t *testi
 		comments:         []github.PRComment{{ID: "1001", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return currentNow },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -765,7 +765,7 @@ func TestReviewRegistration_ImportsOnTimeEvidenceWhenObservedAtOrAfterDeadline(t
 				reviews:          []github.PRReview{{ID: "2001", State: "APPROVED", CommitID: "current-sha", CreatedAt: registeredAt.Add(10 * time.Minute)}},
 			}
 			session := &runSession{
-				deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+				deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 				renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 				reviewRegistrationNow:  func() time.Time { return currentNow },
 				reviewAttemptStartedAt: registeredAt.Add(-2 * time.Minute),
@@ -795,7 +795,7 @@ func TestRetainedLifecycleEvidence_ImportsLegacyWhenCanonicalIsAbsent(t *testing
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -834,7 +834,7 @@ func TestRetainedLifecycleEvidence_RejectsInvalidLegacyWithoutCanonicalAuthority
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -876,9 +876,9 @@ func TestReviewRegistration_RepeatedHeadMismatchWarningIsSuppressed(t *testing.T
 	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
-			errorLog:     &warningLog,
+			github:   resolveGitHubRoles(client),
+			layout:   paths.NewLayout(nil, workDir),
+			errorLog: &warningLog,
 		},
 		reviewAttemptStartedAt: time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC),
 	}
@@ -902,9 +902,9 @@ func TestReviewRegistration_WarningIncludesTimestampAndRunID(t *testing.T) {
 	clockCalls := 0
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}},
-			layout:       paths.NewLayout(nil, workDir),
-			errorLog:     &warningLog,
+			github:   resolveGitHubRoles(&registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}}),
+			layout:   paths.NewLayout(nil, workDir),
+			errorLog: &warningLog,
 		},
 		reviewRegistrationNow: func() time.Time {
 			at := baseTime.Add(time.Duration(clockCalls) * time.Second)
@@ -941,9 +941,9 @@ func TestReviewRegistration_RepeatsWarningAfterDifferentRunLogEntry(t *testing.T
 	var warningLog strings.Builder
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}},
-			layout:       paths.NewLayout(nil, workDir),
-			errorLog:     &warningLog,
+			github:   resolveGitHubRoles(&registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}}),
+			layout:   paths.NewLayout(nil, workDir),
+			errorLog: &warningLog,
 		},
 	}
 	pr := &github.PR{Number: 592, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "new-head"}
@@ -972,9 +972,9 @@ func TestReviewRegistration_RepeatsWarningAfterMultiWriteLogEntry(t *testing.T) 
 	var warningLog strings.Builder
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}},
-			layout:       paths.NewLayout(nil, workDir),
-			errorLog:     &warningLog,
+			github:   resolveGitHubRoles(&registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}}),
+			layout:   paths.NewLayout(nil, workDir),
+			errorLog: &warningLog,
 		},
 	}
 	pr := &github.PR{Number: 592, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "new-head"}
@@ -1007,7 +1007,7 @@ func TestReviewRegistration_IgnoresSameTriggerFromStaleCanonicalHead(t *testing.
 		HeadRefOid:  "old-sha",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-stale-canonical",
 			Body:      "/sandman review",
@@ -1016,7 +1016,7 @@ func TestReviewRegistration_IgnoresSameTriggerFromStaleCanonicalHead(t *testing.
 	}
 	var warningLog strings.Builder
 	session := &runSession{
-		deps: runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir), errorLog: &warningLog},
+		deps: runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir), errorLog: &warningLog},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1074,7 +1074,7 @@ func TestReviewRegistration_IgnoresSameTriggerFromStaleCanonicalHead(t *testing.
 func seedStaleReviewRegistration(t *testing.T, workDir string, now time.Time, prNumber int, staleHead string, trigger github.PRComment) {
 	t.Helper()
 	seedClient := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:      prNumber,
 			State:       "open",
 			HeadRefName: gateTestBranch,
@@ -1083,7 +1083,7 @@ func seedStaleReviewRegistration(t *testing.T, workDir string, now time.Time, pr
 		comments: []github.PRComment{trigger},
 	}
 	seedSession := &runSession{
-		deps: runDeps{githubClient: seedClient, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(seedClient), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1124,7 +1124,7 @@ func TestReviewRegistration_StaleRequestObservationsStayQuiet(t *testing.T) {
 		}},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: &warningLog},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: &warningLog},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1186,7 +1186,7 @@ func TestReviewRegistration_StaleRequestNeverAuthorizesWait(t *testing.T) {
 			}},
 		}
 		session := &runSession{
-			deps: runDeps{githubClient: client, errorLog: io.Discard},
+			deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 			renderCfg: prompt.RenderConfig{
 				ReviewCommand: "/sandman review",
 				ReviewTimeout: 600,
@@ -1229,8 +1229,8 @@ func TestReviewRegistration_HeadChangeStillWarnsWhenStaleRequestIsRetained(t *te
 	var warningLog strings.Builder
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}, comments: []github.PRComment{trigger}},
-			errorLog:     &warningLog,
+			github:   resolveGitHubRoles(&registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{}, comments: []github.PRComment{trigger}}),
+			errorLog: &warningLog,
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1287,7 +1287,7 @@ func TestReviewRegistration_HeadChangeDuringRegistrationWarnsAndRefreshesLiveGat
 		},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: &warningLog},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: &warningLog},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1326,8 +1326,8 @@ func TestReviewRegistration_ReaderRejectsMismatchedCurrentHead(t *testing.T) {
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1363,7 +1363,7 @@ func TestReviewRegistration_ReaderRejectsStartedTimestampArithmeticMismatch(t *t
 		}},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps: runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1409,8 +1409,8 @@ func TestReviewRegistration_MigratesValidLegacyWithoutResettingDeadline(t *testi
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1479,8 +1479,8 @@ func TestReviewRegistration_DoesNotRebindLegacyTriggerToNewHead(t *testing.T) {
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1529,7 +1529,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Now().UTC().Truncate(time.Second)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            19,
 				State:             "open",
@@ -1548,8 +1548,8 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 	opts := gateTestRunOptions()
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(client),
+			errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1570,7 +1570,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 		t.Fatalf("live pending registration handoff = %#v, want trigger-3001/pending", extras["review_request"])
 	}
 	registrationPath := paths.NewLayout(nil, workDir).PRReviewRegistrationPath(19)
-	registration, err := readReviewRegistration(registrationPath, "owner/repo", client.prs[gateTestBranch], "current-sha")
+	registration, err := readReviewRegistration(registrationPath, "owner/repo", client.PRs[gateTestBranch], "current-sha")
 	if err != nil {
 		t.Fatalf("read production registration: %v", err)
 	}
@@ -1601,7 +1601,7 @@ func TestReviewRegistration_ProductionGateRegistersBeforeLivePendingHandoff(t *t
 func TestReviewRegistration_WriteFailureWaitsOnlyOnActiveCIGate(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            20,
 				State:             "open",
@@ -1620,8 +1620,8 @@ func TestReviewRegistration_WriteFailureWaitsOnlyOnActiveCIGate(t *testing.T) {
 	store := &registrationStoreStub{writeErr: errors.New("interrupted before commit")}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(client),
+			errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1652,7 +1652,7 @@ func TestReviewRegistration_WriteFailureWaitsOnlyOnActiveCIGate(t *testing.T) {
 func TestReviewRegistration_WriteFailureCannotWaitOnAggregateReadyGate(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:            23,
 				State:             "open",
@@ -1671,8 +1671,8 @@ func TestReviewRegistration_WriteFailureCannotWaitOnAggregateReadyGate(t *testin
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: client,
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(client),
+			errorLog: io.Discard,
 		},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
@@ -1698,7 +1698,7 @@ func TestReviewRegistration_RetriesAfterHostPathsBecomeAvailable(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      27,
 				State:       "open",
@@ -1714,7 +1714,7 @@ func TestReviewRegistration_RetriesAfterHostPathsBecomeAvailable(t *testing.T) {
 	}
 	store := &registrationStoreStub{}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -1743,7 +1743,7 @@ func TestReviewRegistration_OrphanTempFileFallsThroughToLiveState(t *testing.T) 
 		t.Fatalf("write orphan temp record: %v", err)
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            21,
 			State:             "open",
 			HeadRefOid:        "current-sha",
@@ -1751,7 +1751,7 @@ func TestReviewRegistration_OrphanTempFileFallsThroughToLiveState(t *testing.T) 
 			MergeStateStatus:  "BLOCKED",
 		}}},
 	}
-	session := &runSession{deps: runDeps{githubClient: client, errorLog: io.Discard}, opts: gateTestRunOptions()}
+	session := &runSession{deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard}, opts: gateTestRunOptions()}
 
 	observedLifecycle1569 := session.observeLifecycleForTest(context.Background(), workDir, gateTestBranch, "", "run-test")
 	status, extras, handled := observedLifecycle1569.status(), observedLifecycle1569.Evidence, observedLifecycle1569.handled()
@@ -1771,7 +1771,7 @@ func TestReviewRegistration_CorruptCanonicalRecordCannotOverrideLivePendingState
 		t.Fatalf("write corrupt canonical record: %v", err)
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            17,
 			State:             "open",
 			HeadRefOid:        "current-sha",
@@ -1779,7 +1779,7 @@ func TestReviewRegistration_CorruptCanonicalRecordCannotOverrideLivePendingState
 			MergeStateStatus:  "BLOCKED",
 		}}},
 	}
-	session := &runSession{deps: runDeps{githubClient: client, errorLog: io.Discard}, opts: gateTestRunOptions()}
+	session := &runSession{deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard}, opts: gateTestRunOptions()}
 
 	observedLifecycle1596 := session.observeLifecycleForTest(context.Background(), workDir, gateTestBranch, "", "run-test")
 	status, extras, handled := observedLifecycle1596.status(), observedLifecycle1596.Evidence, observedLifecycle1596.handled()
@@ -1807,7 +1807,7 @@ func TestReviewRegistration_StaleGenerationCanBeReplacedByCurrentHead(t *testing
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return firstAt },
 		reviewAttemptStartedAt: firstAt.Add(-2 * time.Minute),
@@ -1855,7 +1855,7 @@ func TestReviewRegistration_DoesNotReplaceCorruptCanonicalRecord(t *testing.T) {
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: layout},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: layout},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewAttemptStartedAt: time.Date(2026, 8, 14, 19, 59, 0, 0, time.UTC),
 	}
@@ -1885,7 +1885,7 @@ func TestReviewRegistration_ReaderRejectsTerminalCanonicalState(t *testing.T) {
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -1933,7 +1933,7 @@ func TestReviewRegistration_DoesNotRepairIncompleteLegacyEvidence(t *testing.T) 
 		t.Fatalf("write incomplete legacy request: %v", err)
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: layout},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: layout},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -1972,7 +1972,7 @@ func TestReviewRegistration_AllowsNewTriggerAfterOlderInvalidLegacyEvidence(t *t
 		t.Fatalf("write legacy head: %v", err)
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: layout},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: layout},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-3 * time.Minute),
@@ -2020,7 +2020,7 @@ func TestReviewRegistration_DoesNotWriteAfterLiveHeadChanges(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      32,
 				State:       "open",
@@ -2035,7 +2035,7 @@ func TestReviewRegistration_DoesNotWriteAfterLiveHeadChanges(t *testing.T) {
 		}},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps: runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -2065,7 +2065,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 		MergeStateStatus:  "CLEAN",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-refresh-head",
 			Body:      "/sandman review",
@@ -2073,7 +2073,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 		}},
 	}
 	findCalls := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		findCalls++
 		if findCalls == 2 {
 			livePR.HeadRefOid = "new-sha"
@@ -2082,7 +2082,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 	opts := gateTestRunOptions()
 	opts.currentHead = func(string) (string, error) { return "old-sha", nil }
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -2118,7 +2118,7 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 		MergeStateStatus:  "CLEAN",
 	}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: livePR}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: livePR}},
 		comments: []github.PRComment{{
 			ID:        "trigger-refresh-failure",
 			Body:      "/sandman review",
@@ -2126,20 +2126,20 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 		}},
 	}
 	findCalls := 0
-	client.findPRHook = func() {
+	client.OnFindPRByBranch = func() {
 		findCalls++
 		switch findCalls {
 		case 2:
 			livePR.HeadRefOid = "new-sha"
 		case 3:
-			client.findPRErr = errors.New("refresh unavailable")
+			client.FindPRErr = errors.New("refresh unavailable")
 		case 4:
-			client.findPRErr = nil
+			client.FindPRErr = nil
 			livePR.HeadRefOid = "old-sha"
 		}
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -2203,7 +2203,7 @@ func checkRegistrationRefresh(t *testing.T, failAt int) {
 		},
 	}
 	session := &runSession{
-		deps: runDeps{githubClient: client, githubStatus: health, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), githubStatus: health, errorLog: io.Discard},
 		renderCfg: prompt.RenderConfig{
 			ReviewCommand: "/sandman review",
 			ReviewTimeout: 600,
@@ -2241,7 +2241,7 @@ func TestReviewRegistration_DoesNotMigrateStaleLegacyHeadSidecar(t *testing.T) {
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute),
@@ -2283,7 +2283,7 @@ func TestReviewRegistration_DoesNotMigrateStaleLegacyHeadSidecar(t *testing.T) {
 func TestReviewRegistration_RetriesWhenTriggerAppearsAfterFirstObservation(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
-	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+	client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 		gateTestBranch: {
 			Number:      34,
 			State:       "open",
@@ -2293,7 +2293,7 @@ func TestReviewRegistration_RetriesWhenTriggerAppearsAfterFirstObservation(t *te
 	}}}
 	store := &registrationStoreStub{}
 	session := &runSession{
-		deps:                    runDeps{githubClient: client, errorLog: io.Discard},
+		deps:                    runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg:               prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationStore: store,
 		reviewRegistrationNow:   func() time.Time { return now.Add(2 * time.Second) },
@@ -2317,7 +2317,7 @@ func TestReviewRegistration_RegistersNewerTriggerAfterConfirmedGeneration(t *tes
 	workDir := testenv.MkdirShort(t, "sm-review-registration-")
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{
 			gateTestBranch: {
 				Number:      36,
 				State:       "open",
@@ -2332,7 +2332,7 @@ func TestReviewRegistration_RegistersNewerTriggerAfterConfirmedGeneration(t *tes
 		}},
 	}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, errorLog: io.Discard},
+		deps:                   runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return now },
 		reviewAttemptStartedAt: now.Add(-3 * time.Minute),

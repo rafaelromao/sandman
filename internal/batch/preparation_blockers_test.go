@@ -22,8 +22,8 @@ func preparedExternalBlocker(t *testing.T, live *implementedLookupClient, input 
 			7:   {Number: 7, Title: "External blocker", State: "open"},
 		}
 	}
-	metadata := &fakeGitHubClient{issues: issues()}
-	live.fakeGitHubClient = &fakeGitHubClient{issues: issues()}
+	metadata := &fakeGitHubClient{Issues: issues()}
+	live.fakeGitHubClient = &fakeGitHubClient{Issues: issues()}
 	input.Issues = []int{100}
 	return NewPreparer(metadata, live, io.Discard).Prepare(context.Background(), input)
 }

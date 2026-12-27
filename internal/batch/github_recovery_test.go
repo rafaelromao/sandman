@@ -19,7 +19,7 @@ import (
 func TestGitHubRecovery_UnreadableEventLogWaitsWithoutNewWindow(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42, issueState: "open", runID: "row",
-		deps: runDeps{githubClient: &fakeGitHubClient{findPRErr: errors.New("gh pr list: exit status 1")}, eventLog: unreadableEventLog{}, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{FindPRErr: errors.New("gh pr list: exit status 1")}), eventLog: unreadableEventLog{}, errorLog: io.Discard},
 		opts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }},
 	}
 	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
@@ -77,10 +77,11 @@ func newGitHubRecoveryFixture(t *testing.T) *githubRecoveryFixture {
 		runID:  "261030010000-gh-42",
 	}
 	f.client = &fakeGitHubClient{
-		findPRErr:  errors.New("gh pr list: exit status 1"),
-		findPRHook: func() { f.lookups++ },
-		prs: map[string]*github.PR{gateTestBranch: {
+		FindPRErr:        errors.New("gh pr list: exit status 1"),
+		OnFindPRByBranch: func() { f.lookups++ },
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 33, State: "merged", Merged: true, HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42",
+			BaseRefName: "main",
 		}},
 	}
 	_ = f.log.Log(events.Event{Type: "run.started", RunID: f.runID, Issue: 42, Timestamp: f.now.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}})
@@ -97,7 +98,7 @@ func (f *githubRecoveryFixture) checker() github.StatusChecker {
 func (f *githubRecoveryFixture) session() *runSession {
 	return &runSession{
 		issueNumber: 42, issueState: "open", runID: f.runID, baseBranch: "main",
-		deps: runDeps{githubClient: f.client, eventLog: f.log, errorLog: io.Discard, githubStatus: f.checker()},
+		deps: runDeps{github: resolveGitHubRoles(f.client), eventLog: f.log, errorLog: io.Discard, githubStatus: f.checker()},
 		opts: runSessionOptions{
 			now:         func() time.Time { return f.now },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -256,13 +257,13 @@ func TestBatchRowDriverGates_RecordReadyPreservesOnlySelectedRetryHandoff(t *tes
 
 func TestGitHubRecovery_ForegroundNoopReturnsRetryableNonSuccess(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
-	f.client.prs[gateTestBranch] = &github.PR{
+	f.client.PRs[gateTestBranch] = &github.PR{
 		Number: 33, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 		StatusCheckRollup: "success", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
 	}
 	session := f.session()
 	session.opts.lifecycleWait = func(context.Context, time.Duration) error {
-		f.client.findPRErr = nil
+		f.client.FindPRErr = nil
 		f.now = f.now.Add(githubRecoveryInterval)
 		return nil
 	}
@@ -455,7 +456,7 @@ func TestGitHubRecovery_OutageSkipsLookup(t *testing.T) {
 func TestGitHubRecovery_HealthyStatusAttemptsAndRecovers(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
 	githubRecoveryOf(t, f.observe(t.Context()))
-	f.client.findPRErr = nil
+	f.client.FindPRErr = nil
 	f.now = f.now.Add(10 * time.Minute)
 	verdict := f.observe(t.Context())
 	if f.status.calls != 2 || f.lookups != 3 {
@@ -564,14 +565,14 @@ func TestGitHubRecovery_ContinueStartsFreshWindow(t *testing.T) {
 // reusing a superseded one.
 func TestGitHubRecovery_RecoveredWindowIsNotReused(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
-	f.client.prs[gateTestBranch] = &github.PR{Number: 33, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
+	f.client.PRs[gateTestBranch] = &github.PR{Number: 33, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	githubRecoveryOf(t, f.observe(t.Context()))
-	f.client.findPRErr = nil
+	f.client.FindPRErr = nil
 	f.now = f.now.Add(20 * time.Hour)
 	if verdict := f.observe(t.Context()); verdict.Evidence["gate"] == gateGitHubUnavailable || verdict.Action == lifecycleFailure {
 		t.Fatalf("recovered observation = %s/%v", verdict.status(), verdict.Evidence)
 	}
-	f.client.findPRErr = errors.New("gh pr list: exit status 1")
+	f.client.FindPRErr = errors.New("gh pr list: exit status 1")
 	f.now = f.now.Add(10 * time.Minute)
 	recovery := githubRecoveryOf(t, f.observe(t.Context()))
 	if !recovery.WindowStarted.Equal(f.now) {
@@ -638,7 +639,7 @@ func TestGitHubRecovery_AbortEndsWait(t *testing.T) {
 // a new wait only when the recovery state changes.
 func TestGitHubRecovery_PersistenceAndRestart(t *testing.T) {
 	f := newGitHubRecoveryFixture(t)
-	e := &runExecutor{deps: runDeps{githubClient: f.client, eventLog: f.log, errorLog: io.Discard, githubStatus: f.status,
+	e := &runExecutor{deps: runDeps{github: resolveGitHubRoles(f.client), eventLog: f.log, errorLog: io.Discard, githubStatus: f.status,
 		runSessionOpts: runSessionOptions{now: func() time.Time { return f.now }, currentHead: func(string) (string, error) { return "current-sha", nil }}}}
 	row := RowSpec{RunID: f.runID, IssueNumber: 42, BaseBranch: "main", Branches: map[int]string{42: gateTestBranch}}
 	observe := func() lifecycleVerdict {

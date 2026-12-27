@@ -289,7 +289,7 @@ func TestRunExecutor_ContinuedRowSelectsOpenCodeSession(t *testing.T) {
 		execStdout: `{"type":"text","sessionID":"new-session","part":{"text":"continued"}}` + "\n",
 	}
 	factory := &capturingAgentRunFactory{agentRunCh: make(chan *AgentRun, 1)}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}}}
 	o := NewOrchestrator(client, &noopRenderer{}, nil, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
 		WithRunnableFactory(factory),
@@ -348,8 +348,8 @@ func TestRunExecutor_LifecycleRemediationRelaunchReusesCurrentSession(t *testing
 	}
 	factory := &capturingAgentRunFactory{agentRunCh: make(chan *AgentRun, 2)}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "open"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "open"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number:           7,
 			State:            "open",
 			HeadRefOid:       "current-sha",

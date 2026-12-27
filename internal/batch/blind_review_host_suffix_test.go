@@ -132,7 +132,7 @@ func TestBlindReviewEvidenceHostSuffixDoesNotChangeCorpusClassification(t *testi
 // blind predicate or if the setup stops observing responses at all.
 func TestConfiguredReviewIgnoresHostSuffixedBlindPublication(t *testing.T) {
 	now := time.Now().UTC()
-	s := &runSession{deps: runDeps{githubClient: &registrationGitHubClient{}},
+	s := &runSession{deps: runDeps{github: resolveGitHubRoles(&registrationGitHubClient{})},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true}}
 	request := reviewRequestEnvelope{
 		TriggerID: "missing-trigger", TriggerPrefix: "/sandman review", HeadSHA: "head",

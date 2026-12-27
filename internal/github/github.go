@@ -528,21 +528,21 @@ func IsRateLimited(err error) bool {
 }
 
 // OpenIssueLister is the optional capability the Specification
-// resolver type-asserts against to run the last-resort open-issue
-// scan (see ADR-0044). Production `CLIClient` satisfies it via
+// resolver uses for the last-resort open-issue scan (see ADR-0044).
+// Production `CLIClient` satisfies it via
 // `gh api repos/<owner>/<repo>/issues?state=open --paginate` with
-// a client-side pull-request filter; existing test fakes do not,
-// which preserves their behaviour without modifying them. See
-// `CLIClient.ListOpenIssues` for the full invocation and PR filter.
+// a client-side pull-request filter; a client without it finds no
+// child this way. See `CLIClient.ListOpenIssues` for the full
+// invocation and PR filter.
 type OpenIssueLister interface {
 	ListOpenIssues(ctx context.Context) ([]Issue, error)
 }
 
 // IssueCommentPoster is the optional capability the Specification
-// resolver type-asserts against to persist auto-discovered children
-// as a marker comment on the spec (see ADR-0044). Production
-// `CLIClient` satisfies it via `gh issue comment`; existing test
-// fakes do not, so the new harvest step silently no-ops on them.
+// resolver uses to persist auto-discovered children as a marker
+// comment on the spec (see ADR-0044). Production `CLIClient`
+// satisfies it via `gh issue comment`; with a client without it,
+// nothing is posted.
 type IssueCommentPoster interface {
 	PostIssueComment(ctx context.Context, issueNumber int, body string) error
 }

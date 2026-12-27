@@ -97,10 +97,10 @@ func heartbeatTestSetup(t *testing.T) (client *fakeGitHubClient, proc *fakeProce
 	t.Chdir(workDir)
 	initGitRepo(t, workDir)
 	client = &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			heartbeatTestIssueNum: {Number: heartbeatTestIssueNum, Title: "Fix bug"},
 		},
-		prs: map[string]*github.PR{heartbeatTestBranch: mergedPR(heartbeatTestBranch, "")},
+		PRs: map[string]*github.PR{heartbeatTestBranch: mergedPR(heartbeatTestBranch, "")},
 	}
 	proc = &fakeProcess{killed: make(chan struct{})}
 	worktreePath := filepath.Join(workDir, heartbeatTestWorktreeDir, "42-fix-bug")

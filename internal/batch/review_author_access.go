@@ -51,14 +51,10 @@ func newReviewAuthorAccess() *reviewAuthorAccess {
 // It also returns the permission, for diagnostics. An empty login and a client
 // that cannot report permissions never qualify. A failed lookup wraps
 // errReviewAuthorLookup and is not remembered, so the next poll asks again.
-func (a *reviewAuthorAccess) canWrite(ctx context.Context, client github.Client, runID, login string) (bool, string, error) {
+func (a *reviewAuthorAccess) canWrite(ctx context.Context, reader github.CollaboratorPermissionReader, runID, login string) (bool, string, error) {
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return false, "unknown", nil
-	}
-	reader, ok := client.(github.CollaboratorPermissionReader)
-	if !ok {
-		return false, "unsupported", nil
 	}
 	key := runID + "\x00" + strings.ToLower(login)
 	a.mu.Lock()
@@ -91,7 +87,7 @@ func (s *runSession) reviewAuthors() *reviewAuthorAccess {
 
 // reviewAuthorCanWrite checks one response author for this Run.
 func (s *runSession) reviewAuthorCanWrite(ctx context.Context, login string) (bool, string, error) {
-	return s.reviewAuthors().canWrite(ctx, s.deps.githubClient, s.issueRunID(), login)
+	return s.reviewAuthors().canWrite(ctx, s.deps.github.permissions, s.issueRunID(), login)
 }
 
 // ignoredReviewResponse is the diagnostic record of a response whose author

@@ -760,7 +760,7 @@ func seedExpiredContinuityReviewRequest(t *testing.T, g *continuityGitHub, workt
 	g.mu.Unlock()
 	pr := &github.PR{Number: continuityPR, State: "open", HeadRefName: continuityBranch, HeadRefOid: g.head()}
 	registrationSession := &runSession{
-		deps:                   runDeps{githubClient: g, layout: paths.NewLayout(nil, worktree)},
+		deps:                   runDeps{github: resolveGitHubRoles(g), layout: paths.NewLayout(nil, worktree)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: continuityTrigger, ReviewTimeout: 1800},
 		reviewAttemptStartedAt: triggerAt.Add(-time.Minute),
 		opts: runSessionOptions{
@@ -2680,7 +2680,7 @@ func TestAFKContinuityContract_StalledConfirmedCIRerunResumesAfterRuntimeRecover
 		},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},

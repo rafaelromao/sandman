@@ -32,7 +32,7 @@ func fakeRuntimePath(t *testing.T, binaries ...string) {
 func runHostPortsBatch(t *testing.T, cfgSandbox, reqSandbox string, sandboxes *fakeSandboxFactory) (*fakeContainerStarter, error) {
 	t.Helper()
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
 		&noopRenderer{}, &fakeConfigStore{config: &config.Config{
 			Agent: "test-agent", Sandbox: cfgSandbox, SandboxHostPorts: []int{18080, 11435},
 			WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},

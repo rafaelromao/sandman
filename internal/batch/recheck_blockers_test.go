@@ -16,7 +16,7 @@ import (
 
 func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoTheRowsBase(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{
 			5: {Number: 5, State: "closed"},
 			6: {Number: 6, State: "open"},
 			7: {Number: 7, State: "open"},
@@ -29,7 +29,7 @@ func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoThe
 
 	// blocked_by keeps the order the blockers were given, whatever they are
 	// satisfied by.
-	got, err := recheckBlockedBy(context.Background(), client, []int{9, 5, 8, 7, 6}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{9, 5, 8, 7, 6}, "main")
 	if err != nil {
 		t.Fatalf("recheckBlockedBy() error = %v", err)
 	}
@@ -46,15 +46,15 @@ func TestRecheckBlockedBy_BlockersAreSatisfiedByClosureOrByImplementationIntoThe
 
 func TestRecheckBlockedBy_ARowOnAnotherBaseIsNotReleasedByTheDefaultBranch(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
 		merged:           map[string]map[int]int{"main": {7: 70}},
 	}
 
-	onMain, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	onMain, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 	if err != nil || len(onMain) != 0 {
 		t.Fatalf("recheckBlockedBy(main) = %v, %v, want 7 satisfied", onMain, err)
 	}
-	onSavedBase, err := recheckBlockedBy(context.Background(), client, []int{7}, "release/1")
+	onSavedBase, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "release/1")
 	if err != nil || !reflect.DeepEqual(onSavedBase, []int{7}) {
 		t.Fatalf("recheckBlockedBy(release/1) = %v, %v, want 7 still blocking a row cut from release/1", onSavedBase, err)
 	}
@@ -62,11 +62,11 @@ func TestRecheckBlockedBy_ARowOnAnotherBaseIsNotReleasedByTheDefaultBranch(t *te
 
 func TestRecheckBlockedBy_FailsClosedWhenImplementedStateCannotBeRead(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "open"}}},
 		lookupErr:        errors.New("graphql down"),
 	}
 
-	got, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 
 	if err == nil || !strings.Contains(err.Error(), "graphql down") || got != nil {
 		t.Fatalf("recheckBlockedBy() = %v, %v, want the lookup error and no verdict", got, err)
@@ -75,11 +75,11 @@ func TestRecheckBlockedBy_FailsClosedWhenImplementedStateCannotBeRead(t *testing
 
 func TestRecheckBlockedBy_ClosedBlockersNeedNoLookup(t *testing.T) {
 	client := &implementedLookupClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{7: {Number: 7, State: "closed"}}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{7: {Number: 7, State: "closed"}}},
 		lookupErr:        errors.New("must not be asked"),
 	}
 
-	got, err := recheckBlockedBy(context.Background(), client, []int{7}, "main")
+	got, err := recheckBlockedBy(context.Background(), resolveGitHubRoles(client), []int{7}, "main")
 
 	if err != nil || len(got) != 0 {
 		t.Fatalf("recheckBlockedBy() = %v, %v, want 7 satisfied by closure", got, err)
@@ -143,11 +143,11 @@ func runExternallyBlockedLog(t *testing.T, client github.Client, baseBranch stri
 func externalBlockerFixture(merged map[string]map[int]int) *implementedLookupClient {
 	return &implementedLookupClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				100: {Number: 100, Title: "Dependent", BlockedBy: []int{7}},
 				7:   {Number: 7, Title: "External blocker", State: "open"},
 			},
-			prs: map[string]*github.PR{"100-dependent": mergedPR("100-dependent", "")},
+			PRs: map[string]*github.PR{"100-dependent": mergedPR("100-dependent", "")},
 		},
 		merged: merged,
 	}

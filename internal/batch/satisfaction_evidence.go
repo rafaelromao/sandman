@@ -29,7 +29,7 @@ import (
 // answers. Evidence lives for one command and never replaces the live
 // pre-launch recheck of external blockers.
 type SatisfactionEvidence struct {
-	live        github.Client
+	live        githubRoles
 	requestBase baseBranchResolver
 	resolved    string
 	known       bool
@@ -47,7 +47,7 @@ func NewSatisfactionEvidence(live github.Client, requestBase func(context.Contex
 	if resolve == nil {
 		resolve = repositoryBaseBranch("", live)
 	}
-	return &SatisfactionEvidence{live: live, requestBase: resolve, closed: map[int]bool{}, byBase: map[string]*blockerSatisfaction{}}
+	return &SatisfactionEvidence{live: resolveGitHubRoles(live), requestBase: resolve, closed: map[int]bool{}, byBase: map[string]*blockerSatisfaction{}}
 }
 
 // RecordState records an issue state confirmed during this command. An empty
@@ -126,7 +126,7 @@ func (e *SatisfactionEvidence) forBase(ctx context.Context, base string) (*block
 		base = resolved
 	}
 	if e.byBase[base] == nil {
-		e.byBase[base] = newBlockerSatisfaction(e.live, explicitBaseBranch(base))
+		e.byBase[base] = newBlockerSatisfaction(e.live.implementedPRs, explicitBaseBranch(base))
 	}
 	return e.byBase[base], nil
 }
@@ -147,8 +147,8 @@ func (e *SatisfactionEvidence) Satisfied(ctx context.Context, base string, state
 			open = true
 		}
 	}
-	if _, ok := e.live.(github.ImplementedPRFinder); !ok || !open {
-		return newBlockerSatisfaction(e.live, nil).satisfied(ctx, current)
+	if _, ok := e.live.implementedPRs.get(); !ok || !open {
+		return newBlockerSatisfaction(e.live.implementedPRs, nil).satisfied(ctx, current)
 	}
 	answers, err := e.forBase(ctx, base)
 	if err != nil {
@@ -166,7 +166,7 @@ func (e *SatisfactionEvidence) SkipImplemented(ctx context.Context, base string,
 	if len(candidates) == 0 {
 		return nil, 0, nil
 	}
-	if _, ok := e.live.(github.ImplementedPRFinder); !ok {
+	if _, ok := e.live.implementedPRs.get(); !ok {
 		return append([]int(nil), candidates...), 0, nil
 	}
 	states := make(map[int]string, len(candidates))

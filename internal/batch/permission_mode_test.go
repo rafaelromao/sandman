@@ -194,7 +194,7 @@ func TestRunBatch_ImplementationStoppedForPermissionModeIsNotRetried(t *testing.
 	initGitRepo(t, dir)
 	launches := 0
 	log := &spyEventLog{}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}}}
 	o := newPermissionModeOrchestrator(t, dir, client, log, &launches)
 
 	_, _ = o.RunBatch(context.Background(), Request{Issues: []int{42}, Retries: 2, RunTS: orchTestRunTS, RunShortID: orchTestRunShortID})
@@ -229,8 +229,8 @@ func TestRunBatch_MergedCompletionOutranksPermissionModeStop(t *testing.T) {
 	launches := 0
 	log := &spyEventLog{}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
-		prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
+		PRs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	o := newPermissionModeOrchestrator(t, dir, client, log, &launches)
 

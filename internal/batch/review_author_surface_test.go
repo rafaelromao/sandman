@@ -86,7 +86,7 @@ func TestObserveCurrentReviewEvidence_CountsEachSurfaceOnlyFromWriters(t *testin
 	} {
 		for _, permission := range []string{"read", "write"} {
 			t.Run(tc.name+"/"+permission, func(t *testing.T) {
-				client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{permissions: map[string]string{"author": permission}}}
+				client := &registrationGitHubClient{fakeGitHubClient: fakeGitHubClient{Permissions: map[string]string{"author": permission}}}
 				comments := []github.PRComment{trigger}
 				if tc.comment != nil {
 					comment := *tc.comment
@@ -104,7 +104,7 @@ func TestObserveCurrentReviewEvidence_CountsEachSurfaceOnlyFromWriters(t *testin
 					client.inline = []github.PRReviewComment{inline}
 				}
 				session := &runSession{
-					deps: runDeps{githubClient: client},
+					deps: runDeps{github: resolveGitHubRoles(client)},
 					opts: runSessionOptions{reviewRegistrationNow: func() time.Time { return respondedAt.Add(time.Minute) }},
 				}
 				request := reviewRequestEnvelope{
@@ -188,7 +188,7 @@ func TestObserveCurrentReviewEvidence_ClientWithoutPermissionsTrustsNoAuthor(t *
 	trigger := github.PRComment{ID: "1001", Body: "/sandman review", AuthorLogin: "maintainer", CreatedAt: triggeredAt, UpdatedAt: triggeredAt}
 	approval := github.PRComment{ID: "1002", Body: "LGTM, approved.", AuthorLogin: "maintainer", CreatedAt: triggeredAt.Add(time.Minute)}
 	session := &runSession{
-		deps: runDeps{githubClient: reviewClientWithoutPermissions{Client: &fakeGitHubClient{}, responses: &registrationGitHubClient{}}},
+		deps: runDeps{github: resolveGitHubRoles(reviewClientWithoutPermissions{Client: &fakeGitHubClient{}, responses: &registrationGitHubClient{}})},
 		opts: runSessionOptions{reviewRegistrationNow: func() time.Time { return triggeredAt.Add(2 * time.Minute) }},
 	}
 	request := reviewRequestEnvelope{
