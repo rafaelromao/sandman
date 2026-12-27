@@ -1,11 +1,15 @@
 package sandbox
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // writeFileMode creates a file with exactly this mode, whatever the umask.
@@ -163,5 +167,69 @@ func TestResolveConfigMounts_ReplacesAnOpenSnapshot(t *testing.T) {
 	}
 	if _, ok := modes["left-behind"]; ok {
 		t.Error("a file of the earlier attempt is still in the snapshot")
+	}
+}
+
+// The snapshot is private to the host user, so this checks with a real engine
+// that the user the agent runs as in the container still maps to that user.
+func TestContainerRuntimeStart_AgentUsesThePrivateSnapshot(t *testing.T) {
+	for _, engine := range []string{"podman", "docker"} {
+		t.Run(engine, func(t *testing.T) {
+			if engine == "podman" {
+				if !podmanAvailable(t) {
+					return
+				}
+			} else {
+				t.Setenv("DOCKER_CONFIG", t.TempDir())
+				requireDockerImage(t, DefaultContainerImage)
+			}
+			// Podman finds its engine and images through HOME, so HOME stays.
+			// A source outside it is mounted at its own path.
+			agentDir := filepath.Join(t.TempDir(), ".agent")
+			writeFileMode(t, filepath.Join(agentDir, "auth.json"), "fake token", 0644)
+			writeFileMode(t, filepath.Join(agentDir, "hooks", "hook.sh"), "#!/bin/sh\necho hook ran\n", 0755)
+			mounts, cleanup, err := ResolveConfigMounts(t.TempDir(), []string{agentDir}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(cleanup)
+
+			c, err := NewContainerRuntime(engine).Start(t.Context(), DefaultContainerImage, t.TempDir(), StartOptions{
+				ConfigMounts: mounts,
+				UserID:       strconv.Itoa(os.Getuid()),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Stop() })
+			if engine == "podman" {
+				waitForContainer(t, c.ID())
+			}
+			out, err := exec.Command(engine, "exec", c.ID(), "sh", "-c",
+				`cat "$1/auth.json" && echo && "$1/hooks/hook.sh" && echo refreshed > "$1/auth.json"`, "sh", mounts[0].Target).CombinedOutput()
+			if err != nil || string(out) != "fake token\nhook ran\n" {
+				t.Fatalf("agent in the container: %q, %v", out, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(mounts[0].Source, "auth.json")); err != nil || string(got) != "refreshed\n" {
+				t.Errorf("credential refreshed by the agent = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// requireDockerImage skips the test unless a Docker engine has the image or can
+// pull it.
+func requireDockerImage(t *testing.T, image string) {
+	t.Helper()
+	if err := exec.CommandContext(t.Context(), "docker", "info").Run(); err != nil {
+		t.Skipf("no usable Docker engine: %v", err)
+	}
+	if exec.CommandContext(t.Context(), "docker", "image", "inspect", image).Run() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
+		t.Skipf("cannot pull %s: %v\n%s", image, err, out)
 	}
 }
