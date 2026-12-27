@@ -20,6 +20,7 @@ Sandman is a Go CLI with most application code under `internal/`, public documen
 | Path | Purpose |
 |------|---------|
 | `internal/cmd/` | Cobra command construction and command-level orchestration |
+| `internal/portal/` | The Portal server: request handling, row projection, saved-log streaming, and the embedded page |
 | `internal/batch/` | Batch execution, dependency ordering, and agent run lifecycle |
 | `internal/sandbox/` | Worktree and container sandbox implementations |
 | `internal/hostgit/` | The hardened constructor for every Git command Sandman runs on the host |
@@ -57,6 +58,13 @@ Trace `runDeps` and `OrchestratorOpt` for injection.
 For agent flags, launch environment, session reuse, output, quota or context
 handling, start at `strategyFor` in `internal/batch/agent_strategy.go` and the
 selected strategy; Claude Code's is in `internal/batch/claude_strategy.go`.
+
+For the Portal, start at `portalServer` in `internal/portal/portal_server.go`.
+`internal/cmd/portal.go` only reads the flags, finds the repository and calls
+`portal.Serve`. The endpoints are in `portal_handler.go`, the row projection is
+in `portal_runs_view.go`, log streaming is in `portal_stream.go`, and the page is
+`portal.html`. A test builds its own server and replaces that server's hook
+fields to substitute aborts, archives, liveness or stale recovery.
 
 For status or history behavior, start with the event log and run-state projection rather than looking for a mutable status record.
 

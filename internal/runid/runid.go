@@ -98,6 +98,25 @@ func NewRunID(kind Kind, subject string, ts, shortid string) string {
 	return fmt.Sprintf("%s-%s-%s", ts, shortid, subject)
 }
 
+// BatchPrefix returns the <ts>-<shortid> prefix a RunID shares with its Batch:
+// everything before the second dash, or the whole RunID when it has fewer. It does
+// not check the shape, so a legacy RunID may lose its last part.
+func BatchPrefix(runID string) string {
+	if runID == "" {
+		return ""
+	}
+	dashCount := 0
+	for i := 0; i < len(runID); i++ {
+		if runID[i] == '-' {
+			dashCount++
+			if dashCount == 2 {
+				return runID[:i]
+			}
+		}
+	}
+	return runID
+}
+
 var userRunIDRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 
 func IsValidUserRunID(s string) error {

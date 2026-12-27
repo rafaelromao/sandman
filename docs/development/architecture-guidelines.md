@@ -83,6 +83,11 @@ in `github_capability_test.go`. Fake GitHub with `githubtest.Client`
 embed its adapter, or write the method on a type that embeds the client when the
 answer depends on that type's state.
 
+The Portal's seams are fields of `portalServer` (`internal/portal/portal_server.go`):
+abort, archive, liveness, peer process, stale recovery and the log stream
+keepalive interval. `newPortalServer` sets the real ones; a test changes the
+fields of the server it built, before it starts it.
+
 ## Keep agent-specific behaviour behind the agent strategy
 
 Sandman supports more than one agent CLI. Everything that differs between agents at run time (command flags, launch environment, session reuse, output parsing, context-limit and usage-limit handling) is a method on the agent strategy that `strategyFor(preset)` selects once per launch in `internal/batch/agent_strategy.go`. Per-agent data that other packages need lives in registries keyed by preset: `config.BuiltInAgentPresets` (command template, env, mounts, default model, and the model providers that preset owns) and the scaffold's installer table (Dockerfile install). A provider whose models run a preset's own CLI, such as OpenCode's `claude-agent` (it starts Claude Code), is listed in that preset's `OwnedModelProviders`. Another agent may use it only when the owner is an installed agent (`config.ValidateInstalled`, fed by `scaffold.InstalledAgentsFor`), and such a launch borrows the owner's container auth through `config.Agent.Borrows`, which `buildStartOptions` and `credentialFiles` turn into start options; see ADR-0071.

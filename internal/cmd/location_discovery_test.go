@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,18 +70,14 @@ func TestLocations_RelocatedBatchAttachPortalArchiveAndRecovery(t *testing.T) {
 	if err != nil || sock != control.Path() {
 		t.Fatalf("attach = %q, %v, want %q", sock, err, control.Path())
 	}
-	rows, err := (&portalRunsView{}).compute(root, log)
-	if err != nil {
-		t.Fatal(err)
+	portal := startPortal(t, root)
+	if row := portalRunByID(t, fetchPortalRuns(t, portal.url), "row-43"); row.LogPath != loc.Run("row-43").LogPath() {
+		t.Fatalf("Portal = %+v", row)
 	}
-	for _, row := range rows {
-		if row.RunID == "row-43" && (row.RunDir != loc.Run("row-43").Dir || row.LogPath != loc.Run("row-43").LogPath()) {
-			t.Fatalf("Portal = %+v", row)
-		}
+	if status, body := archivePortalRun(t, portal.url, "row-42"); status != http.StatusOK {
+		t.Fatalf("Portal archive = %d %s", status, body)
 	}
-	if _, err := archivePortalRunHandler(root, "row-42"); err != nil {
-		t.Fatal(err)
-	}
+	portal.stop()
 	if err := control.Stop(); err != nil {
 		t.Fatal(err)
 	}

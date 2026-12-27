@@ -203,7 +203,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 				if staleErr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", staleErr)
 				}
-				recovered, deadDirs, err := runCleanStale(layout, eventsList, deps.EventLog)
+				recovered, deadDirs, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
 				if err != nil {
 					return fmt.Errorf("recover stale runs: %w", err)
 				}
@@ -227,7 +227,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 				if _, staleErr := daemon.CleanupStaleRunSnapshots(layout.SandmanDir); staleErr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", staleErr)
 				}
-				recovered, deadDirs, err := runCleanStale(layout, eventsList, deps.EventLog)
+				recovered, deadDirs, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
 				if err != nil {
 					return fmt.Errorf("recover stale runs: %w", err)
 				}
@@ -509,7 +509,7 @@ func reclaimableRunManifest(manifest batchindex.RunManifest, entry batchindex.Ba
 		manifest.BatchID == entry.ID &&
 		manifest.Kind == entry.Kind &&
 		validateBranchName(manifest.Branch) == nil &&
-		validateOwnedPath(manifest.WorktreePath, layout.WorktreeDir) == nil
+		paths.ValidateOwned(manifest.WorktreePath, layout.WorktreeDir) == nil
 }
 
 func appendWorktreeRef(action *cleanAction, worktree, branch string) {
@@ -549,7 +549,7 @@ func allRowsArchived(entry batchindex.Batch, layout paths.Layout) bool {
 
 func trustedArchivePath(layout paths.Layout, archivePath string) (string, bool) {
 	archiveDir, err := filepath.Abs(layout.ResolvePath(archivePath))
-	if err != nil || validateOwnedPath(archiveDir, layout.ArchiveDir) != nil {
+	if err != nil || paths.ValidateOwned(archiveDir, layout.ArchiveDir) != nil {
 		return "", false
 	}
 	return archiveDir, true
@@ -762,7 +762,7 @@ func validateCleanActions(actions []cleanAction, layout paths.Layout) ([]cleanOu
 
 func validateCleanAction(action cleanAction, layout paths.Layout) error {
 	if action.BatchPath != "" && !action.IsUnavail {
-		if err := validateOwnedPath(action.BatchPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
+		if err := paths.ValidateOwned(action.BatchPath, layout.BatchesDir, layout.ArchiveDir); err != nil {
 			return fmt.Errorf("validate batch %s: %w", action.BatchID, err)
 		}
 	}
@@ -771,47 +771,12 @@ func validateCleanAction(action cleanAction, layout paths.Layout) error {
 			if ref.Branch == "" {
 				return fmt.Errorf("manifest has a worktree but no branch")
 			}
-			if err := validateOwnedPath(ref.Worktree, layout.WorktreeDir); err != nil {
+			if err := paths.ValidateOwned(ref.Worktree, layout.WorktreeDir); err != nil {
 				return fmt.Errorf("validate worktree %s: %w", action.BatchID, err)
 			}
 		}
 	}
 	return nil
-}
-
-func validateOwnedPath(candidate string, roots ...string) error {
-	candidate = strings.TrimSpace(candidate)
-	if candidate == "" || !filepath.IsAbs(candidate) {
-		return fmt.Errorf("path must be absolute and non-empty")
-	}
-	candidate = filepath.Clean(candidate)
-	if candidate == string(filepath.Separator) {
-		return fmt.Errorf("path must not be filesystem root")
-	}
-	for _, root := range roots {
-		root, err := filepath.Abs(root)
-		if err != nil {
-			continue
-		}
-		root = filepath.Clean(root)
-		rel, err := filepath.Rel(root, candidate)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		resolvedRoot, err := existingResolvedPath(root)
-		if err != nil {
-			continue
-		}
-		resolvedCandidate, err := existingResolvedPath(candidate)
-		if err != nil {
-			continue
-		}
-		resolvedRel, err := filepath.Rel(resolvedRoot, resolvedCandidate)
-		if err == nil && resolvedRel != "." && resolvedRel != ".." && !strings.HasPrefix(resolvedRel, ".."+string(filepath.Separator)) {
-			return nil
-		}
-	}
-	return fmt.Errorf("path is outside trusted roots")
 }
 
 func validateBranchName(branch string) error {
@@ -825,27 +790,6 @@ func validateBranchName(branch string) error {
 		return fmt.Errorf("branch name is unsafe")
 	}
 	return nil
-}
-
-func existingResolvedPath(path string) (string, error) {
-	for current := path; ; current = filepath.Dir(current) {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			rel, relErr := filepath.Rel(current, path)
-			if relErr != nil {
-				return "", relErr
-			}
-			return filepath.Join(resolved, rel), nil
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return "", err
-		}
-	}
-}
-
-func runCleanStale(layout paths.Layout, eventsList []events.Event, log events.EventLog) (recovered, deadDirs int, err error) {
-	return daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, log)
 }
 
 func runCleanOrphaned(cmd *cobra.Command, deps Dependencies, layout paths.Layout, dryRun bool) error {
@@ -902,7 +846,7 @@ func validateOrphanPaths(pathsToCheck []string, layout paths.Layout) error {
 			errs = append(errs, fmt.Errorf("resolve orphan path %q: %w", path, err))
 			continue
 		}
-		if err := validateOwnedPath(absolute, layout.BatchesDir); err != nil {
+		if err := paths.ValidateOwned(absolute, layout.BatchesDir); err != nil {
 			errs = append(errs, fmt.Errorf("validate orphan path %q: %w", path, err))
 		}
 	}
