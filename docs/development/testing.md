@@ -321,6 +321,13 @@ tier. GNU timeout kills the tier process group after a bounded grace period;
 runner containers are removed during final cleanup. Native jobs similarly
 publish `native-<platform>-<sha>` reports for all four published platforms.
 
+`Native Compatibility gate` requires a successful native matrix and those four
+reports, each passing for the tested SHA. The release reads one result for the
+whole workflow, and after a partial rerun GitHub may compute a matrix result from
+the rerun platforms alone. One case stays open: a platform that passed, then failed
+before its upload in a rerun of all jobs, keeps its earlier report for the same SHA.
+Rerun all failed jobs together instead of a single platform.
+
 To reproduce one tier after provisioning prerequisites, use:
 
 ```bash

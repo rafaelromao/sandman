@@ -120,6 +120,31 @@ jobs:
           path: regression-artifacts/
           if-no-files-found: error
 
+  # The release reads one result for this whole workflow. After a partial rerun,
+  # that result may leave out a platform that is still failed.
+  native-gate:
+    name: Native Compatibility gate
+    if: ${{ always() }}
+    needs: compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download native evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*-${{ github.sha }}
+          path: native-evidence
+
+      - name: Require every native platform
+        env:
+          MATRIX_RESULT: ${{ needs.compatibility.result }}
+        run: python3 scripts/native_gate.py "$MATRIX_RESULT" native-evidence
+
   build-macos:
     permissions:
       contents: read
