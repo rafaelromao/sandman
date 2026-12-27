@@ -298,7 +298,7 @@ jobs:
         with:
           node-version: 22
       - name: Install release-pinned OpenCode
-        run: npm install -g "@opencode/cli@$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+        uses: ./.github/actions/install-opencode
       - name: One scripted model round trip
         run: |
           sudo unshare --net sh -ec '

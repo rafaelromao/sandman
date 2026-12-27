@@ -92,19 +92,20 @@ jobs:
         id: agents
         if: inputs.tier == 'smoke' || inputs.tier == 'scripted' || inputs.tier == 'scripted-host'
         timeout-minutes: 5
-        run: npm install -g "@opencode/cli@$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+        uses: ./.github/actions/install-opencode
 
       - name: Validate prerequisites and record versions
         id: prerequisites
         env:
           SANDMAN_PORTAL_CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
           RELEASE_TIER: ${{ inputs.tier }}
+          OPENCODE_PIN: ${{ steps.agents.outputs.version }}
         run: |
           test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
           node --version
           "$SANDMAN_PORTAL_CHROMIUM" --version
           if [ "$RELEASE_TIER" = scripted-host ] || [ "$RELEASE_TIER" = scripted ] || [ "$RELEASE_TIER" = smoke ]; then
-            test "$(opencode --version)" = "opencode v$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+            test "$(opencode --version)" = "opencode v$OPENCODE_PIN"
           fi
           {
             go version

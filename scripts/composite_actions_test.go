@@ -302,3 +302,48 @@ func TestValidationJobsPublishTheirReports(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeInstallUsesTheReleasePin(t *testing.T) {
+	const manifest = `{"providers": {"claude": {"cli": "9.9.9"}, "opencode": {"cli": "1.2.3"}}}`
+	for _, tc := range []struct{ name, manifest, installed, output string }{
+		{"pinned", manifest, "install -g @opencode/cli@1.2.3\n", "version=1.2.3\n"},
+		// Without a version, npm would install the latest one.
+		{"no pin", `{"providers": {"opencode": {}}}`, "", ""},
+		{"empty pin", `{"providers": {"opencode": {"cli": ""}}}`, "", ""},
+		{"no manifest", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for path, content := range map[string]string{
+				"bin/npm":                        "#!/bin/sh\necho \"$@\" >> npm.log\n",
+				"scripts/release_scenarios.json": tc.manifest,
+				"npm.log":                        "",
+				"output":                         "",
+			} {
+				if path == "scripts/release_scenarios.json" && content == "" {
+					continue
+				}
+				if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := []string{
+				"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"GITHUB_OUTPUT=" + filepath.Join(dir, "output"),
+			}
+			output, err := runCIScript(t, dir, env, "install_opencode.sh")
+			if (err == nil) != (tc.installed != "") {
+				t.Errorf("exit = %v\n%s", err, output)
+			}
+			if got := readFileText(t, filepath.Join(dir, "npm.log")); got != tc.installed {
+				t.Errorf("npm ran %q, want %q", got, tc.installed)
+			}
+			if got := readFileText(t, filepath.Join(dir, "output")); got != tc.output {
+				t.Errorf("step output = %q, want %q", got, tc.output)
+			}
+		})
+	}
+}

@@ -326,7 +326,7 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 	for _, required := range []string{
 		`SANDMAN_FULL_REGRESSION: "1"`,
 		"tier: unit", "tier: smoke", "tier: integration", "tier: scripted", "tier: scripted-host",
-		"name: Install pinned OpenCode CLI", "@opencode/cli@$(", "unshare --net",
+		"name: Install pinned OpenCode CLI", "uses: ./.github/actions/install-opencode\n", "unshare --net",
 		"name: Set up Node", "name: Set up Chromium",
 		"name: Validate prerequisites and record versions",
 		"python3 scripts/release_report.py", "if: ${{ always() }}",
@@ -1083,7 +1083,7 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 		"(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release-please--branches--main')",
 		"OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}",
 		"--suite smoke --use-opencode-api-key",
-		`npm install -g "@opencode/cli@$(`,
+		"uses: ./.github/actions/install-opencode\n",
 	} {
 		if !strings.Contains(before, required) {
 			t.Errorf("authenticated review smoke missing %q", required)
@@ -1246,15 +1246,21 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 	if pin != scaffold.DefaultBuiltInAgentVersion("opencode") {
 		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	}
-	workflow := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
-	if !strings.Contains(workflow, "npm install -g \"@opencode/cli@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
-		!strings.Contains(workflow, `["providers"]["opencode"]["cli"]`) {
-		t.Fatal("release installation and prerequisite check must match the manifest pin")
+	tier := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	for _, required := range []string{
+		"id: agents\n",
+		"OPENCODE_PIN: ${{ steps.agents.outputs.version }}\n",
+		`test "$(opencode --version)" = "opencode v$OPENCODE_PIN"`,
+	} {
+		if !strings.Contains(tier, required) {
+			t.Errorf("the release prerequisite check must compare the CLI with the installed pin: missing %q", required)
+		}
 	}
-	for _, path := range []string{"go.yml", "full-regression-linux.yml"} {
+	// TestOpenCodeInstallUsesTheReleasePin covers what the action installs.
+	for _, path := range []string{"go.yml", "full-regression-linux.yml", "release-regression-tier.yml"} {
 		source := readRepositoryFile(t, "../.github/workflows/"+path)
-		if !strings.Contains(source, `npm install -g "@opencode/cli@$(`) {
-			t.Errorf("%s must install the v2 package at the manifest pin", path)
+		if !strings.Contains(source, "uses: ./.github/actions/install-opencode\n") || strings.Contains(source, "npm install") {
+			t.Errorf("%s must install OpenCode only through the action that reads the manifest pin", path)
 		}
 	}
 	if model := manifest.Providers["opencode"].Model; model != "fixture/scripted" {
