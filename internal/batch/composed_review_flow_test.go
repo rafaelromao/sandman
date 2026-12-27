@@ -91,7 +91,8 @@ None.
 // composedGitHub is the single shared fake GitHub. It satisfies
 // github.Client (used by the batch orchestrator), review.GitHubClient (used
 // by the daemon) and the optional formal/inline review listers so the
-// runtime observes every response surface.
+// runtime observes every response surface. Its own issues and prs are the
+// fixtures; the embedded client only answers what no test here looks at.
 type composedGitHub struct {
 	*githubtest.Client
 

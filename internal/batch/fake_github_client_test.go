@@ -12,7 +12,8 @@ import (
 type fakeGitHubClient = githubtest.Client
 
 // findPRsInTurn answers each lookup of a branch with its next pull request, and
-// from client.PRs when they are used up.
+// from client.PRs when they are used up. Nothing may change client.PRs while a
+// lookup runs.
 func findPRsInTurn(client *fakeGitHubClient, turns map[string][]*github.PR) {
 	var mu sync.Mutex
 	client.FindPRByBranchFunc = func(_ context.Context, branch string) (*github.PR, error) {

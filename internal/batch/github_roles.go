@@ -7,7 +7,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
-// githubRoles is what a Run needs from GitHub: the core client and one role
+// githubRoles is what this package needs from GitHub: the core client and one role
 // per optional capability. resolveGitHubRoles asks the client once which
 // capabilities it has; no other code may ask it again (see
 // github_role_guard_test.go).
@@ -99,8 +99,8 @@ func resolveGitHubRoles(client github.Client) githubRoles {
 	}
 }
 
-// missingGitHubRole is the no-op of every role: what a Run gets from a client
-// without the capability.
+// missingGitHubRole is the no-op of every role: what the callers get from a
+// client without the capability.
 type missingGitHubRole struct{ client github.Client }
 
 // errMissingGitHubRole is the answer of a no-op whose caller should have asked

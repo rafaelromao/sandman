@@ -1615,7 +1615,7 @@ func TestRunPromptOnly_PreservesStartedWorktreeWhenManifestWriteFails(t *testing
 	layout := paths.NewLayout(&config.Config{}, workDir)
 	layout.BatchesDir = batchPath
 	o := NewOrchestrator(
-		&fakeGitHubClient{IssueErr: errors.New("prompt-only must not fetch issues")},
+		&fakeGitHubClient{IssueErr: errors.New("prompt-only must not fetch issues"), FindPRErr: errors.New("prompt-only must not fetch issues")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", Git: config.GitConfig{BaseBranch: "main"}}},
 		nil,
@@ -4235,7 +4235,7 @@ func TestRunBatch_MixedContinuePropagatesPerIssueModeMap(t *testing.T) {
 }
 
 func TestRunBatch_FetchError(t *testing.T) {
-	client := &fakeGitHubClient{IssueErr: errors.New("github api error")}
+	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
@@ -4246,7 +4246,7 @@ func TestRunBatch_FetchError(t *testing.T) {
 
 func TestRunBatch_LifecycleErrorsPrintedToStderr(t *testing.T) {
 	var buf bytes.Buffer
-	client := &fakeGitHubClient{IssueErr: errors.New("github api error")}
+	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithErrorLog(&buf),
 	)
@@ -4277,7 +4277,7 @@ func TestRunBatch_EmitsTerminalEventOnFetchIssueFailure(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("github api error")}
+	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithErrorLog(io.Discard),
@@ -5915,7 +5915,7 @@ func TestRunBatch_LogsPromptOnlyTemplateSource(t *testing.T) {
 		t.Fatalf("write template: %v", err)
 	}
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	tracker := &baseBranchSyncTracker{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
@@ -5970,7 +5970,7 @@ func TestRunBatch_LogsPromptOnlyTemplateSource(t *testing.T) {
 }
 
 func TestRunBatch_PromptOnlyBaseBranchSyncFailureReturnsError(t *testing.T) {
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
@@ -5993,7 +5993,7 @@ func TestRunBatch_PromptOnlyRunSkipsIssueLookupAndUsesNullIssue(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	var sawIssueNil bool
 	var sawBranch string
@@ -6042,7 +6042,7 @@ func TestRunBatch_PortalHiddenPromptOnlyPersistsVisibilityMarker(t *testing.T) {
 
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(
-		&fakeGitHubClient{IssueErr: errors.New("fetch should not run")},
+		&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
 			Agent:          "test-agent",
@@ -6099,7 +6099,7 @@ func TestRunBatch_PromptOnlyReviewRunEmitsReviewTag(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	sb := &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-17-1")}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
@@ -6204,7 +6204,7 @@ func newQualityRulesPromptOnlyOrchestrator(t *testing.T, worktreeBase string, ru
 		opts = append(opts, WithErrorLog(errLog))
 	}
 	return NewOrchestrator(
-		&fakeGitHubClient{IssueErr: errors.New("fetch should not run")},
+		&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
 			Agent:       "test-agent",
@@ -6367,7 +6367,7 @@ func TestRunBatch_PromptOnlyReviewRunResultCarriesReviewIdentity(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-17-1")}}),
@@ -6437,7 +6437,7 @@ func TestRunBatch_ReviewRunFolderHonorsReqRunDir(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	agentRunCh := make(chan *AgentRun, 1)
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
@@ -6503,7 +6503,7 @@ func TestRunBatch_ReviewRunFolderMatchesLegacyBatchDirFormula(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	agentRunCh := make(chan *AgentRun, 1)
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
@@ -6590,7 +6590,7 @@ func TestRunBatch_PromptOnlyBatchDirRunDir(t *testing.T) {
 
 			spyLog := &spyEventLog{}
 			agentRunCh := make(chan *AgentRun, 1)
-			o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+			o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 				Agent:       "test-agent",
 				Sandbox:     "worktree",
 				WorktreeDir: ".sandman/worktrees",
@@ -6664,7 +6664,7 @@ func TestRunBatch_PromptOnlyReviewRunWithEmptyFocus(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-3-1")}}),
@@ -6703,7 +6703,7 @@ func TestRunBatch_PromptOnlyImplementationRunOmitsReviewKey(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run")}
+	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "p-1")}}),

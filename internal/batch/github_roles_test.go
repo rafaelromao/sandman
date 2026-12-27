@@ -43,18 +43,19 @@ func resolvedRoles(t *testing.T, roles githubRoles) map[string]reflect.Type {
 		if name == "client" {
 			continue
 		}
-		if field.Kind() == reflect.Struct {
-			missing := field.FieldByName("role").Elem().Type() == reflect.TypeFor[missingGitHubRole]()
-			if supported := field.FieldByName("supported").Bool(); supported == missing {
-				t.Errorf("role %s: supported = %t behind %s", name, supported, field.FieldByName("role").Elem().Type())
-			}
-			field = field.FieldByName("role")
+		supported, optional := false, field.Kind() == reflect.Struct
+		if optional {
+			supported, field = field.FieldByName("supported").Bool(), field.FieldByName("role")
 		}
 		if field.IsNil() {
 			t.Errorf("role %s is nil", name)
 			continue
 		}
-		resolved[name] = field.Elem().Type()
+		behind := field.Elem().Type()
+		if missing := behind == reflect.TypeFor[missingGitHubRole](); optional && supported == missing {
+			t.Errorf("role %s: supported = %t behind %s", name, supported, behind)
+		}
+		resolved[name] = behind
 	}
 	if len(resolved) != 19 {
 		t.Errorf("resolved %d roles, want 19", len(resolved))

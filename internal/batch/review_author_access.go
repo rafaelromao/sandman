@@ -51,7 +51,7 @@ func newReviewAuthorAccess() *reviewAuthorAccess {
 // It also returns the permission, for diagnostics. An empty login and a client
 // that cannot report permissions never qualify. A failed lookup wraps
 // errReviewAuthorLookup and is not remembered, so the next poll asks again.
-func (a *reviewAuthorAccess) canWrite(ctx context.Context, permissions github.CollaboratorPermissionReader, runID, login string) (bool, string, error) {
+func (a *reviewAuthorAccess) canWrite(ctx context.Context, reader github.CollaboratorPermissionReader, runID, login string) (bool, string, error) {
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return false, "unknown", nil
@@ -61,7 +61,7 @@ func (a *reviewAuthorAccess) canWrite(ctx context.Context, permissions github.Co
 	permission, known := a.permissions[key]
 	a.mu.Unlock()
 	if !known {
-		looked, err := permissions.CollaboratorPermission(ctx, login)
+		looked, err := reader.CollaboratorPermission(ctx, login)
 		if err != nil {
 			return false, "", fmt.Errorf("%w: %w", errReviewAuthorLookup, err)
 		}

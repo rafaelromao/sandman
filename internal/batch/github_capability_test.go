@@ -18,8 +18,9 @@ import (
 
 // These tests pin what each part of a batch does when the GitHub client lacks
 // an optional capability. Two callers of one capability may degrade
-// differently, and each result is on purpose. Every test also runs with the
-// capability, to show that it reaches the decision it pins.
+// differently, and each result is on purpose. Most tests also run with the
+// capability, to show that they reach the decision they pin; the others pin
+// what happens before the capability is asked for, or without any client.
 
 var capabilityNow = time.Unix(10_000, 0).UTC()
 
@@ -346,7 +347,7 @@ func unlinkedShortagePR() *github.PR {
 	return pr
 }
 
-func observeForAttempt(observer *lifecycleObserver, t *testing.T, pr *github.PR) managedCILifecycleObservation {
+func observeForAttempt(t *testing.T, observer *lifecycleObserver, pr *github.PR) managedCILifecycleObservation {
 	t.Helper()
 	return observer.observeManagedCIFailureForAttempt(t.Context(), pr, "current-sha", "owner/repo", shortageRunID, gateTestBranch, "current-sha")
 }
@@ -377,7 +378,7 @@ func TestMissingCapability_PullRequestIdentityIsUnknownNotFailed(t *testing.T) {
 			observer.shortageAnchor = capabilityAnchor()
 			pr := unlinkedShortagePR()
 			pr.BaseRefOid = ""
-			got := observeForAttempt(observer, t, pr)
+			got := observeForAttempt(t, observer, pr)
 			if got.Failure.Unknown != test.unknown || got.Failure.ReadFailed != test.readFailed ||
 				got.PR.BaseRefOid != test.base || (got.Error != nil) != test.unknown {
 				t.Fatalf("observation = %+v (base %q, error %v)", got.Failure, got.PR.BaseRefOid, got.Error)
@@ -397,14 +398,14 @@ func TestMissingCapability_ReplacementLookupIsSkipped(t *testing.T) {
 
 	observer := capabilityObserver(t, core, &spyEventLog{})
 	observer.shortageAnchor = capabilityAnchor()
-	got := observeForAttempt(observer, t, unlinkedShortagePR())
+	got := observeForAttempt(t, observer, unlinkedShortagePR())
 	if want := (managedCIFailureObservation{Repository: "owner/repo"}); !reflect.DeepEqual(got.Failure, want) || got.Error != nil {
 		t.Errorf("without = %+v, %v, want an unchanged observation", got.Failure, got.Error)
 	}
 
 	observer = capabilityObserver(t, with, &spyEventLog{})
 	observer.shortageAnchor = capabilityAnchor()
-	if got := observeForAttempt(observer, t, unlinkedShortagePR()); got.Failure.Replacement == nil || *got.Failure.Replacement != replacement {
+	if got := observeForAttempt(t, observer, unlinkedShortagePR()); got.Failure.Replacement == nil || *got.Failure.Replacement != replacement {
 		t.Errorf("with = %+v, want the replacement", got.Failure)
 	}
 }
@@ -456,7 +457,7 @@ func TestMissingCapability_ExecutionJobsLeaveTheSourceFailure(t *testing.T) {
 			observer.shortageAnchor = capabilityAnchor()
 			retained := ciShortageExecutionFrom(replacement)
 			observer.shortageAnchor.Replacement = &retained
-			got := observeForAttempt(observer, t, shortagePR())
+			got := observeForAttempt(t, observer, shortagePR())
 			if got.Failure.IndependentFailure != test.independent || got.Failure.ReadFailed != test.failed || (got.Error != nil) != test.failed {
 				t.Fatalf("observation = %+v (error %v), want independent %t, failed %t", got.Failure, got.Error, test.independent, test.failed)
 			}
@@ -715,7 +716,7 @@ func TestMissingCapability_ShortageRerunLeavesTheOrdinaryVerdict(t *testing.T) {
 	// The same holds when that history cannot be read back: only a client that
 	// can rerun needs it, so only that client reports it.
 	broken := events.Event{
-		Type: events.TypeCIShortageWindowOpened, Timestamp: capabilityNow.Add(-time.Minute), RunID: shortageRunID, Issue: 42,
+		Type: "ci.shortage_recovery.window_opened", Timestamp: capabilityNow.Add(-time.Minute), RunID: shortageRunID, Issue: 42,
 		Payload: map[string]any{"branch": gateTestBranch, ciShortageRecoveryKey: "damaged"},
 	}
 	if got := observe(without, newLog(broken)); !reflect.DeepEqual(got, ordinary) {
@@ -740,7 +741,7 @@ func TestMissingCapability_ShortageRerunLeavesTheOrdinaryVerdict(t *testing.T) {
 	// The pull request observation reads the history once more for the head it
 	// found. Without the rerun it takes no anchor from it and reports no damage.
 	opened := events.Event{
-		Type: events.TypeCIShortageWindowOpened, Timestamp: capabilityNow.Add(-time.Minute), RunID: shortageRunID, Issue: 42,
+		Type: "ci.shortage_recovery.window_opened", Timestamp: capabilityNow.Add(-time.Minute), RunID: shortageRunID, Issue: 42,
 		Payload: map[string]any{"branch": gateTestBranch, ciShortageRecoveryKey: waiting.payload()},
 	}
 	for _, test := range []struct {
@@ -881,7 +882,7 @@ func TestMissingCapability_CIRerun(t *testing.T) {
 		log := &spyEventLog{}
 		observer, state := capabilityObserver(t, core, log), recovery
 		verdict, handled := observer.observeCIRecovery(t.Context(), request, &state, evidence)
-		if recorded := log.snapshot(); len(recorded) != 1 || recorded[0].Type != events.TypeCIRecoveryStatusCheck {
+		if recorded := log.snapshot(); len(recorded) != 1 || recorded[0].Type != "ci.recovery.status_check" {
 			t.Errorf("without: recorded %+v, want the status check that precedes the question", recorded)
 		}
 		if handled || !reflect.DeepEqual(verdict, lifecycleVerdict{}) || observer.ciRecoveryPR == nil || observer.ciRecoveryPR.Number != 17 || repoReads != 0 {
@@ -913,7 +914,7 @@ func TestMissingCapability_CIRerun(t *testing.T) {
 			if !ok || next.LastRerunOutcome != want || next.MutationIntent == nil || !next.Window.NextAttempt.Equal(capabilityNow.Add(ciRecoveryInterval)) {
 				t.Errorf("recovery = %+v (%t), want outcome %s one interval later", next, ok, want)
 			}
-			if recorded := log.snapshot(); len(recorded) != 1 || recorded[0].Type != events.TypeCIRecoveryStatusCheck {
+			if recorded := log.snapshot(); len(recorded) != 1 || recorded[0].Type != "ci.recovery.status_check" {
 				t.Errorf("%s: recorded %+v, want the status check that precedes the question", want, recorded)
 			}
 		}

@@ -38,7 +38,7 @@ func TestResolvedBranchIsFrozenIntoRunSpec(t *testing.T) {
 func TestResolveRunBranchesStopsOnExplicitCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	orchestrator := &Orchestrator{githubClient: &fakeGitHubClient{IssueErr: errors.New("must not fetch after cancellation")}}
+	orchestrator := &Orchestrator{githubClient: &fakeGitHubClient{IssueErr: errors.New("must not fetch after cancellation"), FindPRErr: errors.New("must not fetch after cancellation")}}
 
 	_, err := orchestrator.resolveRunBranches(ctx, Request{Issues: []int{42}}, "main")
 	if !errors.Is(err, context.Canceled) {

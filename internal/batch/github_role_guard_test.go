@@ -23,15 +23,15 @@ const (
 	githubRoleResolver = "githubRole"
 )
 
-// githubResolverCallers are the functions that may use each resolver. The
+// githubResolverCallers are the functions that may use each resolver, a method
+// with the type of its receiver. The
 // roles are resolved where a client enters the package, not where they are
 // used, so add a constructor here and never a call site.
-// RepositoryDefaultBranch is no constructor, but its callers in other packages
-// hold only a client.
+// RepositoryDefaultBranch is no constructor, but it takes a client.
 var githubResolverCallers = map[string][]string{
 	githubRoleResolver: {"resolveGitHubRoles"},
 	"resolveGitHubRoles": {
-		"newRunExecutorWith", "NewSatisfactionEvidence", "NewSpecificationResolver", "RepositoryDefaultBranch",
+		"Orchestrator.newRunExecutorWith", "NewSatisfactionEvidence", "NewSpecificationResolver", "RepositoryDefaultBranch",
 	},
 }
 
@@ -113,9 +113,15 @@ func RepositoryDefaultBranch(client github.Client) { _, _ = resolveGitHubRoles(c
 		{"direct call of the resolver", `func f(s *session) { _, _ = githubRole[github.IssueLabeler](s.deps.client) }`, 1},
 		{"resolver as a value", `var ask = githubRole[github.IssueLabeler]`, 1},
 		{"roles resolved at a call site", `func f(s *session) { _, _ = resolveGitHubRoles(s.deps.client) }`, 1},
+		{"operand from another package", `func f(ctx context.Context) { _, _ = ctx.Value("client").(github.IssueLabeler) }`, 1},
+		{"operand of unknown type and local target", `func f(ctx context.Context) { type local interface{ lookup }; _, _ = ctx.Value("client").(local) }`, 1},
+		{"type switch on a value from another package", `func f(ctx context.Context) { switch ctx.Value("client").(type) { case labeler: } }`, 1},
+		{"type parameter in a type switch", `func f[T any](c any) { switch c.(type) { case T: } }`, 1},
+		{"method named like a caller of the resolver", `func (s *session) RepositoryDefaultBranch() { _, _ = resolveGitHubRoles(s.deps.client) }`, 1},
 		{"two in one function", `func f(s *session) { _, _ = s.deps.client.(lookup); _, _ = s.deps.client.(labeler) }`, 2},
 
 		{"other interface", `func f(p any) { _, _ = p.(observer) }`, 0},
+		{"other interface on a value from another package", `func f(ctx context.Context) { _, _ = ctx.Value("p").(observer) }`, 0},
 		{"error detail", `func f(err error) { _, _ = err.(interface{ Timeout() bool }); _, _ = err.(*github.RateLimitError) }`, 0},
 		{"plain value", `func f(v any) { switch v.(type) { case string, []any, map[string]any: } }`, 0},
 	} {
@@ -140,9 +146,10 @@ func RepositoryDefaultBranch(client github.Client) { _, _ = resolveGitHubRoles(c
 // resolver.
 //
 // Only internal/github is type-checked from source. Every other import is an
-// empty package, so the check reports errors, which are ignored: a type from
-// such a package is never a GitHub client. Files of every platform are read
-// together, so build tags hide nothing.
+// empty package, so the check reports errors, which are ignored: a value from
+// such a package has no known type, and the target of an assertion on it is
+// checked on its own. Files of every platform are read together, so build tags
+// hide nothing.
 func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (found []string, resolverFound bool) {
 	t.Helper()
 	githubPackage := checkPackage(fset, githubPackagePath, parseProductionFiles(t, fset, filepath.Join("..", "github")), nil, nil)
@@ -156,17 +163,26 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 	}
 
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
-	checkPackage(fset, batchPackagePath, files, githubPackage, info)
+	batchPackage := checkPackage(fset, batchPackagePath, files, githubPackage, info)
 	asksGitHub := func(expr ast.Expr) bool {
 		checked, ok := info.Types[expr]
 		return ok && isGitHubClientType(checked.Type, methods)
+	}
+	// A type parameter can stand for a capability, so it counts as one.
+	targetsGitHub := func(target ast.Expr) bool {
+		if _, checked := info.Types[target]; !checked {
+			// The checker skips the target when the operand has no known type.
+			_ = types.CheckExpr(fset, batchPackage, target.Pos(), target, info)
+		}
+		_, generic := typeOf(info, target).(*types.TypeParam)
+		return generic || asksGitHub(target)
 	}
 	for _, file := range files {
 		for _, decl := range file.Decls {
 			caller := ""
 			if fn, ok := decl.(*ast.FuncDecl); ok {
-				caller = fn.Name.Name
-				if fn.Recv == nil && caller == githubRoleResolver {
+				caller = funcName(fn)
+				if caller == githubRoleResolver {
 					resolverFound = true
 					continue
 				}
@@ -183,14 +199,13 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 					}
 				case *ast.TypeAssertExpr:
 					// A type switch has no Type here; its cases are below.
-					_, generic := typeOf(info, node.Type).(*types.TypeParam)
-					if asksGitHub(withoutConversions(info, node.X)) || node.Type != nil && (generic || asksGitHub(node.Type)) {
+					if asksGitHub(withoutConversions(info, node.X)) || node.Type != nil && targetsGitHub(node.Type) {
 						found = append(found, fset.Position(node.Pos()).String())
 					}
 				case *ast.TypeSwitchStmt:
 					for _, clause := range node.Body.List {
 						for _, target := range clause.(*ast.CaseClause).List {
-							if asksGitHub(target) {
+							if targetsGitHub(target) {
 								found = append(found, fset.Position(target.Pos()).String())
 							}
 						}
@@ -203,10 +218,19 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 	return found, resolverFound
 }
 
-func typeOf(info *types.Info, expr ast.Expr) types.Type {
-	if expr == nil {
-		return nil
+// funcName returns the name of a function, or "Receiver.Name" of a method.
+func funcName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil {
+		return fn.Name.Name
 	}
+	receiver := fn.Recv.List[0].Type
+	if pointer, ok := receiver.(*ast.StarExpr); ok {
+		receiver = pointer.X
+	}
+	return types.ExprString(receiver) + "." + fn.Name.Name
+}
+
+func typeOf(info *types.Info, expr ast.Expr) types.Type {
 	return types.Unalias(info.Types[expr].Type)
 }
 

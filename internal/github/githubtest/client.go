@@ -50,7 +50,8 @@ type Client struct {
 	PermissionErr error
 
 	// OnFindPRByBranch runs before each FindPRByBranch answer, so a test can
-	// count the lookups or change the fixtures between two of them.
+	// count the lookups or change the fixtures between two of them. The client
+	// holds no lock while it runs: if lookups can overlap, it must lock itself.
 	OnFindPRByBranch func()
 
 	// Each hook replaces the answer of its method. A call that has a field
