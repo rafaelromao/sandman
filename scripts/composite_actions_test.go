@@ -347,3 +347,111 @@ func TestOpenCodeInstallUsesTheReleasePin(t *testing.T) {
 		})
 	}
 }
+
+// podmanSetup runs one phase of the Podman setup with stubs for the host tools
+// and returns the commands they received.
+func podmanSetup(t *testing.T, dir, phase, runtime string) (string, error) {
+	t.Helper()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubs := map[string]string{"sudo": "#!/bin/sh\necho \"sudo $*\" >> \"$TOOL_LOG\"\nif [ \"$1\" = tee ]; then /bin/cat >> \"$TOOL_LOG\"; fi\n"}
+	if runtime != "" {
+		stubs["podman"] = "#!/bin/sh\necho \"podman $*\" >> \"$TOOL_LOG\"\nif [ \"$1\" = info ]; then echo " + runtime + "; fi\n"
+	}
+	for name, stub := range stubs {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(dir, "tools.log")
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Only the stubs: a Podman of the host must not answer.
+	output, err := runCIScript(t, dir, []string{
+		"PATH=" + bin,
+		"TOOL_LOG=" + log,
+		"RUNNER_TEMP=" + dir,
+		"GITHUB_ENV=" + filepath.Join(dir, "env"),
+	}, "setup_podman.sh", phase)
+	if err != nil {
+		t.Logf("%s: %v\n%s", phase, err, output)
+	}
+	return readFileText(t, log), err
+}
+
+func TestPodmanSetupSelectsRuncAndProvesAContainer(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := podmanSetup(t, dir, "configure", ""); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "containers.conf")
+	if got, want := readFileText(t, filepath.Join(dir, "env")), "CONTAINERS_CONF="+config+"\n"; got != want {
+		t.Errorf("job environment = %q, want %q", got, want)
+	}
+	if got, want := readFileText(t, config), "[engine]\nruntime = \"runc\"\n"; got != want {
+		t.Errorf("containers.conf = %q, want %q", got, want)
+	}
+
+	commands, err := podmanSetup(t, t.TempDir(), "validate", "runc")
+	if err != nil || !strings.HasSuffix(commands, "podman run --rm alpine true\n") {
+		t.Errorf("validation must start a container: %v\n%s", err, commands)
+	}
+	commands, err = podmanSetup(t, t.TempDir(), "validate", "crun")
+	if err == nil || strings.Contains(commands, "podman run") {
+		t.Errorf("validation must reject another runtime before it starts a container: %v\n%s", err, commands)
+	}
+}
+
+func TestPodmanSetupInstallsOnlyWhatTheRunnerLacks(t *testing.T) {
+	commands, err := podmanSetup(t, t.TempDir(), "install", "runc")
+	if err != nil || commands != "podman --version\n" {
+		t.Errorf("an installed Podman must be kept: %v\n%s", err, commands)
+	}
+	commands, err = podmanSetup(t, t.TempDir(), "install", "")
+	if err != nil || !strings.HasPrefix(commands, "sudo env DEBIAN_FRONTEND=noninteractive timeout --signal=TERM --kill-after=30s 3m bash -e -c") ||
+		!strings.Contains(commands, "install -y --no-install-recommends podman") {
+		t.Errorf("a missing Podman must be installed within the time limit: %v\n%s", err, commands)
+	}
+}
+
+func TestPodmanSetupMirrorsOnlyLibraryImages(t *testing.T) {
+	commands, err := podmanSetup(t, t.TempDir(), "mirror", "")
+	const want = "sudo mkdir -p /etc/containers/registries.conf.d\n" +
+		"sudo tee /etc/containers/registries.conf.d/90-library-mirror.conf\n" +
+		"[[registry]]\nlocation = \"docker.io/library\"\n" +
+		"[[registry.mirror]]\nlocation = \"mirror.gcr.io/library\"\n"
+	if err != nil || commands != want {
+		t.Errorf("mirror commands = %v\n%s\nwant\n%s", err, commands, want)
+	}
+	for path, mirrored := range map[string]bool{"go.yml": true, "release-regression-tier.yml": false} {
+		source := readRepositoryFile(t, "../.github/workflows/"+path)
+		if got := strings.Contains(source, `library-mirror: "true"`); got != mirrored {
+			t.Errorf("%s uses the library mirror = %t, want %t", path, got, mirrored)
+		}
+	}
+}
+
+// The release report keeps the outcome of each phase. When the action did not
+// run, it has no outputs, and its own outcome (skipped) stands for all phases.
+func TestReleaseEvidenceRecordsEachPodmanPhase(t *testing.T) {
+	action := readRepositoryFile(t, localActionsDir+"/setup-podman/action.yml")
+	tier := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	for phase, evidence := range map[string]struct{ output, command string }{
+		"podman":    {"install", "install"},
+		"runtime":   {"runtime", "configure"},
+		"container": {"container", "validate"},
+	} {
+		if required := `"` + phase + `":"${{ steps.podman.outputs.` + evidence.output + ` || steps.podman.outcome }}"`; !strings.Contains(tier, required) {
+			t.Errorf("release evidence missing %s", required)
+		}
+		if required := "value: ${{ steps." + evidence.output + ".outcome }}\n"; !strings.Contains(action, required) {
+			t.Errorf("setup-podman missing %q", required)
+		}
+		if required := "id: " + evidence.output + "\n      shell: bash\n      run: bash scripts/setup_podman.sh " + evidence.command + "\n"; !strings.Contains(action, required) {
+			t.Errorf("setup-podman missing %q", required)
+		}
+	}
+}

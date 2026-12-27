@@ -322,7 +322,7 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 		}
 	}
 
-	linux := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml") + readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	linux := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml")+readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml"))
 	for _, required := range []string{
 		`SANDMAN_FULL_REGRESSION: "1"`,
 		"tier: unit", "tier: smoke", "tier: integration", "tier: scripted", "tier: scripted-host",
@@ -472,6 +472,7 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	if strings.Contains(workflow, "-tags smoke") || strings.Contains(workflow, "-tags e2e") {
 		t.Fatal("regular CI must not select broader smoke/e2e suites")
 	}
+	workflow = withLocalActions(t, workflow)
 	for _, required := range []string{
 		`export CONTAINERS_CONF="$RUNNER_TEMP/containers.conf"`,
 		`echo "CONTAINERS_CONF=$CONTAINERS_CONF" >> "$GITHUB_ENV"`,
@@ -517,9 +518,10 @@ func TestPodmanInstallIsBoundedAcrossLinuxWorkflows(t *testing.T) {
 		"../.github/workflows/go.yml",
 		"../.github/workflows/release-regression-tier.yml",
 	} {
-		workflow := readRepositoryFile(t, workflowPath)
+		// Only the calling step can bound an action, so its limit covers the whole setup.
+		workflow := withLocalActions(t, readRepositoryFile(t, workflowPath))
 		for _, required := range []string{
-			"timeout-minutes: 5",
+			"        timeout-minutes: 5\n        uses: ./.github/actions/setup-podman\n",
 			"if command -v podman >/dev/null 2>&1; then",
 			"sudo env DEBIAN_FRONTEND=noninteractive timeout --signal=TERM --kill-after=30s 3m bash -e -c '",
 			"apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update",
