@@ -432,7 +432,7 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 }
 
 func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/go.yml")
+	workflow := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/go.yml"))
 	for _, required := range []string{
 		`SANDMAN_TEST_PROVIDERS: ""`,
 		`SANDMAN_RUN_SMOKE_E2E: "0"`,
@@ -472,7 +472,6 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	if strings.Contains(workflow, "-tags smoke") || strings.Contains(workflow, "-tags e2e") {
 		t.Fatal("regular CI must not select broader smoke/e2e suites")
 	}
-	workflow = withLocalActions(t, workflow)
 	for _, required := range []string{
 		`export CONTAINERS_CONF="$RUNNER_TEMP/containers.conf"`,
 		`echo "CONTAINERS_CONF=$CONTAINERS_CONF" >> "$GITHUB_ENV"`,
@@ -812,8 +811,9 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 		}
 	}
 	for job, command := range map[string]string{"static-analysis": "make fmt-check vet staticcheck", "contracts": "make contracts", "portal-continuity-browser": "make test-browser", "build-linux": "make build-check test-ci"} {
-		block := withLocalActions(t, extractCIJob(t, ci, job))
-		for _, required := range []string{command, "bash scripts/ci_report.sh", "if: ${{ always() }}", "uses: actions/upload-artifact@", "path: reports/"} {
+		// TestValidationJobsPublishTheirReports covers the upload.
+		block := extractCIJob(t, ci, job)
+		for _, required := range []string{command, "bash scripts/ci_report.sh"} {
 			if !strings.Contains(block, required) {
 				t.Errorf("%s missing %q", job, required)
 			}
@@ -919,7 +919,7 @@ func TestSecurityWorkflowContract(t *testing.T) {
 	}
 	external := regexp.MustCompile(`uses: ([^\s]+)`)
 	pinned := regexp.MustCompile(`^[\w/-]+@[a-f0-9]{40}$`)
-	// Contracts read local actions only where automationFiles looks for them.
+	// Local actions sit one level below .github/actions, where contracts and Dependabot look for them.
 	local := regexp.MustCompile(`^\./\.github/(?:workflows/[\w-]+\.yml|actions/[\w-]+)$`)
 	for _, path := range automationFiles(t) {
 		data, err := os.ReadFile(path)

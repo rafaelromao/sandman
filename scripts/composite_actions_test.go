@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -18,7 +17,7 @@ import (
 const localActionsDir = "../.github/actions"
 
 var (
-	localActionCall = regexp.MustCompile(`uses: \./(\.github/actions/[\w/-]+)`)
+	localActionCall = regexp.MustCompile(`uses: \./(\.github/actions/[\w-]+)`)
 	scriptCall      = regexp.MustCompile(`^bash (scripts/[\w-]+\.sh)(?: (?:[a-z-]+|"\$[A-Z_]+"))*$`)
 	inputReference  = regexp.MustCompile(`\binputs\.([\w-]+)`)
 )
@@ -39,13 +38,7 @@ func automationFiles(t *testing.T) []string {
 
 func actionFiles(t *testing.T) []string {
 	t.Helper()
-	var files []string
-	err := filepath.WalkDir(localActionsDir, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && (entry.Name() == "action.yml" || entry.Name() == "action.yaml") {
-			files = append(files, path)
-		}
-		return err
-	})
+	files, err := filepath.Glob(localActionsDir + "/*/action.y*ml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,8 +210,8 @@ func TestDependabotUpdatesEveryPinnedAction(t *testing.T) {
 	}
 }
 
-// runCIScript runs a script of this directory the way an action does, with its
-// output files and working directory in a temporary directory.
+// runCIScript runs a script of this directory with bash, as an action does, in
+// the working directory dir and with env added to the environment.
 func runCIScript(t *testing.T, dir string, env []string, script string, args ...string) (string, error) {
 	t.Helper()
 	path, err := filepath.Abs(script)
@@ -276,6 +269,27 @@ func TestInterruptedValidationLeavesASetupNote(t *testing.T) {
 }
 
 func TestValidationJobsPublishTheirReports(t *testing.T) {
+	action := readRepositoryFile(t, localActionsDir+"/publish-reports/action.yml")
+	for _, part := range []string{`
+      if: ${{ always() }}
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+        RESULT: ${{ inputs.result }}
+      run: bash scripts/interrupted_report.sh "$CHECK" "$RESULT"
+`, `
+      if: ${{ always() }}
+      uses: actions/upload-artifact@`, `
+      with:
+        name: ${{ inputs.check }}-${{ runner.os }}
+        path: reports/
+        if-no-files-found: warn
+`} {
+		if !strings.Contains(action, part) {
+			t.Errorf("publish-reports missing\n%s", part)
+		}
+	}
+
 	workflows := map[string]string{"build-macos": nativeWorkflowPath}
 	for job, check := range map[string]string{
 		"build-linux":               "race-linux",
@@ -426,10 +440,21 @@ func TestPodmanSetupMirrorsOnlyLibraryImages(t *testing.T) {
 	if err != nil || commands != want {
 		t.Errorf("mirror commands = %v\n%s\nwant\n%s", err, commands, want)
 	}
-	for path, mirrored := range map[string]bool{"go.yml": true, "release-regression-tier.yml": false} {
+}
+
+func TestOnlyRegularCIUsesTheLibraryMirror(t *testing.T) {
+	const step = `
+      if: ${{ inputs.library-mirror == 'true' }}
+      shell: bash
+      run: bash scripts/setup_podman.sh mirror
+`
+	if action := readRepositoryFile(t, localActionsDir+"/setup-podman/action.yml"); strings.Count(action, "setup_podman.sh mirror") != 1 || !strings.Contains(action, step) {
+		t.Errorf("setup-podman must configure the mirror only on request:\n%s", step)
+	}
+	for path, input := range map[string]string{"go.yml": `library-mirror: "true"` + "\n", "release-regression-tier.yml": ""} {
 		source := readRepositoryFile(t, "../.github/workflows/"+path)
-		if got := strings.Contains(source, `library-mirror: "true"`); got != mirrored {
-			t.Errorf("%s uses the library mirror = %t, want %t", path, got, mirrored)
+		if strings.Count(source, "library-mirror:") != strings.Count(input, "library-mirror:") || !strings.Contains(source, input) {
+			t.Errorf("%s must pass %q to setup-podman", path, input)
 		}
 	}
 }

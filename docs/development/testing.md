@@ -236,7 +236,7 @@ Release Please branch updates add two release-validation workflows:
 - `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. Only the review smoke uses provider credentials on trusted release refs.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
-The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in each matrix entry's expanded job), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
+The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in the expanded matrix jobs taken together), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
 
@@ -324,9 +324,9 @@ publish `native-<platform>-<sha>` reports for all four published platforms.
 `Native Compatibility gate` requires a successful native matrix and those four
 reports, each passing for the tested SHA. The release reads one result for the
 whole workflow, and after a partial rerun GitHub may compute a matrix result from
-the rerun platforms alone. One case stays open: a platform that passed, then failed
-before its upload in a rerun of all jobs, keeps its earlier report for the same SHA.
-Rerun all failed jobs together instead of a single platform.
+the rerun platforms alone. One case stays open: a platform passes, fails before its
+upload in a rerun of all jobs, and is then left out of a partial rerun, so that its
+first report still counts. Rerun all failed jobs together instead of a single platform.
 
 To reproduce one tier after provisioning prerequisites, use:
 
@@ -869,11 +869,11 @@ Packaging retains `dist/` and points to GoReleaser diagnostics. Snapshot and rel
 both use Go from `go.mod` and GoReleaser `v2.10.1` for four-platform archives.
 
 Steps that several jobs share are composite actions in `.github/actions/`. Actionlint
-checks how a workflow calls such an action, but not the steps inside it. An action
-therefore runs only `scripts/*.sh` files, which `make workflow-check` passes to
-ShellCheck, and `go test ./scripts` rejects anything else. A contract test that reads
-workflows must also see the steps that moved into an action: use `automationFiles` or
-`withLocalActions` in `scripts/composite_actions_test.go`.
+checks how a workflow calls such an action, but not the steps inside it. The shell
+steps of an action therefore only run `scripts/*.sh` files, which `make workflow-check`
+passes to ShellCheck, and `go test ./scripts` rejects any other shell command. A
+contract test that reads workflows must also see the steps inside the actions they
+call: use `automationFiles` or `withLocalActions` in `scripts/composite_actions_test.go`.
 
 Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser have
 15-minute limits, packaging 20, and aggregate 2. Measure the first PR's elapsed

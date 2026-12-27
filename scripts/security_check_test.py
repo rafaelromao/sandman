@@ -353,7 +353,7 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
 
     def test_ci_never_reaches_the_diagnostic(self):
         workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
-        actions = sorted((ROOT / ".github/actions").rglob("action.yml"))
+        actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
         self.assertTrue(workflows)
         self.assertTrue(actions)
         for definition in workflows + actions:

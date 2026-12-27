@@ -4,7 +4,7 @@ description: >-
   pins. It needs Node.js.
 outputs:
   version:
-    description: The installed version.
+    description: The pinned version that npm was asked to install.
     value: ${{ steps.install.outputs.version }}
 runs:
   using: composite
