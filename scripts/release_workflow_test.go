@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/scaffold"
+	"gopkg.in/yaml.v3"
 )
 
 func TestReleaseConfigUsesAutomaticRCVersioningAfterRC1(t *testing.T) {
@@ -1127,6 +1129,52 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 	if !strings.Contains(extractCIJob(t, release, "regression"), "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}") ||
 		strings.Count(release, "secrets.OPENCODE_API_KEY") != 1 {
 		t.Error("publication must forward only the OpenCode secret to its regression job")
+	}
+}
+
+func TestPRReleaseValidationIgnoresUnrelatedLabels(t *testing.T) {
+	source := readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml")
+	var workflow struct {
+		On map[string]struct {
+			Types []string `yaml:"types"`
+		} `yaml:"on"`
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			If   string `yaml:"if"`
+			Uses string `yaml:"uses"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	types := workflow.On["pull_request"].Types
+	slices.Sort(types)
+	if len(workflow.On) != 1 || !slices.Equal(types, []string{"labeled", "reopened", "synchronize"}) {
+		t.Errorf("unexpected PR release validation triggers: %v", workflow.On)
+	}
+	job := workflow.Jobs["regression"]
+	if job.Uses != "./.github/workflows/full-regression-linux.yml" {
+		t.Errorf("unexpected regression workflow: %q", job.Uses)
+	}
+	const relevantEvent = "(github.event.action != 'labeled' || github.event.label.name == 'release-validation')"
+	const condition = "github.event.pull_request.head.repo.full_name == github.repository && " +
+		"contains(github.event.pull_request.labels.*.name, 'release-validation') && " + relevantEvent
+	if got := strings.Join(strings.Fields(job.If), " "); got != condition {
+		t.Errorf("regression condition = %q, want %q", got, condition)
+	}
+
+	// After opt-out, synchronize and reopened still cancel a stale regression.
+	// Only unrelated labels must leave both running and pending work alone.
+	const group = "pr-release-validation-${{ " + relevantEvent +
+		" && github.event.pull_request.number || format('ignored-{0}', github.run_id) }}"
+	if got := strings.Join(strings.Fields(workflow.Concurrency.Group), " "); got != group {
+		t.Errorf("workflow concurrency group = %q, want %q", got, group)
+	}
+	if !workflow.Concurrency.CancelInProgress {
+		t.Error("PR release validation must cancel superseded runs")
 	}
 }
 
