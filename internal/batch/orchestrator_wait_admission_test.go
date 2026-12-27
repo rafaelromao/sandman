@@ -45,8 +45,8 @@ func runIdleGateCase(t *testing.T, mode IssueMode, prevRunID string, pr *github.
 		{IssueNumber: 42, Status: "success", Branch: gateTestBranch},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs:    map[string]*github.PR{gateTestBranch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1

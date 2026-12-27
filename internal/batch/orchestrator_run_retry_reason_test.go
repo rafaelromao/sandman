@@ -92,8 +92,8 @@ func TestRunSingle_EmitsRunRetryWithAgentFailedReason(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: nil},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: nil},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -171,10 +171,10 @@ func TestRunSingle_EmitsRunRetryWithAgentStalledReason(t *testing.T) {
 	runFactory := &heartbeatDualRunnableFactory{first: stall, second: success}
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			heartbeatTestIssueNum: {Number: heartbeatTestIssueNum, Title: "Fix bug"},
 		},
-		prs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
+		PRs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
 	}
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")

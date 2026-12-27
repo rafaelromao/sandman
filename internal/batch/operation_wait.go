@@ -147,7 +147,7 @@ func (s *lifecycleObserver) retainedCIRerunEvidence(ctx context.Context, runID, 
 		return nil
 	}
 	if strings.TrimSpace(repository) == "" {
-		repository, err = s.deps.githubClient.RepoName(ctx)
+		repository, err = s.deps.github.client.RepoName(ctx)
 		if err != nil {
 			return nil
 		}

@@ -44,7 +44,7 @@ func newPassEnvHarness(t *testing.T, agent config.Agent, hostEnv map[string]stri
 		Git:    config.GitConfig{BaseBranch: "main"},
 		Agents: map[string]config.Agent{"claude": agent},
 	}
-	h.o = NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	h.o = NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: h.sb}),

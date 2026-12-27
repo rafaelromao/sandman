@@ -40,11 +40,10 @@ func StatusLabels() []StatusLabel {
 	return []StatusLabel{ImplementedLabel, NeedsAttentionLabel}
 }
 
-// IssueLabeler is the optional capability the runtime type-asserts to write
-// status labels (like IssueCommentPoster, it keeps every other Client fake
-// compiling; a client without it yields no labels). It can only add, remove
-// and create labels: it has no way to change a work item's open or closed
-// state, and labels are never read back as evidence.
+// IssueLabeler is the optional capability the runtime uses to write status
+// labels; a client without it yields no labels. It can only add, remove and
+// create labels: it has no way to change a work item's open or closed state,
+// and labels are never read back as evidence.
 type IssueLabeler interface {
 	// AddIssueLabel adds an existing label to an issue. Adding a label the
 	// issue already carries is a no-op.
@@ -140,6 +139,5 @@ func isLabelNotFound(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "http 404")
 }
 
-// Ensure CLIClient keeps the optional status-label capability the runtime
-// type-asserts against.
+// Ensure CLIClient keeps the optional status-label capability the runtime uses.
 var _ IssueLabeler = (*CLIClient)(nil)

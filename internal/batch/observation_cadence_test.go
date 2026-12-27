@@ -60,7 +60,7 @@ func TestReviewRegistration_RetainedLegacyPollPlanStaysValidAndHonoured(t *testi
 	triggeredAt := registeredAt.Add(-time.Minute)
 	client := &registrationGitHubClient{comments: []github.PRComment{{ID: "trigger-1001", Body: "/sandman review", CreatedAt: triggeredAt}}}
 	session := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir)},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir)},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		reviewRegistrationNow:  func() time.Time { return registeredAt },
 		reviewAttemptStartedAt: triggeredAt.Add(-time.Minute),
@@ -109,7 +109,7 @@ func TestRunExecutor_ForegroundLifecycleDefaultCadenceIsThirtySecondsFromFirstPo
 		return &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	}
 	client := &perRunGateSequenceClient{
-		fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		responses: []*github.PR{
 			pending(), // closing-reference guard
 			pending(), // initial lifecycle decision
@@ -220,8 +220,8 @@ func TestBatchObservation_DefaultCadenceWaitsThirtySecondsOnceBeforeResolution(t
 	t.Chdir(root)
 	initGitRepo(t, root)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs:    map[string]*github.PR{"42-parent": {Number: 42, State: "open", HeadRefName: "42-parent", HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs:    map[string]*github.PR{"42-parent": {Number: 42, State: "open", HeadRefName: "42-parent", HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}},
 	}}
 	log := &spyEventLog{}
 	var mu sync.Mutex
@@ -242,8 +242,8 @@ func TestBatchObservation_DefaultCadenceWaitsThirtySecondsOnceBeforeResolution(t
 			mu.Unlock()
 			// CI finishes and the pull request merges while the row waits.
 			client.mu.Lock()
-			client.issues[42] = &github.Issue{Number: 42, State: "closed"}
-			client.prs["42-parent"] = mergedPR("42-parent", "Closes #42")
+			client.Issues[42] = &github.Issue{Number: 42, State: "closed"}
+			client.PRs["42-parent"] = mergedPR("42-parent", "Closes #42")
 			client.mu.Unlock()
 			return ctx.Err()
 		},
@@ -291,8 +291,8 @@ func runCadenceCIScenario(t *testing.T, polls int, mutate func(poll int, client 
 	}
 	now := time.Date(2026, 11, 12, 11, 0, 0, 0, time.UTC)
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
-		prs:    map[string]*github.PR{"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "checks-1"}},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}},
+		PRs:    map[string]*github.PR{"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "checks-1"}},
 	}}
 	scenario := &cadenceCIScenario{log: &spyEventLog{}}
 	factory := &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
@@ -319,7 +319,9 @@ func runCadenceCIScenario(t *testing.T, polls int, mutate func(poll int, client 
 					mutate(poll, client)
 				}
 				if poll >= polls {
-					client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+					client.setPR("42-work", func(pr *github.PR) {
+						pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+					})
 				}
 				return ctx.Err()
 			},

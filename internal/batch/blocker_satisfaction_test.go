@@ -49,7 +49,7 @@ func (c *implementedLookupClient) FetchDefaultBranch(context.Context) (string, e
 
 func TestSatisfiedBlockers_ClosedBlockersNeedNoLookup(t *testing.T) {
 	client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{}}
-	satisfaction := newBlockerSatisfaction(client, explicitBaseBranch("main"))
+	satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, explicitBaseBranch("main"))
 
 	got, err := satisfaction.satisfied(context.Background(), map[int]string{1: "closed", 2: "CLOSED", 3: " Closed "})
 	if err != nil {
@@ -71,7 +71,7 @@ func TestSatisfiedBlockers_OpenBlockerIsSatisfiedOnlyWhenImplementedIntoTheBaseB
 			"feature/x": {8: 80},
 		},
 	}
-	satisfaction := newBlockerSatisfaction(client, explicitBaseBranch("main"))
+	satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, explicitBaseBranch("main"))
 
 	got, err := satisfaction.satisfied(context.Background(), map[int]string{
 		7:  "open",   // implemented into main
@@ -93,7 +93,7 @@ func TestSatisfiedBlockers_OpenBlockerIsSatisfiedOnlyWhenImplementedIntoTheBaseB
 
 func TestSatisfiedBlockers_AClientWithoutTheLookupSatisfiesOnlyClosedBlockers(t *testing.T) {
 	client := &fakeGitHubClient{}
-	satisfaction := newBlockerSatisfaction(client, func(context.Context) (string, error) {
+	satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, func(context.Context) (string, error) {
 		t.Fatal("the Base branch must not be resolved when nothing can be looked up")
 		return "", nil
 	})
@@ -112,7 +112,7 @@ func TestSatisfiedBlockers_RemembersAnsweredLookups(t *testing.T) {
 		fakeGitHubClient: &fakeGitHubClient{},
 		merged:           map[string]map[int]int{"main": {7: 70}},
 	}
-	satisfaction := newBlockerSatisfaction(client, explicitBaseBranch("main"))
+	satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, explicitBaseBranch("main"))
 
 	for range 3 {
 		got, err := satisfaction.satisfied(context.Background(), map[int]string{7: "open", 9: "open"})
@@ -131,7 +131,7 @@ func TestSatisfiedBlockers_RemembersAnsweredLookups(t *testing.T) {
 func TestSatisfiedBlockers_ResolvesTheBaseBranchLazilyOnce(t *testing.T) {
 	t.Run("an explicit base wins over the repository default", func(t *testing.T) {
 		client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{}, defaultBranch: "trunk"}
-		satisfaction := newBlockerSatisfaction(client, repositoryBaseBranch("feature/x", client))
+		satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, repositoryBaseBranch("feature/x", client))
 		if _, err := satisfaction.satisfied(context.Background(), map[int]string{7: "open"}); err != nil {
 			t.Fatalf("satisfied() error = %v", err)
 		}
@@ -146,7 +146,7 @@ func TestSatisfiedBlockers_ResolvesTheBaseBranchLazilyOnce(t *testing.T) {
 			defaultBranch:    "trunk",
 			merged:           map[string]map[int]int{"trunk": {7: 70}},
 		}
-		satisfaction := newBlockerSatisfaction(client, repositoryBaseBranch("  ", client))
+		satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, repositoryBaseBranch("  ", client))
 		for _, blocker := range []int{7, 8} {
 			got, err := satisfaction.satisfied(context.Background(), map[int]string{blocker: "open"})
 			if err != nil {
@@ -163,7 +163,7 @@ func TestSatisfiedBlockers_ResolvesTheBaseBranchLazilyOnce(t *testing.T) {
 
 	t.Run("an unset base is not read when no open blocker needs it", func(t *testing.T) {
 		client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{}, defaultErr: errors.New("boom")}
-		satisfaction := newBlockerSatisfaction(client, repositoryBaseBranch("", client))
+		satisfaction := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, repositoryBaseBranch("", client))
 		got, err := satisfaction.satisfied(context.Background(), map[int]string{1: "closed"})
 		if err != nil || !got[1] {
 			t.Fatalf("satisfied() = %v, %v, want the closed blocker satisfied without a base", got, err)
@@ -179,7 +179,7 @@ func TestSatisfiedBlockers_FailsClosedWhenTheLookupOrTheBaseBranchCannotBeRead(t
 
 	t.Run("lookup error", func(t *testing.T) {
 		client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{}, lookupErr: errors.New("graphql down")}
-		got, err := newBlockerSatisfaction(client, explicitBaseBranch("main")).satisfied(context.Background(), open)
+		got, err := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, explicitBaseBranch("main")).satisfied(context.Background(), open)
 		if err == nil || !strings.Contains(err.Error(), "graphql down") || got != nil {
 			t.Fatalf("satisfied() = %v, %v, want the lookup error and no result", got, err)
 		}
@@ -187,7 +187,7 @@ func TestSatisfiedBlockers_FailsClosedWhenTheLookupOrTheBaseBranchCannotBeRead(t
 
 	t.Run("unreadable default branch", func(t *testing.T) {
 		client := &implementedLookupClient{fakeGitHubClient: &fakeGitHubClient{}, defaultErr: errors.New("no default")}
-		got, err := newBlockerSatisfaction(client, repositoryBaseBranch("", client)).satisfied(context.Background(), open)
+		got, err := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, repositoryBaseBranch("", client)).satisfied(context.Background(), open)
 		if err == nil || !strings.Contains(err.Error(), "no default") || got != nil {
 			t.Fatalf("satisfied() = %v, %v, want the base branch error and no result", got, err)
 		}
@@ -198,7 +198,7 @@ func TestSatisfiedBlockers_FailsClosedWhenTheLookupOrTheBaseBranchCannotBeRead(t
 
 	t.Run("client cannot report a default branch", func(t *testing.T) {
 		client := &implementedLookupOnlyClient{fakeGitHubClient: &fakeGitHubClient{}}
-		_, err := newBlockerSatisfaction(client, repositoryBaseBranch("", client)).satisfied(context.Background(), open)
+		_, err := newBlockerSatisfaction(resolveGitHubRoles(client).implementedPRs, repositoryBaseBranch("", client)).satisfied(context.Background(), open)
 		if err == nil {
 			t.Fatal("satisfied() error = nil, want the unknown Base branch to fail closed")
 		}

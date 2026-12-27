@@ -328,7 +328,7 @@ func TestRunSession_PassesTheConfiguredTaskCompactThreshold(t *testing.T) {
 			t.Chdir(workDir)
 			sb := &cleanupErrorSandbox{workDir: filepath.Join(workDir, "worktree"), cleanupFn: func() error { return nil }}
 			factory := &capturingRunnableFactory{sandbox: sb}
-			client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Threshold", State: "closed"}}}
+			client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Threshold", State: "closed"}}}
 			o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nInitial task."}, nil,
 				&events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")},
 				WithErrorLog(io.Discard), WithSandboxFactory(&cleanupErrorSandboxFactory{sandbox: sb}), WithRunnableFactory(factory))
@@ -573,7 +573,7 @@ func TestRunBatch_CompactTasksForcesOnlyTheFirstLaunch(t *testing.T) {
 	t.Chdir(workDir)
 	sb := &cleanupErrorSandbox{workDir: filepath.Join(workDir, "worktree"), cleanupFn: func() error { return nil }}
 	factory := &capturingRunnableFactory{sandbox: sb}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Compact", State: "open"}}}, &retryRenderer{result: "# Task\n\nInitial task."},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Compact", State: "open"}}}, &retryRenderer{result: "# Task\n\nInitial task."},
 		&fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"},
 			AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}},
 		&events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")},

@@ -59,7 +59,7 @@ func TestClosingReferenceGuardStopsAfterValidOpenPR(t *testing.T) {
 	session := &runSession{
 		issueNumber: 348,
 		deps: runDeps{
-			githubClient:             client,
+			github:                   resolveGitHubRoles(client),
 			closingGuardTickInterval: time.Millisecond,
 		},
 	}
@@ -141,7 +141,7 @@ func TestRunBatch_RepairsNonClosingPRReferenceBeforeAgentMerges(t *testing.T) {
 	}
 	client := &closingReferenceTestClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				issueNumber: {Number: issueNumber, Title: "Run final browser and visual acceptance on the complete app"},
 			},
 		},
@@ -196,7 +196,7 @@ func TestRunBatch_RefreshesOpenClosingGuardSnapshotAfterFailedAttemptMerge(t *te
 	}
 	client := &closingReferenceTestClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{
+			Issues: map[int]*github.Issue{
 				issueNumber: {Number: issueNumber, Title: "Run final browser and visual acceptance on the complete app"},
 			},
 		},

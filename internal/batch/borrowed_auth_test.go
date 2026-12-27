@@ -184,7 +184,7 @@ func newBorrowedLaunchHarness(t *testing.T, model string) *borrowedLaunchHarness
 		starter: &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}},
 		sb:      &fakeSandbox{},
 	}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "docker", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}}}, nil,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: h.sb}),
@@ -285,7 +285,7 @@ func TestRunBatch_RefusesABorrowedOwnerThatUsesKeychainAuth(t *testing.T) {
 	h := newBorrowedLaunchHarness(t, "claude-agent/claude-haiku-4-5-20251001")
 	cfg := &config.Config{Agent: "opencode", Sandbox: "docker", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		Agents: map[string]config.Agent{"claude": {KeychainAuth: true}}}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: cfg}, nil, WithErrorLog(io.Discard),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: h.sb}),
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: h.starter}))

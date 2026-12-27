@@ -48,7 +48,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 	const issueNumber = 42
 	branch := BranchName(issueNumber, "Claude usage limit e2e", "main")
 	client := &claudeQuotaGitHubClient{contextRolloverGitHubClient: &contextRolloverGitHubClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{issueNumber: {
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{issueNumber: {
 			Number: issueNumber,
 			Title:  "Claude usage limit e2e",
 			Body:   "Resume the same conversation after the limit resets.",

@@ -515,8 +515,8 @@ func TestExternalGate_RequestScopedApprovalResumesAfterReview(t *testing.T) {
 	}}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       branch,
@@ -646,14 +646,15 @@ func TestRunSingle_MergedPRPrecedesMalformedRetainedReview(t *testing.T) {
 	}}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &gateOrderingClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:      17,
 			State:       "merged",
 			Merged:      true,
 			Body:        "Closes #42",
 			HeadRefName: branch,
 			HeadRefOid:  "current-sha",
+			BaseRefName: "main",
 		}},
 	}}
 	o := NewOrchestrator(
@@ -707,17 +708,18 @@ func TestExternalGate_MergedPRWithoutClosingReferenceStillFailsVerification(t *t
 	if err := os.WriteFile(filepath.Join(workDir, ".sandman", "state", "17.review_request.json.state"), []byte("not-json"), 0o600); err != nil {
 		t.Fatalf("malform retained review state: %v", err)
 	}
-	client := &gateOrderingClient{fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &gateOrderingClient{fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		Number:      17,
 		State:       "merged",
 		Merged:      true,
 		Body:        "Refs #42",
 		HeadRefOid:  "current-sha",
 		HeadRefName: gateTestBranch,
+		BaseRefName: "main",
 	}}}}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        gateTestRunOptions(),
 	}
 
@@ -762,8 +764,8 @@ func TestRunSingle_OpenPRPersistsCIWaitForActiveCurrentHeadRollups(t *testing.T)
 			}}}
 			eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 			client := &fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-				prs: map[string]*github.PR{branch: {
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+				PRs: map[string]*github.PR{branch: {
 					Number:            17,
 					State:             "open",
 					HeadRefName:       branch,
@@ -878,8 +880,8 @@ func TestRunSingle_StaleReviewRequestKeepsCIWaitAndRecordsDiagnosticQuietly(t *t
 	}}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       branch,
@@ -946,7 +948,7 @@ func TestRunSingle_StaleReviewRequestKeepsCIWaitAndRecordsDiagnosticQuietly(t *t
 func TestLifecycleObservationCancellationWhileCIWaitLockContendedAborts(t *testing.T) {
 	workDir := testenv.MkdirShort(t, "sm-ci-abort-")
 	path := filepath.Join(workDir, ".sandman", "state", "17.ci_wait.json")
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		Number:            17,
 		State:             "open",
 		HeadRefOid:        "current-sha",
@@ -955,7 +957,7 @@ func TestLifecycleObservationCancellationWhileCIWaitLockContendedAborts(t *testi
 	}}}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        gateTestRunOptions(),
 	}
 	ready := make(chan struct{})
@@ -1018,7 +1020,7 @@ func TestLifecycleObservationCancellationAfterCIPersistenceAborts(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	released := make(chan struct{})
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		Number:            17,
 		State:             "open",
 		HeadRefOid:        "current-sha",
@@ -1036,7 +1038,7 @@ func TestLifecycleObservationCancellationAfterCIPersistenceAborts(t *testing.T) 
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        opts,
 	}
 	ready := make(chan struct{})
@@ -1109,14 +1111,14 @@ func TestExternalGate_RetainedRecordDiagnosticDoesNotChangeLiveGate(t *testing.T
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number:            17,
 				State:             "open",
 				HeadRefOid:        "current-sha",
 				StatusCheckRollup: "pending",
 				ReviewDecision:    "APPROVED",
 				MergeStateStatus:  "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: opts,
@@ -1149,14 +1151,14 @@ func TestExternalGate_ExpiredReviewWaitsForActiveCI(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number:            17,
 				State:             "open",
 				HeadRefOid:        "current-sha",
 				StatusCheckRollup: "pending",
 				ReviewDecision:    "APPROVED",
 				MergeStateStatus:  "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: opts,
@@ -1211,7 +1213,7 @@ func TestExternalGate_RetainedDiagnosticsUseSingleLiveObservation(t *testing.T) 
 	client := &sequencedGateClient{responses: []*github.PR{pending}}
 	opts := gateTestRunOptions()
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts: opts,
 	}
 
@@ -1298,14 +1300,14 @@ func TestExternalGate_LocalReviewRecordStatesCannotOverrideLiveOpenPR(t *testing
 			session := &runSession{
 				issueNumber: 42,
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+					github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 						Number:            17,
 						State:             "open",
 						HeadRefOid:        "current-sha",
 						StatusCheckRollup: "pending",
 						ReviewDecision:    "APPROVED",
 						MergeStateStatus:  "BLOCKED",
-					}}},
+					}}}),
 					errorLog: io.Discard,
 				},
 				opts: opts,
@@ -1352,8 +1354,8 @@ func TestExternalGate_LiveFailedStatePrecedesActionableEvidence(t *testing.T) {
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       branch,
@@ -1397,8 +1399,8 @@ func TestExternalGate_LiveFailedStatePrecedesActionableEvidence(t *testing.T) {
 	if len(factory.created) != 2 {
 		t.Fatalf("agent launches = %d, want 2 (entry resume + in-session resume)", len(factory.created))
 	}
-	if client.editPRBodyCalls != 0 {
-		t.Fatalf("PR body mutations = %d, want 0", client.editPRBodyCalls)
+	if len(client.EditPRBodyCalls) != 0 {
+		t.Fatalf("PR body mutations = %d, want 0", len(client.EditPRBodyCalls))
 	}
 	logs, err := eventLog.Read()
 	if err != nil {
@@ -1457,10 +1459,10 @@ func TestExternalGate_RespondedFormalChangesRequestedIsActionable(t *testing.T) 
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success",
 				ReviewDecision: "CHANGES_REQUESTED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1492,10 +1494,10 @@ func TestExternalGate_CanonicalRegistrationPreservesMatchingFormalFeedback(t *te
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "CHANGES_REQUESTED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1519,10 +1521,10 @@ func TestExternalGate_CanonicalRegistrationPreservesMatchingInformalFeedback(t *
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1545,10 +1547,10 @@ func TestExternalGate_CanonicalRegistrationResumesCurrentHeadApproval(t *testing
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1570,10 +1572,10 @@ func TestExternalGate_CanonicalTopLevelApprovalResumesCurrentHead(t *testing.T) 
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1596,10 +1598,10 @@ func TestExternalGate_CanonicalApprovalForOlderHeadDoesNotResume(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "new-head",
 				StatusCheckRollup: "success", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1666,10 +1668,10 @@ func TestExternalGate_CanonicalRegistrationRejectsDifferentTriggerEvidence(t *te
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "CHANGES_REQUESTED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1703,10 +1705,10 @@ func TestExternalGate_CanonicalRegistrationRejectsEvidenceAfterTrustedDeadline(t
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "CHANGES_REQUESTED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1741,10 +1743,10 @@ func TestExternalGate_CanonicalRegistrationTreatsMissingSidecarsAsPendingDiagnos
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1776,10 +1778,10 @@ func TestExternalGate_CanonicalRegistrationTreatsMalformedSidecarAsDiagnostics(t
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1801,10 +1803,10 @@ func TestExternalGate_RespondedInformalFeedbackIsActionable(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1840,10 +1842,10 @@ func TestExternalGate_PendingWithConcreteInformalFeedbackIsActionable(t *testing
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -1926,10 +1928,10 @@ func pendingInformalGateSession() *runSession {
 	return &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "pending", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: opts,
@@ -2022,10 +2024,10 @@ func TestExternalGate_CIFailureWithInformalFeedbackResumes(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "failure", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2049,10 +2051,10 @@ func TestExternalGate_DirtyWithInformalFeedbackResumes(t *testing.T) {
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "DIRTY",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2087,10 +2089,10 @@ func TestExternalGate_RespondedCurrentHeadApprovalResumesReadyToMerge(t *testing
 
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success",
 				ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2282,9 +2284,9 @@ func TestExternalGate_MalformedRetainedClassificationDoesNotMaskFailedCI(t *test
 	})
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "failure",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2348,10 +2350,10 @@ func TestExternalGate_GreenCIWithPendingReviewKeepsReviewDeadline(t *testing.T) 
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 				StatusCheckRollup: "success", ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2422,8 +2424,8 @@ func TestExternalGate_LateFeedbackPreservesExistingFailedGatePrecedence(t *testi
 			session := &runSession{
 				issueNumber: 42,
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
-					errorLog:     io.Discard,
+					github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: pr}}),
+					errorLog: io.Discard,
 				},
 				opts: gateTestRunOptions(),
 			}
@@ -2478,8 +2480,8 @@ func TestExternalGate_AgentFailureRetryPrecedesReadyGateEnd(t *testing.T) {
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number: 17, State: "open", HeadRefName: branch, HeadRefOid: "current-sha",
 			StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
 		}},
@@ -2540,8 +2542,8 @@ func TestExternalGate_MergedCompletionIgnoresStaleOrMalformedState(t *testing.T)
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success", Branch: gateTestBranch}}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            17,
 			State:             "merged",
 			Merged:            true,
@@ -2550,6 +2552,8 @@ func TestExternalGate_MergedCompletionIgnoresStaleOrMalformedState(t *testing.T)
 			StatusCheckRollup: "success",
 			ReviewDecision:    "APPROVED",
 			MergeStateStatus:  "CLEAN",
+			BaseRefName:       "main",
+			Body:              "Closes #42",
 		}},
 	}
 	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
@@ -2616,8 +2620,8 @@ func TestExternalGate_ReviewTimeoutRetainsResponseCounters(t *testing.T) {
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha",
 			StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED",
 		}},
@@ -2773,12 +2777,13 @@ func TestExternalGate_MalformedRetainedClassificationBlocksStateErrorBeforeMerge
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{
-				issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-				prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{
+				Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+				PRs: map[string]*github.PR{gateTestBranch: {
 					Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
+					BaseRefName: "main",
 				}},
-			},
+			}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2796,10 +2801,11 @@ func TestExternalGate_MergedRetainedRequestTakesPrecedenceOverFailedMetadata(t *
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42}}, prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42}}, PRs: map[string]*github.PR{gateTestBranch: {
 				Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefOid: "current-sha",
 				StatusCheckRollup: "failure", MergeStateStatus: "CONFLICTING",
-			}}},
+				BaseRefName: "main",
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2833,8 +2839,8 @@ func TestExternalGate_HeadSidecarWithoutRequestCannotAuthorizeRequestWait(t *tes
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       gateTestBranch,
@@ -2888,13 +2894,13 @@ func TestExternalGate_IncompleteLegacyProposalFallsThroughToLiveGate(t *testing.
 	}
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number:            17,
 				State:             "open",
 				HeadRefOid:        "current-sha",
 				StatusCheckRollup: "pending",
 				MergeStateStatus:  "BLOCKED",
-			}}},
+			}}}),
 			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
@@ -2916,8 +2922,8 @@ func TestExternalGate_MissingPRFailsWithPublicationNextAction(t *testing.T) {
 
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{}},
-			errorLog:     io.Discard,
+			github:   resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{}}),
+			errorLog: io.Discard,
 		},
 		opts: gateTestRunOptions(),
 	}
@@ -3123,8 +3129,8 @@ func TestExternalGate_LateCurrentHeadApprovalResumesMergeWorkBeforeEnding(t *tes
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			Body:              "Closes #42",
@@ -3167,8 +3173,8 @@ func TestExternalGate_LateCurrentHeadApprovalResumesMergeWorkBeforeEnding(t *tes
 	if len(factory.created) != 2 {
 		t.Fatalf("agent launches = %d, want 2 (entry resume + in-session resume)", len(factory.created))
 	}
-	if workItem := client.issues[42]; client.editPRBodyCalls != 0 || workItem == nil || github.IsIssueClosed(workItem) {
-		t.Fatalf("GitHub mutations = edit body %d, work item %+v, want none and an open work item", client.editPRBodyCalls, workItem)
+	if workItem := client.Issues[42]; len(client.EditPRBodyCalls) != 0 || workItem == nil || github.IsIssueClosed(workItem) {
+		t.Fatalf("GitHub mutations = edit body %d, work item %+v, want none and an open work item", len(client.EditPRBodyCalls), workItem)
 	}
 	logs, err := eventLog.Read()
 	if err != nil {
@@ -3251,9 +3257,9 @@ func TestExternalGate_LateStaleApprovalFailsWithoutActiveRequest(t *testing.T) {
 			session := &runSession{
 				issueNumber: 42,
 				deps: runDeps{
-					githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+					github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 						Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-					}}},
+					}}}),
 					errorLog: io.Discard,
 				},
 				opts: gateTestRunOptions(),
@@ -3308,7 +3314,7 @@ func TestExternalGate_LateApprovalPreservesHardGatePrecedence(t *testing.T) {
 			writeRetainedCurrentHeadApproval(t, workDir)
 			session := &runSession{
 				issueNumber: 42,
-				deps:        runDeps{githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: tt.pr}}, errorLog: io.Discard},
+				deps:        runDeps{github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: tt.pr}}), errorLog: io.Discard},
 				opts:        gateTestRunOptions(),
 			}
 			observedLifecycle3181 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
@@ -3344,9 +3350,9 @@ func TestExternalGate_LateApprovalRejectsMissingClassification(t *testing.T) {
 
 	session := &runSession{
 		issueNumber: 42,
-		deps: runDeps{githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-		}}}, errorLog: io.Discard},
+		}}}), errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 	observedLifecycle3218 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
@@ -3373,9 +3379,9 @@ func TestExternalGate_LateApprovalRejectsConflictingFormalEvidence(t *testing.T)
 
 	session := &runSession{
 		issueNumber: 42,
-		deps: runDeps{githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-		}}}, errorLog: io.Discard},
+		}}}), errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 	observedLifecycle3246 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
@@ -3409,9 +3415,9 @@ func TestExternalGate_LateApprovalIgnoresMissingObservedHead(t *testing.T) {
 
 	session := &runSession{
 		issueNumber: 42,
-		deps: runDeps{githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+		deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
-		}}}, errorLog: io.Discard},
+		}}}), errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 	observedLifecycle3281 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
@@ -3431,14 +3437,14 @@ func TestExternalGate_LateApprovalLookupFailureCannotFallThroughToAggregateAppro
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	writeRetainedCurrentHeadApproval(t, workDir)
 	client := &fakeGitHubClient{
-		findPRErr: errors.New("temporary GitHub outage"),
-		prs: map[string]*github.PR{gateTestBranch: {
+		FindPRErr: errors.New("temporary GitHub outage"),
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
 		}},
 	}
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, errorLog: io.Discard},
+		deps:        runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts:        gateTestRunOptions(),
 	}
 	observedLifecycle3307 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
@@ -3556,8 +3562,8 @@ func runCleanGateCaseForIssue(t *testing.T, issueState string, pr *github.PR) (A
 		result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: gateTestBranch},
 	}}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
-		prs:    map[string]*github.PR{gateTestBranch: pr},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: issueState, Title: "Fix bug"}},
+		PRs:    map[string]*github.PR{gateTestBranch: pr},
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
@@ -3803,8 +3809,8 @@ func TestRunSingle_PendingDelegatedReviewDoesNotConsumeRetries(t *testing.T) {
 		},
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{gateTestBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{gateTestBranch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       gateTestBranch,
@@ -3923,8 +3929,8 @@ func TestRunSingle_RestoresHostPathsBeforeExternalGateHeadCheck(t *testing.T) {
 	}}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number:            17,
 			State:             "open",
 			HeadRefName:       branch,
@@ -4014,8 +4020,8 @@ func TestRunSingle_ReadyGateResumesAndExhaustsBudgetThenEnds(t *testing.T) {
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
-		prs: map[string]*github.PR{branch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+		PRs: map[string]*github.PR{branch: {
 			Number: 17, State: "open", HeadRefName: branch, HeadRefOid: "current-sha",
 			StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN",
 		}},
@@ -4187,7 +4193,7 @@ func TestHandleExternalGateKeepsPersistentStaleApprovalPending(t *testing.T) {
 	client := &staleHeadGateClient{}
 	resolverCalls := 0
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) {
 				resolverCalls++
@@ -4216,7 +4222,7 @@ func TestHandleExternalGateKeepsPersistentStaleApprovalPending(t *testing.T) {
 }
 
 func TestHandleExternalGateHostPathRestoreFailureRemainsPending(t *testing.T) {
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		State:             "open",
 		HeadRefOid:        "current-sha",
 		StatusCheckRollup: "success",
@@ -4224,7 +4230,7 @@ func TestHandleExternalGateHostPathRestoreFailureRemainsPending(t *testing.T) {
 		MergeStateStatus:  "CLEAN",
 	}}}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 
@@ -4269,7 +4275,7 @@ func TestHandleExternalGateRoutesUnvalidatedHeadsToReconciliationOrFailure(t *te
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				State:             "open",
 				HeadRefOid:        tt.prHead,
 				StatusCheckRollup: "success",
@@ -4277,7 +4283,7 @@ func TestHandleExternalGateRoutesUnvalidatedHeadsToReconciliationOrFailure(t *te
 				MergeStateStatus:  "CLEAN",
 			}}}
 			session := &runSession{
-				deps: runDeps{githubClient: client, errorLog: io.Discard},
+				deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 				opts: runSessionOptions{
 					currentHead:    tt.currentHead,
 					awaitResumeMax: 1,
@@ -4320,7 +4326,7 @@ func TestHandleExternalGateInitialLookupErrorRecoversToPending(t *testing.T) {
 	client := &recoveringGateClient{}
 	health := &fakeGitHubStatus{}
 	session := &runSession{
-		deps: runDeps{githubClient: client, githubStatus: health, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), githubStatus: health, errorLog: io.Discard},
 		opts: gateTestRunOptions(),
 	}
 
@@ -4351,7 +4357,7 @@ func TestCheckPRExternalGateRecognizesFullyGreenOpenPRAsReadyToMerge(t *testing.
 		{name: "no required review", rollup: "success"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number:            17,
 				State:             "open",
 				StatusCheckRollup: tt.rollup,
@@ -4371,7 +4377,7 @@ func TestCheckPRExternalGateRecognizesFullyGreenOpenPRAsReadyToMerge(t *testing.
 }
 
 func TestCheckPRExternalGateDefersStaleApproval(t *testing.T) {
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		Number:            17,
 		State:             "open",
 		HeadRefName:       gateTestBranch,
@@ -4443,7 +4449,7 @@ func TestCheckPRExternalGateHeadFreshnessPreservesPrecedence(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: tt.pr}}
+			client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: tt.pr}}
 			got, err := checkPRExternalGateAtHead(context.Background(), client, gateTestBranch, "current-sha")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -4456,7 +4462,7 @@ func TestCheckPRExternalGateHeadFreshnessPreservesPrecedence(t *testing.T) {
 }
 
 func TestHandleExternalGateHeadLookupFailureProducesReconciliationResume(t *testing.T) {
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		State:             "open",
 		HeadRefOid:        "stale-sha",
 		StatusCheckRollup: "success",
@@ -4464,7 +4470,7 @@ func TestHandleExternalGateHeadLookupFailureProducesReconciliationResume(t *test
 		MergeStateStatus:  "CLEAN",
 	}}}
 	session := &runSession{
-		deps: runDeps{githubClient: client, errorLog: io.Discard},
+		deps: runDeps{github: resolveGitHubRoles(client), errorLog: io.Discard},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) {
 				return "", context.DeadlineExceeded
@@ -4483,7 +4489,7 @@ func TestHandleExternalGateHeadLookupFailureProducesReconciliationResume(t *test
 }
 
 func TestCheckPRExternalGateMissingHeadMetadataRemainsPending(t *testing.T) {
-	client := &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+	client := &fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 		State:             "open",
 		StatusCheckRollup: "success",
 		ReviewDecision:    "APPROVED",
@@ -4504,14 +4510,15 @@ func TestConfirmExternalGateRejectsMergedPRWithoutClosingReference(t *testing.T)
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{
-				prs: map[string]*github.PR{branch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{
+				PRs: map[string]*github.PR{branch: {
 					Number:      17,
 					State:       "closed",
 					Merged:      true,
 					HeadRefName: branch,
+					BaseRefName: "main",
 				}},
-			},
+			}),
 			errorLog: io.Discard,
 		},
 	}
@@ -4543,11 +4550,11 @@ func TestHandleExternalGateCancellationDoesNotPersistBlocker(t *testing.T) {
 	cancel()
 	session := &runSession{
 		deps: runDeps{
-			githubClient: &fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: {
+			github: resolveGitHubRoles(&fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: {
 				Number:            17,
 				State:             "open",
 				StatusCheckRollup: "pending",
-			}}},
+			}}}),
 		},
 		opts: gateTestRunOptions(),
 	}

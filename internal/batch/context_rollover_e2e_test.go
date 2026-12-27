@@ -69,7 +69,7 @@ func runContextRolloverWorktreeE2E(t *testing.T, finalExhaustion bool) {
 		State:  "closed",
 	}
 	client := &contextRolloverGitHubClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{issueNumber: issue}},
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{issueNumber: issue}},
 		stateDir:         stateDir,
 		branch:           branch,
 	}

@@ -39,7 +39,7 @@ type cachedGitHubClient struct {
 }
 
 // The command cache must keep the optional Specification discovery
-// capabilities visible to the resolver's type assertions (ADR-0044).
+// capabilities visible to the resolver (ADR-0044).
 var (
 	_ github.OpenIssueLister    = (*cachedGitHubClient)(nil)
 	_ github.IssueCommentPoster = (*cachedGitHubClient)(nil)
