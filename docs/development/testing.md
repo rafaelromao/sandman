@@ -864,8 +864,16 @@ opt-ins remain disabled on PRs. No additional API-quota tests are introduced.
 and Markdown under `reports/`, preserving command failure status. Job summaries
 identify category, failing package/test, artifact name, and elapsed seconds;
 compiler/setup failures refer to the raw log. Artifacts upload with `always()`.
+The `publish-reports` action uploads them and adds a note when the validation ended before it reported.
 Packaging retains `dist/` and points to GoReleaser diagnostics. Snapshot and release
 both use Go from `go.mod` and GoReleaser `v2.10.1` for four-platform archives.
+
+Steps that several jobs share are composite actions in `.github/actions/`. Actionlint
+checks how a workflow calls such an action, but not the steps inside it. An action
+therefore runs only `scripts/*.sh` files, which `make workflow-check` passes to
+ShellCheck, and `go test ./scripts` rejects anything else. A contract test that reads
+workflows must also see the steps that moved into an action: use `automationFiles` or
+`withLocalActions` in `scripts/composite_actions_test.go`.
 
 Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser have
 15-minute limits, packaging 20, and aggregate 2. Measure the first PR's elapsed
@@ -889,7 +897,8 @@ owner, rationale and ISO expiry date; the gate warns 30 days before an exception
 expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
+Dependabot opens weekly Go module and Actions updates, also for the actions that
+`.github/actions/` pins; review those updates and
 retain full action commit pins with readable version comments. The retired
 upstream OpenCode GitHub comment action is not used by Sandman; `/oc` and
 `/opencode` no longer trigger a workflow in this repository. OpenCode v2

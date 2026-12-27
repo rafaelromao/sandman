@@ -102,25 +102,12 @@ jobs:
           SANDMAN_REQUIRE_PORTAL_BROWSER: "1"
           SANDMAN_PORTAL_CHROMIUM: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: bash scripts/ci_report.sh portal-browser make test-browser
-      - name: Summarize interrupted portal-browser validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/portal-browser.json ]; then
-            echo "## portal-browser: $RESULT; validation did not complete" > reports/portal-browser-setup.md
-            echo 'See setup/validation step logs; artifact: portal-browser-${{ runner.os }}.' >> reports/portal-browser-setup.md
-            cat reports/portal-browser-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish portal-browser reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: portal-browser-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: portal-browser
+          result: ${{ job.status }}
 
   goreleaser:
     runs-on: ubuntu-latest
@@ -167,25 +154,12 @@ jobs:
           go-version-file: .go-version
       - name: Static validation
         run: bash scripts/ci_report.sh static-analysis make fmt-check vet staticcheck
-      - name: Summarize interrupted static-analysis validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/static-analysis.json ]; then
-            echo "## static-analysis: $RESULT; validation did not complete" > reports/static-analysis-setup.md
-            echo 'See setup/validation step logs; artifact: static-analysis-${{ runner.os }}.' >> reports/static-analysis-setup.md
-            cat reports/static-analysis-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish static-analysis reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: static-analysis-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: static-analysis
+          result: ${{ job.status }}
 
   contracts:
     runs-on: ubuntu-latest
@@ -199,25 +173,12 @@ jobs:
           go-version-file: .go-version
       - name: Architecture and documentation contracts
         run: bash scripts/ci_report.sh contracts make contracts
-      - name: Summarize interrupted contracts validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/contracts.json ]; then
-            echo "## contracts: $RESULT; validation did not complete" > reports/contracts-setup.md
-            echo 'See setup/validation step logs; artifact: contracts-${{ runner.os }}.' >> reports/contracts-setup.md
-            cat reports/contracts-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish contracts reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: contracts-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: contracts
+          result: ${{ job.status }}
 
   build-linux:
     permissions:
@@ -319,25 +280,12 @@ jobs:
             reports/coverage.out
           if-no-files-found: warn
 
-      - name: Summarize interrupted race-linux validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/race-linux.json ]; then
-            echo "## race-linux: $RESULT; validation did not complete" > reports/race-linux-setup.md
-            echo 'See setup/validation step logs; artifact: race-linux-${{ runner.os }}.' >> reports/race-linux-setup.md
-            cat reports/race-linux-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish race-linux reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: race-linux-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: race-linux
+          result: ${{ job.status }}
 
   opencode-canary:
     runs-on: ubuntu-latest

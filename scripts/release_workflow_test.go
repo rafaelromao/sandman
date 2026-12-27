@@ -413,7 +413,7 @@ func extractGoFunction(t *testing.T, source, name string) (string, int) {
 }
 
 func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
+	workflow := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/native-compatibility.yml"))
 
 	for _, forbidden := range []string{
 		"Run full regression suite",
@@ -810,7 +810,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 		}
 	}
 	for job, command := range map[string]string{"static-analysis": "make fmt-check vet staticcheck", "contracts": "make contracts", "portal-continuity-browser": "make test-browser", "build-linux": "make build-check test-ci"} {
-		block := extractCIJob(t, ci, job)
+		block := withLocalActions(t, extractCIJob(t, ci, job))
 		for _, required := range []string{command, "bash scripts/ci_report.sh", "if: ${{ always() }}", "uses: actions/upload-artifact@", "path: reports/"} {
 			if !strings.Contains(block, required) {
 				t.Errorf("%s missing %q", job, required)
@@ -915,23 +915,22 @@ func TestSecurityWorkflowContract(t *testing.T) {
 	if !strings.Contains(readRepositoryFile(t, "../go.mod"), "toolchain go"+version) {
 		t.Fatal("CI and local patched toolchains must match")
 	}
-	paths, err := filepath.Glob("../.github/workflows/*.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	external := regexp.MustCompile(`uses: ([^\s]+)`)
 	pinned := regexp.MustCompile(`^[\w/-]+@[a-f0-9]{40}$`)
-	for _, path := range paths {
+	// Contracts read local actions only where automationFiles looks for them.
+	local := regexp.MustCompile(`^\./\.github/(?:workflows/[\w-]+\.yml|actions/[\w-]+)$`)
+	for _, path := range automationFiles(t) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, match := range external.FindAllStringSubmatch(string(data), -1) {
-			if !strings.HasPrefix(match[1], "./") && !pinned.MatchString(match[1]) {
-				t.Errorf("%s: unpinned action %s", path, match[1])
+			if !local.MatchString(match[1]) && !pinned.MatchString(match[1]) {
+				t.Errorf("%s: %s is neither pinned by commit SHA nor under .github/workflows or .github/actions", path, match[1])
 			}
 		}
-		if !strings.Contains(string(data), "\npermissions:") {
+		// The calling job, not an action, sets the permissions.
+		if !strings.HasPrefix(path, localActionsDir) && !strings.Contains(string(data), "\npermissions:") {
 			t.Errorf("%s lacks explicit permissions", path)
 		}
 	}
@@ -947,7 +946,7 @@ func TestSecurityWorkflowContract(t *testing.T) {
 			t.Errorf("missing %s", required)
 		}
 	}
-	if strings.Contains(scan, "upload-artifact") || strings.Contains(scan, "continue-on-error") {
+	if scan := withLocalActions(t, scan); strings.Contains(scan, "upload-artifact") || strings.Contains(scan, "continue-on-error") {
 		t.Fatal("security must fail closed without uploading secret diagnostics")
 	}
 }
@@ -1210,7 +1209,7 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 
 func TestHostedProviderValidationIsLocalOnly(t *testing.T) {
 	for _, path := range []string{"go.yml", "full-regression-linux.yml", "release-regression-tier.yml", "release.yml", "pr-release-validation.yml"} {
-		source := readRepositoryFile(t, "../.github/workflows/"+path)
+		source := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/"+path))
 		forbiddenValues := []string{"secrets.CLAUDE_CODE_OAUTH_TOKEN", "run_claude:", "tier: local-live", "tier: live", "tier: claude"}
 		if path != "full-regression-linux.yml" && path != "release.yml" {
 			forbiddenValues = append(forbiddenValues, "secrets.OPENCODE_API_KEY")

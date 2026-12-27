@@ -196,22 +196,9 @@ jobs:
             reports/coverage.out
           if-no-files-found: warn
 
-      - name: Summarize interrupted race-macos validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/race-macos.json ]; then
-            echo "## race-macos: $RESULT; validation did not complete" > reports/race-macos-setup.md
-            echo 'See setup/validation step logs; artifact: race-macos-${{ runner.os }}.' >> reports/race-macos-setup.md
-            cat reports/race-macos-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish race-macos reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: race-macos-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: race-macos
+          result: ${{ job.status }}
