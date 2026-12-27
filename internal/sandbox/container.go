@@ -539,7 +539,7 @@ func copyResolved(src, dst string, depth int, excludeSet map[string]bool) error 
 }
 
 func copyResolvedDir(src, dst string, depth int, excludeSet map[string]bool) error {
-	if err := os.MkdirAll(dst, 0755); err != nil {
+	if err := os.MkdirAll(dst, snapshotDirMode); err != nil {
 		return err
 	}
 
@@ -569,7 +569,7 @@ func copyResolvedFile(src, dst string) error {
 		}
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), snapshotDirMode); err != nil {
 		return err
 	}
 
@@ -579,16 +579,38 @@ func copyResolvedFile(src, dst string) error {
 	}
 	defer srcFile.Close()
 
-	dstFile, err := os.Create(dst)
+	return writeSnapshotFile(dst, srcFile, srcInfo.Mode())
+}
+
+// snapshotDirMode and snapshotFileMode keep the copied credentials private to
+// the host user, whatever the modes of the originals are.
+const snapshotDirMode os.FileMode = 0700
+
+// snapshotFileMode is 0600, plus the owner's execute bit of a source that has
+// one: agents run hook, skill and plugin scripts straight from their config.
+func snapshotFileMode(src os.FileMode) os.FileMode {
+	return 0600 | src&0100
+}
+
+// writeSnapshotFile writes content to dst, which has its final mode before it
+// holds any of that content.
+func writeSnapshotFile(dst string, content io.Reader, srcMode os.FileMode) error {
+	mode := snapshotFileMode(srcMode)
+	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
-	defer dstFile.Close()
-
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
+	// The mode above does not apply to a file that already exists, and the
+	// umask can take bits from a new one.
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
 		return err
 	}
-	return os.Chmod(dst, srcInfo.Mode().Perm())
+	if _, err := io.Copy(file, content); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // DetectRemoteScheme returns "ssh" or "https" for the origin remote.

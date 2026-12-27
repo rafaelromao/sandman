@@ -29,7 +29,7 @@ func prepareSnapshotParent(runDir string) (string, func(), error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("resolve run dir for config snapshot: %w", err)
 		}
-		if err := os.MkdirAll(absRunDir, 0755); err != nil {
+		if err := os.MkdirAll(absRunDir, 0700); err != nil {
 			return "", nil, fmt.Errorf("prepare run dir for config snapshot: %w", err)
 		}
 		return absRunDir, func() {}, nil
