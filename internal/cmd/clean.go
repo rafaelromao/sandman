@@ -195,20 +195,9 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 			}
 
 			if stale {
-				eventsList, err := deps.EventLog.Read()
-				if err != nil {
-					return fmt.Errorf("read event log: %w", err)
+				if err := recoverStaleRunsAndSnapshots(cmd, layout, deps.EventLog); err != nil {
+					return err
 				}
-				staleRemoved, staleErr := daemon.CleanupStaleRunSnapshots(layout.SandmanDir)
-				if staleErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", staleErr)
-				}
-				recovered, deadDirs, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
-				if err != nil {
-					return fmt.Errorf("recover stale runs: %w", err)
-				}
-				_ = staleRemoved
-				fmt.Fprintf(cmd.OutOrStdout(), "Recovered %d stale runs as aborted across %d dead directories.\n", recovered, deadDirs)
 				pruneTerminalRunClaims(cmd, layout, deps.EventLog)
 				tempDirs, images, tempErr := runCleanTemps(cmd, deps, layout, false)
 				printCleanReport(cmd, nil, nil, tempDirs, images, false)
@@ -220,18 +209,9 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 			}
 
 			if all {
-				eventsList, err := deps.EventLog.Read()
-				if err != nil {
-					return fmt.Errorf("read event log: %w", err)
+				if err := recoverStaleRunsAndSnapshots(cmd, layout, deps.EventLog); err != nil {
+					return err
 				}
-				if _, staleErr := daemon.CleanupStaleRunSnapshots(layout.SandmanDir); staleErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", staleErr)
-				}
-				recovered, deadDirs, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
-				if err != nil {
-					return fmt.Errorf("recover stale runs: %w", err)
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Recovered %d stale runs as aborted across %d dead directories.\n", recovered, deadDirs)
 
 				probe := deps.RunActivityProbe
 				if probe == nil {
@@ -336,6 +316,34 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 	cmd.Flags().Bool("orphaned", false, "Remove orphaned test batch directories (no matching run.started event and no live daemon socket)")
 	cmd.Long = "Clean up sandbox resources, stale worktrees, and Sandman-owned temp files.\n\nAlso removes temp directories under the system temp dir (e.g. /tmp/) that were created\nby Sandman and are no longer in use, as well as container images tagged with the\nsandman-smoke-* prefix. Only Sandman-owned paths are removed; unrelated temp content\nis never touched."
 	return cmd
+}
+
+// recoverStaleRunsAndSnapshots aborts the unfinished Runs of dead batches and
+// then removes the config snapshots nobody uses. The order matters for the
+// snapshots of earlier releases, which go only when their Runs are over. A
+// failed recovery does not keep the other snapshots around.
+func recoverStaleRunsAndSnapshots(cmd *cobra.Command, layout paths.Layout, log events.EventLog) error {
+	recovered, deadDirs, recoverErr := recoverStaleRuns(layout, log)
+	if _, err := daemon.CleanupStaleRunSnapshots(layout.SandmanDir, log); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", err)
+	}
+	if recoverErr != nil {
+		return recoverErr
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Recovered %d stale runs as aborted across %d dead directories.\n", recovered, deadDirs)
+	return nil
+}
+
+func recoverStaleRuns(layout paths.Layout, log events.EventLog) (recovered, deadDirs int, err error) {
+	eventsList, err := log.Read()
+	if err != nil {
+		return 0, 0, fmt.Errorf("read event log: %w", err)
+	}
+	recovered, deadDirs, err = daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, log)
+	if err != nil {
+		return 0, 0, fmt.Errorf("recover stale runs: %w", err)
+	}
+	return recovered, deadDirs, nil
 }
 
 // pruneTerminalRunClaims removes the RunID claim files of event-terminal Runs.

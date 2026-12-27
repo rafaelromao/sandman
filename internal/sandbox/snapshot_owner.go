@@ -120,6 +120,26 @@ func RemoveSnapshot(parent, snapshot *os.Root) error {
 	if err := snapshot.RemoveAll(snapshotOwnerFile); err != nil {
 		return err
 	}
+	return removeEmptySnapshot(parent, snapshot)
+}
+
+// removeEmptySnapshot removes the directory entry of snapshot, unless something
+// else has taken its name.
+func removeEmptySnapshot(parent, snapshot *os.Root) error {
+	listed, err := parent.Lstat(SnapshotDirName)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	emptied, err := snapshot.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(listed, emptied) {
+		return errors.New("it was replaced while it was being removed")
+	}
 	if err := parent.Remove(SnapshotDirName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
