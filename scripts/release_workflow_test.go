@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -348,48 +349,37 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 }
 
 func TestNativeCompatibilityCoversAllFourArches(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
-
-	for _, required := range []string{
-		"name: Native Compatibility",
-		"runs-on: macos-15-intel",
-		"runs-on: macos-15\n",
-		"runs-on: ubuntu-24.04-arm",
-		"timeout-minutes: 45",
-		"name: Build native Sandman (Intel)",
-		"name: Build native Sandman (Apple Silicon)",
-		"name: Build native Sandman (Linux arm64)",
-		`test "$(go env GOOS)" = "darwin"`,
-		`test "$(go env GOOS)" = "linux"`,
-		`test "$(go env GOARCH)" = "amd64"`,
-		`test "$(go env GOARCH)" = "arm64"`,
-		`test "$(uname -m)" = "x86_64"`,
-		`test "$(uname -m)" = "arm64"`,
-		`test "$(uname -m)" = "aarch64"`,
-		`go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman`,
-		"name: Test native socket compatibility",
-		"TestResolvePortalPeerPIDReturnsCallerPID",
-		"TestDiscoverPortalInstances_LongPathBindsAndDials",
-		"TestPortal_RunStream_BridgesControlSocketToSSE",
-		"TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock)",
-		"name: Test native portal process",
-		"TestPortal_E2E_TwoLiveRuns",
-		"name: Test native portal abort endpoint",
-		"TestPortal_E2E_AbortReturns404ForUnknownRun",
+	jobs := nativePlatformJobs(t)
+	for _, platform := range []struct{ goos, goarch, machine, runner, label string }{
+		{"darwin", "amd64", "x86_64", "macos-15-intel", "Intel"},
+		{"darwin", "arm64", "arm64", "macos-15", "Apple Silicon"},
+		{"linux", "arm64", "aarch64", "ubuntu-24.04-arm", "Linux arm64"},
+		{"linux", "amd64", "x86_64", "ubuntu-latest", "Linux amd64"},
 	} {
-		if !strings.Contains(workflow, required) {
-			t.Errorf("native compatibility workflow missing %q", required)
+		name := "Native Compatibility (" + platform.goos + "/" + platform.goarch + ")"
+		for _, required := range []string{
+			"runs-on: " + platform.runner + "\n",
+			"timeout-minutes: 45",
+			"name: Build native Sandman (" + platform.label + ")\n",
+			`test "$(uname -m)" = "` + platform.machine + `"`,
+			`test "$(go env GOOS)" = "` + platform.goos + `"`,
+			`test "$(go env GOARCH)" = "` + platform.goarch + `"`,
+			`go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman`,
+			"name: Test native socket compatibility",
+			"TestResolvePortalPeerPIDReturnsCallerPID",
+			"TestDiscoverPortalInstances_LongPathBindsAndDials",
+			"TestPortal_RunStream_BridgesControlSocketToSSE",
+			"TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock)",
+			"name: Test native portal process",
+			"TestPortal_E2E_TwoLiveRuns",
+			"name: Test native portal abort endpoint",
+			"TestPortal_E2E_AbortReturns404ForUnknownRun",
+			"name: native-" + platform.goos + "-" + platform.goarch + "-${{ github.sha }}\n",
+		} {
+			if !strings.Contains(jobs[name], required) {
+				t.Errorf("%s missing %q", name, required)
+			}
 		}
-	}
-
-	darwinAmd64 := strings.Index(workflow, "runs-on: macos-15-intel")
-	darwinArm64 := strings.Index(workflow, "runs-on: macos-15\n")
-	linuxArm64 := strings.Index(workflow, "runs-on: ubuntu-24.04-arm")
-	if darwinAmd64 == -1 || darwinArm64 == -1 || linuxArm64 == -1 {
-		t.Fatal("native compatibility workflow must declare the darwin/amd64, darwin/arm64, and linux/arm64 jobs")
-	}
-	if darwinAmd64 > darwinArm64 || darwinArm64 > linuxArm64 {
-		t.Fatal("native compatibility workflow must declare jobs in the order darwin/amd64, darwin/arm64, linux/arm64")
 	}
 
 	portalE2ETests := readRepositoryFile(t, "../internal/cmd/portal_e2e_test.go")
@@ -432,7 +422,6 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 		"SANDMAN_RUN_AGENT_E2E=1",
 		"SANDMAN_E2E_GATES=all",
 		"TestPresetMatrixHarness_",
-		"matrix:",
 		"name: Install Podman",
 		"podman machine",
 	} {
@@ -573,6 +562,7 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 		}
 	}
 
+	nativePlatforms := strings.Join(slices.Collect(maps.Values(nativePlatformJobs(t))), "")
 	for _, required := range []string{
 		"runs-on: macos-15-intel",
 		"runs-on: macos-15\n",
@@ -587,7 +577,7 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 		"TestPortal_E2E_TwoLiveRuns",
 		"TestPortal_E2E_AbortReturns404ForUnknownRun",
 	} {
-		if !strings.Contains(nativeCompat, required) {
+		if !strings.Contains(nativePlatforms, required) {
 			t.Errorf("native compatibility workflow must include %q so the four-platform coverage claim holds", required)
 		}
 	}
@@ -1051,12 +1041,10 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
-	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
-		block := extractCIJob(t, native, platform)
+	for name, job := range nativePlatformJobs(t) {
 		for _, required := range []string{"python3 scripts/release_report.py native", "if: ${{ always() }}", "-json -count=1", "source-sha.txt", "versions.txt"} {
-			if !strings.Contains(block, required) {
-				t.Errorf("native %s missing %s", platform, required)
+			if !strings.Contains(job, required) {
+				t.Errorf("%s missing %s", name, required)
 			}
 		}
 	}
