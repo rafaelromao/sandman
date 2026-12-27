@@ -115,6 +115,9 @@ func RepositoryDefaultBranch(client github.Client) { _, _ = resolveGitHubRoles(c
 		{"roles resolved at a call site", `func f(s *session) { _, _ = resolveGitHubRoles(s.deps.client) }`, 1},
 		{"operand from another package", `func f(ctx context.Context) { _, _ = ctx.Value("client").(github.IssueLabeler) }`, 1},
 		{"operand of unknown type and local target", `func f(ctx context.Context) { type local interface{ lookup }; _, _ = ctx.Value("client").(local) }`, 1},
+		{"operand of unknown type and inline target", `func f(ctx context.Context) { _, _ = ctx.Value("client").(interface{ RepoName(context.Context) (string, error) }) }`, 1},
+		{"chained assertions of unknown type", `func f(ctx context.Context) { _, _ = ctx.Value("a").(lookup).Unknown().(labeler) }`, 2},
+		{"argument of an unknown function", `func f(c any) { context.Unknown(func() { _, _ = c.(labeler) }) }`, 1},
 		{"type switch on a value from another package", `func f(ctx context.Context) { switch ctx.Value("client").(type) { case labeler: } }`, 1},
 		{"type parameter in a type switch", `func f[T any](c any) { switch c.(type) { case T: } }`, 1},
 		{"method named like a caller of the resolver", `func (s *session) RepositoryDefaultBranch() { _, _ = resolveGitHubRoles(s.deps.client) }`, 1},
@@ -146,10 +149,10 @@ func RepositoryDefaultBranch(client github.Client) { _, _ = resolveGitHubRoles(c
 // resolver.
 //
 // Only internal/github is type-checked from source. Every other import is an
-// empty package, so the check reports errors, which are ignored: a value from
-// such a package has no known type, and the target of an assertion on it is
-// checked on its own. Files of every platform are read together, so build tags
-// hide nothing.
+// empty package, so the check reports errors, which are ignored. What another
+// package declares has no known type here: the guard cannot tell that such an
+// interface asks for a capability. Files of every platform are read together,
+// so build tags hide nothing.
 func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (found []string, resolverFound bool) {
 	t.Helper()
 	githubPackage := checkPackage(fset, githubPackagePath, parseProductionFiles(t, fset, filepath.Join("..", "github")), nil, nil)
@@ -162,8 +165,9 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 		t.Fatal("CLIClient has no exported method")
 	}
 
+	operands := boxOperands(files)
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
-	batchPackage := checkPackage(fset, batchPackagePath, files, githubPackage, info)
+	checkPackage(fset, batchPackagePath, files, githubPackage, info)
 	asksGitHub := func(expr ast.Expr) bool {
 		checked, ok := info.Types[expr]
 		return ok && isGitHubClientType(checked.Type, methods)
@@ -171,8 +175,7 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 	// A type parameter can stand for a capability, so it counts as one.
 	targetsGitHub := func(target ast.Expr) bool {
 		if _, checked := info.Types[target]; !checked {
-			// The checker skips the target when the operand has no known type.
-			_ = types.CheckExpr(fset, batchPackage, target.Pos(), target, info)
+			t.Errorf("%s: the type checker skipped this target, so the guard cannot judge it", fset.Position(target.Pos()))
 		}
 		_, generic := typeOf(info, target).(*types.TypeParam)
 		return generic || asksGitHub(target)
@@ -198,8 +201,11 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 						found = append(found, fset.Position(node.Pos()).String())
 					}
 				case *ast.TypeAssertExpr:
-					// A type switch has no Type here; its cases are below.
-					if asksGitHub(withoutConversions(info, node.X)) || node.Type != nil && targetsGitHub(node.Type) {
+					operand, boxed := operands[node]
+					if !boxed {
+						operand = node.X // of a type switch, whose cases are below
+					}
+					if asksGitHub(withoutConversions(info, operand)) || node.Type != nil && targetsGitHub(node.Type) {
 						found = append(found, fset.Position(node.Pos()).String())
 					}
 				case *ast.TypeSwitchStmt:
@@ -216,6 +222,33 @@ func githubAssertions(t *testing.T, fset *token.FileSet, files []*ast.File) (fou
 		}
 	}
 	return found, resolverFound
+}
+
+// boxOperands turns every assertion x.(T) into []interface{}{x}[0].(T) and
+// returns each x. The type checker skips T when it does not know the type of x,
+// but it knows the type of the box, whatever is in it.
+func boxOperands(files []*ast.File) map[*ast.TypeAssertExpr]ast.Expr {
+	operands := map[*ast.TypeAssertExpr]ast.Expr{}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			assertion, ok := node.(*ast.TypeAssertExpr)
+			if !ok || assertion.Type == nil {
+				return true
+			}
+			operand, at := assertion.X, assertion.X.Pos()
+			operands[assertion] = operand
+			anything := &ast.InterfaceType{Interface: at, Methods: &ast.FieldList{Opening: at, Closing: at}}
+			assertion.X = &ast.IndexExpr{
+				X: &ast.CompositeLit{
+					Type:   &ast.ArrayType{Lbrack: at, Elt: anything},
+					Lbrace: at, Elts: []ast.Expr{operand}, Rbrace: at,
+				},
+				Lbrack: at, Index: &ast.BasicLit{ValuePos: at, Kind: token.INT, Value: "0"}, Rbrack: at,
+			}
+			return true
+		})
+	}
+	return operands
 }
 
 // funcName returns the name of a function, or "Receiver.Name" of a method.
