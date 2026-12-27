@@ -1611,6 +1611,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	defer d.Stop()
+	d.sweepStaleSnapshots()
 
 	if d.Config != nil {
 		effectiveAgent := d.effectiveAgent()
