@@ -267,6 +267,73 @@ func TestPrepareContainerConfigMounts_RewritesReadOnlyConfigAndKeepsItPrivate(t 
 	}
 }
 
+// Which of these files a remote needs depends on the ssh config, on other Git
+// settings and on remotes added later, so only what an SSH client never reads
+// stays on the host.
+func TestPrepareContainerConfigMounts_LeavesOutSSHServerFilesOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sshDir := filepath.Join(home, ".ssh")
+	client := []string{
+		"config", "config.d/work", "known_hosts", "known_hosts.old", "known_hosts2", "allowed_signers",
+		"id_ed25519", "id_ed25519.pub", "id_ed25519-cert.pub", "work/deploy", "deploy.pem",
+		// Only the top-level names belong to the SSH server.
+		"config.d/environment", "work/authorized_keys",
+	}
+	server := []string{"authorized_keys", "authorized_keys2", "environment", "rc"}
+	for _, name := range append(append([]string(nil), client...), server...) {
+		path := filepath.Join(sshDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fake "+name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runDir := t.TempDir()
+	opts := sandbox.StartOptions{SSH: true}
+	cleanup, err := PrepareContainerConfigMounts(t.Context(), t.TempDir(), runDir, &opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	snapshot := filepath.Join(runDir, "config", ".ssh")
+	for _, name := range client {
+		got, err := os.ReadFile(filepath.Join(snapshot, filepath.FromSlash(name)))
+		if err != nil || string(got) != "fake "+name {
+			t.Errorf("%s in the snapshot = %q, %v", name, got, err)
+		}
+	}
+	for _, name := range server {
+		if _, err := os.Lstat(filepath.Join(snapshot, name)); !os.IsNotExist(err) {
+			t.Errorf("%s is in the snapshot: %v", name, err)
+		}
+	}
+}
+
+func TestPrepareContainerConfigMounts_KeepsSSHDirectoriesWithServerFileNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	included := filepath.Join(home, ".ssh", "environment", "work")
+	if err := os.MkdirAll(filepath.Dir(included), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(included, []byte("Host work\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runDir := t.TempDir()
+	opts := sandbox.StartOptions{SSH: true}
+	cleanup, err := PrepareContainerConfigMounts(t.Context(), t.TempDir(), runDir, &opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if _, err := os.Stat(filepath.Join(runDir, "config", ".ssh", "environment", "work")); err != nil {
+		t.Errorf("a config file that ~/.ssh/config can include is missing: %v", err)
+	}
+}
+
 func TestPrepareContainerConfigMounts_ErrorsWhenGHTokenMissingFromCopiedConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
