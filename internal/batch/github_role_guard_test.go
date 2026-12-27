@@ -26,6 +26,8 @@ const (
 // githubResolverCallers are the functions that may use each resolver. The
 // roles are resolved where a client enters the package, not where they are
 // used, so add a constructor here and never a call site.
+// RepositoryDefaultBranch is no constructor, but its callers in other packages
+// hold only a client.
 var githubResolverCallers = map[string][]string{
 	githubRoleResolver: {"resolveGitHubRoles"},
 	"resolveGitHubRoles": {

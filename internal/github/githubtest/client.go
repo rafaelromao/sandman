@@ -53,7 +53,8 @@ type Client struct {
 	// count the lookups or change the fixtures between two of them.
 	OnFindPRByBranch func()
 
-	// Each hook replaces the answer of its method. The call is still recorded.
+	// Each hook replaces the answer of its method. A call that has a field
+	// under "Calls" below is still recorded.
 	FetchIssueFunc             func(ctx context.Context, number int) (*github.Issue, error)
 	FetchIssueDependenciesFunc func(ctx context.Context, number int) ([]int, error)
 	FetchPRFunc                func(ctx context.Context, number int) (*github.PR, error)

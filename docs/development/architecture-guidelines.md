@@ -74,12 +74,14 @@ interfaces without changing the orchestrator.
 
 `githubRoles` (`internal/batch/github_roles.go`) holds the core `github.Client`
 and one role per optional GitHub capability. Constructors resolve the roles
-once; no other code in `internal/batch` may type-assert a GitHub client, and
-`github_role_guard_test.go` enforces that. To use a new capability, add a role
-with its no-op, and pin what each caller does without it in
-`github_capability_test.go`. Fake GitHub with `githubtest.Client`
-(`internal/github/githubtest`) and embed one adapter per optional capability
-the test needs.
+once; `RepositoryDefaultBranch`, whose callers hold only a client, resolves them
+for its argument. No other non-test code in `internal/batch` may type-assert a
+GitHub client, and `github_role_guard_test.go` enforces that. To use a new
+capability, add a role with its no-op, and pin what each caller does without it
+in `github_capability_test.go`. Fake GitHub with `githubtest.Client`
+(`internal/github/githubtest`). For each optional capability the test needs,
+embed its adapter, or write the method on a type that embeds the client when the
+answer depends on that type's state.
 
 ## Keep agent-specific behaviour behind the agent strategy
 

@@ -17,8 +17,9 @@ import (
 type githubRoles struct {
 	client github.Client
 
-	// These roles are always safe to call: without the capability, the no-op
-	// answer is all that happens.
+	// These roles are called without asking first: the no-op's answer is what
+	// the callers do without the capability. The two Issue roles then read the
+	// full Issue, so they need a client.
 	issueContent      github.IssueContentFetcher
 	issueState        github.IssueStateFetcher
 	openIssues        github.OpenIssueLister
@@ -55,8 +56,8 @@ type optionalRole[T any] struct {
 	supported bool
 }
 
-// get returns the role and whether the client has it. The role is never nil:
-// without the capability it is the no-op.
+// get returns the role and whether the client has it. Once resolved, the role
+// is never nil: without the capability it is the no-op.
 func (r optionalRole[T]) get() (T, bool) { return r.role, r.supported }
 
 // githubRole asks client for the capability T, and answers with missing when

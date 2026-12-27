@@ -32,12 +32,11 @@ type everyCapabilityClient struct {
 	githubtest.ManagedCIRerunner
 }
 
-// resolvedRoles returns the value behind each role, by field name, and whether
-// its callers are told that the client has it. Roles that are simply called
-// have no such answer and count as supported when the client is behind them.
-func resolvedRoles(t *testing.T, roles githubRoles) map[string]any {
+// resolvedRoles returns the type behind each role, by field name. It reports an
+// optional role that tells its callers the opposite of what is behind it.
+func resolvedRoles(t *testing.T, roles githubRoles) map[string]reflect.Type {
 	t.Helper()
-	resolved := map[string]any{}
+	resolved := map[string]reflect.Type{}
 	value := reflect.ValueOf(roles)
 	for i := range value.NumField() {
 		name, field := value.Type().Field(i).Name, value.Field(i)
