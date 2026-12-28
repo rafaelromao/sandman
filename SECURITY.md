@@ -36,7 +36,7 @@ The following are in scope for security reports:
 - Supply-chain attacks (e.g., via `go install` or dependency compromise)
 - Privilege escalation in container sandboxes
 - Information disclosure via event logs or worktree artifacts
-- Unsafe handling of credentials in sandboxed environments, including everything a container is given: git credentials, SSH keys, `gh` and agent configuration, OpenCode's data directory, and environment variables passed to the agent
+- Unsafe handling of credentials in sandboxed environments, including those a container is given: git credentials, SSH keys, `gh` and agent configuration, OpenCode's data directory, and environment variables passed to the agent
 - The installer (`scripts/install.sh`)
 - Image scaffolding: the Dockerfile that `sandman init` generates, and what it downloads and installs
 

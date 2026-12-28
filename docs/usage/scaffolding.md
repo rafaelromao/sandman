@@ -302,10 +302,10 @@ releases, and a distribution's release is often not among them.
   verifies each one's GitHub attestation, so builds from before attestations
   existed fail (`python@3.10.2` and `python@3.12.1` do; Ubuntu 24.04 ships
   3.12.3).
-- **Ruby.** The recipe installs Ruby with `MISE_RUBY_COMPILE=false`: mise takes a
-  precompiled build when there is one and compiles the release otherwise, as it
-  does for `ruby@3.1.0` and `ruby@2.7.8`. Compiling takes minutes, and whether a
-  release compiles depends on the image.
+- **Ruby.** Even with `MISE_RUBY_COMPILE=false`, which the recipe sets, mise
+  compiles a release that has no precompiled build, such as `ruby@3.1.0` or
+  `ruby@2.7.8`. Compiling takes minutes and uses the image's compiler and
+  libraries, so `init` does not count on it for a host release.
 - **Java.** mise's Java builds are vendor-specific, so a host release cannot be
   installed exactly.
 

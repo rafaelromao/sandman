@@ -42,7 +42,7 @@ and [AFK exit baseline](../development/afk-exit-regression-baseline.md).
 
 ## Top-down dependency injection at the command boundary
 
-`main` in `cmd/sandman/main.go` is the composition root. It creates the concrete adapters (`gh` CLI client, file-backed config store, JSONL event log, prompt engine) and the orchestrator, and hands them to the commands in one `cmd.Dependencies` value. A command uses its own default for a field that `main` leaves empty. The orchestrator receives its GitHub client, renderer, config store and event log as interfaces. It chooses Runnables, sandboxes and container runtimes for each batch behind factory interfaces, which tests replace.
+`main` in `cmd/sandman/main.go` is the composition root. It creates the concrete adapters (`gh` CLI client, file-backed config store, JSONL event log, prompt engine) and the orchestrator, and hands them to the commands in one `cmd.Dependencies` value. A command uses its own default for a field that `main` leaves empty. The orchestrator receives its GitHub client, renderer, config store and event log as interfaces. It creates Runnables, sandboxes and container runtimes through factory interfaces, which tests replace.
 
 In tests, fakes are injected at the interface boundary (`Runner`, `Sandbox`, `Store`, `Client`, `EventLog`, `IssueRenderer`) instead of mocking deep concrete types. This keeps the orchestrator testable without poking holes through its invariants.
 
