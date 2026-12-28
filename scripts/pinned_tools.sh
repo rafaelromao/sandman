@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Install the scanners and validators that scripts/pinned_tools.txt pins.
+# Install the scanners and validators that scripts/pinned_tools.txt pins, or
+# report the pins that are older than the latest upstream version.
 set -euo pipefail
 
 usage() {
-  echo 'usage: pinned_tools.sh install TOOL...' >&2
+  echo 'usage: pinned_tools.sh install TOOL...|drift' >&2
   exit 2
 }
 
@@ -19,11 +20,13 @@ package_of() {
   esac
 }
 
+is_version() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
 # Without a version, go install would take the latest one.
 version_of() {
   local version
   version=$(awk -v tool="$1" '$1 == tool { print $2 }' scripts/pinned_tools.txt)
-  if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  if ! is_version "$version"; then
     echo "::error::scripts/pinned_tools.txt has no valid version for $1." >&2
     return 1
   fi
@@ -69,11 +72,44 @@ install_tools() {
   done
 }
 
+# The module proxy knows the latest version of a Go tool. GitHub does not: its
+# latest govulncheck release is older than the latest version of the module.
+latest_version() {
+  local package latest
+  if [ "$1" = shellcheck ]; then
+    latest=$(gh api repos/koalaman/shellcheck/releases/latest --jq .tag_name) || return 1
+  else
+    package=$(package_of "$1")
+    latest=$(go list -m -f '{{.Version}}' "${package%/cmd/*}@latest") || return 1
+  fi
+  is_version "$latest" && echo "$latest"
+}
+
+# Status 1 means that a newer version exists; status 2, that not every tool
+# could be compared, whatever the others showed.
+report_drift() {
+  local tool version latest newer=0 incomplete=0
+  for tool in govulncheck gitleaks actionlint shellcheck; do
+    if ! version=$(version_of "$tool") || ! latest=$(latest_version "$tool"); then
+      echo "::error title=Check incomplete::Could not compare $tool with its latest version. This is not drift."
+      incomplete=1
+    elif [ "$(printf '%s\n' "$version" "$latest" | sort -V | tail -n 1)" = "$version" ]; then
+      echo "$tool $version is current."
+    else
+      echo "::error title=Newer version::$tool $version is pinned, but $latest is the latest version."
+      newer=1
+    fi
+  done
+  [ "$incomplete" -eq 0 ] || return 2
+  return "$newer"
+}
+
 case "${1:-}" in
   install)
     shift
     [ "$#" -gt 0 ] || usage
     install_tools "$@"
     ;;
+  drift) report_drift ;;
   *) usage ;;
 esac

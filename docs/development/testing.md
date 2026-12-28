@@ -931,6 +931,28 @@ The script installs ShellCheck only on a Linux x86_64 GitHub runner. Elsewhere,
 install the pinned version from the
 [ShellCheck releases](https://github.com/koalaman/shellcheck/releases).
 
+Dependabot does not read the file. Instead, the Tool Drift workflow compares each
+pin with the latest version every Monday: the Go tools with the module proxy,
+ShellCheck with its GitHub releases. It only reports. No pull request runs it, no
+required check depends on it, and it opens no issue or pull request. Run it by hand
+in Actions, or locally with `bash scripts/pinned_tools.sh drift`, which needs an
+authenticated `gh`. A failed run has one of two results:
+
+- **Newer version** (status 1) names each tool that has a newer version. The run
+  fails every week until the pin is bumped.
+- **Check incomplete** (status 2) means that at least one tool could not be
+  compared, for example because the network failed. This is not drift: run the
+  workflow again. The run still lists the newer versions that it found.
+
+GitHub notifies the person who last changed the schedule in the workflow file or
+last enabled the workflow, if that person's notification settings include failed
+workflows. Otherwise, inspect Tool Drift in Actions. GitHub disables schedules in a
+public repository after 60 days without repository activity; enable the workflow
+again in Actions.
+
+The check does not see a new major version of a Go tool, because that version has
+another module path.
+
 To bump a tool, change its line in the file and run `make workflow-check`,
 `make contracts` and `make security-check` with the new version on PATH. The
 ShellCheck line also holds the SHA-256 of the `linux.x86_64.tar.xz` archive: take
