@@ -21,7 +21,7 @@ import (
 // Task or of the default worktree directory.
 var definitions = []string{
 	`internal/config/config.go: ".sandman/worktrees"`,
-	`internal/paths/paths.go: filepath.Join(worktreeDir, ".sandman", "task.md")`,
+	`internal/paths/paths.go: filepath.Join(worktreePath, ".sandman", "task.md")`,
 }
 
 // A path that is built by hand can drift from the one that every other reader
@@ -85,8 +85,12 @@ type handBuilt struct {
 //
 // A name counts as the value it is declared with. These copies are not seen:
 //   - one with a part from a parameter, a function result, a later assignment
-//     or a field other than Layout.SandmanDir and Daemon.BaseDir;
-//   - one that strings.Join or the arguments of a format string put together;
+//     or a field, except one named SandmanDir or BaseDir: those hold the path
+//     of a .sandman directory;
+//   - one with a part from a constant that repeats the value above it
+//     implicitly, or that a shared file uses and each platform declares;
+//   - one that a slice, strings.Join or the arguments of a format string put
+//     together;
 //   - one inside a command line, because a literal with spaces is prose.
 func handBuiltPaths(t *testing.T, root, modulePath string) (found []handBuilt) {
 	t.Helper()
@@ -127,16 +131,20 @@ type goModule struct {
 	checked  map[string]*types.Package
 	names    types.Info
 	declared map[types.Object]ast.Expr // the value a constant or variable is declared with
+	// redeclared holds the value of a package-level name that an earlier file
+	// declares too, for another platform or command, by file and name.
+	redeclared map[[2]string]ast.Expr
 }
 
 func parseModule(t *testing.T, root, modulePath string) *goModule {
 	t.Helper()
 	module := &goModule{
-		fset:     token.NewFileSet(),
-		packages: map[string][]*ast.File{},
-		checked:  map[string]*types.Package{},
-		names:    types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
-		declared: map[types.Object]ast.Expr{},
+		fset:       token.NewFileSet(),
+		packages:   map[string][]*ast.File{},
+		checked:    map[string]*types.Package{},
+		names:      types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
+		declared:   map[types.Object]ast.Expr{},
+		redeclared: map[[2]string]ast.Expr{},
 	}
 	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -178,15 +186,20 @@ func parseModule(t *testing.T, root, modulePath string) *goModule {
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.AssignStmt:
-				if node.Tok == token.DEFINE {
-					module.declare(node.Lhs, node.Rhs)
+				if node.Tok == token.DEFINE && len(node.Lhs) == len(node.Rhs) {
+					for index, name := range node.Lhs {
+						// := can also assign to a name that exists.
+						if name, ok := name.(*ast.Ident); ok && module.names.Defs[name] != nil {
+							module.declare(name, node.Rhs[index])
+						}
+					}
 				}
 			case *ast.ValueSpec:
-				var names []ast.Expr
-				for _, name := range node.Names {
-					names = append(names, name)
+				if len(node.Names) == len(node.Values) {
+					for index, name := range node.Names {
+						module.declare(name, node.Values[index])
+					}
 				}
-				module.declare(names, node.Values)
 			}
 			return true
 		})
@@ -197,7 +210,8 @@ func parseModule(t *testing.T, root, modulePath string) *goModule {
 // Import type-checks a package of the module, only to learn what its names
 // refer to. Any other package is an empty stand-in, and the type errors that
 // follow do not matter, so neither a C compiler nor the dependencies are
-// needed. Files for different platforms are checked together.
+// needed. Files for different platforms are checked together, and so are the
+// commands of one directory.
 func (m *goModule) Import(importPath string) (*types.Package, error) {
 	if m.checked[importPath] == nil {
 		checked := types.NewPackage(importPath, path.Base(importPath))
@@ -211,16 +225,17 @@ func (m *goModule) Import(importPath string) (*types.Package, error) {
 	return m.checked[importPath], nil
 }
 
-func (m *goModule) declare(names, values []ast.Expr) {
-	if len(names) != len(values) {
-		return
+func (m *goModule) declare(name *ast.Ident, value ast.Expr) {
+	if object := m.names.Defs[name]; object != nil {
+		m.declared[object] = value
+	} else {
+		m.redeclared[m.placed(name)] = value
 	}
-	for index, name := range names {
-		name, _ := name.(*ast.Ident)
-		if object := m.names.Defs[name]; object != nil {
-			m.declared[object] = values[index]
-		}
-	}
+}
+
+// placed returns the file that uses or declares a name, and the name.
+func (m *goModule) placed(name *ast.Ident) [2]string {
+	return [2]string{m.fset.Position(name.Pos()).Filename, name.Name}
 }
 
 // text returns the path that expr builds, with unknown for every part that the
@@ -250,13 +265,11 @@ func (m *goModule) text(expr ast.Expr) string {
 			return strings.Join(elements, "/")
 		}
 	case *ast.Ident:
-		// The declaration of a name that holds a whole path is reported
-		// itself, or is the definition.
-		if value := m.declared[m.names.Uses[expr]]; value != nil {
-			if text := m.text(value); !isGuarded(text) {
-				return text
-			}
+		object := m.names.Uses[expr]
+		if value := m.redeclared[m.placed(expr)]; value != nil && object != nil && object.Parent() == object.Pkg().Scope() {
+			return m.part(value)
 		}
+		return m.part(m.declared[object])
 	case *ast.SelectorExpr:
 		switch expr.Sel.Name {
 		case "SandmanDir", "BaseDir":
@@ -264,7 +277,19 @@ func (m *goModule) text(expr ast.Expr) string {
 		case "Separator", "PathSeparator":
 			return "/"
 		}
-		return m.text(expr.Sel)
+		return m.part(m.declared[m.names.Uses[expr.Sel]])
+	}
+	return unknown
+}
+
+// part returns the text of a value that is used through its name. A name that
+// holds a whole path adds nothing: its declaration is reported itself, or is
+// the definition.
+func (m *goModule) part(value ast.Expr) string {
+	if value != nil {
+		if text := m.text(value); !isGuarded(text) {
+			return text
+		}
 	}
 	return unknown
 }

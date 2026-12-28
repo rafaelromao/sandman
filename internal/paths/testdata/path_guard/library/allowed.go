@@ -16,6 +16,7 @@ func allowed(worktree, runFolder string, layout paths.Layout) []string {
 		filepath.Join(runFolder, "task.md"),
 		filepath.Join(layout.RunFolder("run"), "task.md"),
 		filepath.Join(worktree, ".sandman", "runs", "task.md"),
+		filepath.Join(worktree, ".sandman", runFolder, "task.md"),
 		filepath.Join(worktree, ".sandman", "task-history", "task.md"),
 		filepath.Join(worktree, ".sandman", "task-anchors"),
 		filepath.Join(worktree, ".sandman", "worktrees-old"),
@@ -34,7 +35,9 @@ func shadowed(folder string) string {
 	return filepath.Join(folder, "task.md")
 }
 
+// The guard does not follow an assignment.
 func assigned() string {
 	var folder string
+	folder = ".sandman"
 	return filepath.Join(folder, "worktrees")
 }

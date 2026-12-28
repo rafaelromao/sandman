@@ -31,7 +31,8 @@ func built(worktree, branch string, layout paths.Layout, d daemon) []string {
 		files.Join(".", ".sandman", "task.md"),                // built
 		files.Join(worktree, `.sandman`, "./task.md"),         // built
 		files.Join(worktree, ".sandman", "worktrees", "b"),    // built
-		path.Join(worktree, ".sandman/task.md"),               // built
+		path.Join(worktree, ".sandman", "task.md"),            // built
+		path.Join(worktree, ".sandman/worktrees"),             // built
 		files.Join(files.Join(worktree, folder), "task.md"),   // built
 		files.Join(worktree, folder, task),                    // built
 		files.Join(worktree, names.Folder, names.Task),        // built
@@ -44,6 +45,7 @@ func built(worktree, branch string, layout paths.Layout, d daemon) []string {
 		worktree + "/.sandman/task.md",                        // built
 		worktree + ("/.sandman/" + task),                      // built
 		worktree + string(files.Separator) + separated + task, // built
+		folder + string(files.Separator) + task,               // built
 		".sandman/worktrees/" + branch,                        // built
 		fmt.Sprintf("%s/.sandman/task.md", worktree),          // built
 		fmt.Sprint(len(files.Join(worktree, folder, task))),   // built

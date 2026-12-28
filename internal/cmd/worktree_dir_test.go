@@ -15,9 +15,8 @@ import (
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
-// worktreeDirs maps a configured worktree_dir to the directory the commands
-// use. The default stays relative to the working directory, like a configured
-// relative path.
+// worktreeDirs maps a configured worktree_dir to the directory it stands for.
+// The default is a relative path too.
 var worktreeDirs = map[string]string{
 	"":             ".sandman/worktrees",
 	"  ":           ".sandman/worktrees",
@@ -96,11 +95,11 @@ func TestRun_ContinueNamesTheMissingWorktreeBelowTheWorktreeDir(t *testing.T) {
 	}
 }
 
-func TestClean_FindsWorktreesBelowTheDefaultDirOfARelativeRepoRoot(t *testing.T) {
-	for _, worktreeDir := range []string{"", "  "} {
+func TestClean_FindsWorktreesBelowTheWorktreeDirOfARelativeRepoRoot(t *testing.T) {
+	for worktreeDir, used := range worktreeDirs {
 		parent := t.TempDir()
 		batchDir := filepath.Join(parent, "repo", ".sandman", "batches", "batch")
-		worktree := filepath.Join(parent, "repo", ".sandman", "worktrees", "42-fix-bug")
+		worktree := filepath.Join(parent, "repo", used, "42-fix-bug")
 		if err := os.MkdirAll(worktree, 0o755); err != nil {
 			t.Fatal(err)
 		}

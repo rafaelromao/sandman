@@ -221,10 +221,10 @@ func (l Layout) PRAddressedCommentsPath(prNumber int) string {
 }
 
 // WorktreeTaskPath returns the Task of a worktree:
-// <worktreeDir>/.sandman/task.md. The copy of a Task in a Run folder is another
-// file.
-func WorktreeTaskPath(worktreeDir string) string {
-	return filepath.Join(worktreeDir, ".sandman", "task.md")
+// <worktreePath>/.sandman/task.md. The copy of a Task in a Run folder is
+// another file.
+func WorktreeTaskPath(worktreePath string) string {
+	return filepath.Join(worktreePath, ".sandman", "task.md")
 }
 
 // RelativeTaskPath returns the Task relative to its worktree. Agents get this
