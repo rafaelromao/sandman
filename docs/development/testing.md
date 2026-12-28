@@ -961,6 +961,25 @@ it from the release page, and compare it with the file you download. The CI
 install fails unless both match. Bump Gitleaks or govulncheck in its own pull
 request, because a new scanner can change the findings.
 
+### Chrome and Node versions
+
+`.github/actions/setup-chrome/action.yml` is the only file that holds the Chrome
+version. The browser job and the release tiers use that action, which installs the
+version from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
+A new Chrome release therefore cannot break an unrelated pull request. To change
+the version:
+
+1. Take all four parts of the Stable version from the Chrome for Testing page.
+2. Optionally test it on your machine: download it for your platform and run
+   `SANDMAN_PORTAL_CHROMIUM=<path to the browser> make test-browser`.
+3. Change `chrome-version` in the action and open a pull request. Its
+   `portal-continuity-browser` job runs the browser tests with the new version.
+
+No check reports a newer Chrome. Dependabot updates the action, not the browser,
+and Tool Drift leaves Chrome out: Chrome gets stable updates so often that the
+check would almost always fail. Update the version from time to time, for example
+before a release, or when a Portal change needs a newer browser.
+
 ### Secret scan fixtures and diagnostics
 
 Gitleaks runs with its upstream rules unchanged (`.gitleaks.toml` only extends

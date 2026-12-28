@@ -54,10 +54,7 @@ jobs:
 
       - name: Set up Chromium
         id: chrome
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
-        with:
-          chrome-version: stable
-          install-dependencies: true
+        uses: ./.github/actions/setup-chrome
 
       - name: Set up Podman
         id: podman

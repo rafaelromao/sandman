@@ -492,7 +492,7 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 		"portal-continuity-browser:\n    runs-on: ubuntu-latest",
 		"uses: actions/setup-node@",
 		"node-version: 22",
-		"uses: browser-actions/setup-chrome@v2",
+		"uses: ./.github/actions/setup-chrome\n",
 		"name: Portal continuity browser gate",
 		`SANDMAN_REQUIRE_PORTAL_BROWSER: "1"`,
 		"SANDMAN_PORTAL_CHROMIUM: ${{ steps.setup-chrome.outputs.chrome-path }}",
@@ -819,7 +819,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 			}
 		}
 	}
-	if strings.Count(ci, "uses: browser-actions/setup-chrome@v2") != 1 {
+	if strings.Count(ci, "uses: ./.github/actions/setup-chrome\n") != 1 {
 		t.Fatal("dedicated browser job must be the only Chromium owner")
 	}
 	for _, job := range []string{"build-linux"} {
