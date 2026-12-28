@@ -30,13 +30,7 @@ jobs:
         with:
           go-version-file: .go-version
       - name: Install pinned validators
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          mkdir -p "$RUNNER_TEMP/shellcheck"
-          curl --fail --silent --show-error --location https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz -o "$RUNNER_TEMP/shellcheck.tar.xz"
-          echo '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87  '"$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check
-          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
-          echo "$RUNNER_TEMP/shellcheck" >> "$GITHUB_PATH"
+        run: bash scripts/pinned_tools.sh install actionlint shellcheck
       - run: make workflow-check
   semantic-pull-request:
     permissions:
@@ -66,7 +60,7 @@ jobs:
 
       - name: Validate change-request title regex
         run: |
-          if ! echo "$TITLE" | grep -Eq '^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+'; then
+          if ! grep -Eq '^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+' <<<"$TITLE"; then
             echo "::error::Change-request title '$TITLE' does not match the Conventional Commits regex documented in AGENTS.md." >&2
             echo "::error::Expected: ^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+" >&2
             exit 1
