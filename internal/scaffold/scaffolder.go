@@ -1792,12 +1792,12 @@ func (s *Scaffolder) resolveNodeVersion(repoRoot, selector string, p Prompter) (
 	return s.resolveLanguageWithHost(nodeResolver, repoRoot, selector, p)
 }
 
-// resolveRubyVersion never follows the host. The recipe installs Ruby with
-// `MISE_RUBY_COMPILE=false`, which needs a precompiled build, and mise publishes
-// those only for some releases: installing mise's `ruby@3.1.0` or `ruby@2.7.8`
-// fails with "no precompiled ruby found", and those are the releases a
-// distribution ships. A host release cannot be assumed installable, so Ruby
-// keeps its bundled pins (see resolveJavaVersion).
+// resolveRubyVersion never follows the host. Precompiled builds exist only for
+// some releases, and often not for the one a distribution ships, such as 3.1.2.
+// Even with `MISE_RUBY_COMPILE=false`, which the recipe sets, mise compiles a
+// release that has none. That takes minutes and uses the image's compiler and
+// libraries, so a host release cannot be assumed installable and Ruby keeps its
+// bundled pins (see resolveJavaVersion).
 func (s *Scaffolder) resolveRubyVersion(repoRoot, selector string, p Prompter) (string, error) {
 	return resolveVersion(rubyResolver, repoRoot, selector, p)
 }

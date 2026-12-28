@@ -8,30 +8,51 @@ Sandman is a Go CLI with most application code under `internal/`, public documen
 
 | Path | Purpose |
 |------|---------|
-| `cmd/sandman/` | CLI entry point for the `sandman` binary |
+| `cmd/sandman/` | Entry point and composition root of the `sandman` binary |
 | `internal/` | Sandman's application packages |
 | `docs/` | Public docs, contributor docs, internal agent docs, and ADR files |
 | `assets/` | Static assets used by docs and badges |
-| `testdata/` | Shared fixture files |
 | `Makefile` | Common local build and test targets |
 
-## Core internal packages
+## Internal packages
+
+This is the only package table; other documents link to it. When you add, move or
+remove a package, change it here. `go list ./internal/...` prints the current
+packages.
 
 | Path | Purpose |
 |------|---------|
+| `internal/adr/` | Tests only: checks that public docs keep the identity terms the ADRs decided |
+| `internal/agentquota/` | The quota phrases of `.sandman/agent-quota.md`, which recognize an agent's usage-limit response |
+| `internal/atomicfs/` | Atomic file writes, and directory access that stays inside a root |
+| `internal/batch/` | Batch execution, dependency ordering, the AgentRun lifecycle, and the agent strategies |
+| `internal/batchindex/` | The Batch index (`batches.json`), and the types and files of the Run manifest and review state |
 | `internal/cmd/` | Cobra command construction and command-level orchestration |
-| `internal/portal/` | The Portal server: request handling, row projection, saved-log streaming, and the embedded page |
-| `internal/batch/` | Batch execution, dependency ordering, and agent run lifecycle |
-| `internal/sandbox/` | Worktree and container sandbox implementations |
-| `internal/hostgit/` | The hardened constructor for every Git command Sandman runs on the host |
-| `internal/events/` | Append-only event log and projected run state |
 | `internal/config/` | Config model, config file store, and built-in agent presets |
-| `internal/github/` | GitHub access through the `gh` CLI boundary |
-| `internal/prompt/` | Prompt template loading and rendering |
-| `internal/daemon/` | Process coordination through Unix domain sockets |
-| `internal/review/` | Review-loop support and redaction behavior |
+| `internal/daemon/` | Batch and Run control sockets, Run claims and waits, recovery of stale Runs, and the config snapshot sweep |
+| `internal/events/` | Append-only event log and projected Run state |
+| `internal/github/` | GitHub access through the `gh` CLI boundary, and the githubstatus.com check |
+| `internal/github/githubtest/` | The programmable GitHub client for tests |
+| `internal/hostgit/` | The hardened constructor for every Git command Sandman runs on the host |
+| `internal/hostprobe/` | Short, bounded version probes of host tools |
+| `internal/opencode/` | The `opencode --version` probe that commands and scaffolding share |
+| `internal/paths/` | Every on-disk location, resolved from one `Layout` |
+| `internal/portal/` | The Portal server: request handling, row projection, saved-log streaming, and the embedded page |
+| `internal/prompt/` | Prompt template loading and rendering, and Task composition and compaction |
+| `internal/review/` | The review daemon: trigger selection, reviewer launches, redaction, publication, and health recovery |
+| `internal/reviewlaunch/` | The claim that lets only one process launch and publish a given review |
+| `internal/reviewpub/` | The machine-readable contract of a published review decision: identity, verdict, and required sections |
+| `internal/reviewquota/` | The reviewer quota state that the review daemon writes and waiting Runs read |
+| `internal/reviewtrigger/` | Which pull-request comments the review daemon must answer |
+| `internal/runid/` | Batch and Run ID generation |
+| `internal/sandbox/` | Worktree and container sandbox implementations |
+| `internal/sandbox/sandboxtest/` | Config snapshot states for the tests of other packages |
 | `internal/scaffold/` | Files written by `sandman init` |
-| `internal/skill/` | Embedded Sandman skill assets synced during project setup |
+| `internal/shellenv/` | Environment values and arguments for `sh -c` commands, with the values kept off command lines |
+| `internal/skill/` | Embedded Sandman skill assets and their sync during project setup |
+| `internal/skill/sandman/` | The embedded skill files; the Go files are tests |
+| `internal/skill/sandman/blind-review/` | The blind review skill and its helper scripts; the Go files are tests |
+| `internal/socketpath/` | Addresses, binding, and dialing of the Unix sockets Sandman processes talk over |
 | `internal/testenv/` | Shared helpers for portable tests |
 
 ## Documentation paths

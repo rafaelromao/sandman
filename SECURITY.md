@@ -2,18 +2,20 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| Latest  | :white_check_mark: |
-| < Latest| :x:                |
+| Version          | Supported          |
+| ---------------- | ------------------ |
+| Latest release   | :white_check_mark: |
+| Earlier releases | :x:                |
 
-Only the latest released version of Sandman receives security updates. Please ensure you are running the most recent version before reporting a vulnerability.
+Only the latest released version of Sandman receives security updates. There is no stable release yet: every [release](https://github.com/rafaelromao/sandman/releases) is a release candidate (`v1.0.0-rc.<n>`), and until the first stable one the newest release candidate is the supported version. Please ensure you are running the most recent version before reporting a vulnerability.
 
 ## Reporting a Vulnerability
 
 **Please do not open public issues for security vulnerabilities.**
 
 Instead, report security issues privately via email to: **sandman.support@gmail.com**
+
+You can also [report them privately on GitHub](https://github.com/rafaelromao/sandman/security/advisories/new).
 
 We aim to acknowledge receipt within 48 hours and will work with you to understand and resolve the issue. We follow a 90-day disclosure timeline from the date of acknowledgment.
 
@@ -34,7 +36,11 @@ The following are in scope for security reports:
 - Supply-chain attacks (e.g., via `go install` or dependency compromise)
 - Privilege escalation in container sandboxes
 - Information disclosure via event logs or worktree artifacts
-- Unsafe handling of git credentials or SSH keys in sandboxed environments
+- Unsafe handling of credentials in sandboxed environments, including those a container is given: git credentials, SSH keys, `gh` and agent configuration, OpenCode's data directory, and environment variables passed to the agent
+- The installer (`scripts/install.sh`)
+- Image scaffolding: the Dockerfile that `sandman init` generates, and what it downloads and installs
+
+[Container Trust Boundary](#container-trust-boundary) describes what a container can read and change by design, and which limitations Sandman accepts.
 
 ## Out of Scope
 

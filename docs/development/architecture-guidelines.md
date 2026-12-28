@@ -73,15 +73,20 @@ Command code should stay testable through explicit dependencies. `RunBatch` owns
 When writing tests, fake the documented boundary rather than mocking deep implementation details.
 
 Use `cmd.Dependencies` (`internal/cmd/root.go`) for top-level command injection.
-The per-run executor holds `runDeps`: `githubRoles`, `prompt.IssueRenderer`,
-`events.EventLog`, `RunnableFactory`, `SandboxFactory`, `paths.Layout`,
-`heartbeatTickInterval`, `errorLog`, `runSessionOptions`, `verifyPath`, and
-`githubStatus`. Test the orchestrator through `OrchestratorOpt` options on
-`NewOrchestrator`: `WithRunnableFactory`, `WithSandboxFactory`,
-`WithContainerRuntimeFactory`, `WithErrorLog`, `WithRunSessionOpts`,
-`WithHeartbeatTickInterval`, and `WithVerifyPath`. Production also uses
-`WithBadgeHooker` and `WithGitHubStatus`; the latter injects the
-githubstatus.com checker into `runDeps.githubStatus` (nil = attempt).
+The per-run executor holds `runDeps` (`internal/batch/row_spec.go`): `github`
+(the `githubRoles`), `renderer`, `eventLog`, `runnableFactory`, `sandboxFactory`,
+`layout`, `heartbeatTickInterval`, `closingGuardTickInterval`, `errorLog`,
+`runSessionOpts`, `verifyPath`, `quotaProgress`, `quotaLimit`, `githubStatus`,
+and `reviewAuthors`. Four of them are not injected: `layout` is computed,
+`RunBatch` connects `quotaProgress` and `quotaLimit` to its quota gate, and the
+executor creates `reviewAuthors`. Test the orchestrator through
+`OrchestratorOpt` options on `NewOrchestrator`: `WithRunnableFactory`,
+`WithSandboxFactory`, `WithContainerRuntimeFactory`, `WithErrorLog`,
+`WithRunSessionOpts`, `WithContextRolloverLiteralAdditions`,
+`WithHeartbeatTickInterval`, `WithClosingGuardTickInterval`, and
+`WithVerifyPath`. Production also uses `WithBadgeHooker` and `WithGitHubStatus`;
+the latter injects the githubstatus.com checker into `runDeps.githubStatus`
+(nil = attempt).
 `batch.Request` carries the public batch inputs, not factories. Fake the
 row-driver, executor, and gate interfaces or the documented factory interfaces.
 `RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
