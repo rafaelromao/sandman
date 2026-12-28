@@ -49,6 +49,7 @@ type runSessionOptions struct {
 	retryReset                 func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error
 	killTimeout                time.Duration
 	currentHead                func(workDir string) (string, error)
+	lookupOpenPR               func(branch string) (exists bool, number int, mergeable string, err error)
 	// lifecyclePollPlan and lifecycleWait keep foreground lifecycle observation
 	// deterministic in tests. Production uses the implementation review plan
 	// and a context-aware timer when these hooks are unset.
@@ -872,7 +873,7 @@ func (s *runSession) detectConflictingPR(branch string) (map[string]any, bool) {
 	if strings.TrimSpace(branch) == "" {
 		return nil, false
 	}
-	exists, prNumber, mergeable, err := LookupOpenPR(branch)
+	exists, prNumber, mergeable, err := s.opts.openPR(branch)
 	if err != nil {
 		fmt.Fprintf(s.deps.errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
 		return nil, false
@@ -1001,19 +1002,19 @@ func oracleChecksToAny(checks []OracleCheck) []any {
 //
 // Errors from `gh pr list` are logged but treated as a soft pass: a
 // transient failure should not flip a real success into a fake failure.
-func hasBlockingOpenPR(errorLog io.Writer, branch string) (map[string]any, bool) {
+func (s *runSession) hasBlockingOpenPR(branch string) (map[string]any, bool) {
 	if strings.TrimSpace(branch) == "" {
 		return nil, false
 	}
-	exists, prNumber, _, err := LookupOpenPR(branch)
+	exists, prNumber, _, err := s.opts.openPR(branch)
 	if err != nil {
-		fmt.Fprintf(errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
+		fmt.Fprintf(s.deps.errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
 		return nil, false
 	}
 	if !exists {
 		return nil, false
 	}
-	fmt.Fprintf(errorLog, "error: branch %q has open PR #%d blocking alreadyResolved short-circuit; overriding run status to failure\n", branch, prNumber)
+	fmt.Fprintf(s.deps.errorLog, "error: branch %q has open PR #%d blocking alreadyResolved short-circuit; overriding run status to failure\n", branch, prNumber)
 	return map[string]any{"blocker": "open-pr-blocks-already-resolved", "pr_number": prNumber}, true
 }
 
@@ -1389,7 +1390,7 @@ loop:
 					if len(checks) > 0 {
 						terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
 					}
-					if extras, blocked := hasBlockingOpenPR(s.deps.errorLog, branch); blocked {
+					if extras, blocked := s.hasBlockingOpenPR(branch); blocked {
 						terminalExtras = mergeBlockerExtras(terminalExtras, extras)
 						result.Status = "failure"
 						break
@@ -1436,7 +1437,7 @@ loop:
 							if len(checks) > 0 {
 								terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
 							}
-							if extras, blocked := hasBlockingOpenPR(s.deps.errorLog, branch); blocked {
+							if extras, blocked := s.hasBlockingOpenPR(branch); blocked {
 								terminalExtras = mergeBlockerExtras(terminalExtras, extras)
 								result.Status = "failure"
 								break

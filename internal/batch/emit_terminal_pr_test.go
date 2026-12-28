@@ -22,11 +22,9 @@ func TestEmitTerminal_PROpenConflictingOverridesStatus(t *testing.T) {
 		},
 		issueNumber: 42,
 	}
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 99, "CONFLICTING", nil
 	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	s.deps.eventLog = &events.JSONLLogger{Path: eventsPath}
@@ -71,11 +69,9 @@ func TestEmitTerminal_PROpenConflictingBecomesFailure(t *testing.T) {
 		},
 		issueNumber: 42,
 	}
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 99, "CONFLICTING", nil
 	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	s.deps.eventLog = &events.JSONLLogger{Path: eventsPath}
@@ -123,11 +119,9 @@ func TestEmitTerminal_PROpenCleanLeavesStatusUnchanged(t *testing.T) {
 		},
 		issueNumber: 42,
 	}
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	s.deps.eventLog = &events.JSONLLogger{Path: eventsPath}
@@ -161,11 +155,9 @@ func TestEmitTerminal_NoOpenPRLeavesStatusUnchanged(t *testing.T) {
 		},
 		issueNumber: 42,
 	}
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	s.deps.eventLog = &events.JSONLLogger{Path: eventsPath}
@@ -199,11 +191,9 @@ func TestEmitTerminal_GHLookupErrorLeavesStatusUnchanged(t *testing.T) {
 		},
 		issueNumber: 42,
 	}
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", errors.New("gh not authenticated")
 	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	s.deps.eventLog = &events.JSONLLogger{Path: eventsPath}

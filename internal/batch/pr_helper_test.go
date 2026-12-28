@@ -2,6 +2,8 @@ package batch
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,5 +116,40 @@ func TestLookupOpenPR_GHError(t *testing.T) {
 	}
 	if exists {
 		t.Fatalf("exists = true on error, want false")
+	}
+}
+
+// openPRChecks are the two places where a session asks for the open pull
+// request of its branch.
+func openPRChecks(session *runSession) map[string]any {
+	conflict, _ := session.detectConflictingPR("42-fix-bug")
+	blocker, _ := session.hasBlockingOpenPR("42-fix-bug")
+	return map[string]any{"conflict": conflict["pr_number"], "blocker": blocker["pr_number"]}
+}
+
+func TestRunSession_FindsOpenPRsWithItsOwnLookup(t *testing.T) {
+	build := func(number int) *runSession {
+		return &runSession{
+			deps: runDeps{errorLog: io.Discard},
+			opts: runSessionOptions{lookupOpenPR: func(string) (bool, int, string, error) { return true, number, "CONFLICTING", nil }},
+		}
+	}
+	first, second := build(1), build(2)
+
+	if got, want := openPRChecks(first), map[string]any{"conflict": 1, "blocker": 1}; !maps.Equal(got, want) {
+		t.Errorf("first session found %v, want %v", got, want)
+	}
+	if got, want := openPRChecks(second), map[string]any{"conflict": 2, "blocker": 2}; !maps.Equal(got, want) {
+		t.Errorf("second session found %v, want %v", got, want)
+	}
+}
+
+func TestRunSession_FindsOpenPRsWithGHByDefault(t *testing.T) {
+	fakeGH(t, `[{"mergeable":"CONFLICTING","number":42}]`, 0)
+
+	got := openPRChecks(&runSession{deps: runDeps{errorLog: io.Discard}})
+
+	if want := map[string]any{"conflict": 42, "blocker": 42}; !maps.Equal(got, want) {
+		t.Errorf("found %v, want %v", got, want)
 	}
 }

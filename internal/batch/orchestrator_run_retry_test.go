@@ -129,12 +129,6 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
 	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return false, 0, "", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	resultFactory := &taskWritingRunnableFactory{
@@ -154,6 +148,9 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
 	)
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return false, 0, "", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -202,12 +199,6 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
 	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
@@ -226,6 +217,9 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -356,12 +350,6 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
 	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "CONFLICTING", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
@@ -380,6 +368,9 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "CONFLICTING", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -445,12 +436,6 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
 	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return false, 0, "", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	o := NewOrchestrator(
@@ -469,6 +454,9 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return false, 0, "", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{

@@ -337,11 +337,6 @@ type portalFlushFixture struct {
 
 func newPortalFlushFixture(t *testing.T, review bool, retries int, steps ...*portalFlushStep) *portalFlushFixture {
 	t.Helper()
-	// The legacy conflict post-check has its own documented subprocess seam;
-	// it is unrelated to writer completion and must not call live GitHub.
-	previousLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) { return false, 0, "", nil }
-	t.Cleanup(func() { lookupOpenPRFn = previousLookup })
 	root := testenv.MkdirShort(t, "pf-")
 	cfg := &config.Config{WorktreeDir: filepath.Join(root, "wt")}
 	layout := paths.NewLayout(cfg, root)
@@ -360,7 +355,12 @@ func newPortalFlushFixture(t *testing.T, review bool, retries int, steps ...*por
 	log := &portalFlushEventLog{EventLog: &events.JSONLLogger{Path: filepath.Join(root, "events.jsonl")}, logPath: layout.RunLogPath(row.BatchID, runID)}
 	factory := portalFlushSandboxFactory{sb: sb}
 	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(factory),
-		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
+		WithRunSessionOpts(runSessionOptions{
+			currentHead: func(string) (string, error) { return "head", nil },
+			// The legacy conflict post-check is unrelated to writer completion
+			// and must not call live GitHub.
+			lookupOpenPR: func(string) (bool, int, string, error) { return false, 0, "", nil },
+		}))
 	bc := BatchConfig{Cfg: cfg, IdentityResolver: noopIdentityResolver(), AgentName: "test-agent", AgentCfg: config.Agent{Command: "true"}, Retries: retries}
 	coord := newBatchCoordinator(nil)
 	executor := o.newRunExecutorWith(t.Context(), bc, factory, nil, coord, coord, layout)

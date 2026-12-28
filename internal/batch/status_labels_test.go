@@ -284,9 +284,6 @@ func TestStatusLabels_PreStartFailureNeedsAttention(t *testing.T) {
 // pull request) is a failure for the label too: it follows the normalized
 // status, never the status the agent reported.
 func TestStatusLabels_SuccessFlippedToFailureByConflictingPRNeedsAttention(t *testing.T) {
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) { return true, 99, "CONFLICTING", nil }
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 	spyLog := &spyEventLog{}
 	client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: spyLog}
 	s := &runSession{
@@ -299,6 +296,7 @@ func TestStatusLabels_SuccessFlippedToFailureByConflictingPRNeedsAttention(t *te
 		cfg:         statusLabelsConfig(statusLabelsOn()),
 		issueNumber: 42,
 	}
+	s.opts.lookupOpenPR = func(string) (bool, int, string, error) { return true, 99, "CONFLICTING", nil }
 
 	got := s.emitTerminal(context.Background(), "run-id", AgentRunResult{IssueNumber: 42, Branch: "42-fix-bug", Status: "success", RetriesTotal: 1}, nil)
 
