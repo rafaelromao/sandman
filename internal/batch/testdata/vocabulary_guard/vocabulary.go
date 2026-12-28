@@ -1,5 +1,5 @@
 // Package batch is planted source for TestCentralizedVocabularyGuards_ReportThePlantedLines.
-// A comment names the guard that must report the line: leak, literal or both.
+// A comment names the guard that must report the line: leak or spelling.
 package batch
 
 type (

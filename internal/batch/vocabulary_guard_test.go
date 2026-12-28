@@ -3,16 +3,21 @@ package batch
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// vocabularyFile declares every gate and reason of the package.
+const vocabularyFile = "vocabulary.go"
 
 // Every line of the planted package that a guard must report names that guard
 // in a comment. A guard that reports any other line fails too.
@@ -27,8 +32,10 @@ func TestCentralizedVocabularyGuards_ReportThePlantedLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	spellings, _ := secondSpellings(source)
 	for guard, found := range map[string][]string{
-		"leak": interfaceLeaks(source),
+		"leak":     interfaceLeaks(source),
+		"spelling": spellings,
 	} {
 		mark := "// " + guard
 		var want []string
@@ -296,4 +303,140 @@ func resultTypes(info *types.Info, stack []ast.Node) (list []types.Type) {
 		return list
 	}
 	return nil
+}
+
+// sharedWords are the gates and reasons whose text also has another meaning in
+// this package. A literal of one fails only where it is a gate or a reason.
+var sharedWords = map[string]string{
+	"none":                 "a formal review decision",
+	"pending":              "a review state, a check status and a to-do status",
+	"failed":               "a detail of the verifier's decision check",
+	"capacity":             "a scheduler operation",
+	"ci-recovery":          "the prefix of a scheduler operation",
+	"ci-shortage-recovery": "the prefix of a scheduler operation",
+	"approval":             "the outcome of a retained review",
+}
+
+// checkDetails are the values that the already-resolved verifier stores under
+// "reason" to explain a check. They are not reasons of a Run.
+var checkDetails = []string{"no-pr", "no-issue", "no-ac", "unsupported-ac-line", "no-execution-place"}
+
+// vocabularyKeys are the payload keys that hold a gate or a reason.
+var vocabularyKeys = []string{"gate", "external_gate", "await_reason", "reason", stalledReasonKey}
+
+// vocabularyConstants returns the string constants that the vocabulary file
+// declares.
+func vocabularyConstants(source checkedSource) (constants []*types.Const) {
+	for identifier, object := range source.info.Defs {
+		if declared, ok := object.(*types.Const); ok && declared.Val().Kind() == constant.String &&
+			filepath.Base(source.fset.Position(identifier.Pos()).Filename) == vocabularyFile {
+			constants = append(constants, declared)
+		}
+	}
+	return constants
+}
+
+// secondSpellings returns the constant expressions in non-test files, other
+// than the vocabulary file, that name a gate or a reason without its constant:
+//
+//   - a literal with the text of a declared name; one split with + counts;
+//   - a constant of type gate or reason that the vocabulary does not declare;
+//   - a constant beside a gate or reason key that is not a converted name.
+//
+// It also returns the entries of sharedWords and checkDetails that exempted
+// nothing.
+func secondSpellings(source checkedSource) (found, unused []string) {
+	constants := vocabularyConstants(source)
+	names := map[string]bool{}
+	for _, declared := range constants {
+		names[constant.StringVal(declared.Val())] = true
+	}
+	// isDeclared reports whether expr is a gate or reason of the vocabulary, or
+	// one converted to a string.
+	var isDeclared func(expr ast.Expr) bool
+	isDeclared = func(expr ast.Expr) bool {
+		switch expr := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			object, ok := source.info.Uses[expr].(*types.Const)
+			return ok && isGateOrReason(object.Type()) && slices.Contains(constants, object)
+		case *ast.CallExpr:
+			return len(expr.Args) == 1 && types.Identical(source.info.TypeOf(expr), types.Typ[types.String]) && isDeclared(expr.Args[0])
+		}
+		return false
+	}
+	exempted := map[string]bool{}
+	for _, file := range source.files {
+		if name := filepath.Base(source.fset.Position(file.Package).Filename); name == vocabularyFile || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+			expr, ok := node.(ast.Expr)
+			if !ok {
+				return true
+			}
+			checked := source.info.Types[expr]
+			if checked.Value == nil || checked.Value.Kind() != constant.String {
+				return true
+			}
+			text := constant.StringVal(checked.Value)
+			if text == "" || isDeclared(expr) {
+				return false
+			}
+			spelled, exempt := false, false
+			switch {
+			case isGateOrReason(checked.Type):
+				spelled = true
+			case source.besideVocabularyKey(expr, stack):
+				spelled, exempt = true, slices.Contains(checkDetails, text)
+			case names[text]:
+				_, literal := expr.(*ast.BasicLit)
+				_, joined := expr.(*ast.BinaryExpr)
+				_, shared := sharedWords[text]
+				spelled, exempt = literal || joined, shared
+			}
+			if spelled && exempt {
+				exempted[text] = true
+			} else if spelled {
+				found = append(found, source.report(expr))
+			}
+			return !spelled
+		})
+	}
+	for _, text := range slices.Concat(slices.Sorted(maps.Keys(sharedWords)), checkDetails) {
+		if !exempted[text] {
+			unused = append(unused, text)
+		}
+	}
+	return found, unused
+}
+
+// besideVocabularyKey reports whether a value is stored under a gate or reason
+// key, follows one as an argument, or is compared with what is read from one.
+func (s checkedSource) besideVocabularyKey(value ast.Expr, stack []ast.Node) bool {
+	mentionsKey := func(node ast.Expr) (mentioned bool) {
+		ast.Inspect(node, func(node ast.Node) bool {
+			if expr, ok := node.(ast.Expr); ok {
+				key := s.info.Types[expr].Value
+				mentioned = mentioned || key != nil && key.Kind() == constant.String && slices.Contains(vocabularyKeys, constant.StringVal(key))
+			}
+			return !mentioned
+		})
+		return mentioned
+	}
+	switch parent := stack[len(stack)-1].(type) {
+	case *ast.KeyValueExpr:
+		return parent.Value == value && mentionsKey(parent.Key)
+	case *ast.AssignStmt:
+		index := slices.Index(parent.Rhs, value)
+		return index >= 0 && index < len(parent.Lhs) && mentionsKey(parent.Lhs[index])
+	case *ast.CallExpr:
+		index := slices.Index(parent.Args, value)
+		return index > 0 && mentionsKey(parent.Args[index-1])
+	case *ast.BinaryExpr:
+		return parent.X == value && mentionsKey(parent.Y) || parent.Y == value && mentionsKey(parent.X)
+	case *ast.CaseClause:
+		statement, ok := stack[len(stack)-3].(*ast.SwitchStmt)
+		return ok && statement.Tag != nil && mentionsKey(statement.Tag)
+	}
+	return false
 }
