@@ -1711,7 +1711,7 @@ func TestRunSingle_ModeContinueRequestedChangesIsActionableWithoutRetry(t *testi
 		t.Fatalf("run.await events = %d, want 0", got)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != idleGateReason {
+	if finished == nil || finished.Payload["reason"] != string(idleGateReason) {
 		t.Fatalf("finished reason = %v, want %q", finished, idleGateReason)
 	}
 }

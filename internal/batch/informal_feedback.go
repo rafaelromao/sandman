@@ -10,8 +10,6 @@ import (
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
 
-const informalFeedbackReason = "REVIEW_INFORMAL_FEEDBACK"
-
 const informalFeedbackNextAction = "inspect the retained informal review feedback, address the concrete requested changes, and continue after pushing a new current head"
 
 // approvalOverrideKey is the retained review_request field that records an

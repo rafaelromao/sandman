@@ -168,7 +168,7 @@ func (s *runSession) observeCurrentReviewEvidence(ctx context.Context, request r
 	requestedChanges := make([]map[string]any, 0)
 	for _, review := range formalReviews {
 		switch {
-		case stringValue(review, "state") == "CHANGES_REQUESTED":
+		case stringValue(review, "state") == githubChangesRequested:
 			requestedChanges = append(requestedChanges, review)
 		case stringValue(review, "state") == "APPROVED" && stringValue(review, "head_status") == "current":
 			approvalEvidence = append(approvalEvidence, review)
@@ -278,7 +278,7 @@ func lateReviewApproval(review github.PRReview, expectedHead string) bool {
 
 func lateReviewObservationEvidence(review github.PRReview, expectedHead string) bool {
 	switch strings.ToUpper(strings.TrimSpace(review.State)) {
-	case "CHANGES_REQUESTED":
+	case githubChangesRequested:
 		// Formal requested changes remain blocking even when they arrive after
 		// the observation deadline. They are retained as response evidence, not
 		// treated as an approval.

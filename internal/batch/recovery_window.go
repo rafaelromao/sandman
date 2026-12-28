@@ -31,7 +31,7 @@ type recoverySpec struct {
 	Protocol string
 	// Gate is the await gate of the wait. The window is open only while the
 	// Run's latest event is a wait on this gate.
-	Gate string
+	Gate gate
 	// Operation prefixes the wait's scheduler operation identity.
 	Operation string
 	// Interval separates recovery attempts.
@@ -117,7 +117,7 @@ func (spec recoverySpec) fromEvidence(evidence map[string]any) (recoveryWindow, 
 // nextAttempt reports when a wait on the spec's gate next attempts recovery, so
 // pollers sleep until then instead of polling.
 func (spec recoverySpec) nextAttempt(evidence map[string]any) (time.Time, bool) {
-	if gate, _ := evidence["gate"].(string); gate != spec.Gate {
+	if evidenceGate(evidence) != spec.Gate {
 		return time.Time{}, false
 	}
 	window, ok := spec.fromEvidence(evidence)

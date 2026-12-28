@@ -114,7 +114,7 @@ func TestRunExecutor_MissingPRDoesNotAwait(t *testing.T) {
 		t.Fatalf("finished status = %q, want failure", got)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished.Payload["reason"] != missingPRReason || finished.Payload["next_action"] != missingPRNextAction {
+	if finished.Payload["reason"] != string(missingPRReason) || finished.Payload["next_action"] != missingPRNextAction {
 		t.Fatalf("missing-PR failure evidence = %#v, want structured publication next action", finished.Payload)
 	}
 	if _, ok := finished.Payload["blocker"]; ok {
@@ -147,7 +147,7 @@ func TestRunExecutor_IdleGateWithoutRequestWaitsAfterOwnedWork(t *testing.T) {
 		t.Fatal("idle gate on an open current-head pull request terminalized")
 	}
 	hold := lastEvent(logs, "run.await")
-	if hold.Payload["reason"] != idleGateReason || hold.Payload["continuity_hold"] != true {
+	if hold.Payload["reason"] != string(idleGateReason) || hold.Payload["continuity_hold"] != true {
 		t.Fatalf("wait reason = %v, want the %q continuity hold", hold.Payload, idleGateReason)
 	}
 	if hold.Payload["gate"] != string(lifecycleGatePending) || hold.Payload["expected_head_sha"] != "current-sha" {
@@ -179,7 +179,7 @@ func TestRunExecutor_ContinuationMissingPRDoesNotAwait(t *testing.T) {
 		t.Fatalf("finished status = %q, want failure", got)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished.Payload["reason"] != missingPRReason || finished.Payload["next_action"] != missingPRNextAction {
+	if finished.Payload["reason"] != string(missingPRReason) || finished.Payload["next_action"] != missingPRNextAction {
 		t.Fatalf("continuation missing-PR evidence = %#v, want structured publication next action", finished.Payload)
 	}
 }

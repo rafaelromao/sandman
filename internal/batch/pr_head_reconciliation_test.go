@@ -106,7 +106,7 @@ func TestLifecycleDecision_AdvancedPRHeadFastForwardsBeforeCurrentApprovalResume
 
 	observedLifecycle106 := session.observeLifecycleWithHostPathsForTest(context.Background(), workDir, branch, "", "run-head-advance", true)
 	status, extras, handled := observedLifecycle106.status(), observedLifecycle106.Evidence, observedLifecycle106.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("advanced PR head lifecycle = (%q, %#v, %t), want resume/ready-to-merge", status, extras, handled)
 	}
 	if got := runGit(t, workDir, "rev-parse", "HEAD")[:40]; got != remoteHead {
@@ -121,7 +121,7 @@ func TestLifecycleDecision_AdvancedPRHeadFastForwardsBeforeCurrentApprovalResume
 		t.Fatal("current-head approval did not produce a resumed agent prompt")
 	}
 	resumed := findEvent(eventLog.snapshot(), "run.resumed")
-	if resumed == nil || resumed.Payload["reason"] != "approval" || resumed.Payload["gate"] != gateReadyToMerge {
+	if resumed == nil || resumed.Payload["reason"] != "approval" || resumed.Payload["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("run.resumed = %#v, want current-head approval resume", resumed)
 	}
 }
@@ -147,7 +147,7 @@ func TestLifecycleDecision_FailedAttemptReconcilesBeforeCurrentApprovalResume(t 
 			}
 			observedLifecycle146 := session.observeLifecycleAttemptForTest(context.Background(), workDir, branch, "", "run-failed-head-advance", true, attemptStatus)
 			status, extras, handled := observedLifecycle146.status(), observedLifecycle146.Evidence, observedLifecycle146.handled()
-			if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+			if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 				t.Fatalf("failed-attempt lifecycle = (%q, %#v, %t), want resume/ready-to-merge", status, extras, handled)
 			}
 			if got := runGit(t, workDir, "rev-parse", "HEAD")[:40]; got != remoteHead {
@@ -181,7 +181,7 @@ func TestLifecycleDecision_DirtyStaleWorktreeGetsActionableResumeWithoutOverwrit
 
 	observedLifecycle179 := session.observeLifecycleWithHostPathsForTest(context.Background(), workDir, branch, "", "run-dirty-head", true)
 	status, extras, handled := observedLifecycle179.status(), observedLifecycle179.Evidence, observedLifecycle179.handled()
-	if !handled || status != "resume" || extras["gate"] != gatePRHeadChanged || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
+	if !handled || status != "resume" || extras["gate"] != string(gatePRHeadChanged) || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
 		t.Fatalf("dirty stale-head lifecycle = (%q, %#v, %t), want actionable head-reconciliation resume", status, extras, handled)
 	}
 	if got := runGit(t, workDir, "rev-parse", "HEAD")[:40]; got != oldHead {
@@ -215,7 +215,7 @@ func TestLifecycleDecision_WorktreeHeadReadFailureIsActionable(t *testing.T) {
 
 	observedLifecycle212 := session.observeLifecycleWithHostPathsForTest(context.Background(), t.TempDir(), branch, "", "run-head-unavailable", true)
 	status, extras, handled := observedLifecycle212.status(), observedLifecycle212.Evidence, observedLifecycle212.handled()
-	if !handled || status != "resume" || extras["gate"] != gatePRHeadChanged || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
+	if !handled || status != "resume" || extras["gate"] != string(gatePRHeadChanged) || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
 		t.Fatalf("unreadable worktree head = (%q, %#v, %t), want actionable reconciliation resume", status, extras, handled)
 	}
 	if extras["head_reconcile_error"] == "" || extras["next_action"] == "" {

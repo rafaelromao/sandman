@@ -73,7 +73,7 @@ func TestShortageRecovery_ReentryBeforeAwait(t *testing.T) {
 				t.Fatalf("re-entry replayed request: %v", h.client.reruns)
 			}
 			if mode == "refused" {
-				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != ciRerunRefusedReason ||
+				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(ciRerunRefusedReason) ||
 					verdict.Evidence["refusal_cause"] != "recorded cause" {
 					t.Fatalf("want recorded refusal, got %+v", verdict)
 				}
@@ -276,7 +276,7 @@ func TestShortageRecovery_IncidentReRunsFailedJobsInsteadOfRepair(t *testing.T) 
 
 	verdict := h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
 
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate {
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) {
 		t.Fatalf("verdict = %+v, want a runtime-owned ci-shortage-recovery wait", verdict)
 	}
 	if verdict.ciRepairRequired || verdict.ImplementorWork {
@@ -371,7 +371,7 @@ func TestShortageRecovery_RequestScope(t *testing.T) {
 				}
 				return
 			}
-			if stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate {
+			if stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) {
 				t.Fatalf("verdict = %+v, want the shortage recovery wait", verdict)
 			}
 		})
@@ -385,7 +385,7 @@ func TestShortageRecovery_NoRequestWithoutVerifiedShortage(t *testing.T) {
 
 	verdict := h.observe(t, lifecycleObservationRequest{})
 
-	if len(h.client.reruns) != 0 || stringEvidence(verdict.Evidence, "gate") == ciShortageRecoveryGate {
+	if len(h.client.reruns) != 0 || stringEvidence(verdict.Evidence, "gate") == string(ciShortageRecoveryGate) {
 		t.Fatalf("verdict = %+v with %d reruns, want no runtime rerun without a verified shortage", verdict, len(h.client.reruns))
 	}
 }
@@ -558,7 +558,7 @@ func TestShortageRecovery_ReturnToRetiredBaseKeepsFreshWindow(t *testing.T) {
 	h.persist(t, wait)
 	h.now = start.Add(24 * time.Hour)
 	got := h.observe(t, lifecycleObservationRequest{})
-	if got.Action != lifecycleFailure || got.Evidence["reason"] != ciRecoveryExhaustedReason || len(h.client.reruns) != 1 {
+	if got.Action != lifecycleFailure || got.Evidence["reason"] != string(ciRecoveryExhaustedReason) || len(h.client.reruns) != 1 {
 		t.Fatalf("fresh window did not exhaust without replay: %+v", got)
 	}
 }
@@ -703,7 +703,7 @@ func TestShortageRecovery_PermanentRefusalEndsTheRun(t *testing.T) {
 
 	verdict := h.observe(t, lifecycleObservationRequest{})
 
-	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRerunRefusedReason {
+	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != string(ciRerunRefusedReason) {
 		t.Fatalf("verdict = %+v, want a prompt CI_RERUN_REFUSED failure", verdict)
 	}
 	if verdict.Evidence["workflow_id"] != int64(273743359) || verdict.Evidence["workflow_run"] != int64(101) ||
@@ -739,7 +739,7 @@ func TestShortageRecovery_FinalReadAtTheBound(t *testing.T) {
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
 		state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
-		if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRecoveryExhaustedReason ||
+		if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != string(ciRecoveryExhaustedReason) ||
 			!ok || len(state.ShortageChecks) == 0 || state.LastOutcome == "" {
 			t.Fatalf("verdict = %+v, want CI_RECOVERY_EXHAUSTED with shortage evidence and the last outcome", verdict)
 		}
@@ -772,7 +772,7 @@ func TestShortageRecovery_FinalReadAtTheBound(t *testing.T) {
 		pr.StatusCheckRollup, pr.CIFailedWorkflow = "success", nil
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
-		if verdict.Action == lifecycleFailure || stringEvidence(verdict.Evidence, "gate") == ciShortageRecoveryGate {
+		if verdict.Action == lifecycleFailure || stringEvidence(verdict.Evidence, "gate") == string(ciShortageRecoveryGate) {
 			t.Fatalf("verdict = %+v, want ordinary review flow after green CI", verdict)
 		}
 	})
@@ -1057,7 +1057,7 @@ func TestShortageRecovery_WinsOverAStalledRepairLedger(t *testing.T) {
 
 	plain.client.results = []github.ManagedCIRerunResult{{Outcome: github.ManagedCIRerunConfirmed}}
 	verdict := plain.observe(t, lifecycleObservationRequest{})
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate ||
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) ||
 		len(plain.client.reruns) != 1 {
 		t.Fatalf("verdict = %+v with %d reruns, want runtime recovery despite the stalled repair", verdict, len(plain.client.reruns))
 	}

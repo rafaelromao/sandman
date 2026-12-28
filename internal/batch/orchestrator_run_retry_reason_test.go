@@ -410,7 +410,7 @@ func TestMapRetryReason_MapsKnownArms(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := mapRetryReason(tc.status, tc.abortedByHeart, tc.ctx)
-			if got != tc.want {
+			if string(got) != tc.want {
 				t.Errorf("mapRetryReason(%q, %v, _) = %q, want %q", tc.status, tc.abortedByHeart, got, tc.want)
 			}
 		})

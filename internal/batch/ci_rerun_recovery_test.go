@@ -62,7 +62,7 @@ func TestCIRerunRecoversExpiredWaitWithoutPoisonedTask(t *testing.T) {
 			now = time.Unix(registered.DeadlineUnixSeconds, 0).UTC()
 			observedLifecycle56 := session.observeLifecycleWithHostPathsForTest(context.Background(), root, "42-work", "", "row", true)
 			status, extras = observedLifecycle56.status(), observedLifecycle56.Evidence
-			if status != "resume" || extras["gate"] != gateCIWaitTimeout {
+			if status != "resume" || extras["gate"] != string(gateCIWaitTimeout) {
 				t.Fatalf("same execution escaped its hard bound: status=%s extras=%+v", status, extras)
 			}
 		})

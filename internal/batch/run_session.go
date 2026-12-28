@@ -469,7 +469,7 @@ func (s *runSession) withHeartbeat(ctx context.Context, runID string, attempt in
 					"idle_seconds":         idle.Seconds(),
 					"idle_timeout_seconds": s.runIdleTimeout,
 					"attempt":              attempt + 1,
-					"reason":               "run_idle_timeout",
+					"reason":               string(runIdleTimeoutReason),
 					"last_log_lines":       readTailLines(logPath, 3),
 				},
 			})
@@ -955,7 +955,7 @@ func mergeCompletionFailureExtras(existing map[string]any, issueNumber int) map[
 		existing = make(map[string]any)
 	}
 	existing["completion"] = map[string]any{
-		"reason":         "merged-pr-missing-closing-reference",
+		"reason":         string(mergedWithoutClosingReferenceReason),
 		"expected_issue": issueNumber,
 	}
 	return existing
@@ -1456,7 +1456,7 @@ loop:
 							// resume point. The observer owns the resume-to-failure
 							// override, and preserves its structured next action.
 							verdict = newLifecycleObserver(s).failUnperformedResume(verdict,
-								"IMPLEMENTOR_ACTION_REQUIRED",
+								implementorActionRequiredReason,
 								"resume the implementation to complete current pull-request feedback or merge work")
 							s.lifecycleTerminal = verdict.terminal()
 							result.Status = verdict.status()
@@ -1479,7 +1479,7 @@ loop:
 	if result.UsageLimitReached && !result.ContextExhausted &&
 		!events.RunStatusFromPayload(result.Status).IsSuccess() {
 		terminalExtras = mergeLifecycleDiagnostics(terminalExtras, map[string]any{
-			"reason":      "AGENT_USAGE_LIMIT",
+			"reason":      string(agentUsageLimitReason),
 			"next_action": "retry with an agent provider that has available capacity or resume after its usage limit resets",
 		})
 	}
@@ -1496,7 +1496,7 @@ loop:
 // operatorStop is the terminal diagnostic of a launch that no resume, await
 // re-entry or retry can fix until the operator acts.
 type operatorStop struct {
-	reason     string
+	reason     reason
 	nextAction string
 }
 
@@ -1507,12 +1507,12 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 	switch {
 	case errors.Is(result.OperationalError, ErrUnattendedPermissionMode):
 		return &operatorStop{
-			reason:     "AGENT_PERMISSION_MODE",
+			reason:     agentPermissionModeReason,
 			nextAction: "set the agent's permission_mode to a mode the administrator allows, or change the agent settings that start sessions in a read-only mode, then rerun",
 		}
 	case errors.Is(result.OperationalError, ErrAgentQuotaVocabulary):
 		return &operatorStop{
-			reason:     "AGENT_QUOTA_PHRASES",
+			reason:     agentQuotaPhrasesReason,
 			nextAction: "fix .sandman/agent-quota.md as the error describes, or delete it to restore the shipped phrases, then resume with sandman run --continue",
 		}
 	case errors.Is(result.OperationalError, ErrAgentAuthentication):
@@ -1521,7 +1521,7 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 			action = preset.SignInRemedy
 		}
 		return &operatorStop{
-			reason:     "AGENT_AUTHENTICATION",
+			reason:     agentAuthenticationReason,
 			nextAction: action + ", then resume with sandman run --continue",
 		}
 	}
@@ -1536,7 +1536,7 @@ func (s *runSession) finishOperatorStop(result *AgentRunResult, extras map[strin
 	s.lifecycleTerminal = true
 	fmt.Fprintf(s.deps.errorLog, "error: run %s stopped: %v\n", s.runID, result.OperationalError)
 	return mergeLifecycleDiagnostics(extras, map[string]any{
-		"reason":      stop.reason,
+		"reason":      string(stop.reason),
 		"error":       result.OperationalError.Error(),
 		"next_action": stop.nextAction,
 	})

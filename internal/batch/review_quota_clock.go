@@ -103,7 +103,7 @@ func reviewRequestOperationDeadline(request map[string]any) (time.Time, bool) {
 
 // deadlineObservationTime is the time a deadline is judged at: a managed
 // review's own observation time when it has one, otherwise now.
-func deadlineObservationTime(gate string, clock managedReviewDeadline, now time.Time) time.Time {
+func deadlineObservationTime(gate gate, clock managedReviewDeadline, now time.Time) time.Time {
 	if gate == gateReviewTimeout && !clock.observedAt.IsZero() {
 		return clock.observedAt
 	}
@@ -141,5 +141,5 @@ func unresolvedDaemonReviewRequest(extras map[string]any) bool {
 
 func deferredReviewDiagnostic(extras map[string]any) (map[string]any, bool) {
 	diagnostic, ok := extras[expiredOperationKey].(map[string]any)
-	return diagnostic, ok && stringEvidence(diagnostic, "gate") == gateReviewTimeout
+	return diagnostic, ok && evidenceGate(diagnostic) == gateReviewTimeout
 }

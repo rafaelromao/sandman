@@ -155,7 +155,7 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 		{"cancelled on a closed issue without a pull request selects no action", withAttempt(missingPR, func(s *lifecycleAttemptSnapshot) { s.cancelled, s.issueState = true, "closed" }), wantNoLifecycleAction},
 		{"open issue without a pull request resumes publication", missingPR, func(t *testing.T, got lifecycleVerdict) {
 			wantLifecycleAction(lifecycleResume)(t, got)
-			want := map[string]any{"reason": missingPRReason, "next_action": missingPRNextAction, "branch": continuityBranch, "gate": gateOwnedWorkRequired}
+			want := map[string]any{"reason": string(missingPRReason), "next_action": missingPRNextAction, "branch": continuityBranch, "gate": string(gateOwnedWorkRequired)}
 			if !reflect.DeepEqual(got.Evidence, want) {
 				t.Fatalf("missing pull request evidence = %v, want %v", got.Evidence, want)
 			}
@@ -191,7 +191,7 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 		}},
 		{"unreadable CI wait state resumes repair", lifecycleAttemptSnapshot{stage: attemptCIWaitStateError}, func(t *testing.T, got lifecycleVerdict) {
 			wantLifecycleAction(lifecycleResume)(t, got)
-			if got.Evidence["gate"] != gateCIWaitTimeout || got.Evidence["reason"] != "CI_WAIT_STATE_ERROR" {
+			if got.Evidence["gate"] != string(gateCIWaitTimeout) || got.Evidence["reason"] != "CI_WAIT_STATE_ERROR" {
 				t.Fatalf("CI wait state error evidence = %v", got.Evidence)
 			}
 		}},
@@ -199,7 +199,7 @@ func TestDecideLifecycleForAttempt_RendersEveryGatheringStop(t *testing.T) {
 			stage: attemptShortageHistoryUnavailable, branch: continuityBranch, shortageErr: shortageErr,
 		}, func(t *testing.T, got lifecycleVerdict) {
 			want := ciShortageUnavailable(continuityOutcomes, continuityBranch, shortageErr)
-			if !reflect.DeepEqual(got, want) || got.Evidence["reason"] != ciRecoveryStateUnavailableReason {
+			if !reflect.DeepEqual(got, want) || got.Evidence["reason"] != string(ciRecoveryStateUnavailableReason) {
 				t.Fatalf("shortage history verdict = %+v, want %+v", got, want)
 			}
 		}},
