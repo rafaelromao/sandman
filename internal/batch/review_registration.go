@@ -22,7 +22,22 @@ import (
 
 const reviewRegistrationProtocol = "review-registration/v1"
 
-var errReviewRegistrationHeadChanged = errors.New("review registration head changed")
+// staleReviewEvidenceError marks the errors for which the live gate ignores
+// retained review evidence as stale: a head or a request state that does not
+// match, a head that could not be confirmed, and a few inconsistent
+// classifications. Every other error is a state error. The type adds no text,
+// because the messages are persisted evidence.
+type staleReviewEvidenceError struct{ err error }
+
+func (e *staleReviewEvidenceError) Error() string { return e.err.Error() }
+func (e *staleReviewEvidenceError) Unwrap() error { return e.err }
+
+// staleReviewEvidencef is fmt.Errorf for a staleReviewEvidenceError.
+func staleReviewEvidencef(format string, args ...any) error {
+	return &staleReviewEvidenceError{err: fmt.Errorf(format, args...)}
+}
+
+var errReviewRegistrationHeadChanged = staleReviewEvidencef("review registration head changed")
 
 // reviewRegistrationHeadMismatch is the diagnostic recorded when a registration
 // is not bound to the current head. Keep it stable: it is persisted evidence.
@@ -30,8 +45,10 @@ const reviewRegistrationHeadMismatch = "review registration head does not match 
 
 // errReviewRegistrationStaleHead marks a registration bound to a head that is
 // neither the live pull-request head nor the head being observed: stale
-// evidence from an earlier head, not a corrupt record.
-var errReviewRegistrationStaleHead = errors.New(reviewRegistrationHeadMismatch)
+// evidence from an earlier head, not a corrupt record. The other head
+// mismatches are stale as well and have the same text, but they are not this
+// error: only this one is expected after a push and gets no warning.
+var errReviewRegistrationStaleHead = staleReviewEvidencef(reviewRegistrationHeadMismatch)
 
 // managedObservationPollPlan is the plan recorded for new managed
 // review-request registrations: one interval, in seconds, that applies from the
@@ -193,14 +210,14 @@ func validateReviewRegistration(registration reviewRequestRegistration, reposito
 	matchesLiveHead := strings.EqualFold(request.HeadSHA, strings.TrimSpace(pr.HeadRefOid))
 	switch {
 	case strings.TrimSpace(request.HeadSHA) == "":
-		return errors.New(reviewRegistrationHeadMismatch)
+		return staleReviewEvidencef(reviewRegistrationHeadMismatch)
 	case !matchesCurrentHead && !matchesLiveHead:
 		// Matching neither head means an earlier head owns the request.
 		return errReviewRegistrationStaleHead
 	case !matchesCurrentHead || !matchesLiveHead:
 		// Matching only one of them is a disagreement between the local and
 		// live heads, which stays an ordinary mismatch.
-		return errors.New(reviewRegistrationHeadMismatch)
+		return staleReviewEvidencef(reviewRegistrationHeadMismatch)
 	}
 	if strings.TrimSpace(request.TriggerID) == "" || request.TriggerIdentity != reviewTriggerIdentity(request.TriggerID) || strings.TrimSpace(request.TriggerPrefix) == "" || strings.TrimSpace(request.TriggerCreatedAt) == "" || strings.TrimSpace(request.ConfirmedAt) == "" || strings.TrimSpace(request.StartedAt) == "" || strings.TrimSpace(request.DeadlineAt) == "" {
 		return fmt.Errorf("review registration identity or timing is incomplete")
@@ -227,7 +244,7 @@ func validateReviewRegistration(registration reviewRequestRegistration, reposito
 	}
 	state := registration.State
 	if state.Protocol != request.Protocol || state.Repository != request.Repository || state.PullRequest != request.PullRequest || state.HeadSHA != request.HeadSHA || state.TriggerID != request.TriggerID || state.TriggerPrefix != request.TriggerPrefix || state.TriggerCreatedAt != request.TriggerCreatedAt || state.ConfirmedAt != request.ConfirmedAt || state.StartedAt != request.StartedAt || state.DeadlineAt != request.DeadlineAt || state.StartedUnixSeconds != request.StartedUnixSeconds || state.EffectiveTimeout != request.EffectiveTimeout || state.DeadlineUnixSeconds != request.DeadlineUnixSeconds || !slices.Equal(state.PollPlan, request.PollPlan) {
-		return fmt.Errorf("review registration state does not match the request")
+		return staleReviewEvidencef("review registration state does not match the request")
 	}
 	if state.State != "pending" || state.Lifecycle != "started" || state.Reason != "pending" {
 		return fmt.Errorf("review registration initial state is invalid")
@@ -607,7 +624,7 @@ func (s *runSession) verifyCurrentReviewHead(ctx context.Context, pr *github.PR,
 	}
 	livePR, err := s.deps.github.client.FindPRByBranch(ctx, branch)
 	if err != nil {
-		return fmt.Errorf("revalidate pull-request head: %w", err)
+		return staleReviewEvidencef("revalidate pull-request head: %w", err)
 	}
 	if livePR == nil || livePR.Number != pr.Number || !strings.EqualFold(strings.TrimSpace(livePR.HeadRefOid), strings.TrimSpace(currentHead)) {
 		return fmt.Errorf("%w: pull-request head changed during registration", errReviewRegistrationHeadChanged)

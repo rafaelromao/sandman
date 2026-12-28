@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -667,10 +670,56 @@ func commandError(ctx context.Context, errMsg string, err error, out []byte) err
 	if len(bytes.TrimSpace(out)) > 0 {
 		suffix = "\n" + string(out)
 	}
+	failure := fmt.Errorf("%s: %w%s", errMsg, err, suffix)
 	if cerr := ctx.Err(); cerr != nil {
-		return classifyCommandError(fmt.Errorf("%s (context: %w): %w%s", errMsg, cerr, err, suffix))
+		failure = fmt.Errorf("%s (context: %w): %w%s", errMsg, cerr, err, suffix)
 	}
-	return classifyCommandError(fmt.Errorf("%s: %w%s", errMsg, err, suffix))
+	return classifyCommandError(newCommandFailure(failure, out))
+}
+
+// commandFailure is a failed gh command with the answer that GitHub gave. gh
+// passes that answer to a script only as text. newCommandFailure is the place
+// that reads the statuses and "already exists" from it; callers ask for them
+// with errors.As. The type adds nothing to the message.
+type commandFailure struct {
+	err error
+	// httpStatuses holds each status that the output writes as "HTTP nnn",
+	// which is how gh reports it: "gh: Not Found (HTTP 404)".
+	httpStatuses []int
+	// alreadyExists is set when the output says that something already exists.
+	alreadyExists bool
+}
+
+func (e *commandFailure) Error() string { return e.err.Error() }
+func (e *commandFailure) Unwrap() error { return e.err }
+
+var httpStatusPattern = regexp.MustCompile(`(?i)http (\d{3})`)
+
+func newCommandFailure(err error, out []byte) *commandFailure {
+	failure := &commandFailure{
+		err:           err,
+		alreadyExists: bytes.Contains(bytes.ToLower(out), []byte("already exists")),
+	}
+	for _, match := range httpStatusPattern.FindAllSubmatch(out, -1) {
+		if status, err := strconv.Atoi(string(match[1])); err == nil {
+			failure.httpStatuses = append(failure.httpStatuses, status)
+		}
+	}
+	return failure
+}
+
+// isHTTPNotFound reports whether the output of a failed gh command names HTTP
+// 404. A bare "not found" is not enough: a missing gh binary says that too.
+func isHTTPNotFound(err error) bool {
+	var failure *commandFailure
+	return errors.As(err, &failure) && slices.Contains(failure.httpStatuses, http.StatusNotFound)
+}
+
+// isAlreadyExists reports whether gh refused to create something because it
+// already exists.
+func isAlreadyExists(err error) bool {
+	var failure *commandFailure
+	return errors.As(err, &failure) && failure.alreadyExists
 }
 
 func classifyRateLimit(err error) error {
@@ -1231,7 +1280,7 @@ func (c *CLIClient) CollaboratorPermission(ctx context.Context, login string) (s
 	path := fmt.Sprintf("repos/%s/%s/collaborators/%s/permission", owner, repo, url.PathEscape(login))
 	out, err := c.readCommand(ctx, "gh api collaborator permission", "api", path)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "http 404") {
+		if isHTTPNotFound(err) {
 			return "none", nil
 		}
 		return "", fmt.Errorf("gh api collaborator permission: %w", err)

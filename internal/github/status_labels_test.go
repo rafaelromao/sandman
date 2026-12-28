@@ -24,6 +24,8 @@ type labelResult struct {
 	stdout string
 	stderr string
 	fail   bool
+	// missing stands for a gh that is not installed.
+	missing bool
 }
 
 func (r *labelRunner) Run(ctx context.Context, name string, arg ...string) *exec.Cmd {
@@ -33,6 +35,9 @@ func (r *labelRunner) Run(ctx context.Context, name string, arg ...string) *exec
 		return exec.CommandContext(ctx, "echo")
 	}
 	res := r.results[idx]
+	if res.missing {
+		return exec.CommandContext(ctx, "gh-not-installed")
+	}
 	if res.fail {
 		return exec.CommandContext(ctx, "sh", "-c", `printf '%s' "$0" >&2; exit 1`, res.stderr)
 	}
@@ -178,6 +183,152 @@ func TestCLIClient_EnsureLabel_SurfacesOtherFailures(t *testing.T) {
 
 	if err := client.EnsureLabel(context.Background(), NeedsAttentionLabel); err == nil {
 		t.Fatal("expected a non-conflict failure to be returned")
+	}
+}
+
+// gh tells a script about an API error only in its text. These outputs, most of
+// them in the forms that gh prints, decide whether GitHub answered 404.
+func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		output       string
+		wantNotFound bool
+	}{
+		{name: "message and status", output: "gh: Label does not exist (HTTP 404)", wantNotFound: true},
+		{name: "status alone", output: "gh: HTTP 404", wantNotFound: true},
+		{name: "status first", output: "HTTP 404: Not Found (https://api.github.com/repos/owner/sandman)", wantNotFound: true},
+		{name: "letter case", output: "gh: not found (http 404)", wantNotFound: true},
+		{name: "after the response body", output: `{"message":"Not Found","status":"404"}gh: Not Found (HTTP 404)`, wantNotFound: true},
+		{name: "with rate limit text", output: "gh: secondary rate limit (HTTP 404)", wantNotFound: true},
+		{name: "with outage text", output: "gh: connection reset by peer (HTTP 404)", wantNotFound: true},
+		{name: "before another status", output: "HTTP 404 from upstream\ngh: Validation Failed (HTTP 422)", wantNotFound: true},
+		{name: "after another status", output: "HTTP 422 from upstream\ngh: Not Found (HTTP 404)", wantNotFound: true},
+		{name: "forbidden", output: "gh: Resource not accessible by integration (HTTP 403)"},
+		{name: "validation", output: "gh: Validation Failed (HTTP 422)"},
+		{name: "server error", output: "gh: Internal Server Error (HTTP 500)"},
+		{name: "protocol version", output: "HTTP/2.0 404 Not Found"},
+		{name: "status in the body only", output: `{"message":"Not Found","status":"404"}`},
+		{name: "no status", output: "gh: repository not found"},
+		{name: "missing gh in the output", output: `exec: "gh": executable file not found in $PATH`},
+		{name: "no output"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// One failed removal and up to three attempts to read a permission.
+			failure := labelResult{fail: true, stderr: tt.output}
+			client := &CLIClient{runner: &labelRunner{results: []labelResult{{stdout: labelRepoView}, failure, failure, failure, failure}}}
+
+			wantFailure := ": exit status 1"
+			if tt.output != "" {
+				wantFailure += "\n" + tt.output
+			}
+			wantRemoveErr, wantPermission, wantPermissionErr := "", "none", ""
+			if !tt.wantNotFound {
+				wantRemoveErr = "gh api remove issue label: gh api remove issue label" + wantFailure
+				wantPermission = ""
+				wantPermissionErr = "gh api collaborator permission: gh api collaborator permission" + wantFailure
+			}
+
+			if got := errorText(client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention")); got != wantRemoveErr {
+				t.Errorf("RemoveIssueLabel error = %q, want %q", got, wantRemoveErr)
+			}
+			permission, err := client.CollaboratorPermission(t.Context(), "alice")
+			if got := errorText(err); permission != wantPermission || got != wantPermissionErr {
+				t.Errorf("CollaboratorPermission = %q, error %q, want %q, error %q", permission, got, wantPermission, wantPermissionErr)
+			}
+		})
+	}
+}
+
+// errorText returns "" for success.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestCLIClient_MissingGHIsNotAnAbsentLabel(t *testing.T) {
+	client := &CLIClient{runner: &labelRunner{results: []labelResult{{stdout: labelRepoView}, {missing: true}, {missing: true}}}}
+
+	if err := client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention"); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("RemoveIssueLabel = %v, want the missing binary", err)
+	}
+	if err := client.EnsureLabel(t.Context(), ImplementedLabel); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("EnsureLabel = %v, want the missing binary", err)
+	}
+}
+
+// cancellingRunner ends the caller's context while the label is removed. The
+// command still reports what GitHub answered.
+type cancellingRunner struct {
+	labelRunner
+	cancel context.CancelFunc
+	output string
+}
+
+func (r *cancellingRunner) Run(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	if len(r.calls) == 0 {
+		return r.labelRunner.Run(ctx, name, arg...)
+	}
+	r.cancel()
+	return exec.Command("sh", "-c", `printf '%s' "$0" >&2; exit 1`, r.output)
+}
+
+func TestCLIClient_RemoveIssueLabel_ReadsTheAnswerOfACancelledCall(t *testing.T) {
+	for _, tt := range []struct {
+		output      string
+		wantRemoved bool
+	}{
+		{output: "gh: Label does not exist (HTTP 404)", wantRemoved: true},
+		{output: "gh: Resource not accessible (HTTP 403)"},
+	} {
+		t.Run(tt.output, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client := &CLIClient{runner: &cancellingRunner{
+				labelRunner: labelRunner{results: []labelResult{{stdout: labelRepoView}}}, cancel: cancel, output: tt.output,
+			}}
+
+			err := client.RemoveIssueLabel(ctx, 7, "sandman:needs-attention")
+			if tt.wantRemoved && err != nil {
+				t.Errorf("RemoveIssueLabel = %v, want success for an absent label", err)
+			}
+			if !tt.wantRemoved && !errors.Is(err, context.Canceled) {
+				t.Errorf("RemoveIssueLabel = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
+func TestCLIClient_EnsureLabel_ReadsAlreadyExistsFromGHOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		output     string
+		wantExists bool
+	}{
+		{name: "gh label create", output: `label with name "sandman:implemented" already exists; use ` + "`--force`" + ` to update its color and description`, wantExists: true},
+		{name: "validation details", output: "HTTP 422: Validation Failed (https://api.github.com/repos/owner/sandman/labels)\nLabel.name already exists", wantExists: true},
+		{name: "letter case", output: "Label Already Exists", wantExists: true},
+		{name: "error code only", output: `{"errors":[{"resource":"Label","code":"already_exists","field":"name"}]}`},
+		{name: "other validation", output: "HTTP 422: Validation Failed (https://api.github.com/repos/owner/sandman/labels)"},
+		{name: "not found", output: "HTTP 404: Not Found (https://api.github.com/repos/owner/sandman/labels)"},
+		{name: "no output"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &CLIClient{runner: &labelRunner{results: []labelResult{{fail: true, stderr: tt.output}}}}
+
+			err := client.EnsureLabel(t.Context(), ImplementedLabel)
+			wantErr := ""
+			if !tt.wantExists {
+				wantErr = "gh label create: gh label create: exit status 1"
+				if tt.output != "" {
+					wantErr += "\n" + tt.output
+				}
+			}
+			if got := errorText(err); got != wantErr {
+				t.Errorf("EnsureLabel error = %q, want %q", got, wantErr)
+			}
+		})
 	}
 }
 
