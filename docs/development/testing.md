@@ -881,8 +881,8 @@ critical path including setup and artifact upload against the managed 30-minute
 CI-wait budget; local timing alone cannot verify hosted Linux/macOS duration.
 
 Security and workflow validation are mandatory dependencies of `quality-gate`.
-Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
-v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
+Run `make security-check workflow-check` with the pinned tools on PATH
+([Pinned scanners and validators](#pinned-scanners-and-validators)). The reusable security
 workflow also runs every Monday and manually; inspect Scheduled Security in
 Actions for failures. Scanner errors fail closed. Public output lists only each
 finding's commit, path, rule and line, validated against a strict whitelist, and
@@ -915,6 +915,51 @@ toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
 for export-data compatibility; it does not build release binaries. The
 [main ruleset](#verify-the-main-ruleset) also requires `workflow-validation`
 explicitly.
+
+### Pinned scanners and validators
+
+`scripts/pinned_tools.txt` is the only file that holds the govulncheck, Gitleaks,
+Actionlint and ShellCheck versions. The workflows install from it, and
+`make contracts` rejects a second copy of a version in a workflow or a
+development page. To install the Go tools locally, run:
+
+```bash
+bash scripts/pinned_tools.sh install govulncheck gitleaks actionlint
+```
+
+The script installs ShellCheck only on a Linux x86_64 GitHub runner. Elsewhere,
+install the pinned version from the
+[ShellCheck releases](https://github.com/koalaman/shellcheck/releases).
+
+Dependabot does not read the file. Instead, the Tool Drift workflow compares each
+pin with the latest version every Monday: the Go tools with the module proxy,
+ShellCheck with its GitHub releases. It only reports. No pull request runs it, no
+required check depends on it, and it opens no issue or pull request. Run it by hand
+in Actions, or locally with `bash scripts/pinned_tools.sh drift`, which needs an
+authenticated `gh`. A failed run has one of two results:
+
+- **Newer version** (status 1) names each tool that has a newer version. The run
+  fails every week until the pin is bumped.
+- **Check incomplete** (status 2) means that at least one tool could not be
+  compared, for example because the network failed. This is not drift: run the
+  workflow again, or correct the file if the log says that a pin has no valid
+  version. The run still lists the newer versions that it found.
+
+GitHub notifies the person who last changed the schedule in the workflow file or
+last enabled the workflow, if that person's notification settings include failed
+workflows. Otherwise, inspect Tool Drift in Actions. GitHub disables schedules in a
+public repository after 60 days without repository activity; enable the workflow
+again in Actions.
+
+The check does not see a new major version of a Go tool, because that version has
+another module path.
+
+To bump a tool, change its line in the file and run `make workflow-check`,
+`make contracts` and `make security-check` with the new version on PATH. The
+ShellCheck line also holds the SHA-256 of the `linux.x86_64.tar.xz` archive: take
+it from the release page, and compare it with the file you download. The CI
+install fails unless both match. Bump Gitleaks or govulncheck in its own pull
+request, because a new scanner can change the findings.
 
 ### Secret scan fixtures and diagnostics
 
@@ -953,8 +998,8 @@ and the batch ID rules (`batch_id_rules_e2e_test.go` in `internal/cmd` and
 those, these two tests, `go vet -tags e2e ./internal/cmd ./internal/portal` and
 the CI browser and e2e jobs are the evidence.
 
-**Diagnose a finding.** Install the pinned scanner with `go install
-github.com/zricethezav/gitleaks/v8@v8.24.3`, then run:
+**Diagnose a finding.** Install the pinned scanner with
+`bash scripts/pinned_tools.sh install gitleaks`, then run:
 
 ```bash
 make security-secrets                                   # full history, exceptions applied (same scan as the gate)

@@ -912,6 +912,47 @@ func TestPortalBrowserInventoryMatchesChromiumScenarios(t *testing.T) {
 	}
 }
 
+// Runs the title step of CI as GitHub does: with bash -e, and the title only in
+// the environment.
+func TestTitleCheckAcceptsOnlyConventionalTitles(t *testing.T) {
+	var ci struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readRepositoryFile(t, "../.github/workflows/go.yml")), &ci); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, step := range ci.Jobs["semantic-pull-request"].Steps {
+		script += step.Run
+	}
+	if script == "" {
+		t.Fatal("semantic-pull-request has no title step")
+	}
+	for title, accepted := range map[string]bool{
+		"feat: add a flag":                 true,
+		"fix(batch-run)!: keep the row":    true,
+		"perf!: read once":                 true,
+		"docs: quote \"$HOME\" and `x` \\": true,
+		"":                                 false,
+		"-n":                               false,
+		"add a flag":                       false,
+		"feature: add a flag":              false,
+		"fix(Batch): keep the row":         false,
+		"fix:keep the row":                 false,
+		" fix: keep the row":               false,
+	} {
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Env = append(os.Environ(), "TITLE="+title)
+		if output, err := cmd.CombinedOutput(); (err == nil) != accepted {
+			t.Errorf("title %q: accepted = %t, want %t\n%s", title, err == nil, accepted, output)
+		}
+	}
+}
+
 func TestSecurityWorkflowContract(t *testing.T) {
 	version := strings.TrimSpace(readRepositoryFile(t, "../.go-version"))
 	if !strings.Contains(readRepositoryFile(t, "../go.mod"), "toolchain go"+version) {
@@ -937,13 +978,13 @@ func TestSecurityWorkflowContract(t *testing.T) {
 		}
 	}
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "make workflow-check"} {
+	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "run: bash scripts/pinned_tools.sh install actionlint shellcheck", "make workflow-check"} {
 		if !strings.Contains(ci, required) {
 			t.Errorf("missing %s", required)
 		}
 	}
 	scan := readRepositoryFile(t, "../.github/workflows/security-check.yml")
-	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "govulncheck@v1.1.4", "gitleaks/v8@v8.24.3", "make security-check", "timeout-minutes: 15"} {
+	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "run: bash scripts/pinned_tools.sh install govulncheck gitleaks", "make security-check", "timeout-minutes: 15"} {
 		if !strings.Contains(scan, required) {
 			t.Errorf("missing %s", required)
 		}
