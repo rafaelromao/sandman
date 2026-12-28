@@ -22,7 +22,7 @@ package_of() {
 
 is_version() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
-# Without a version, go install would take the latest one.
+# Rejects a missing, repeated or floating version, such as latest.
 version_of() {
   local version
   version=$(awk -v tool="$1" '$1 == tool { print $2 }' scripts/pinned_tools.txt)
@@ -40,10 +40,21 @@ check_shellcheck_platform() {
   fi
 }
 
-# The checksum is on the line of the version, so neither can change alone.
+shellcheck_checksum() {
+  local checksum
+  checksum=$(awk '$1 == "shellcheck" { print $3 }' scripts/pinned_tools.txt)
+  # shasum would also accept the digest of a weaker algorithm.
+  if [[ ! $checksum =~ ^[0-9a-f]{64}$ ]]; then
+    echo '::error::scripts/pinned_tools.txt has no SHA-256 for shellcheck.' >&2
+    return 1
+  fi
+  echo "$checksum"
+}
+
+# The install fails when only the version or only the checksum changed.
 install_shellcheck() {
   local version=$1 checksum archive=$RUNNER_TEMP/shellcheck.tar.xz dir=$RUNNER_TEMP/shellcheck
-  checksum=$(awk '$1 == "shellcheck" { print $3 }' scripts/pinned_tools.txt)
+  checksum=$(shellcheck_checksum)
   curl --fail --silent --show-error --location \
     "https://github.com/koalaman/shellcheck/releases/download/$version/shellcheck-$version.linux.x86_64.tar.xz" -o "$archive"
   echo "$checksum  $archive" >"$archive.sha256"
@@ -57,9 +68,13 @@ install_tools() {
   local tool version package
   # Check every tool first, so that a rejected call installs nothing.
   for tool in "$@"; do
-    [ "$tool" = shellcheck ] || package_of "$tool" >/dev/null
     version=$(version_of "$tool")
-    [ "$tool" != shellcheck ] || check_shellcheck_platform "$version"
+    if [ "$tool" = shellcheck ]; then
+      check_shellcheck_platform "$version"
+      shellcheck_checksum >/dev/null
+    else
+      package_of "$tool" >/dev/null
+    fi
   done
   for tool in "$@"; do
     version=$(version_of "$tool")

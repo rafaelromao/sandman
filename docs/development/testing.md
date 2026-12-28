@@ -918,7 +918,7 @@ explicitly.
 
 ### Pinned scanners and validators
 
-`scripts/pinned_tools.txt` is the only place of the govulncheck, Gitleaks,
+`scripts/pinned_tools.txt` is the only file that holds the govulncheck, Gitleaks,
 Actionlint and ShellCheck versions. The workflows install from it, and
 `make contracts` rejects a second copy of a version in a workflow or a
 development page. To install the Go tools locally, run:
@@ -942,7 +942,8 @@ authenticated `gh`. A failed run has one of two results:
   fails every week until the pin is bumped.
 - **Check incomplete** (status 2) means that at least one tool could not be
   compared, for example because the network failed. This is not drift: run the
-  workflow again. The run still lists the newer versions that it found.
+  workflow again, or correct the file if the log says that a pin has no valid
+  version. The run still lists the newer versions that it found.
 
 GitHub notifies the person who last changed the schedule in the workflow file or
 last enabled the workflow, if that person's notification settings include failed

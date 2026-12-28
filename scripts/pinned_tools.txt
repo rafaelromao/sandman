@@ -1,5 +1,5 @@
-# The only place of these versions. See "Pinned scanners and validators" in
-# docs/development/testing.md before you change one.
+# The only file that holds these versions. Before you change one, read "Pinned
+# scanners and validators" in docs/development/testing.md.
 #
 # The third column is the SHA-256 of the linux.x86_64.tar.xz release archive.
 govulncheck v1.1.4

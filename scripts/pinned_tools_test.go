@@ -22,12 +22,12 @@ import (
 // The fixture versions are synthetic, so nothing passes by naming a real pin.
 const fixturePins = `# tool version checksum
 govulncheck v1.2.3
-gitleaks    v8.24.3
+gitleaks    v8.9.3
 actionlint  v2.0.10
 `
 
-// toolHost is a directory with fixture pins and stubs for the tools that reach
-// the network. Each stub appends its arguments to the log of commands.
+// toolHost is a directory with fixture pins and stubs for the commands that
+// reach the network. The go and curl stubs log their calls.
 type toolHost struct{ dir string }
 
 func newToolHost(t *testing.T, pins string) toolHost {
@@ -46,7 +46,7 @@ cat "$LATEST/$module"
 cat "$LATEST/$2" || { echo '{"message":"Not Found"}'; exit 1; }
 `)
 	host.write(t, "bin/uname", "#!/bin/sh\necho Linux x86_64\n")
-	// Serves the file named like the last part of the URL, or fails as curl --fail does.
+	// Serves the file at the path of the URL, or fails as curl --fail does.
 	host.write(t, "bin/curl", `#!/bin/sh
 echo curl >> "$TOOL_LOG"
 while [ $# -gt 0 ]; do
@@ -89,7 +89,7 @@ func (h toolHost) run(t *testing.T, args ...string) (string, string, error) {
 func TestPinnedToolInstallUsesThePinOfEachNamedTool(t *testing.T) {
 	commands, output, err := newToolHost(t, fixturePins).run(t, "install", "govulncheck", "gitleaks")
 	const want = "go install golang.org/x/vuln/cmd/govulncheck@v1.2.3\n" +
-		"go install github.com/zricethezav/gitleaks/v8@v8.24.3\n"
+		"go install github.com/zricethezav/gitleaks/v8@v8.9.3\n"
 	if err != nil || commands != want {
 		t.Errorf("ran %q, want %q: %v\n%s", commands, want, err, output)
 	}
@@ -129,7 +129,6 @@ func TestPinnedShellCheckMustMatchItsChecksum(t *testing.T) {
 		{"pinned archive", pinned, pinned, true},
 		{"only the version changed", other, pinned, false},
 		{"only the checksum changed", pinned, other, false},
-		{"no checksum", pinned, "", false},
 		{"unpublished version", "v0.7.3", pinned, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,17 +155,19 @@ func TestPinnedShellCheckMustMatchItsChecksum(t *testing.T) {
 }
 
 func TestPinnedToolInstallRejectsTheWholeCallBeforeItStarts(t *testing.T) {
-	const pins = fixturePins + "shellcheck v0.7.1 abc\n"
+	pins := fixturePins + "shellcheck v0.7.1 " + strings.Repeat("a", 64) + "\n"
 	for _, tc := range []struct {
 		name, pins, platform string
 		tools                []string
 		message              string
 	}{
 		{"unknown tool", pins + "goimports v1.0.0\n", "Linux x86_64", []string{"gitleaks", "goimports"}, "goimports is not a pinned tool"},
-		{"missing pin", "gitleaks v8.24.3\n", "Linux x86_64", []string{"gitleaks", "actionlint"}, "no valid version for actionlint"},
-		{"floating version", "gitleaks v8.24.3\nactionlint latest\n", "Linux x86_64", []string{"gitleaks", "actionlint"}, "no valid version for actionlint"},
+		{"missing pin", "gitleaks v8.9.3\n", "Linux x86_64", []string{"gitleaks", "actionlint"}, "no valid version for actionlint"},
+		{"floating version", "gitleaks v8.9.3\nactionlint latest\n", "Linux x86_64", []string{"gitleaks", "actionlint"}, "no valid version for actionlint"},
 		{"two pins", pins + "actionlint v2.0.11\n", "Linux x86_64", []string{"gitleaks", "actionlint"}, "no valid version for actionlint"},
 		{"ShellCheck on another platform", pins, "Darwin arm64", []string{"gitleaks", "shellcheck"}, "install ShellCheck v0.7.1 from"},
+		{"no checksum", fixturePins + "shellcheck v0.7.1\n", "Linux x86_64", []string{"gitleaks", "shellcheck"}, "no SHA-256 for shellcheck"},
+		{"SHA-1 checksum", fixturePins + "shellcheck v0.7.1 " + strings.Repeat("a", 40) + "\n", "Linux x86_64", []string{"gitleaks", "shellcheck"}, "no SHA-256 for shellcheck"},
 		{"no tool", pins, "Linux x86_64", nil, "usage:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,7 +190,12 @@ func TestPinnedToolVersionsHaveOnePlace(t *testing.T) {
 	if len(docs) == 0 {
 		t.Fatal("found no development docs")
 	}
-	copied := regexp.MustCompile(`(?i)\b(?:govulncheck|gitleaks(?:/v8)?|actionlint|shellcheck)[@\s-]+v?\d+\.\d+\S*`)
+	copied := regexp.MustCompile(`(?i)(?:govulncheck|gitleaks|actionlint|shellcheck)(?:/v8)?(?:[_\s]version)?\W{1,5}v?\d+\.\d+\S*`)
+	for _, example := range []string{"go install example.com/gitleaks/v8@v8.9.3", "shellcheck-v0.7.1.linux.x86_64", "ACTIONLINT_VERSION: 2.0.10", "Gitleaks\nversion `v8.9.3`", "ShellCheck (v0.7.1)"} {
+		if !copied.MatchString(example) {
+			t.Errorf("the search misses %q", example)
+		}
+	}
 	for _, file := range append(automationFiles(t), append(docs, "../CONTRIBUTING.md")...) {
 		for _, found := range copied.FindAllString(readRepositoryFile(t, file), -1) {
 			t.Errorf("%s repeats a version: %q; refer to scripts/pinned_tools.txt", file, found)
@@ -206,15 +212,16 @@ var latestSources = map[string]string{
 }
 
 func TestToolDriftReportsNewerVersions(t *testing.T) {
-	const pins = fixturePins + "shellcheck v0.7.1 abc\n"
+	// The last line must count without its newline as well.
+	const pins = fixturePins + "shellcheck v0.7.1 abc"
 	for _, tc := range []struct {
 		name   string
 		latest map[string]string
 		want   []string
 	}{
 		{"every pin is current", nil, nil},
-		{"a pin is ahead", map[string]string{"gitleaks": "v8.24.2"}, nil},
-		{"newer by number, not by text", map[string]string{"gitleaks": "v8.100.0"}, []string{"gitleaks v8.24.3 is pinned, but v8.100.0 is the latest version."}},
+		{"a pin is ahead", map[string]string{"gitleaks": "v8.9.2"}, nil},
+		{"newer by number, not by text", map[string]string{"gitleaks": "v8.10.0"}, []string{"gitleaks v8.9.3 is pinned, but v8.10.0 is the latest version."}},
 		{"several", map[string]string{"govulncheck": "v1.11.0", "shellcheck": "v0.10.0"}, []string{
 			"govulncheck v1.2.3 is pinned, but v1.11.0 is the latest version.",
 			"shellcheck v0.7.1 is pinned, but v0.10.0 is the latest version.",
@@ -248,15 +255,13 @@ func TestToolDriftReportsAnIncompleteCheck(t *testing.T) {
 		latest            map[string]string
 		unreachable       string
 		incomplete, newer []string
-		status            int
 	}{
-		{name: "failed module lookup", pins: pins, unreachable: "govulncheck", incomplete: []string{"govulncheck"}, status: 2},
-		{name: "failed release lookup", pins: pins, unreachable: "shellcheck", incomplete: []string{"shellcheck"}, status: 2},
-		{name: "reply without a version", pins: pins, latest: map[string]string{"actionlint": "<html>"}, incomplete: []string{"actionlint"}, status: 2},
-		{name: "failed lookup and drift", pins: pins, latest: map[string]string{"shellcheck": "v0.8.0"}, unreachable: "gitleaks", incomplete: []string{"gitleaks"}, newer: []string{"shellcheck"}, status: 2},
-		{name: "missing pin", pins: strings.Replace(pins, "actionlint", "#", 1), incomplete: []string{"actionlint"}, status: 2},
-		{name: "no pins", incomplete: []string{"govulncheck", "gitleaks", "actionlint", "shellcheck"}, status: 2},
-		{name: "last line without a newline", pins: pins, latest: map[string]string{"shellcheck": "v0.8.0"}, newer: []string{"shellcheck"}, status: 1},
+		{name: "failed module lookup", pins: pins, unreachable: "govulncheck", incomplete: []string{"govulncheck"}},
+		{name: "failed release lookup", pins: pins, unreachable: "shellcheck", incomplete: []string{"shellcheck"}},
+		{name: "reply without a version", pins: pins, latest: map[string]string{"actionlint": "<html>"}, incomplete: []string{"actionlint"}},
+		{name: "failed lookup and drift", pins: pins, latest: map[string]string{"shellcheck": "v0.8.0"}, unreachable: "gitleaks", incomplete: []string{"gitleaks"}, newer: []string{"shellcheck"}},
+		{name: "missing pin", pins: strings.Replace(pins, "actionlint", "#", 1), incomplete: []string{"actionlint"}},
+		{name: "no pins", incomplete: []string{"govulncheck", "gitleaks", "actionlint", "shellcheck"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := newToolHost(t, tc.pins)
@@ -267,8 +272,8 @@ func TestToolDriftReportsAnIncompleteCheck(t *testing.T) {
 				}
 			}
 			_, output, err := host.run(t, "drift")
-			if exitCode(t, err) != tc.status {
-				t.Errorf("exit = %v, want status %d", err, tc.status)
+			if exitCode(t, err) != 2 {
+				t.Errorf("exit = %v, want status 2", err)
 			}
 			for title, tools := range map[string][]string{"Check incomplete::Could not compare ": tc.incomplete, "Newer version::": tc.newer} {
 				var got []string
@@ -310,6 +315,14 @@ func TestToolDriftWorkflowOnlyReports(t *testing.T) {
 	if want := (permissions{"contents": "read"}); !maps.Equal(workflow.Permissions, want) {
 		t.Errorf("permissions = %v, want %v", workflow.Permissions, want)
 	}
+	for _, file := range automationFiles(t) {
+		source := readRepositoryFile(t, file)
+		if name := automationName(file); name != "tool-drift.yml" && strings.Contains(source, "pinned_tools.sh drift") {
+			t.Errorf("%s must not run the drift check", name)
+		} else if name == "tool-drift.yml" && strings.Contains(source, "continue-on-error") {
+			t.Error("the check must fail visibly")
+		}
+	}
 	checks := 0
 	for name, job := range workflow.Jobs {
 		if job.Permissions != nil {
@@ -334,7 +347,7 @@ func TestToolDriftWorkflowOnlyReports(t *testing.T) {
 // publish makes every fixture pin current except for the given latest versions.
 func (h toolHost) publish(t *testing.T, latest map[string]string) {
 	t.Helper()
-	versions := map[string]string{"govulncheck": "v1.2.3", "gitleaks": "v8.24.3", "actionlint": "v2.0.10", "shellcheck": "v0.7.1"}
+	versions := map[string]string{"govulncheck": "v1.2.3", "gitleaks": "v8.9.3", "actionlint": "v2.0.10", "shellcheck": "v0.7.1"}
 	maps.Copy(versions, latest)
 	for tool, version := range versions {
 		h.write(t, filepath.Join("latest", latestSources[tool]), version+"\n")
