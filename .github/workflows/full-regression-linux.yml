@@ -64,7 +64,7 @@ jobs:
         with:
           go-version-file: .go-version
       - name: Install the pinned OpenCode CLI
-        run: npm install -g "@opencode/cli@$(jq -r '.providers.opencode.cli' scripts/release_scenarios.json)"
+        uses: ./.github/actions/install-opencode
       - name: Run authenticated reviewer and grader
         id: authenticated-review
         if: >-

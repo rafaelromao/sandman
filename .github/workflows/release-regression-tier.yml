@@ -59,52 +59,29 @@ jobs:
           chrome-version: stable
           install-dependencies: true
 
-      - name: Install Podman
+      - name: Set up Podman
         id: podman
         timeout-minutes: 5
-        run: |
-          if command -v podman >/dev/null 2>&1; then
-            echo "Podman already installed: $(podman --version)"
-            exit 0
-          fi
-          sudo env DEBIAN_FRONTEND=noninteractive timeout --signal=TERM --kill-after=30s 3m bash -e -c '
-            apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-            apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=120 install -y --no-install-recommends podman
-          '
-
-      - name: Configure Podman runtime
-        id: runtime
-        run: |
-          export CONTAINERS_CONF="$RUNNER_TEMP/containers.conf"
-          echo "CONTAINERS_CONF=$CONTAINERS_CONF" >> "$GITHUB_ENV"
-          cat > "$CONTAINERS_CONF" <<'EOF'
-          [engine]
-          runtime = "runc"
-          EOF
-
-      - name: Validate Podman
-        id: container
-        run: |
-          test "$(podman info --format '{{.Host.OCIRuntime.Name}}')" = "runc"
-          podman run --rm alpine true
+        uses: ./.github/actions/setup-podman
 
       - name: Install pinned OpenCode CLI
         id: agents
         if: inputs.tier == 'smoke' || inputs.tier == 'scripted' || inputs.tier == 'scripted-host'
         timeout-minutes: 5
-        run: npm install -g "@opencode/cli@$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+        uses: ./.github/actions/install-opencode
 
       - name: Validate prerequisites and record versions
         id: prerequisites
         env:
           SANDMAN_PORTAL_CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
           RELEASE_TIER: ${{ inputs.tier }}
+          OPENCODE_PIN: ${{ steps.agents.outputs.version }}
         run: |
           test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
           node --version
           "$SANDMAN_PORTAL_CHROMIUM" --version
           if [ "$RELEASE_TIER" = scripted-host ] || [ "$RELEASE_TIER" = scripted ] || [ "$RELEASE_TIER" = smoke ]; then
-            test "$(opencode --version)" = "opencode v$(python3 -c 'import json; print(json.load(open("scripts/release_scenarios.json"))["providers"]["opencode"]["cli"])')"
+            test "$(opencode --version)" = "opencode v$OPENCODE_PIN"
           fi
           {
             go version
@@ -142,8 +119,9 @@ jobs:
         env:
           RELEASE_PREREQUISITES: >-
             {"go":"${{ steps.go.outcome }}","node":"${{ steps.node.outcome }}",
-            "chromium":"${{ steps.chrome.outcome }}","podman":"${{ steps.podman.outcome }}",
-            "runtime":"${{ steps.runtime.outcome }}","container":"${{ steps.container.outcome }}",
+            "chromium":"${{ steps.chrome.outcome }}","podman":"${{ steps.podman.outputs.install || steps.podman.outcome }}",
+            "runtime":"${{ steps.podman.outputs.runtime || steps.podman.outcome }}",
+            "container":"${{ steps.podman.outputs.container || steps.podman.outcome }}",
              "agents":"${{ steps.agents.outcome }}",
              "versions":"${{ steps.prerequisites.outcome }}","tests":"${{ steps.tests.outcome }}",
              "host_tests":"${{ steps.host_tests.outcome }}"}

@@ -236,7 +236,7 @@ Release Please branch updates add two release-validation workflows:
 - `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. Only the review smoke uses provider credentials on trusted release refs.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
-The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
+The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in the expanded matrix jobs taken together), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
 
@@ -320,6 +320,13 @@ even after setup failure, and the final release regression gate requires every
 tier. GNU timeout kills the tier process group after a bounded grace period;
 runner containers are removed during final cleanup. Native jobs similarly
 publish `native-<platform>-<sha>` reports for all four published platforms.
+
+`Native Compatibility gate` requires a successful native matrix and those four
+reports, each passing for the tested SHA. The release reads one result for the
+whole workflow, and after a partial rerun GitHub may compute a matrix result from
+the rerun platforms alone. One case stays open: a platform passes, fails before its
+upload in a rerun of all jobs, and is then left out of a partial rerun, so that its
+first report still counts. Rerun all failed jobs together instead of a single platform.
 
 To reproduce one tier after provisioning prerequisites, use:
 
@@ -857,8 +864,16 @@ opt-ins remain disabled on PRs. No additional API-quota tests are introduced.
 and Markdown under `reports/`, preserving command failure status. Job summaries
 identify category, failing package/test, artifact name, and elapsed seconds;
 compiler/setup failures refer to the raw log. Artifacts upload with `always()`.
+The `publish-reports` action uploads them and adds a note when the validation ended before it reported.
 Packaging retains `dist/` and points to GoReleaser diagnostics. Snapshot and release
 both use Go from `go.mod` and GoReleaser `v2.10.1` for four-platform archives.
+
+Steps that several jobs share are composite actions in `.github/actions/`. Actionlint
+checks how a workflow calls such an action, but not the steps inside it. The shell
+steps of an action therefore only run `scripts/*.sh` files, which `make workflow-check`
+passes to ShellCheck, and `go test ./scripts` rejects any other shell command. A
+contract test that reads workflows must also see the steps inside the actions they
+call: use `automationFiles` or `withLocalActions` in `scripts/composite_actions_test.go`.
 
 Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser have
 15-minute limits, packaging 20, and aggregate 2. Measure the first PR's elapsed
@@ -882,7 +897,8 @@ owner, rationale and ISO expiry date; the gate warns 30 days before an exception
 expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
+Dependabot opens weekly Go module and Actions updates, also for the actions that
+`.github/actions/` pins; review those updates and
 retain full action commit pins with readable version comments. The retired
 upstream OpenCode GitHub comment action is not used by Sandman; `/oc` and
 `/opencode` no longer trigger a workflow in this repository. OpenCode v2

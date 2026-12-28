@@ -353,10 +353,14 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
 
     def test_ci_never_reaches_the_diagnostic(self):
         workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
         self.assertTrue(workflows)
-        for workflow in workflows:
-            with self.subTest(workflow=workflow.name):
-                text = workflow.read_text()
+        self.assertTrue(actions)
+        for definition in workflows + actions:
+            with self.subTest(definition=str(definition.relative_to(ROOT))):
+                text = definition.read_text()
+                for script in re.findall(r"bash (scripts/[\w-]+\.sh)", text):
+                    text += (ROOT / script).read_text()
                 for diagnostic in ("security-secrets", "SECRET_SCOPE", "SECRET_NO_EXCEPTIONS", "--no-exceptions", "security_check.sh secrets"):
                     self.assertNotIn(diagnostic, text)
         security = (ROOT / ".github/workflows/security-check.yml").read_text()

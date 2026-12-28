@@ -28,7 +28,8 @@ binary installation ([#2392](https://github.com/rafaelromao/sandman/issues/2392)
    Compatibility (linux/amd64)` on `ubuntu-latest`, `Native
    Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility
    (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on
-   `ubuntu-24.04-arm`). Their results appear on the release change request.
+   `ubuntu-24.04-arm`, then `Native Compatibility gate`, which requires a passing
+   report from all four). Their results appear on the release change request.
    Reviewers must not merge a failed or incomplete suite. Check the SHA-bound
    scenario and prerequisite reports described in `testing.md`, including the
    independent unit/browser, smoke, integration and scripted host/container results.
