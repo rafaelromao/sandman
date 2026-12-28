@@ -846,9 +846,11 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 				}
 			}()
 
-			if staleRemoved, err := daemon.CleanupStaleRunSnapshots(sandmanDir); err != nil {
+			staleRemoved, err := daemon.CleanupStaleRunSnapshots(sandmanDir, deps.EventLog)
+			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", err)
-			} else if staleRemoved > 0 {
+			}
+			if staleRemoved > 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "Cleaned %d stale run-owned config snapshots from previous runs\n", staleRemoved)
 			}
 

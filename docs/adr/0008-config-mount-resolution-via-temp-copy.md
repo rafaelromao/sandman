@@ -22,6 +22,12 @@ Scenario B is the critical failure mode. It affects any agent configuration that
 
 Before mounting, Sandman will copy each config directory and file to a batch-scoped temporary directory using a pure-Go recursive copy that resolves symlinks. The copy dereferences every symlink it encounters, producing a plain directory tree with no symlinks. Sandman then mounts this resolved copy into the container. The temporary directory is cleaned up when the batch completes.
 
+> **Later change (annotated 2026-12-27, #3140):** The copy has its own modes, not
+> those of the originals: directories are `0700` and files `0600`, plus the
+> owner's execute bit. The copy of `~/.ssh` leaves out the files that only an SSH
+> server reads. The rest of `~/.ssh` stays, because the files a remote needs
+> cannot be told apart safely; `SECURITY.md` gives the reasons.
+
 ### Options considered
 
 1. **Extra bind mounts per internal symlink** — Rejected. Detecting symlinks inside config directories and creating individual bind-mounts for each target is complex, requires filesystem traversal, produces many mounts, and cannot handle file-level symlinks (bind-mounts work on directories).
