@@ -57,7 +57,7 @@ func TestCentralizedVocabularyGuards_ReportThePlantedLines(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("planted files = %v, %v", paths, err)
 	}
-	source, err := checkSource(paths)
+	source, err := checkSource(batchPackagePath, paths)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +103,10 @@ type checkedSource struct {
 // pure Go files declare the same types.
 func init() { build.Default.CgoEnabled = false }
 
-// checkSource type-checks the files as one package. Dependencies are read from
-// source, so the types other packages declare are known.
-func checkSource(paths []string) (checkedSource, error) {
+// checkSource type-checks the files as the package with that import path.
+// Dependencies are read from source, so the types other packages declare are
+// known.
+func checkSource(packagePath string, paths []string) (checkedSource, error) {
 	source := checkedSource{fset: token.NewFileSet(), info: &types.Info{
 		Types: map[ast.Expr]types.TypeAndValue{},
 		Defs:  map[*ast.Ident]types.Object{},
@@ -119,7 +120,7 @@ func checkSource(paths []string) (checkedSource, error) {
 		source.files = append(source.files, file)
 	}
 	config := types.Config{Importer: importer.ForCompiler(source.fset, "source", nil)}
-	checked, err := config.Check(batchPackagePath, source.fset, source.files, source.info)
+	checked, err := config.Check(packagePath, source.fset, source.files, source.info)
 	if err != nil {
 		return source, err
 	}
@@ -132,17 +133,29 @@ func (s checkedSource) report(expr ast.Expr) string {
 	return fmt.Sprintf("%s:%d: %s", filepath.Base(position.Filename), position.Line, types.ExprString(expr))
 }
 
-// loadBatchSource type-checks this package once, with its tests and the ones
-// behind the e2e tag. The external test package is left out: it cannot name an
-// unexported type.
-var loadBatchSource = sync.OnceValues(func() (checkedSource, error) {
+// loadSource type-checks the package in dir with its tests and the ones behind
+// the e2e tag. The external test package is left out: it cannot name anything
+// unexported.
+func loadSource(packagePath, dir string) (checkedSource, error) {
 	context := build.Default
 	context.BuildTags = append(slices.Clone(context.BuildTags), "e2e")
-	batch, err := context.ImportDir(".", 0)
+	found, err := context.ImportDir(dir, 0)
 	if err != nil {
 		return checkedSource{}, err
 	}
-	return checkSource(slices.Concat(batch.GoFiles, batch.TestGoFiles))
+	if len(found.IgnoredGoFiles) > 0 {
+		return checkedSource{}, fmt.Errorf("a build constraint hides %v of %s from the guards; load them too", found.IgnoredGoFiles, packagePath)
+	}
+	var paths []string
+	for _, name := range slices.Concat(found.GoFiles, found.TestGoFiles) {
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	return checkSource(packagePath, paths)
+}
+
+// loadBatchSource type-checks this package once.
+var loadBatchSource = sync.OnceValues(func() (checkedSource, error) {
+	return loadSource(batchPackagePath, ".")
 })
 
 // batchSource returns this package. It fails without the types, because a guard
