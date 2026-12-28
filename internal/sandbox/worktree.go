@@ -955,19 +955,8 @@ func (s *WorktreeSandbox) Process() Process {
 // Ensure WorktreeSandbox implements Sandbox.
 var _ Sandbox = (*WorktreeSandbox)(nil)
 
-// reconcileStrandedFn is the function variable seam for the stranded-worktree
-// recovery loop. It is invoked by WorktreeSandbox.Start when the initial
-// `git branch -D` fails with a "checked out at" error and reconciliation is
-// enabled. The default implementation calls the real recovery logic;
-// tests can substitute a stub to record the call and return success
-// without spawning a real git repo. See ADR-0023 for the pattern.
-var reconcileStrandedFn = func(repoPath, worktreeBase, branch, sourceBranch string) error {
-	return defaultReconcileStrandedBranch(repoPath, worktreeBase, branch, sourceBranch)
-}
-
-// defaultReconcileStrandedBranch is the default implementation of the
-// recovery loop. The previous version force-checked out sourceBranch in
-// repoPath, which silently mutated the operator's working-copy HEAD and
+// defaultReconcileStrandedBranch is the implementation of the recovery
+// loop. The previous version force-checked out sourceBranch in repoPath, which silently mutated the operator's working-copy HEAD and
 // left them on the source branch instead of the issue branch they were
 // inspecting. The new version detaches HEAD in the parent repo (working
 // tree untouched) and then deletes the branch via `git branch -D`,
@@ -1253,12 +1242,10 @@ func ReleaseBranchInWorktree(path string) error {
 // somewhere. The caller has already attempted the stranded-worktree
 // strategy (delete from the stranded worktree's cwd) and removed any
 // stale worktree registration; the recovery path here is therefore
-// the "main repo on the branch" case, dispatched through the
-// package-level reconcileStrandedFn seam (see ADR-0023).
+// the "main repo on the branch" case (see ADR-0023).
 //
-// The default seam implementation drops the stray ref via
-// `git branch -D` rather than force-checking out the source branch
-// in the parent repo, so the operator's working-tree HEAD is preserved
+// It drops the stray ref via `git branch -D` rather than force-checking
+// out the source branch in the parent repo, so the operator's working-tree HEAD is preserved
 // across the recovery. `git branch -D` re-checks worktree holders at
 // the moment of the delete; a sibling worktree that acquires the
 // branch after the parent detach but before the delete is preserved.
@@ -1269,5 +1256,5 @@ func ReleaseBranchInWorktree(path string) error {
 //
 // Returns nil on success, or a non-nil error on hard failure.
 func (s *WorktreeSandbox) reconcileStrandedBranch() error {
-	return reconcileStrandedFn(s.repoPath, s.worktreeBase, s.branch, s.sourceBranch)
+	return defaultReconcileStrandedBranch(s.repoPath, s.worktreeBase, s.branch, s.sourceBranch)
 }
