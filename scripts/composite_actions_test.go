@@ -428,6 +428,54 @@ func TestSetupChromePassesOnTheInstalledBrowser(t *testing.T) {
 	}
 }
 
+// nodeVersionFindings returns what would let a Node-run test pass in one job and
+// fail in another. It takes the text of all workflows and actions.
+func nodeVersionFindings(source string) []string {
+	var findings []string
+	versions := make(map[string]bool)
+	matches := regexp.MustCompile(`(?m)^ +node-version: (\d+)$`).FindAllStringSubmatch(source, -1)
+	for _, match := range matches {
+		versions[match[1]] = true
+	}
+	if steps := strings.Count(source, "uses: actions/setup-node@"); len(matches) != steps {
+		findings = append(findings, fmt.Sprintf("%d setup-node steps, but %d name a major version", steps, len(matches)))
+	}
+	if len(versions) > 1 {
+		findings = append(findings, fmt.Sprintf("several Node versions: %q", slices.Sorted(maps.Keys(versions))))
+	}
+	return findings
+}
+
+func TestNodeJobsUseOneVersion(t *testing.T) {
+	var source string
+	for _, file := range automationFiles(t) {
+		source += readRepositoryFile(t, file)
+	}
+	for _, finding := range nodeVersionFindings(source) {
+		t.Error(finding)
+	}
+}
+
+func TestNodeVersionFindings(t *testing.T) {
+	const step = "        uses: actions/setup-node@v7\n"
+	version := func(value string) string { return step + "        with:\n          node-version: " + value + "\n" }
+	for _, tc := range []struct {
+		name, source string
+		want         []string
+	}{
+		{"one version", version("20") + version("20"), nil},
+		{"two versions", version("20") + version("18"), []string{"several Node versions"}},
+		{"no version", version("20") + step, []string{"2 setup-node steps, but 1 name"}},
+		{"alias", version("lts/*"), []string{"1 setup-node steps, but 0 name"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nodeVersionFindings(tc.source); !slices.EqualFunc(got, tc.want, strings.HasPrefix) {
+				t.Errorf("findings = %q, want prefixes %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // podmanSetup runs one phase of the Podman setup with stubs for the host tools
 // and returns the commands they received.
 func podmanSetup(t *testing.T, dir, phase, runtime string) (string, error) {
