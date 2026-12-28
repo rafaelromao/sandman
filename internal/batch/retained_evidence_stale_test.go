@@ -10,7 +10,9 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -440,28 +442,44 @@ func TestRetainedLifecycleEvidence_ForeignErrorWithStaleWordsIsAStateError(t *te
 // The code that classifies these errors must ask for their type. Text that is
 // passed on, for example into a diagnostic, is fine.
 func TestErrorClassifiers_DoNotReadErrorText(t *testing.T) {
-	for _, path := range []string{
-		"orchestrator_gate.go",
-		"review_registration.go",
+	for _, site := range []struct{ path, function string }{
+		{path: "orchestrator_gate.go"},
+		{path: "review_registration.go"},
+		{path: "../github/status_labels.go"},
+		{path: "../github/cli_client.go", function: "CollaboratorPermission"},
 	} {
 		files := token.NewFileSet()
-		file, err := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(files, filepath.FromSlash(site.path), nil, parser.SkipObjectResolution)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			t.Fatalf("parse %s: %v", site.path, err)
 		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
+		checked := 0
+		for _, declaration := range file.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || (site.function != "" && function.Name.Name != site.function) {
+				continue
 			}
-			for _, arg := range call.Args {
-				if text, ok := arg.(*ast.CallExpr); ok && len(text.Args) == 0 {
-					if method, ok := text.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "Error" {
-						t.Errorf("%s passes the text of an error to a function: use errors.Is or errors.As", files.Position(call.Pos()))
-					}
+			checked++
+			ast.Inspect(function, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if ok && slices.ContainsFunc(call.Args, isErrorText) {
+					t.Errorf("%s passes the text of an error to a function: use errors.Is or errors.As", files.Position(call.Pos()))
 				}
-			}
-			return true
-		})
+				return true
+			})
+		}
+		if checked == 0 {
+			t.Errorf("%s has no function %s to check", site.path, site.function)
+		}
 	}
+}
+
+// isErrorText reports whether the expression is a call of an Error method.
+func isErrorText(expression ast.Expr) bool {
+	call, ok := expression.(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+	method, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && method.Sel.Name == "Error"
 }

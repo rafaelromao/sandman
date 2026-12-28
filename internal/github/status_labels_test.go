@@ -232,6 +232,30 @@ func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
 	}
 }
 
+// GitHub's answer stays readable below the other error types, also when the
+// call ended because its context did.
+func TestCommandError_KeepsGitHubAnswerBelowOtherTypes(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tt := range []struct {
+		name   string
+		ctx    context.Context
+		output string
+		is     func(error) bool
+	}{
+		{name: "rate limit", ctx: t.Context(), output: "gh: rate limit (HTTP 404)", is: IsRateLimited},
+		{name: "outage", ctx: t.Context(), output: "gh: connection reset by peer (HTTP 404)", is: IsTransient},
+		{name: "cancelled", ctx: cancelled, output: "gh: Not Found (HTTP 404)", is: func(err error) bool { return errors.Is(err, context.Canceled) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := commandError(tt.ctx, "gh api", errors.New("exit status 1"), []byte(tt.output))
+			if !tt.is(err) || !isHTTPNotFound(err) || isAlreadyExists(err) {
+				t.Errorf("commandError = %#v, want its own type and GitHub's 404", err)
+			}
+		})
+	}
+}
+
 func TestCLIClient_EnsureLabel_ReadsAlreadyExistsFromGHOutput(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
