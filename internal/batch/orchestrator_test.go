@@ -563,11 +563,18 @@ func (f *continuationFlowRunnableFactory) NewRunnable(issue *github.Issue, branc
 	return &continuationFlowRunnable{state: f.state, sb: sb}
 }
 
+// signalLimit bounds the wait for something that must happen, on a loaded
+// machine too. Keep it well below 10 s, the default kill timeout of
+// superviseShutdown: a cancelled batch whose agent ignores the stop request
+// returns after that time even when the cancellation itself is broken, and the
+// tests that cancel a batch and wait for it would no longer notice.
+const signalLimit = 5 * time.Second
+
 func waitForSignal(t *testing.T, signal <-chan struct{}, message string) {
 	t.Helper()
 	select {
 	case <-signal:
-	case <-time.After(1 * time.Second):
+	case <-time.After(signalLimit):
 		t.Fatal(message)
 	}
 }
@@ -5569,7 +5576,7 @@ func TestRunBatch_StartDelay_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
 	case <-dependentBStarted:
 		secondStarted = dependentAStarted
 		firstAt = time.Now()
-	case <-time.After(1 * time.Second):
+	case <-time.After(signalLimit):
 		t.Fatal("expected dependent runs to start after start delay")
 	}
 	if elapsed := firstAt.Sub(releaseAt); elapsed < 75*time.Millisecond {
@@ -5580,7 +5587,7 @@ func TestRunBatch_StartDelay_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
 	select {
 	case <-secondStarted:
 		secondAt = time.Now()
-	case <-time.After(1 * time.Second):
+	case <-time.After(signalLimit):
 		t.Fatal("expected second dependent to start")
 	}
 	if diff := secondAt.Sub(firstAt); diff > 500*time.Millisecond {
@@ -5654,8 +5661,7 @@ func TestRunBatch_StartDelay_AbortsImmediatelyOnCancel(t *testing.T) {
 		// The first runnable's start gate is a RunBatch scheduling step,
 		// not a tight timing constraint. On CI-loaded macOS runners the
 		// orchestrator + worktree setup can exceed 250 ms; the 2 s ceiling
-		// matches waitForSignal elsewhere in this file and stays well
-		// under the cancel() deadline the test then exercises.
+		// stays well under the cancel() deadline the test then exercises.
 		t.Fatal("expected first run to start")
 	}
 	cancel()
