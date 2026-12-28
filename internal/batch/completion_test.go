@@ -1,8 +1,11 @@
 package batch
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,5 +111,58 @@ func TestLogRetryMarker_FormatsByRetryIndexOverRetriesBudget(t *testing.T) {
 	want := "--- retry 1/3 ---\n--- retry 2/3 ---\n--- retry 3/3 ---\n"
 	if string(got) != want {
 		t.Fatalf("log content = %q, want %q", string(got), want)
+	}
+}
+
+// prepareRetries prepares the first retry of an issue Run and of a prompt-only
+// Run, which mark it in logPath.
+func prepareRetries(t *testing.T, opts runSessionOptions, logPath string) {
+	t.Helper()
+	session := &runSession{
+		deps:        runDeps{github: resolveGitHubRoles(&fakeGitHubClient{}), errorLog: io.Discard},
+		opts:        opts,
+		issueNumber: 42,
+		retries:     3,
+	}
+	wt := &fakeSandbox{workDir: t.TempDir()}
+	previous := AgentRunResult{ContextExhausted: true} // needs no Git reset
+	if _, failed := session.prepareIssueAttempt(t.Context(), "42-fix-bug", wt, logPath, 1, previous); failed != nil {
+		t.Fatalf("issue attempt failed: %+v", failed)
+	}
+	if _, failed := session.preparePromptAttempt(t.Context(), "prompt", wt, logPath, 1, previous); failed != nil {
+		t.Fatalf("prompt attempt failed: %+v", failed)
+	}
+}
+
+func TestRunSession_MarksRetriesWithItsOwnWriter(t *testing.T) {
+	var first, second []string
+	prepareRetries(t, runSessionOptions{logRetryMarker: func(path string, attempt, retries int) error {
+		first = append(first, fmt.Sprintf("%s %d/%d", path, attempt, retries))
+		return nil
+	}}, "first.log")
+	prepareRetries(t, runSessionOptions{logRetryMarker: func(path string, attempt, retries int) error {
+		second = append(second, fmt.Sprintf("%s %d/%d", path, attempt, retries))
+		return nil
+	}}, "second.log")
+
+	if want := []string{"first.log 1/3", "first.log 1/3"}; !slices.Equal(first, want) {
+		t.Errorf("first writer got %q, want %q", first, want)
+	}
+	if want := []string{"second.log 1/3", "second.log 1/3"}; !slices.Equal(second, want) {
+		t.Errorf("second writer got %q, want %q", second, want)
+	}
+}
+
+func TestRunSession_MarksRetriesInTheLogByDefault(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+
+	prepareRetries(t, runSessionOptions{}, logPath)
+
+	got, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Repeat("--- retry 1/3 ---\n", 2); string(got) != want {
+		t.Errorf("log = %q, want %q", got, want)
 	}
 }

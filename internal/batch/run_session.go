@@ -50,6 +50,7 @@ type runSessionOptions struct {
 	killTimeout                time.Duration
 	currentHead                func(workDir string) (string, error)
 	lookupOpenPR               func(branch string) (exists bool, number int, mergeable string, err error)
+	logRetryMarker             func(logPath string, attempt, maxRetries int) error
 	// lifecyclePollPlan and lifecycleWait keep foreground lifecycle observation
 	// deterministic in tests. Production uses the implementation review plan
 	// and a context-aware timer when these hooks are unset.
@@ -1665,7 +1666,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 				return attemptRenderCfg, &AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "failure", Branch: branch, RetriesTotal: attempt}
 			}
 		}
-		if err := logRetryMarkerFn(logPath, attempt, s.retries); err != nil {
+		if err := s.opts.markRetry(logPath, attempt, s.retries); err != nil {
 			if s.deps.errorLog != nil {
 				fmt.Fprintf(s.deps.errorLog, "warning: write retry marker for issue %d: %v\n", s.issueNumber, err)
 			}
@@ -1744,7 +1745,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 				return prompt.RenderConfig{}, &AgentRunResult{Status: "failure", Branch: branch, RetriesTotal: attempt, Review: s.review, RunID: s.runID}
 			}
 		}
-		if err := logRetryMarkerFn(logPath, attempt, s.retries); err != nil {
+		if err := s.opts.markRetry(logPath, attempt, s.retries); err != nil {
 			if s.deps.errorLog != nil {
 				fmt.Fprintf(s.deps.errorLog, "warning: write retry marker for prompt-only run: %v\n", err)
 			}

@@ -662,7 +662,7 @@ func TestRunSingle_EmitsRunRetryWithAbortedStatusAfterHeartbeatKill(t *testing.T
 	}
 	// At retry time the log contains the 3 lines the stalled runnable
 	// wrote before being killed, followed by --- retry 1/1 --- (from
-	// attempt 1's logRetryMarkerFn in prepareAttempt). Retry context
+	// attempt 1's logRetryMarker in prepareAttempt). Retry context
 	// excludes the marker and keeps the three preceding agent lines.
 	lines, _ := got.Payload["last_log_lines"].([]any)
 	wantLines := []string{"agent started", "processing step 1", "processing step 2"}

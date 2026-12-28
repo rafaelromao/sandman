@@ -209,7 +209,13 @@ func LogRetryMarker(logPath string, attempt, maxRetries int) {
 	_ = logRetryMarker(logPath, attempt, maxRetries)
 }
 
-var logRetryMarkerFn = logRetryMarker
+// markRetry is logRetryMarker, or the writer that a test injected.
+func (opts runSessionOptions) markRetry(logPath string, attempt, maxRetries int) error {
+	if opts.logRetryMarker != nil {
+		return opts.logRetryMarker(logPath, attempt, maxRetries)
+	}
+	return logRetryMarker(logPath, attempt, maxRetries)
+}
 
 func logRetryMarker(logPath string, attempt, maxRetries int) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
