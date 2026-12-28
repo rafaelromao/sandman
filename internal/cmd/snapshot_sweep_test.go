@@ -13,7 +13,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
-	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/sandbox/sandboxtest"
 )
 
 // writeSnapshot creates a config snapshot in a batch or Run folder. Without an
@@ -27,22 +27,8 @@ func writeSnapshot(t *testing.T, folder string, abandoned bool) string {
 	if err := os.WriteFile(filepath.Join(snapshot, "hosts.yml"), []byte("fake token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !abandoned {
-		return snapshot
-	}
-	// The owner file of a snapshot that is still locked, without the lock.
-	owned := t.TempDir()
-	_, cleanup, err := sandbox.ResolveConfigMounts(owned, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	record, err := os.ReadFile(filepath.Join(owned, "config", ".sandman-owner"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(snapshot, ".sandman-owner"), record, 0600); err != nil {
-		t.Fatal(err)
+	if abandoned {
+		sandboxtest.AbandonSnapshot(t, snapshot)
 	}
 	return snapshot
 }

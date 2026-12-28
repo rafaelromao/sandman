@@ -13,6 +13,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/sandbox"
+	"github.com/rafaelromao/sandman/internal/sandbox/sandboxtest"
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
@@ -30,7 +31,7 @@ func (unreadableLog) Read() ([]events.Event, error) { return nil, errors.New("di
 
 func newSweepFixture(t *testing.T) *sweepFixture {
 	t.Helper()
-	baseDir := testenv.MkdirShort(t, "sm-sweep-")
+	baseDir := testenv.MkdirShort(t, "sm-daemon-")
 	return &sweepFixture{t: t, baseDir: baseDir, log: &events.JSONLLogger{Path: filepath.Join(baseDir, "events.jsonl")}}
 }
 
@@ -81,20 +82,7 @@ func (f *sweepFixture) legacySnapshot(folder string) {
 func (f *sweepFixture) abandonedSnapshot(folder string) {
 	f.t.Helper()
 	f.legacySnapshot(folder)
-	owned := filepath.Join(f.t.TempDir(), "batch")
-	if err := os.Mkdir(owned, 0700); err != nil {
-		f.t.Fatal(err)
-	}
-	_, cleanup, err := sandbox.ResolveConfigMounts(owned, nil, nil, nil)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer cleanup()
-	record, err := os.ReadFile(filepath.Join(owned, "config", ".sandman-owner"))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	f.write(folder+"/config/.sandman-owner", string(record))
+	sandboxtest.AbandonSnapshot(f.t, f.path(folder+"/config"))
 }
 
 // ownedSnapshot creates a snapshot in use by this process.
@@ -356,18 +344,35 @@ func TestCleanupStaleRunSnapshots_WithoutOwnerFileNeedsTerminalRuns(t *testing.T
 
 // What the report says has to be enough for the operator to act on.
 func TestCleanupStaleRunSnapshots_ReportSaysWhyAndWhatToDo(t *testing.T) {
-	f := newSweepFixture(t)
-	f.batch("batches/b1", 1)
-	f.event(events.TypeRunStarted, "b1", "r1", 1)
-	f.legacySnapshot("batches/b1")
-	err := f.sweep()
-	for _, want := range []string{"r1", "sandman clean --stale", "delete"} {
-		if !strings.Contains(fmt.Sprint(err), want) {
-			t.Errorf("report does not mention %q: %v", want, err)
-		}
-	}
-	if strings.Contains(fmt.Sprint(err), "fake key") {
-		t.Errorf("report has the content of a credential: %v", err)
+	const recovery = "sandman clean --stale"
+	for _, tt := range []struct {
+		name       string
+		prepare    func(f *sweepFixture)
+		want       []string
+		canRecover bool
+	}{
+		{"unfinished Run", func(f *sweepFixture) { f.event(events.TypeRunStarted, "b1", "r1", 1) }, []string{"Run r1", "delete"}, true},
+		// Recovery reads the event log, so it cannot help a Run without events.
+		{"issue without a Run", func(f *sweepFixture) { f.finishedRun("b1", "r2", 2) }, []string{"issue #1", "delete"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSweepFixture(t)
+			f.batch("batches/b1", 1)
+			tt.prepare(f)
+			f.legacySnapshot("batches/b1")
+			report := fmt.Sprint(f.sweep())
+			for _, want := range tt.want {
+				if !strings.Contains(report, want) {
+					t.Errorf("report does not mention %q: %s", want, report)
+				}
+			}
+			if got := strings.Contains(report, recovery); got != tt.canRecover {
+				t.Errorf("report names %q: %t, want %t: %s", recovery, got, tt.canRecover, report)
+			}
+			if strings.Contains(report, "fake key") {
+				t.Errorf("report has the content of a credential: %s", report)
+			}
+		})
 	}
 }
 
@@ -410,22 +415,73 @@ func TestCleanupStaleRunSnapshots_FailedRemovalIsReportedAndStaysRemovable(t *te
 		f.batch("batches/"+name, 1)
 		f.abandonedSnapshot("batches/" + name)
 	}
-	keys := f.path("batches/b/config/.ssh")
-	if err := os.Chmod(keys, 0500); err != nil {
-		t.Fatal(err)
+	f.write("batches/b/config/.agent/auth.json", "fake token")
+	locked := []string{f.path("batches/b/config/.ssh"), f.path("batches/b/config/.agent")}
+	for _, dir := range locked {
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
 	}
-	t.Cleanup(func() { _ = os.Chmod(keys, 0700) })
 
 	err := f.sweep("batches/a", "batches/c")
 	f.reports(err, "batches/b/config")
-	if strings.Contains(fmt.Sprint(err), "fake key") {
-		t.Errorf("report has the content of a credential: %v", err)
+	if report := fmt.Sprint(err); strings.Contains(report, "fake") || strings.Contains(report, "\n") {
+		t.Errorf("report has the content of a credential, or more than a line for one snapshot: %s", report)
 	}
 
-	if err := os.Chmod(keys, 0700); err != nil {
-		t.Fatal(err)
+	for _, dir := range locked {
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.reports(f.sweep("batches/b"))
+}
+
+// Everything in the snapshot can go while the folder around it cannot change.
+func TestCleanupStaleRunSnapshots_RemovesTheEmptyRestOfAFailedRemoval(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from every directory")
+	}
+	f := newSweepFixture(t)
+	f.batch("batches/b1", 1)
+	f.event(events.TypeRunStarted, "b1", "r1", 1)
+	f.abandonedSnapshot("batches/b1")
+	if err := os.Chmod(f.path("batches/b1"), 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.path("batches/b1"), 0700) })
+	_, err := CleanupStaleRunSnapshots(f.baseDir, f.log)
+	f.reports(err, "batches/b1/config")
+
+	if err := os.Chmod(f.path("batches/b1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.reports(f.sweep("batches/b1"))
+}
+
+// Another sweep, or a batch that reuses the folder, must find it taken.
+func TestCleanupStaleRunSnapshots_HoldsASnapshotWhileItRemovesIt(t *testing.T) {
+	f := newSweepFixture(t)
+	f.batch("batches/b1")
+	f.abandonedSnapshot("batches/b1")
+	probed := false
+	_, err := cleanupStaleRunSnapshots(f.baseDir, f.log, func(path string) {
+		probed = true
+		snapshot, err := os.OpenRoot(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snapshot.Close()
+		owner, release := sandbox.ProbeSnapshotOwner(snapshot)
+		defer release()
+		if owner != sandbox.SnapshotInUse {
+			t.Error("the snapshot is free while the sweep is about to remove it")
+		}
+	})
+	if err != nil || !probed {
+		t.Fatalf("sweep: removal seen %t, error %v", probed, err)
+	}
 }
 
 func TestCleanupStaleRunSnapshots_NeverFollowsALink(t *testing.T) {
@@ -553,7 +609,7 @@ func TestCleanupStaleRunSnapshots_WorksThroughALinkedSandmanDir(t *testing.T) {
 	for name, indexThroughLink := range map[string]bool{"index has the link": true, "index has the target": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newSweepFixture(t)
-			linked := filepath.Join(testenv.MkdirShort(t, "sm-link-"), ".sandman")
+			linked := filepath.Join(testenv.MkdirShort(t, "sm-daemon-"), ".sandman")
 			if err := os.Symlink(f.baseDir, linked); err != nil {
 				t.Fatal(err)
 			}

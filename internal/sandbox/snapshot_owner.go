@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -51,25 +52,16 @@ const (
 	SnapshotOwnerUnknown SnapshotOwner = iota
 	// SnapshotInUse means that the owner still runs.
 	SnapshotInUse
-	// SnapshotAbandoned means that the owner is gone.
+	// SnapshotAbandoned means that the owner is gone, or that the snapshot is
+	// the empty rest of one.
 	SnapshotAbandoned
 )
 
-func (o SnapshotOwner) String() string {
-	switch o {
-	case SnapshotInUse:
-		return "in use"
-	case SnapshotAbandoned:
-		return "abandoned"
-	default:
-		return "unknown"
-	}
-}
-
 // holdSnapshot locks dir for this process and marks it with the owner file.
 // The lock lasts as long as the returned file is open and reachable. The file
-// is nil where the file system has no locks: the snapshot then has no owner
-// file, because one that is never locked would call it abandoned.
+// is nil where the directory cannot be locked, as on a file system without
+// locks, or the host has no name. The snapshot then has no owner file, because
+// one without a lock would call it abandoned.
 func holdSnapshot(dir string) (*os.File, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -107,7 +99,10 @@ func ProbeSnapshotOwner(snapshot *os.Root) (owner SnapshotOwner, release func())
 		return SnapshotOwnerUnknown, func() {}
 	}
 	release = func() { _ = lock.Close() }
-	if ownedByThisHost(snapshot) {
+	// The owner file is there before the snapshot gets its name, so an empty
+	// one is what is left when a removal could not delete the directory itself.
+	_, err = lock.Readdirnames(1)
+	if errors.Is(err, io.EOF) || ownedByThisHost(snapshot) {
 		return SnapshotAbandoned, release
 	}
 	return SnapshotOwnerUnknown, release
@@ -151,17 +146,22 @@ func RemoveSnapshot(parent, snapshot *os.Root) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
+	var firstErr error
+	failed := 0
 	for _, name := range names {
 		if name == snapshotOwnerFile {
 			continue
 		}
 		if err := snapshot.RemoveAll(name); err != nil {
-			errs = append(errs, err)
+			failed++
+			firstErr = cmp.Or(firstErr, err)
 		}
 	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
+	if failed > 1 {
+		return fmt.Errorf("%w (and %d more)", firstErr, failed-1)
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 	if err := snapshot.RemoveAll(snapshotOwnerFile); err != nil {
 		return err

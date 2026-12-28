@@ -1,4 +1,5 @@
-// Package atomicfs owns the atomic-write idioms used across Sandman:
+// Package atomicfs owns the atomic-write idioms used across Sandman, and the
+// directory access that keeps a write or a removal inside a root:
 //
 //   - WriteAtomic / WriteAtomicJSON: rename-style atomicity, where the
 //     destination is replaced via os.CreateTemp in the same directory

@@ -170,6 +170,9 @@ func TestResolveConfigMounts_ReplacesAnOpenSnapshot(t *testing.T) {
 
 // The snapshot is private to the host user, so this checks with a real engine
 // that the user the agent runs as in the container still maps to that user.
+// Like the other container tests of this package it runs wherever Podman
+// answers, which includes the Linux race job of CI. Docker runs only where the
+// image is there already.
 func TestContainerRuntimeStart_AgentUsesThePrivateSnapshot(t *testing.T) {
 	for _, engine := range []string{"podman", "docker"} {
 		t.Run(engine, func(t *testing.T) {

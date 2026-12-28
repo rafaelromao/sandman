@@ -149,18 +149,21 @@ func below(root, dir string) (string, bool) {
 // reportForeignSnapshots names the snapshots of a batch folder outside
 // .sandman/, which is not Sandman's to delete from.
 func (s *snapshotSweep) reportForeignSnapshots(dir string) {
-	folders, _ := filepath.Glob(filepath.Join(globEscape(dir), "runs", "*"))
-	for _, folder := range append([]string{dir}, folders...) {
+	folders := []string{dir}
+	runs, err := os.ReadDir(filepath.Join(dir, "runs"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.report("read %s: %w", filepath.Join(dir, "runs"), err)
+	}
+	for _, run := range runs {
+		folders = append(folders, filepath.Join(dir, "runs", run.Name()))
+	}
+	for _, folder := range folders {
 		path := filepath.Join(folder, sandbox.SnapshotDirName)
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			s.report("kept %s: it is outside %s; delete it if no Sandman process uses it", path, s.layout.SandmanDir)
+			s.report("kept %s: it is outside %s; delete this folder if no Sandman process uses it", path, s.layout.SandmanDir)
 		}
 	}
 }
-
-var globMeta = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
-
-func globEscape(path string) string { return globMeta.Replace(path) }
 
 func (s *snapshotSweep) sweepBatch(dir string) {
 	batch := s.openBatch(dir)
@@ -248,8 +251,8 @@ func readNames(dir *os.Root) ([]string, error) {
 }
 
 // sweepSnapshot removes the snapshot of one batch or Run folder unless it is or
-// may be in use. mayBeLive gives the reason to keep one without an owner file,
-// or "" when every Run it served is terminal.
+// may be in use. mayBeLive gives the reason to keep one that the owner lock and
+// the batch socket do not settle, or "" when every Run it served is terminal.
 func (s *snapshotSweep) sweepSnapshot(folder *os.Root, folderPath string, mayBeLive func() string, batchDir string) {
 	path := filepath.Join(folderPath, sandbox.SnapshotDirName)
 	snapshot := s.openDir(folder, sandbox.SnapshotDirName, path)
@@ -273,7 +276,7 @@ func (s *snapshotSweep) sweepSnapshot(folder *os.Root, folderPath string, mayBeL
 	default:
 		if reason := mayBeLive(); reason != "" {
 			if !batchIsLive {
-				s.report("kept %s: %s; if no Sandman process uses it, run `sandman clean --stale` or delete it", path, reason)
+				s.report("kept %s: %s; delete this folder if no Sandman process uses it", path, reason)
 			}
 			return
 		}
@@ -300,7 +303,7 @@ func (s *snapshotSweep) runsMayBeLive(runIDs ...string) string {
 			return fmt.Sprintf("the event log has nothing about Run %s", id)
 		}
 		if !state.IsTerminal() {
-			return fmt.Sprintf("Run %s has not finished", id)
+			return fmt.Sprintf("Run %s has not finished (if it crashed, `sandman clean --stale` recovers it)", id)
 		}
 	}
 	return ""

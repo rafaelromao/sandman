@@ -61,7 +61,9 @@ We move container config snapshots out of `/tmp` and into `.sandman/runs/<run-id
 - The new `daemon.CleanupStaleRunSnapshots` uses socket liveness (`net.DialTimeout` on `run.sock`) as the active/inactive signal. This matches the way `sandman attach` already detects a live daemon and avoids the need to coordinate with the daemon process group.
 
   > **Later change (annotated 2026-12-27, #3140):** The owner lock described in
-  > the Decision replaces this signal for every snapshot that has one.
+  > the Decision now decides first. The socket of the batch still counts: while
+  > it is live, a snapshot goes only when that lock is free and every Run it
+  > served is terminal.
 
 - `sandbox.ResolveConfigMounts` is renamed in spirit only — the function name stays, but its signature changes from `(dirs, files []string)` to `(parentDir string, dirs, files []string)`. The doc comment is updated to describe the new parent-dir contract. All existing tests in `internal/sandbox/container_test.go` and the production caller in `internal/batch/config_mounts.go` were updated to match the new signature.
 - ADR-0008's "Negative" section noted that the snapshot lived in temp space and was wiped on batch completion. The mechanism is now run-owned instead of temp-owned, but the cleanup window is the same: it ends when the run dir ends. The ADR-0008 sentence "The temporary directory is cleaned up when the batch completes, regardless of success or failure" should now be read as "The snapshot is cleaned up when the run dir is removed, regardless of success or failure".

@@ -196,11 +196,11 @@ The temp-dir and `sandman-smoke-*` image sweep runs in every mode — `--all`, `
 |------|-------------|
 | `--all` | Run the full cleanup sequence: recover stale runs, remove unused config snapshots, remove orphaned test batches, remove archived batches, reclaim completed active batches (daemon gone, all runs terminal or all rows archived), remove terminal Runs' claim files, then sweep Sandman-owned temp dirs and `sandman-smoke-*` images. Live or in-flight active batches are preserved. |
 | `--archived` | Remove archived batches |
-| `--dry-run` | Print intended deletions without performing I/O |
+| `--dry-run` | Print intended deletions without performing them. `--all` still recovers stale runs and removes unused config snapshots |
 | `--stale` | Recover stale runs in dead batches by emitting `run.aborted` events, then remove unused config snapshots and the `.sandman/state/run-claims/<RunID>.lock` files of event-terminal Runs |
 | `--orphaned` | Remove orphaned test batch directories (no matching run.started event and no live daemon socket) |
 
-A container batch copies agent config, Git and GitHub credentials, and for SSH remotes `~/.ssh`, into a `config/` folder under `.sandman/batches/`, and removes it at the end. `--stale` and `--all` remove the copies that a crash left behind, and so do `sandman run` and the review daemon when they start. A copy that may still be in use, or that cannot be deleted, stays and is named in a warning on stderr. If no Sandman process uses it, delete that folder yourself. `--all --dry-run` also recovers stale runs and removes unused copies. See [Config snapshot sweep](../architecture/disk-layout.md#config-snapshot-sweep).
+A container batch copies agent config, Git and GitHub credentials, and for SSH remotes `~/.ssh`, into a `config/` folder under `.sandman/batches/`, and removes it at the end. `--stale` and `--all` remove the copies that a crash left behind, and so do `sandman run` and the review daemon when they start. A copy that may still be in use, or that cannot be deleted, stays and is named in a warning on stderr. If no Sandman process uses it, delete that folder yourself. See [Config snapshot sweep](../architecture/disk-layout.md#config-snapshot-sweep).
 
 Claim-file cleanup keeps the claims of unfinished Runs, of Runs with no events, and of any claim still held by a live process; `--dry-run` never removes them.
 

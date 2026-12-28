@@ -22,6 +22,12 @@ Scenario B is the critical failure mode. It affects any agent configuration that
 
 Before mounting, Sandman will copy each config directory and file to a batch-scoped temporary directory using a pure-Go recursive copy that resolves symlinks. The copy dereferences every symlink it encounters, producing a plain directory tree with no symlinks. Sandman then mounts this resolved copy into the container. The temporary directory is cleaned up when the batch completes.
 
+> **Later change (annotated 2026-12-27, #3140):** The copy has its own modes, not
+> those of the originals: directories are `0700` and files `0600`, plus the
+> owner's execute bit. The copy of `~/.ssh` leaves out the files that only an SSH
+> server reads. The rest of `~/.ssh` stays, because the files a remote needs
+> cannot be told apart safely; `SECURITY.md` gives the reasons.
+
 ### Options considered
 
 1. **Extra bind mounts per internal symlink** — Rejected. Detecting symlinks inside config directories and creating individual bind-mounts for each target is complex, requires filesystem traversal, produces many mounts, and cannot handle file-level symlinks (bind-mounts work on directories).
@@ -46,12 +52,5 @@ Before mounting, Sandman will copy each config directory and file to a batch-sco
 
 - The copy-resolve step is batch-scoped: one copy per config path per batch, shared across all AgentRuns in that batch.
 - The snapshot lives under `.sandman/runs/<run-id>/config/` and is cleaned up when the run dir is removed, regardless of success or failure. **Superseded by ADR-0014.** The snapshot lives under `.sandman/batches/<batchID>/runs/<runID>/config/` per ADR-0014; the path cited above was the pre-#1238 location. See ADR-0014 for the move out of `/tmp` and the stale-snapshot sweep added to `sandman run`, `sandman run --continue`, and `sandman clean`.
-
-  > **Later change (annotated 2026-12-27, #3140):** The copy no longer keeps the
-  > modes of the originals. Directories are `0700` and files `0600`, plus the
-  > owner's execute bit. The copy of `~/.ssh` leaves out the files that only an
-  > SSH server reads. The rest of `~/.ssh` stays, because the files a remote
-  > needs cannot be told apart safely; `SECURITY.md` gives the reasons.
-
 - Isolation is strengthened: config files cannot accidentally escape the container or modify host files through symlink traversal.
 - Large config directories should be reviewed: users with multi-GB config trees may want to exclude cache-like subdirectories from `config_dirs`.

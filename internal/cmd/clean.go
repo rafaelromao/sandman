@@ -311,7 +311,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 	}
 	cmd.Flags().Bool("all", false, "Run every cleanup pass in sequence, reclaiming archived and completed batches while preserving live or in-flight active batches")
 	cmd.Flags().Bool("archived", false, "Remove archived batches (combined with unavailable)")
-	cmd.Flags().Bool("dry-run", false, "Print intended deletions without performing I/O")
+	cmd.Flags().Bool("dry-run", false, "Print intended deletions without performing them (--all still recovers stale runs and removes unused config snapshots)")
 	cmd.Flags().Bool("stale", false, "Recover stale runs in dead batches by emitting run.aborted events")
 	cmd.Flags().Bool("orphaned", false, "Remove orphaned test batch directories (no matching run.started event and no live daemon socket)")
 	cmd.Long = "Clean up sandbox resources, stale worktrees, and Sandman-owned temp files.\n\nAlso removes temp directories under the system temp dir (e.g. /tmp/) that were created\nby Sandman and are no longer in use, as well as container images tagged with the\nsandman-smoke-* prefix. Only Sandman-owned paths are removed; unrelated temp content\nis never touched."

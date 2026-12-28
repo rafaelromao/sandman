@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,20 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rafaelromao/sandman/internal/atomicfs"
 )
+
+func (o SnapshotOwner) String() string {
+	switch o {
+	case SnapshotInUse:
+		return "in use"
+	case SnapshotAbandoned:
+		return "abandoned"
+	default:
+		return "unknown"
+	}
+}
 
 func openSnapshot(t *testing.T, parentDir string) *os.Root {
 	t.Helper()
@@ -217,6 +231,77 @@ func TestProbeSnapshotOwner_WithoutAValidOwnerFileProvesNothing(t *testing.T) {
 				t.Errorf("the probe changed the owner file: before %v, after %v", before, after)
 			}
 		})
+	}
+}
+
+// A second observer may look at any moment, so a snapshot has to be locked for
+// as long as it has its name: from the rename until after the removal.
+func TestResolveConfigMounts_SnapshotIsLockedWheneverItHasItsName(t *testing.T) {
+	sources := t.TempDir()
+	for i := range 20 {
+		writeFileMode(t, filepath.Join(sources, ".agent", fmt.Sprint(i)), "{}", 0600)
+	}
+	parentDir := t.TempDir()
+	parent, err := os.OpenRoot(parentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+
+	done := make(chan struct{})
+	observed := make(chan int)
+	go func() {
+		seen := 0
+		defer func() { observed <- seen }()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			snapshot, err := atomicfs.OpenDirIn(parent, SnapshotDirName)
+			if err != nil {
+				continue
+			}
+			seen++
+			for {
+				owner, release := ProbeSnapshotOwner(snapshot)
+				if owner == SnapshotInUse {
+					continue
+				}
+				// Free, so its name must be gone, or belong to the next one.
+				listed, listErr := parent.Lstat(SnapshotDirName)
+				probed, probeErr := snapshot.Stat(".")
+				release()
+				if listErr == nil && probeErr == nil && os.SameFile(listed, probed) {
+					t.Errorf("the snapshot has its name but no lock: owner %v", owner)
+				}
+				break
+			}
+			_ = snapshot.Close()
+		}
+	}()
+	for range 100 {
+		_, cleanup, err := ResolveConfigMounts(parentDir, []string{filepath.Join(sources, ".agent")}, nil, nil)
+		if err != nil {
+			t.Error(err)
+			break
+		}
+		cleanup()
+	}
+	close(done)
+	if seen := <-observed; seen == 0 {
+		t.Error("the observer never saw a snapshot")
+	}
+}
+
+func TestProbeSnapshotOwner_NothingNeedsAnEmptySnapshot(t *testing.T) {
+	parentDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(parentDir, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := probeOwner(t, parentDir); got != SnapshotAbandoned {
+		t.Errorf("owner of an empty snapshot = %v, want abandoned", got)
 	}
 }
 

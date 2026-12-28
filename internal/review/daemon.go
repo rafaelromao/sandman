@@ -1611,7 +1611,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	defer d.Stop()
-	d.sweepStaleSnapshots()
+	d.sweepStaleSnapshots(&events.JSONLLogger{Path: filepath.Join(d.BaseDir, "events.jsonl")})
 
 	if d.Config != nil {
 		effectiveAgent := d.effectiveAgent()
