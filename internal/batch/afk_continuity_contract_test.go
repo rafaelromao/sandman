@@ -2856,7 +2856,8 @@ var lifecycleReasonAssignmentSources = map[string]bool{
 	"ciShortageRefused:continuityRow.reason=ciRerunRefusedReason":                                true,
 	"ciShortageUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
 
-	// Constants of the vocabulary: each is classified where it is declared.
+	// Constants of the vocabulary. The scan also finds their declarations and
+	// requires each text in continuityOutcomes or in nonTerminal.
 	"Observe:ciWaitTimeoutReason":                                       true,
 	"Observe:continuityRow.reason=ciWaitTimeoutReason":                  true,
 	"beginCIRerunRecovery:continuityRow.reason=ciFailureReason":         true,

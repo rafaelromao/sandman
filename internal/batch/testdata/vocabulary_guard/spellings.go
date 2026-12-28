@@ -48,6 +48,7 @@ func spellsUnderKey(evidence map[string]any, keep func(map[string]any, string, a
 	evidence["gate"] = untypedElsewhere                         // spelling
 	evidence["gate"] = "pending"                                // spelling
 	evidence["reason"] = githubChangesRequested                 // spelling
+	evidence["gate"] = "no-pr"                                  // spelling
 	evidence[key] = "new reason"                                // spelling
 	_ = map[string]any{"await_reason": "pending"}               // spelling
 	_ = map[string]string{"stalled_reason": "NEW"}              // spelling

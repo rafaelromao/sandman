@@ -81,8 +81,8 @@ var continuityOutcomes = continuityTable{
 	// disposition: current-head CI, a confirmed in-deadline review request,
 	// the GitHub recovery window, quota admission and the batch scheduler.
 	{gate: continuityGateCurrentHeadCI, cause: causeResolving}:                            outcomeWait,
-	{gate: continuityGateCIRecovery, cause: causeResolving}:                               outcomeWait,
-	{gate: continuityGateShortage, cause: causeResolving}:                                 outcomeWait,
+	{gate: ciRecoveryGate, cause: causeResolving}:                                         outcomeWait,
+	{gate: ciShortageRecoveryGate, cause: causeResolving}:                                 outcomeWait,
 	{gate: continuityGateReviewRequest, cause: causeResolving}:                            outcomeWait,
 	{gate: gateGitHubUnavailable, reason: githubUnavailableReason, cause: causeResolving}: outcomeWait,
 	{gate: continuityGateQuota, reason: agentUsageLimitReason, cause: causeResolving}:     outcomeWait,

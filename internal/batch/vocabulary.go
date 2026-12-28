@@ -6,7 +6,8 @@ package batch
 //
 // The types stay inside the package. A payload or evidence map holds a plain
 // string: convert with string(...) where a value enters one, and read it back
-// with evidenceGate or evidenceReason. A typed value in a map[string]any
+// with evidenceGate or evidenceReason, or with gate(...) or reason(...) from
+// another key such as external_gate. A typed value in a map[string]any
 // encodes to the same JSON, but .(string), the events.Payload accessors and a
 // comparison with a string no longer see it. The TestCentralizedVocabulary
 // tests fail on such a value, and on a name spelled as a literal in non-test
@@ -62,12 +63,12 @@ const (
 	continuityGateCapacity      gate = "capacity"
 	ciRecoveryGate              gate = "ci-recovery"
 	ciShortageRecoveryGate      gate = "ci-shortage-recovery"
-	continuityGateCIRecovery         = ciRecoveryGate
-	continuityGateShortage           = ciShortageRecoveryGate
 	gateGitHubUnavailable       gate = "github-unavailable"
 	gateCIWaitTimeout           gate = "ci-wait-timeout"
 	gateReviewTimeout           gate = "review-timeout"
-	gateReviewTimeoutError      gate = "review-timeout-state-error"
+	// gateReviewTimeoutError says that the retained review state cannot be read.
+	// The review diagnostic records the same name as its reason.
+	gateReviewTimeoutError gate = "review-timeout-state-error"
 )
 
 // Lifecycle reasons: why a Run waits, relaunches or ends on the state of its

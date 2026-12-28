@@ -123,9 +123,8 @@ func checkSource(paths []string) (checkedSource, error) {
 	return source, nil
 }
 
-func (s checkedSource) report(node ast.Node) string {
-	position := s.fset.Position(node.Pos())
-	expr, _ := node.(ast.Expr)
+func (s checkedSource) report(expr ast.Expr) string {
+	position := s.fset.Position(expr.Pos())
 	return fmt.Sprintf("%s:%d: %s", filepath.Base(position.Filename), position.Line, types.ExprString(expr))
 }
 
@@ -158,21 +157,32 @@ func batchSource(t *testing.T) checkedSource {
 	return source
 }
 
-// isGateOrReason reports whether t is the gate or reason type, or holds one as
-// an element.
-func isGateOrReason(t types.Type) bool {
+// isGateOrReason reports whether t is the gate or reason type, or a slice,
+// array or map of one. A container may have a name of its own; seen holds the
+// names already looked through, because a type can contain itself.
+func isGateOrReason(t types.Type, seen ...types.Type) bool {
 	switch t := types.Unalias(t).(type) {
 	case *types.Named:
 		object := t.Obj()
-		return object.Pkg() != nil && object.Pkg().Path() == batchPackagePath && (object.Name() == "gate" || object.Name() == "reason")
+		if object.Pkg() == nil || object.Pkg().Path() != batchPackagePath || slices.Contains(seen, types.Type(t)) {
+			return false
+		}
+		return object.Name() == "gate" || object.Name() == "reason" || isGateOrReason(t.Underlying(), append(seen, t)...)
 	case *types.Slice:
-		return isGateOrReason(t.Elem())
+		return isGateOrReason(t.Elem(), seen...)
 	case *types.Array:
-		return isGateOrReason(t.Elem())
+		return isGateOrReason(t.Elem(), seen...)
 	case *types.Map:
-		return isGateOrReason(t.Key()) || isGateOrReason(t.Elem())
+		return isGateOrReason(t.Key(), seen...) || isGateOrReason(t.Elem(), seen...)
 	}
 	return false
+}
+
+// acceptsGate reports whether t is a type parameter that a caller can set to
+// gate.
+func (s checkedSource) acceptsGate(t types.Type) bool {
+	parameter, ok := types.Unalias(t).(*types.TypeParam)
+	return ok && types.Satisfies(s.scope.Lookup("gate").Type(), parameter.Underlying().(*types.Interface))
 }
 
 func isInterface(t types.Type) bool {
@@ -188,21 +198,22 @@ func isInterface(t types.Type) bool {
 // assertion that expects one there.
 //
 // The ...any arguments of a formatting call are left alone: their text is the
-// same. A generic function that stores its own argument in an interface is not
-// seen.
+// same. A generic function of this package is reported where it stores its own
+// argument; one of another package is not seen.
 func interfaceLeaks(source checkedSource) (found []string) {
 	typeOf := source.info.TypeOf
 	// Each value of an assignment, call or return meets one target.
 	meet := func(targets []types.Type, values []ast.Expr) {
 		for index, target := range targets {
-			value, valueType := values[0], types.Type(nil)
+			value := values[0]
+			var valueType types.Type
 			if len(values) == len(targets) {
 				value = values[index]
 				valueType = typeOf(value)
 			} else if tuple, ok := typeOf(value).(*types.Tuple); ok && index < tuple.Len() {
 				valueType = tuple.At(index).Type()
 			}
-			if isInterface(target) && valueType != nil && isGateOrReason(valueType) {
+			if isInterface(target) && valueType != nil && (isGateOrReason(valueType) || source.acceptsGate(valueType)) {
 				found = append(found, source.report(value))
 			}
 		}
@@ -446,11 +457,12 @@ func secondSpellings(source checkedSource) (found, unused []string) {
 				return false
 			}
 			spelled, exempt := false, false
+			key := source.vocabularyKeyBeside(expr, stack)
 			switch {
 			case isGateOrReason(checked.Type):
 				spelled = true
-			case source.besideVocabularyKey(expr, stack):
-				spelled, exempt = true, slices.Contains(checkDetails, text)
+			case key != "":
+				spelled, exempt = true, key == "reason" && slices.Contains(checkDetails, text)
 			case names[text]:
 				_, literal := expr.(*ast.BasicLit)
 				_, joined := expr.(*ast.BinaryExpr)
@@ -473,33 +485,43 @@ func secondSpellings(source checkedSource) (found, unused []string) {
 	return found, unused
 }
 
-// besideVocabularyKey reports whether a value is stored under a gate or reason
-// key, follows one as an argument, or is compared with what is read from one.
-func (s checkedSource) besideVocabularyKey(value ast.Expr, stack []ast.Node) bool {
-	mentionsKey := func(node ast.Expr) (mentioned bool) {
+// vocabularyKeyBeside returns the gate or reason key that a value is stored
+// under, follows as an argument, or is compared with a reading of, or "".
+func (s checkedSource) vocabularyKeyBeside(value ast.Expr, stack []ast.Node) string {
+	keyIn := func(node ast.Expr) (key string) {
 		ast.Inspect(node, func(node ast.Node) bool {
-			if expr, ok := node.(ast.Expr); ok {
-				key := s.info.Types[expr].Value
-				mentioned = mentioned || key != nil && key.Kind() == constant.String && slices.Contains(vocabularyKeys, constant.StringVal(key))
+			if expr, ok := node.(ast.Expr); ok && key == "" {
+				text := s.info.Types[expr].Value
+				if text != nil && text.Kind() == constant.String && slices.Contains(vocabularyKeys, constant.StringVal(text)) {
+					key = constant.StringVal(text)
+				}
 			}
-			return !mentioned
+			return key == ""
 		})
-		return mentioned
+		return key
 	}
 	switch parent := stack[len(stack)-1].(type) {
 	case *ast.KeyValueExpr:
-		return parent.Value == value && mentionsKey(parent.Key)
+		if parent.Value == value {
+			return keyIn(parent.Key)
+		}
 	case *ast.AssignStmt:
-		index := slices.Index(parent.Rhs, value)
-		return index >= 0 && index < len(parent.Lhs) && mentionsKey(parent.Lhs[index])
+		if index := slices.Index(parent.Rhs, value); index >= 0 && index < len(parent.Lhs) {
+			return keyIn(parent.Lhs[index])
+		}
 	case *ast.CallExpr:
-		index := slices.Index(parent.Args, value)
-		return index > 0 && mentionsKey(parent.Args[index-1])
+		if index := slices.Index(parent.Args, value); index > 0 {
+			return keyIn(parent.Args[index-1])
+		}
 	case *ast.BinaryExpr:
-		return parent.X == value && mentionsKey(parent.Y) || parent.Y == value && mentionsKey(parent.X)
+		if parent.X == value {
+			return keyIn(parent.Y)
+		}
+		return keyIn(parent.X)
 	case *ast.CaseClause:
-		statement, ok := stack[len(stack)-3].(*ast.SwitchStmt)
-		return ok && statement.Tag != nil && mentionsKey(statement.Tag)
+		if statement, ok := stack[len(stack)-3].(*ast.SwitchStmt); ok && statement.Tag != nil {
+			return keyIn(statement.Tag)
+		}
 	}
-	return false
+	return ""
 }

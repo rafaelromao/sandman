@@ -32,8 +32,6 @@ var vocabularyTexts = map[string]string{
 	"continuityGateReviewRequest": "review-request",
 	"continuityGateQuota":         "usage-limit",
 	"continuityGateCapacity":      "capacity",
-	"continuityGateCIRecovery":    "ci-recovery",
-	"continuityGateShortage":      "ci-shortage-recovery",
 	"ciRecoveryGate":              "ci-recovery",
 	"ciShortageRecoveryGate":      "ci-shortage-recovery",
 	"gateGitHubUnavailable":       "github-unavailable",

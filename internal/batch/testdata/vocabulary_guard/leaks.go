@@ -84,14 +84,33 @@ func reads(evidence map[string]any, g gate) bool {
 	return ok
 }
 
+type (
+	gates  []gate
+	nested map[string]nested
+)
+
+func named(evidence map[string]any, g gate) {
+	evidence["gates"] = gates{g} // leak
+}
+
+// A caller can pass a gate as T.
+func put[T comparable](evidence map[string]any, value T) bool {
+	evidence["gate"] = value         // leak
+	return evidence["gate"] == value // leak
+}
+
 func both() (gate, reason) { return gateCIFailure, ciFailureReason }
 
 func same[T any](value T) T { return value }
+
+// A gate is no error, so T is never one.
+func putError[T error](evidence map[string]any, value T) { evidence["error"] = value }
 
 func allowed(evidence map[string]any, g gate, r reason) error {
 	evidence["gate"] = string(g)
 	evidence["reason"] = string(ciFailureReason)
 	evidence["count"] = 1
+	evidence["nested"] = nested{}
 	_ = map[gate]string{g: "used"}
 	_ = append([]gate{}, g)
 	_ = decision{gate: same(g), evidence: string(g)}

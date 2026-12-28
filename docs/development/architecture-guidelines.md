@@ -39,9 +39,11 @@ new type adds a line.
 
 Declare a gate or reason in `internal/batch/vocabulary.go` and name it through its
 constant. Both are typed inside the package and plain strings in a payload or
-evidence map: write `string(...)` where a value enters one, and read it back with
-`evidenceGate` or `evidenceReason`. A typed value in a `map[string]any` encodes to
-the same JSON, but `.(string)` and a comparison with a string no longer see it.
+evidence map: write `string(...)` where a value enters one. Read it back with
+`evidenceGate` or `evidenceReason`, or convert the string from another key, such
+as `external_gate`, with `gate(...)` or `reason(...)`. A typed value in a
+`map[string]any` encodes to the same JSON, but `.(string)` and a comparison with a
+string no longer see it.
 The `TestCentralizedVocabulary` tests fail on such a value, in tests too, and on a
 literal in non-test `internal/batch` code. Never change the text of an existing
 name, because recorded Runs hold it. The name of a reason ends in `Reason`, so

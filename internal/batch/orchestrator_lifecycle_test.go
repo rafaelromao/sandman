@@ -359,7 +359,7 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 	}{
 		{name: "actionable feedback", writeState: func(t *testing.T, workDir string) {
 			writeInformalRespondedClassification(t, workDir, "Please fix the race in internal/socketpath/socketpath.go.")
-		}, reviewDecision: "REVIEW_REQUIRED", wantGate: gate(gateActionableFeedback)},
+		}, reviewDecision: "REVIEW_REQUIRED", wantGate: gateActionableFeedback},
 		{name: "approval", writeState: writeCurrentHeadApprovalClassification, reviewDecision: "APPROVED", wantGate: gateReadyToMerge},
 	}
 	for _, tc := range cases {
