@@ -630,7 +630,7 @@ func runContinuityScenario(t *testing.T, sc continuityScenario) continuityOutcom
 			})
 		}}
 	}
-	o := NewOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory),
+	o := newTestOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory),
 		WithGitHubStatus(&fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}),
 		WithRunSessionOpts(runSessionOptions{
@@ -732,7 +732,7 @@ func runContinuityScenario(t *testing.T, sc continuityScenario) continuityOutcom
 		}
 	}
 	restart := func() lifecycleVerdict {
-		fresh := NewOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog, WithErrorLog(io.Discard),
+		fresh := newTestOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog, WithErrorLog(io.Discard),
 			WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return g.head(), nil }}))
 		executor := fresh.newRunExecutorWith(context.Background(), BatchConfig{Cfg: cfg}, nil, nil, newBatchCoordinator(nil), nil, paths.NewLayout(cfg, root))
 		return executor.observeRowLifecycle(context.Background(), RowSpec{
@@ -2389,7 +2389,7 @@ func TestAFKContinuityContract_RestartedAdmissionOutagePreservesRetryBudget(t *t
 		return AgentRunResult{IssueNumber: issue, Status: "failure"}
 	}}
 	errStop := errors.New("stop after observing the restarted outage")
-	o := NewOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
+	o := newTestOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}),
 		WithGitHubStatus(&fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}),
@@ -2529,7 +2529,7 @@ func TestAFKContinuityContract_QuotaPausedAdmissionOutagePreservesRetryBudget(t 
 		launchMu.Unlock()
 		return AgentRunResult{IssueNumber: issueRef.Number, Status: "failure", Branch: branch}
 	}}
-	o := NewOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
+	o := newTestOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: filepath.Join(layout.WorktreeDir, continuityBranch)}}),
 		WithGitHubStatus(&fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}),

@@ -71,7 +71,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: filepath.Join(dir, ".sandman", "events.jsonl")}
 	var waits []time.Duration
 	var errorLog bytes.Buffer
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nReply with SMOKE_OK.\nKeep it short."}, store, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nReply with SMOKE_OK.\nKeep it short."}, store, eventLog,
 		WithErrorLog(&errorLog),
 		WithRunSessionOpts(runSessionOptions{
 			releaseAwaitCapacity: true,

@@ -19,7 +19,7 @@ func TestRunBatch_ExternallyBlockedDependencyDoesNotCreateCommandSocket(t *testi
 	initGitRepo(t, dir)
 
 	eventLog := &events.JSONLLogger{Path: filepath.Join(dir, ".sandman", "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{
 				42:  {Number: 42, State: "open", Title: "Blocker"},

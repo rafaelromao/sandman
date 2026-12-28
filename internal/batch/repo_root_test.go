@@ -34,7 +34,7 @@ func TestRunBatch_FromASubdirectoryRootsRepositoryOperationsAtTheRequestRoot(t *
 	})
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
 	runnables := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-fix"}}}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
 		WithErrorLog(io.Discard), WithSandboxFactory(factory), WithRunnableFactory(runnables))
 
 	_, _ = o.RunBatch(context.Background(), Request{Issues: []int{42}, RepoRoot: root, RunTS: "261024120000", RunShortID: "root", Branches: map[int]string{42: "42-fix"}})
@@ -73,7 +73,7 @@ func TestRunBatch_FromASubdirectoryPreparesContainersAtTheRequestRoot(t *testing
 	t.Chdir(subdir)
 	starter := &fakeContainerStarter{buildImageTag: "sandman-custom:latest"}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "podman", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Command: "true"}}}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}), WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}))
 
 	if _, err := o.RunBatch(context.Background(), Request{Sandbox: "podman", RequireDockerfile: true, RepoRoot: root}); err != nil {

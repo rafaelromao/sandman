@@ -50,7 +50,7 @@ func TestQuotaAccountingRestoresPollingWithoutChargingDowntime(t *testing.T) {
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees"}, AgentCfg: config.BuiltInAgentPresets["opencode"].Agent("opencode"), IdentityResolver: noopIdentityResolver(), Retries: 1}, sbFactory, nil).Execute(context.Background(), RowSpec{
 		IssueNumber: 42, Mode: ModeContinue, RunID: "row", quotaAllowance: usageLimitAllowance{probe: true}, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main",
 	})
@@ -101,7 +101,7 @@ func TestQuotaReentryDeliversLatestWorktreeTaskOnRepeatedProbes(t *testing.T) {
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees"},
 		AgentCfg:         config.BuiltInAgentPresets["opencode"].Agent("opencode"),
@@ -192,7 +192,7 @@ func TestQuotaAccountingUnavailableStillPermitsOrdinaryRecovery(t *testing.T) {
 				return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "success"}
 			})}}
 			sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}
-			o := NewOrchestrator(client, &noopRenderer{}, nil, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
+			o := newTestOrchestrator(client, &noopRenderer{}, nil, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
 			result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees"}, AgentCfg: config.BuiltInAgentPresets["opencode"].Agent("opencode"), IdentityResolver: noopIdentityResolver(), Retries: 1}, sbFactory, nil).Execute(context.Background(), RowSpec{IssueNumber: 42, Mode: ModeContinue, RunID: "row", quotaAllowance: usageLimitAllowance{probe: true}, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main"})
 			wantAwaits := 0
 			if kind != "missing-operation" {
@@ -243,7 +243,7 @@ func TestQuotaFailureDoesNotAssignSiblingOutcome(t *testing.T) {
 	now := time.Now().UTC()
 	var clockMu sync.Mutex
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, now: func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }, awaitWait: func(_ context.Context, interval time.Duration) error {
 			clockMu.Lock()
 			now = now.Add(interval)
@@ -299,7 +299,7 @@ func TestQuotaAccountingSurvivesSchedulerReconstruction(t *testing.T) {
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	waits := 0
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n"}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}), WithRunnableFactory(usageLimitRetryRunnableFactory{}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n"}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}), WithRunnableFactory(usageLimitRetryRunnableFactory{}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, currentHead: func(string) (string, error) { return "current-sha", nil }, now: func() time.Time { return now },
 		awaitWait: func(_ context.Context, interval time.Duration) error { waits++; now = now.Add(interval); return nil },
 	}))
@@ -381,7 +381,7 @@ func TestHistoricalRepairCountCannotInvalidateCurrentHeadCIWait(t *testing.T) {
 	})}}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{}, AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver()}, sbFactory, nil).Execute(context.Background(), RowSpec{IssueNumber: 42, RunID: "row", Mode: ModeContinue, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main"})
 	if result.Status != "await" || launches != 0 {
 		t.Fatalf("ignored repair count invalidated authorized CI waiting: result=%+v launches=%d events=%+v", result, launches, log.snapshot())

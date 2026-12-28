@@ -140,7 +140,7 @@ func recoverQuotaWait(t *testing.T, history, newRunTS, newShortID string) probeF
 		recovery.launches++
 		return AgentRunResult{IssueNumber: issueRef.Number, Status: "failure", Branch: branch, UsageLimitReached: true, UsageLimitResetAt: time.Now().UTC().Add(40 * time.Minute)}
 	}}
-	o := NewOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(g, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: filepath.Join(layout.WorktreeDir, continuityBranch)}}),
 		WithGitHubStatus(&fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}}),

@@ -88,7 +88,7 @@ func runContextRolloverWorktreeE2E(t *testing.T, finalExhaustion bool) {
 		},
 	}}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(dir, ".sandman", "events.jsonl")}
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nInitial durable work."}, store, eventLog)
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nInitial durable work."}, store, eventLog)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

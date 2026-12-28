@@ -30,7 +30,7 @@ func capabilitySession(t *testing.T, client github.Client, log events.EventLog, 
 	t.Helper()
 	t.Chdir(t.TempDir())
 	statusLabels := true
-	orchestrator := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{}, log,
+	orchestrator := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{}, log,
 		WithErrorLog(io.Discard),
 		WithRunSessionOpts(runSessionOptions{
 			now:                   func() time.Time { return capabilityNow },

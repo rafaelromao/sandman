@@ -54,7 +54,7 @@ func TestRunBatch_StartSandboxFailurePreservesUnderlyingError(t *testing.T) {
 	spyLog := &spyEventLog{}
 
 	failingSandbox := &fakeSandbox{startErr: underlying}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
 		WithErrorLog(&errBuf),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: failingSandbox}),
 	)

@@ -528,7 +528,7 @@ func TestExternalGate_RequestScopedApprovalResumesAfterReview(t *testing.T) {
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -657,7 +657,7 @@ func TestRunSingle_MergedPRPrecedesMalformedRetainedReview(t *testing.T) {
 			BaseRefName: "main",
 		}},
 	}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -775,7 +775,7 @@ func TestRunSingle_OpenPRPersistsCIWaitForActiveCurrentHeadRollups(t *testing.T)
 					MergeStateStatus:  "BLOCKED",
 				}},
 			}
-			o := NewOrchestrator(
+			o := newTestOrchestrator(
 				client,
 				&retryRenderer{result: "rendered prompt"},
 				nil,
@@ -891,7 +891,7 @@ func TestRunSingle_StaleReviewRequestKeepsCIWaitAndRecordsDiagnosticQuietly(t *t
 		}},
 	}
 	var runLog lockedLogBuffer
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1368,7 +1368,7 @@ func TestExternalGate_LiveFailedStatePrecedesActionableEvidence(t *testing.T) {
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -2488,7 +2488,7 @@ func TestExternalGate_AgentFailureRetryPrecedesReadyGateEnd(t *testing.T) {
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(runOpts))
 	bc := BatchConfig{
 		Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}, AgentName: "opencode",
@@ -2556,7 +2556,7 @@ func TestExternalGate_MergedCompletionIgnoresStaleOrMalformedState(t *testing.T)
 			Body:              "Closes #42",
 		}},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -2626,7 +2626,7 @@ func TestExternalGate_ReviewTimeoutRetainsResponseCounters(t *testing.T) {
 			StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED",
 		}},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	bc := BatchConfig{
 		Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}, AgentName: "opencode",
@@ -2852,7 +2852,7 @@ func TestExternalGate_HeadSidecarWithoutRequestCannotAuthorizeRequestWait(t *tes
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(runOpts))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -3143,7 +3143,7 @@ func TestExternalGate_LateCurrentHeadApprovalResumesMergeWorkBeforeEnding(t *tes
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -3564,7 +3564,7 @@ func runCleanGateCaseForIssue(t *testing.T, issueState string, pr *github.PR) (A
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -3815,7 +3815,7 @@ func TestRunSingle_PendingDelegatedReviewDoesNotConsumeRetries(t *testing.T) {
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -3934,7 +3934,7 @@ func TestRunSingle_RestoresHostPathsBeforeExternalGateHeadCheck(t *testing.T) {
 			MergeStateStatus:  "CLEAN",
 		}},
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -4022,7 +4022,7 @@ func TestRunSingle_ReadyGateResumesAndExhaustsBudgetThenEnds(t *testing.T) {
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,

@@ -80,7 +80,7 @@ func TestRunBatchRehydratesWaitAtFrozenRunDirLocation(t *testing.T) {
 		Issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
 		PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch, BaseRefName: "main"}},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{}}), WithRunSessionOpts(runSessionOptions{
 			baseBranchSync: func(string, string) error { return nil },
 			currentHead:    func(string) (string, error) { return "current-sha", nil },

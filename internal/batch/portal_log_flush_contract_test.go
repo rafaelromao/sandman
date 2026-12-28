@@ -354,7 +354,7 @@ func newPortalFlushFixture(t *testing.T, review bool, retries int, steps ...*por
 	sb := &portalFlushSandbox{workDir: filepath.Join(root, "wt"), steps: steps}
 	log := &portalFlushEventLog{EventLog: &events.JSONLLogger{Path: filepath.Join(root, "events.jsonl")}, logPath: layout.RunLogPath(row.BatchID, runID)}
 	factory := portalFlushSandboxFactory{sb: sb}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(factory),
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(factory),
 		WithRunSessionOpts(runSessionOptions{
 			currentHead: func(string) (string, error) { return "head", nil },
 			// The legacy conflict post-check is unrelated to writer completion

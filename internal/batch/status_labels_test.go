@@ -176,7 +176,7 @@ func newLabelRunWith(t *testing.T, spec labelRunSpec) (*Orchestrator, *labelReco
 		fakeGitHubClient: &fakeGitHubClient{Issues: spec.issues, PRs: prs},
 		log:              spyLog,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog, spec.opts...)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog, spec.opts...)
 	return o, client, spyLog
 }
 
@@ -329,7 +329,7 @@ func TestStatusLabels_BlockedByInBatchBlockerNeedsAttention(t *testing.T) {
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
 		42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "failure"}, started: make(chan struct{})},
 	}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog, WithRunnableFactory(factory))
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog, WithRunnableFactory(factory))
 
 	if _, err := o.RunBatch(context.Background(), Request{Issues: resolved.Issues, Dependencies: resolved.Deps, Parallel: 2}); err == nil {
 		t.Fatal("expected the failed blocker to fail the batch")
@@ -357,7 +357,7 @@ func TestStatusLabels_BlockedByExternalBlockerNeedsAttention(t *testing.T) {
 		}},
 		log: spyLog,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&byIssueRunnableFactory{}),
@@ -432,7 +432,7 @@ func TestStatusLabels_ContinueAdmissionClearsNeedsAttention(t *testing.T) {
 	cfg.Agent = "opencode"
 	cfg.WorktreeDir = filepath.Join(".sandman", "worktrees")
 	cfg.AgentProviders = map[string]config.Agent{"opencode": {Preset: "opencode", Command: "true"}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{
 			{IssueNumber: 42, Status: "success", Branch: branch, WorktreePath: worktreePath},
@@ -578,7 +578,7 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}},
 		log:              spyLog,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory))
 	go func() {
 		<-prerequisiteStarted
@@ -935,7 +935,7 @@ func TestStatusLabels_PromptOnlyAndReviewRunsMakeNoLabelCalls(t *testing.T) {
 			spyLog := &spyEventLog{}
 			client := &labelRecordingClient{fakeGitHubClient: &fakeGitHubClient{}, log: spyLog}
 			sb := &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "prompt-only")}
-			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
+			o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: statusLabelsConfig(statusLabelsOn())}, spyLog,
 				WithErrorLog(io.Discard),
 				WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
 				WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(_ *github.Issue, branch string) AgentRunResult {
@@ -970,7 +970,7 @@ func TestStatusLabels_ClientWithoutLabelCapabilityIsANoOp(t *testing.T) {
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 		PRs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(errorLog))
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(errorLog))
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil || result.Runs[0].Status != "success" {

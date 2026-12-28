@@ -202,7 +202,7 @@ func TestReviewFeedbackStalled_FinishRecordsFeedbackAndNextAction(t *testing.T) 
 	root := t.TempDir()
 	t.Chdir(root)
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{}, &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}, nil)
 	extras := stalledFeedbackExtras(t, stalledFeedbackBody)
 	signature := resumeSignature(extras, "head-1")

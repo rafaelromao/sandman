@@ -44,7 +44,7 @@ func TestRunSingle_ExternalGateAwaitPrecedesAgentRetry(t *testing.T) {
 		{IssueNumber: 42, Status: "failure", Branch: branch},
 		{IssueNumber: 42, Status: "success", Branch: branch},
 	}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: pr},
@@ -130,7 +130,7 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 		result:      AgentRunResult{IssueNumber: 42, Status: "failure", Branch: branch},
 		taskContent: "## Status: already resolved",
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{},
@@ -193,7 +193,7 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
@@ -271,7 +271,7 @@ func TestRunSingle_AlreadyResolvedClosedUnmergedPRFailsThroughLifecycle(t *testi
 		result:      AgentRunResult{IssueNumber: 42, Status: "failure", Branch: branch},
 		taskContent: "## Status: already resolved",
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs: map[string]*github.PR{branch: {
@@ -342,7 +342,7 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
@@ -426,7 +426,7 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
@@ -477,7 +477,7 @@ func TestRunSingle_AlreadyResolvedMergedPRLifecycleWinsOverFailingVerification(t
 	rtSandbox := &retrySandbox{workDir: wtDir}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
@@ -588,7 +588,7 @@ func TestRunSingle_EmitsRunRetryWithAbortedStatusAfterHeartbeatKill(t *testing.T
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&noopRenderer{},
 		&fakeConfigStore{config: cfg},
@@ -685,7 +685,7 @@ func TestRunSingle_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 	pr := &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch}
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: pr},
@@ -774,7 +774,7 @@ func TestRunPromptOnly_RefreshesTaskPromptOnRetry(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -881,7 +881,7 @@ func TestRunPromptOnly_ModeContinueFailsBeforeLaunchWhenTaskCannotBeRead(t *test
 			launches := 0
 			rtSandbox := &retrySandbox{workDir: worktreePath}
 			eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
-			o := NewOrchestrator(
+			o := newTestOrchestrator(
 				nil,
 				&retryRenderer{result: "rendered prompt"},
 				nil,
@@ -975,7 +975,7 @@ func TestRunPromptOnly_EmitsRunRetryBetweenAttemptsOnFailure(t *testing.T) {
 	rtSandbox := &retrySandbox{workDir: filepath.Join(workDir, "worktree"), execErrors: []error{errors.New("exit 1"), nil}}
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1060,7 +1060,7 @@ func TestRunPromptOnly_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 	rtSandbox := &retrySandbox{workDir: filepath.Join(workDir, "worktree")}
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -1139,7 +1139,7 @@ func TestRunSingle_ClosedIssueNoPRReturnsSuccess(t *testing.T) {
 		{IssueNumber: 42, Status: "success", Branch: branch},
 		{IssueNumber: 42, Status: "failure", Branch: branch},
 	}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}},
 			PRs:    map[string]*github.PR{},
@@ -1218,7 +1218,7 @@ func TestRunSingle_RetryBannersUseRetriesBudgetAsDenominator(t *testing.T) {
 		{IssueNumber: 42, Status: "failure", Branch: branch},
 		{IssueNumber: 42, Status: "failure", Branch: branch},
 	}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: pr},
@@ -1321,7 +1321,7 @@ func TestRunSingle_InitialAttemptOnlyHasNoBanner(t *testing.T) {
 	// Running CI is the actively resolving operation the await below is
 	// pinned to (issue #2743).
 	pr := &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: pr},

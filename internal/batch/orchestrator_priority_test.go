@@ -201,7 +201,7 @@ func TestRunBatch_ReadyAwaitedRowPrecedesQueuedIndependentWork(t *testing.T) {
 			}
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -318,7 +318,7 @@ func TestRunBatch_AwaitingRowDoesNotLetDependentBlockIndependentWork(t *testing.
 		independentStarted:     independentStarted,
 		allowIndependentFinish: allowIndependentFinish,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -403,7 +403,7 @@ func TestRunBatch_RecentAwaitingRowsDoNotStarveQueuedWork(t *testing.T) {
 	var ordinaryQueuedOnce sync.Once
 	factory := &recentAwaitingRunnableFactory{queuedStarted: make(chan struct{})}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -522,7 +522,7 @@ func testManagedApprovalAdmission(t *testing.T, initialCI bool) {
 		dependentStarted:     dependentStarted,
 	}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",

@@ -196,7 +196,7 @@ func managedLifecycleOrchestrator(client *reviewWaitSchedulerGitHubClient, log e
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	return NewOrchestrator(client, &prompt.Engine{}, &fakeConfigStore{config: cfg}, log,
+	return newTestOrchestrator(client, &prompt.Engine{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}),
 		WithRunnableFactory(factory),

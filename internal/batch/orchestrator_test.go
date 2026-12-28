@@ -53,10 +53,14 @@ func runIDFor(n int) string {
 	return runid.NewRunID(runid.KindIssue, fmt.Sprintf("%d", n), orchTestRunTS, orchTestRunShortID)
 }
 
-func TestMain(m *testing.M) {
-	branchExists = func(string, string) bool { return false }
-	branchValidationEnabled = false
-	os.Exit(m.Run())
+// newTestOrchestrator is NewOrchestrator without the check for leftover
+// branches. The check reads the branches of the repository the test runs in,
+// which for many tests is the one that holds this source. Tests of the check
+// call NewOrchestrator.
+func newTestOrchestrator(githubClient github.Client, renderer prompt.IssueRenderer, configStore config.Store, eventLog events.EventLog, opts ...OrchestratorOpt) *Orchestrator {
+	o := NewOrchestrator(githubClient, renderer, configStore, eventLog, opts...)
+	o.skipBranchValidation = true
+	return o
 }
 
 func initGitRepo(t *testing.T, dir string) {
@@ -1601,7 +1605,7 @@ func TestRunPromptOnly_PreservesStartedWorktreeWhenManifestWriteFails(t *testing
 	sbFactory := &fakeSandboxFactory{sandbox: sb}
 	layout := paths.NewLayout(&config.Config{}, workDir)
 	layout.BatchesDir = batchPath
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{IssueErr: errors.New("prompt-only must not fetch issues"), FindPRErr: errors.New("prompt-only must not fetch issues")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", Git: config.GitConfig{BaseBranch: "main"}}},
@@ -1638,7 +1642,7 @@ func TestRunSingle_ModeContinueRequestedChangesIsActionableWithoutRetry(t *testi
 		result:      AgentRunResult{IssueNumber: 42, Status: "success", Branch: branch},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs: map[string]*github.PR{branch: {
@@ -2645,7 +2649,7 @@ func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
 		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "container",
 		WorktreeDir:    ".sandman/worktrees",
@@ -2682,7 +2686,7 @@ func TestRunBatch_SendsSIGTERMOnCancel(t *testing.T) {
 	factory := &fakeSandboxFactory{sandbox: sb}
 	blockRunnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: make(chan struct{})}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -2717,7 +2721,7 @@ func TestRunBatch_LogsAbortedEventOnCancel(t *testing.T) {
 	blockRunnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: make(chan struct{})}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -2762,7 +2766,7 @@ func TestRunBatch_ReturnsAbortedStatusOnCancel(t *testing.T) {
 	running := make(chan struct{})
 	blockRunnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: running}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -2802,7 +2806,7 @@ func TestRunBatch_PreservesSuccessfulRunWhenContextCancelsLate(t *testing.T) {
 	factory := &fakeSandboxFactory{sandbox: sb}
 	fastSuccess := &fakeRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}, delay: 100 * time.Millisecond}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}, delays: []time.Duration{100 * time.Millisecond}}),
 	)
@@ -2836,7 +2840,7 @@ func TestRunBatch_LogsAbortedEventOnPromptOnlyCancel(t *testing.T) {
 	blockRunnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: running}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -2874,7 +2878,7 @@ func TestRunBatch_ReturnsAbortedStatusOnPromptOnlyCancel(t *testing.T) {
 	release := make(chan struct{})
 	signalSent := make(chan struct{})
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{0: &controlledRunnable{result: AgentRunResult{Status: "failure"}, started: started, release: release}}}),
 	)
@@ -2911,7 +2915,7 @@ func TestRunBatch_PromptOnlyFailurePreservesUsageLimitResult(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
@@ -2968,7 +2972,7 @@ func TestRunBatch_PromptOnlyCommandSocketRejectsAbort(t *testing.T) {
 				release: release,
 			}
 			sb := &fakeSandbox{workDir: filepath.Join(workDir, "worktree")}
-			o := NewOrchestrator(
+			o := newTestOrchestrator(
 				&fakeGitHubClient{},
 				&noopRenderer{},
 				&fakeConfigStore{config: cfg},
@@ -3053,7 +3057,7 @@ func TestRunBatch_PreservesWorktreeOnInterrupt(t *testing.T) {
 	running := make(chan struct{})
 	blockRunnable := &blockingRunnable{delayAfterCancel: 100 * time.Millisecond, running: running}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -3086,7 +3090,7 @@ func TestRunBatch_PreservesWorktreeOnSuccess(t *testing.T) {
 		},
 		PRs: map[string]*github.PR{"42-fix-bug": {Number: 42, State: "closed", Merged: true, HeadRefName: "42-fix-bug", BaseRefName: "main", Body: "Closes #42"}},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -3112,7 +3116,7 @@ func TestRunBatch_DoesNotCallStopOnSuccess(t *testing.T) {
 	}
 	sb := &fakeSandbox{}
 	factory := &fakeSandboxFactory{sandbox: sb}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 	)
 
@@ -3138,7 +3142,7 @@ func TestRunBatch_LeavesWorktreeOnSuccess(t *testing.T) {
 	sb := &fakeSandbox{}
 	factory := &fakeSandboxFactory{sandbox: sb}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 	)
 
@@ -3189,7 +3193,7 @@ func TestRunBatch_ModelPrecedenceAndDefaultBehavior(t *testing.T) {
 				PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 			}
 			sb := &fakeSandbox{}
-			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+			o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 				Agent:       tt.agent,
 				Sandbox:     "worktree",
 				WorktreeDir: ".sandman/worktrees",
@@ -3227,7 +3231,7 @@ func TestRunBatch_UsesVariantInCommandAndImplementationEvent(t *testing.T) {
 	}
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "opencode",
 		Variant:     "configured/provider",
 		Sandbox:     "worktree",
@@ -3264,7 +3268,7 @@ func TestRunBatch_ExplicitEmptyVariantOmitsCommandFlagAndEventPayload(t *testing
 	}
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "opencode",
 		Variant:     "configured/provider",
 		Sandbox:     "worktree",
@@ -3301,7 +3305,7 @@ func TestRunBatch_ExplicitEmptyVariantOmitsCommandFlagAndEventPayload(t *testing
 func TestRunBatch_ReviewVariantReachesCommandAndStartEvent(t *testing.T) {
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:         "opencode",
 		DefaultModel:  "opencode/foo",
 		ReviewVariant: "provider/foo bar; echo unsafe",
@@ -3345,7 +3349,7 @@ func TestRunBatch_ReviewVariantReachesCommandAndStartEvent(t *testing.T) {
 func TestRunBatch_EmptyReviewVariantOmitsCommandFlagAndEventPayload(t *testing.T) {
 	sb := &fakeSandbox{}
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:         "opencode",
 		DefaultModel:  "opencode/foo",
 		ReviewVariant: "configured/provider",
@@ -3400,7 +3404,7 @@ func TestRunBatch_SendsSIGKILLAfterTimeout(t *testing.T) {
 	running := make(chan struct{})
 	blockRunnable := &blockingRunnable{delayAfterCancel: 300 * time.Millisecond, running: running}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 		WithRunSessionOpts(runSessionOptions{killTimeout: 100 * time.Millisecond}),
@@ -3435,7 +3439,7 @@ func TestRunBatch_FetchesSingleIssue(t *testing.T) {
 		},
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -3465,7 +3469,7 @@ func TestRunBatch_FetchesMultipleIssues(t *testing.T) {
 			"2-b": mergedPR("2-b", ""),
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{1, 2}})
 	if err != nil {
@@ -3510,14 +3514,6 @@ func TestRunBatch_AbortsUpfrontWhenAnyBranchExists(t *testing.T) {
 		WithRunnableFactory(factory),
 	)
 	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{441, 450, 452}})
 	if err == nil {
@@ -3545,6 +3541,34 @@ func TestRunBatch_AbortsUpfrontWhenAnyBranchExists(t *testing.T) {
 	}
 }
 
+// The check for leftover branches is on unless an Orchestrator opts out, and
+// opting out changes no other Orchestrator.
+func TestRunBatch_RefusesLeftoverBranchesByDefault(t *testing.T) {
+	dir := testenv.MkdirShort(t, "sm-orch-")
+	t.Chdir(dir)
+	initGitRepo(t, dir)
+	branch := BranchName(42, "Fix bug", "")
+	runGit(t, dir, "branch", branch)
+	build := func(create func(github.Client, prompt.IssueRenderer, config.Store, events.EventLog, ...OrchestratorOpt) *Orchestrator) *Orchestrator {
+		return create(
+			&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}, PRs: map[string]*github.PR{branch: mergedPR(branch, "")}},
+			&noopRenderer{},
+			&fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}},
+			nil,
+			WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
+			WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}),
+		)
+	}
+	checked, unchecked := build(NewOrchestrator), build(newTestOrchestrator)
+
+	if _, err := unchecked.RunBatch(t.Context(), Request{Issues: []int{42}}); err != nil {
+		t.Errorf("the Orchestrator that opted out refused the batch: %v", err)
+	}
+	if _, err := checked.RunBatch(t.Context(), Request{Issues: []int{42}}); err == nil || !strings.Contains(err.Error(), "#42 ("+branch+")") {
+		t.Errorf("err = %v, want a refusal that names %s", err, branch)
+	}
+}
+
 func TestRunBatch_ContainerModeFailsBeforeAgentWhenDockerfileMissing(t *testing.T) {
 	if _, err := sandbox.ResolveRuntime("podman"); err != nil {
 		t.Skip("container runtime unavailable")
@@ -3564,7 +3588,7 @@ func TestRunBatch_ContainerModeFailsBeforeAgentWhenDockerfileMissing(t *testing.
 	}
 	factory := &controlledRunnableFactory{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -3621,14 +3645,6 @@ func TestValidateBatchBranches_RecommendsCorrectFlagPerIssue(t *testing.T) {
 		WithRunnableFactory(factory),
 	)
 	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{500, 600}})
 	if err == nil {
@@ -3702,14 +3718,6 @@ func TestRunBatch_AllowsBatchWhenNoBranchExists(t *testing.T) {
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(factory),
 	)
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	done := make(chan struct {
 		result *Result
@@ -3768,14 +3776,6 @@ func TestRunBatch_OverrideClearsExistingBranchesAndProceeds(t *testing.T) {
 		WithRunnableFactory(factory),
 	)
 	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{441, 450, 452}, Mode: map[int]IssueMode{441: ModeOverride, 450: ModeOverride, 452: ModeOverride}})
 	if err != nil {
@@ -3888,15 +3888,12 @@ func TestRunBatch_OverrideClosesOpenPRBeforeCleanup(t *testing.T) {
 	})
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 	var logBuf bytes.Buffer
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithErrorLog(&logBuf),
 	)
 	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
-	oldBranchExists := branchExists
-	branchExists = sandbox.BranchExists
-	t.Cleanup(func() { branchExists = oldBranchExists })
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: ModeOverride}})
 	t.Logf("logBuf: %q", logBuf.String())
@@ -3952,13 +3949,10 @@ func TestRunBatch_OverrideFailedClosePreventsDeletion(t *testing.T) {
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 	var logBuf bytes.Buffer
 	eventLog := &spyEventLog{events: []events.Event{{Type: "prior", Issue: 42, Payload: map[string]any{"branch": firstBranch}}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, eventLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, eventLog,
 		WithRunnableFactory(factory),
 		WithErrorLog(&logBuf),
 	)
-	oldBranchExists := branchExists
-	branchExists = sandbox.BranchExists
-	t.Cleanup(func() { branchExists = oldBranchExists })
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Branches: map[int]string{42: secondBranch}, Mode: map[int]IssueMode{42: ModeOverride}})
 	if err == nil {
@@ -4002,12 +3996,9 @@ func TestRunBatch_OverrideStillOpenPreventsDeletion(t *testing.T) {
 		ClosePRFunc: func(context.Context, int) error { return nil },
 	}
 	factory := &fakeRunnableFactory{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
-	oldBranchExists := branchExists
-	branchExists = sandbox.BranchExists
-	t.Cleanup(func() { branchExists = oldBranchExists })
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: ModeOverride}})
 	if err == nil {
@@ -4032,14 +4023,11 @@ func TestRunBatch_OverrideNoPRProceeds(t *testing.T) {
 		PRs:    map[string]*github.PR{branch: mergedPR(branch, "current-sha")},
 	}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
 	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
-	oldBranchExists := branchExists
-	branchExists = sandbox.BranchExists
-	t.Cleanup(func() { branchExists = oldBranchExists })
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: ModeOverride}})
 	if err != nil {
@@ -4073,14 +4061,6 @@ func TestRunBatch_MixedContinueStillValidatesFreshBranches(t *testing.T) {
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}, {IssueNumber: 43, Status: "success"}}}),
 	)
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	_, err := o.RunBatch(context.Background(), Request{
 		Issues:         []int{42, 43},
@@ -4122,7 +4102,7 @@ func TestRunBatch_MixedContinuePropagatesPerIssueModeMap(t *testing.T) {
 		continueBranch: continueSandbox,
 		overrideBranch: overrideSandbox,
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(sandboxFactoryFunc(func(repoPath, worktreeBase, branch, sourceBranch string, container sandbox.Container) sandbox.Sandbox {
 			return sandboxByBranch[branch]
 		})),
@@ -4185,7 +4165,7 @@ func TestRunBatch_MixedContinuePropagatesPerIssueModeMap(t *testing.T) {
 
 func TestRunBatch_FetchError(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -4196,7 +4176,7 @@ func TestRunBatch_FetchError(t *testing.T) {
 func TestRunBatch_LifecycleErrorsPrintedToStderr(t *testing.T) {
 	var buf bytes.Buffer
 	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithErrorLog(&buf),
 	)
 	_, _ = o.RunBatch(context.Background(), Request{Issues: []int{42}, IssueTitles: map[int]string{42: "test issue"}})
@@ -4211,7 +4191,7 @@ func TestRunBatch_SandboxStartErrorPrintedToStderr(t *testing.T) {
 	factory := &fakeSandboxFactory{sandbox: sb}
 
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "test", Body: "body"}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithErrorLog(&buf),
 	)
@@ -4228,7 +4208,7 @@ func TestRunBatch_EmitsTerminalEventOnFetchIssueFailure(t *testing.T) {
 
 	client := &fakeGitHubClient{IssueErr: errors.New("github api error"), FindPRErr: errors.New("github api error")}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithErrorLog(io.Discard),
 	)
 
@@ -4265,7 +4245,7 @@ func TestRunBatch_EmitsTerminalEventOnSandboxStartFailure(t *testing.T) {
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "test", State: "closed"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithErrorLog(io.Discard),
 	)
@@ -4301,7 +4281,7 @@ func TestRunBatch_EarlyFailureDoesNotEmitDuplicateTerminalEvent(t *testing.T) {
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "test", State: "closed"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithErrorLog(io.Discard),
 	)
 
@@ -4332,7 +4312,7 @@ func TestRunBatch_EarlyFailureCascadesBlockedToDependents(t *testing.T) {
 		},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithErrorLog(io.Discard),
 	)
@@ -4379,7 +4359,7 @@ func findEventByIssue(events []events.Event, eventType string, issue int) *event
 
 func TestRunBatch_NoIssues(t *testing.T) {
 	client := &fakeGitHubClient{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{}})
 	if err != nil {
@@ -4404,7 +4384,7 @@ func TestRunBatch_SyncsBaseBranchBeforeEachAgentRunStarts(t *testing.T) {
 	}
 	store := &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}
 	tracker := &baseBranchSyncTracker{}
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 1, Status: "success"}, {IssueNumber: 2, Status: "success"}}}),
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: func(repoPath, sourceBranch string) error {
 			tracker.mu.Lock()
@@ -4452,7 +4432,7 @@ func TestRunBatch_RendersPromptForIssue(t *testing.T) {
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	spy := &spyPromptRenderer{result: "rendered prompt"}
-	o := NewOrchestrator(client, spy, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, spy, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -4480,7 +4460,7 @@ func TestRunBatch_RenderError(t *testing.T) {
 		},
 	}
 	spy := &spyPromptRenderer{err: errors.New("render failed")}
-	o := NewOrchestrator(client, spy, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, spy, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -4512,7 +4492,7 @@ func TestRunBatch_WritesPromptAndExecutesAgent(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, renderer, store, nil)
+	o := newTestOrchestrator(client, renderer, store, nil)
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -4539,7 +4519,7 @@ func TestRunBatch_PopulatesBranch(t *testing.T) {
 		},
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -4576,7 +4556,7 @@ func TestRunBatch_AgentFailure(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, renderer, store, nil)
+	o := newTestOrchestrator(client, renderer, store, nil)
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
 		t.Fatal("expected error when agent fails")
@@ -4628,7 +4608,7 @@ cleanup_worktrees: false
 
 	store := &config.FileStore{Path: configPath}
 	engine := &prompt.Engine{}
-	o := NewOrchestrator(client, engine, store, nil)
+	o := newTestOrchestrator(client, engine, store, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{
 		Issues:       []int{42},
@@ -4703,7 +4683,7 @@ func TestRunBatch_RespectsParallelLimit(t *testing.T) {
 		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -4742,7 +4722,7 @@ func TestRunBatch_OneFailureDoesNotAbortOthers(t *testing.T) {
 		3: {IssueNumber: 3, Status: "success"},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
@@ -4806,7 +4786,7 @@ func TestRunBatch_ZeroParallelAllowsAllRunsToStart(t *testing.T) {
 	}
 	factory := &controlledRunnableFactory{runnables: runnables}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -4841,7 +4821,7 @@ func TestRunBatch_NegativeParallelRejected(t *testing.T) {
 	t.Chdir(dir)
 	initGitRepo(t, dir)
 
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{1}, Parallel: -1})
 	if err == nil {
@@ -4886,7 +4866,7 @@ func TestRunBatch_WaitsForBlockersBeforeStartingDependents(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -4934,7 +4914,7 @@ func TestRunBatch_SkipsDependentsWhenBlockerFails(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5014,7 +4994,7 @@ func TestRunBatch_SkipsIssuesBlockedByOpenExternalBlockers(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5088,7 +5068,7 @@ func TestRunBatch_InBatchBlockerSuccessReleasesDependentWhenIssueOpen(t *testing
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5161,7 +5141,7 @@ func TestRunBatch_InBatchBlockerWithEmptyStatusDoesNotBlockDependent(t *testing.
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5233,7 +5213,7 @@ func TestRunBatch_InBatchBlockerWithNonTerminalRawStatusDoesNotBlockDependent(t 
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5313,7 +5293,7 @@ func TestRunBatch_RechecksExternalBlockerStateBeforeDependentStart(t *testing.T)
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -5423,7 +5403,7 @@ func TestRunBatch_PreservesParallelismWithinDependencyLevel(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -5480,7 +5460,7 @@ func TestRunBatch_StartDelay_WaitsAfterRunFinishesBeforeNextStart(t *testing.T) 
 	sb := &fakeSandbox{}
 	var errBuf bytes.Buffer
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
 		WithErrorLog(&errBuf),
@@ -5560,7 +5540,7 @@ func TestRunBatch_StartDelay_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -5645,7 +5625,7 @@ func TestRunBatch_StartDelay_AbortsImmediatelyOnCancel(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -5704,7 +5684,7 @@ func TestRunBatch_LogsStartedAndFinishedEvents(t *testing.T) {
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -5747,7 +5727,7 @@ func TestRunBatch_UpdatesRunManifestStatusToTerminal(t *testing.T) {
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -5789,7 +5769,7 @@ func TestRunBatch_LogsPromptMetadataOnStartedEvent(t *testing.T) {
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}}}}),
 	)
@@ -5867,7 +5847,7 @@ func TestRunBatch_LogsPromptOnlyTemplateSource(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	tracker := &baseBranchSyncTracker{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
 		}}),
@@ -5920,7 +5900,7 @@ func TestRunBatch_LogsPromptOnlyTemplateSource(t *testing.T) {
 
 func TestRunBatch_PromptOnlyBaseBranchSyncFailureReturnsError(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch}
@@ -5946,7 +5926,7 @@ func TestRunBatch_PromptOnlyRunSkipsIssueLookupAndUsesNullIssue(t *testing.T) {
 	spyLog := &spyEventLog{}
 	var sawIssueNil bool
 	var sawBranch string
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "return-only-ok-123")}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			sawIssueNil = issue == nil
@@ -5990,7 +5970,7 @@ func TestRunBatch_PortalHiddenPromptOnlyPersistsVisibilityMarker(t *testing.T) {
 	initGitRepo(t, dir)
 
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
@@ -6051,7 +6031,7 @@ func TestRunBatch_PromptOnlyReviewRunEmitsReviewTag(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	sb := &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-17-1")}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
@@ -6152,7 +6132,7 @@ func newQualityRulesPromptOnlyOrchestrator(t *testing.T, worktreeBase string, ru
 	if errLog != nil {
 		opts = append(opts, WithErrorLog(errLog))
 	}
-	return NewOrchestrator(
+	return newTestOrchestrator(
 		&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")},
 		&noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
@@ -6318,7 +6298,7 @@ func TestRunBatch_PromptOnlyReviewRunResultCarriesReviewIdentity(t *testing.T) {
 
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-17-1")}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
@@ -6389,7 +6369,7 @@ func TestRunBatch_ReviewRunFolderHonorsReqRunDir(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	agentRunCh := make(chan *AgentRun, 1)
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "test-agent",
 		Sandbox:     "worktree",
 		WorktreeDir: ".sandman/worktrees",
@@ -6455,7 +6435,7 @@ func TestRunBatch_ReviewRunFolderMatchesLegacyBatchDirFormula(t *testing.T) {
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
 	agentRunCh := make(chan *AgentRun, 1)
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "test-agent",
 		Sandbox:     "worktree",
 		WorktreeDir: ".sandman/worktrees",
@@ -6539,7 +6519,7 @@ func TestRunBatch_PromptOnlyBatchDirRunDir(t *testing.T) {
 
 			spyLog := &spyEventLog{}
 			agentRunCh := make(chan *AgentRun, 1)
-			o := NewOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+			o := newTestOrchestrator(&fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 				Agent:       "test-agent",
 				Sandbox:     "worktree",
 				WorktreeDir: ".sandman/worktrees",
@@ -6615,7 +6595,7 @@ func TestRunBatch_PromptOnlyReviewRunWithEmptyFocus(t *testing.T) {
 
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "review-3-1")}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
@@ -6654,7 +6634,7 @@ func TestRunBatch_PromptOnlyImplementationRunOmitsReviewKey(t *testing.T) {
 
 	client := &fakeGitHubClient{IssueErr: errors.New("fetch should not run"), FindPRErr: errors.New("fetch should not run")}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(".sandman", "worktrees", "sandman", "p-1")}}),
 		WithRunnableFactory(&promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "success", Branch: branch, WorktreePath: filepath.Join(".sandman", "worktrees", branch)}
@@ -6687,7 +6667,7 @@ func TestRunBatch_IssueDrivenImplementationRunOmitsReviewKey(t *testing.T) {
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}}}}),
 	)
@@ -6725,7 +6705,7 @@ func TestRunBatch_LogsContinuedEventWithPreviousRunID(t *testing.T) {
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}}}}),
 	)
@@ -6807,7 +6787,7 @@ func TestRunBatch_ContinuationUsesPerIssuePrompts(t *testing.T) {
 		factory.mu.Unlock()
 		return sb
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: workDir, Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: workDir, Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(sandboxFactoryFunc(factoryNew)),
 	)
 
@@ -6856,7 +6836,7 @@ func TestRunBatch_PerIssuePreviousRunIDLookup(t *testing.T) {
 		},
 	}
 	spyLog := &threadSafeSpyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{
 			42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}},
@@ -6905,7 +6885,7 @@ func TestRunBatch_MultiIssueContinuationLogsPerIssuePreviousRunID(t *testing.T) 
 		},
 	}
 	spyLog := &threadSafeSpyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{
 			42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}},
@@ -6949,7 +6929,7 @@ func TestRunBatch_ContinuationSkipsBaseBranchSync(t *testing.T) {
 		PRs: map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	tracker := &baseBranchSyncTracker{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "trunk"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "trunk"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&syncAwareSandboxFactory{tracker: tracker}),
 		WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}}}}),
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: func(repoPath, sourceBranch string) error {
@@ -6997,7 +6977,7 @@ func TestRunBatch_ChainedContinuationFlow(t *testing.T) {
 	}}
 	log := &spyEventLog{}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}, PRs: map[string]*github.PR{branch: {Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: filepath.Join(".sandman", "worktrees"), Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Command: "true"}}}}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: filepath.Join(".sandman", "worktrees"), Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Command: "true"}}}}, log,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktreePath}}),
 		WithRunnableFactory(&continuationFlowRunnableFactory{state: state}),
 	)
@@ -7038,7 +7018,7 @@ func TestRunBatch_ModeContinueAgentSuccessUnmergedPROpenGate(t *testing.T) {
 	}
 
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{
+	o := newTestOrchestrator(&fakeGitHubClient{
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 		PRs: map[string]*github.PR{branch: {Number: 1, State: "open", Merged: false, HeadRefName: branch, HeadRefOid: "current-sha",
 			// Running CI is the actively resolving operation this
@@ -7108,7 +7088,7 @@ func TestRunBatch_LogsModelOnStartedEvent(t *testing.T) {
 				PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 			}
 			spyLog := &spyEventLog{}
-			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Model: tt.cfgModel}}}}, spyLog,
+			o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Model: tt.cfgModel}}}}, spyLog,
 				WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 				WithRunnableFactory(&controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success"}}}}),
 			)
@@ -7139,7 +7119,7 @@ func TestRunBatch_LogsFinishedEventWithBranch(t *testing.T) {
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -7168,7 +7148,7 @@ func TestRunBatch_LogsWorktreeStateDeletedOnSuccess(t *testing.T) {
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -7195,7 +7175,7 @@ func TestRunBatch_LogsWorktreeStatePreservedOnFailure(t *testing.T) {
 		},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "exit 1"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "exit 1"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -7221,7 +7201,7 @@ func TestRunBatch_DebugPrintsWorktreePathOnFailure(t *testing.T) {
 	sb := &fakeSandbox{workDir: "/tmp/42-fix-bug"}
 	factory := &fakeSandboxFactory{sandbox: sb}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&fakeRunnableFactory{
 			results: []AgentRunResult{{IssueNumber: 42, Status: "failure"}},
@@ -7251,7 +7231,7 @@ func TestRunBatch_RecordsWorktreePathOnFailure(t *testing.T) {
 	sb := &fakeSandbox{workDir: "/tmp/42-fix-bug"}
 	factory := &fakeSandboxFactory{sandbox: sb}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&fakeRunnableFactory{
 			results: []AgentRunResult{{IssueNumber: 42, Status: "failure"}},
@@ -7284,7 +7264,7 @@ func TestRunBatch_LogsWorktreeStatePreservedOnSuccess(t *testing.T) {
 		PRs: map[string]*github.PR{branch: {Number: 42, State: "closed", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
@@ -7311,7 +7291,7 @@ func TestRunBatch_LogsFinishedEventOnFailure(t *testing.T) {
 		},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "exit 1"}}}}, spyLog)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "exit 1"}}}}, spyLog)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -7520,7 +7500,7 @@ func TestOrchestrator_ContainerMetadataDriftFailsBeforeBuild(t *testing.T) {
 	}
 
 	starter := &fakeContainerStarter{}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "opencode",
 		Sandbox:     "podman",
 		WorktreeDir: ".sandman/worktrees",
@@ -7571,7 +7551,7 @@ func TestOrchestrator_ReviewAgentMissingFromImageFailsBeforeBuild(t *testing.T) 
 			"claude":   {Preset: "claude", Command: "true"},
 		},
 	}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
@@ -7601,7 +7581,7 @@ func TestOrchestrator_MetadataFreeDockerfileSkipsDriftValidation(t *testing.T) {
 	}
 
 	starter := &fakeContainerStarter{buildImageTag: "sandman-custom:latest"}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:       "opencode",
 		Sandbox:     "podman",
 		WorktreeDir: ".sandman/worktrees",
@@ -7758,7 +7738,7 @@ func TestRunBatch_PassesStartOptionsToContainerRuntime(t *testing.T) {
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true", ConfigDirs: []string{"~/.config/test"}, ConfigFiles: []string{"~/.config/test.json"}}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true", ConfigDirs: []string{"~/.config/test"}, ConfigFiles: []string{"~/.config/test.json"}}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithContainerRuntimeFactory(factory),
 	)
@@ -7838,7 +7818,7 @@ func TestRunBatch_ReusesIdleContainerWithinBatchAndStopsItAtEnd(t *testing.T) {
 		2: {IssueNumber: 2, Status: "success"},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -7890,7 +7870,7 @@ func TestRunBatch_ReplacesDeadContainerBeforeNextRun(t *testing.T) {
 		issue2: AgentRunResult{IssueNumber: 2, Status: "success"},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -7946,7 +7926,7 @@ func TestRunBatch_MaxContainersAutoDoesNotOverprovisionWhileContainerStarts(t *t
 		2: {IssueNumber: 2, Status: "success"},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8010,7 +7990,7 @@ func TestRunBatch_PrefersLeastLoadedContainerWhenReusingIdleCapacity(t *testing.
 		4: &controlledRunnable{result: AgentRunResult{IssueNumber: 4, Status: "success"}, started: started4, release: release4},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8085,7 +8065,7 @@ func TestRunBatch_QueuesEligibleRunsWhenAllContainerSlotsAreOccupied(t *testing.
 		2: &controlledRunnable{result: AgentRunResult{IssueNumber: 2, Status: "success"}, started: started2, release: release2},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8159,7 +8139,7 @@ func TestRunBatch_PreservesStartOrderWhenStartCapacityIsOne(t *testing.T) {
 		4: &controlledRunnable{result: AgentRunResult{IssueNumber: 4, Status: "success"}, started: started[4], release: releases[4]},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8226,7 +8206,7 @@ func TestRunBatch_StartFailureWakesQueuedWaiters(t *testing.T) {
 	starter := &fakeContainerStarter{startStarted: started, startRelease: release, err: errors.New("start failed")}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 1, Status: "success"}, {IssueNumber: 2, Status: "success"}, {IssueNumber: 3, Status: "success"}}}),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8297,7 +8277,7 @@ func TestRunBatch_ContainerCapacityOneStartsOneContainerPerConcurrentRun(t *test
 		2: &controlledRunnable{result: AgentRunResult{IssueNumber: 2, Status: "success"}, started: started2, release: release},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -8509,7 +8489,7 @@ func TestRunBatch_PreservesStartOrderWhenSkippedDependency(t *testing.T) {
 	}}
 	runnables.runnables[42] = &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "failure"}, started: startedRoot, release: releaseRoot}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8568,7 +8548,7 @@ func TestRunBatch_PreservesStartOrderWhenSkippedDependentHasHigherTurn(t *testin
 	}}
 	runnables.runnables[42] = &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "failure"}, started: startedRoot, release: releaseRoot}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8629,7 +8609,7 @@ func TestRunBatch_PreservesStartOrderWhenOutOfOrderSkips(t *testing.T) {
 	}}
 	runnables.runnables[42] = &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "failure"}, started: startedRoot, release: releaseRoot}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8695,7 +8675,7 @@ func TestRunBatch_MaxContainersLimitRestrictsSharedContainerConcurrency(t *testi
 		3: &controlledRunnable{result: AgentRunResult{IssueNumber: 3, Status: "success"}, started: started3, release: release3},
 	}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&trackingSandboxFactory{}),
@@ -8780,7 +8760,7 @@ func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
 		delays:  []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -8825,7 +8805,7 @@ func TestRunBatch_UsesConfigContainerSettingsWhenRequestUnset(t *testing.T) {
 	}
 	store := &fakeConfigStore{config: &config.Config{Agent: "test-agent", ContainerCapacity: 1, MaxContainers: 0, Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -8876,7 +8856,7 @@ func TestEffectiveParallel_AutoContainerMode(t *testing.T) {
 		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: &fakeContainerStarter{}}),
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -8927,7 +8907,7 @@ func TestEffectiveParallel_ExplicitMaxContainers(t *testing.T) {
 		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: &fakeContainerStarter{}}),
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -8981,7 +8961,7 @@ func TestEffectiveParallel_UnlimitedParallel(t *testing.T) {
 	}
 	factory := &controlledRunnableFactory{runnables: runnables}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: &fakeContainerStarter{}}),
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -9046,7 +9026,7 @@ func TestEffectiveParallel_NoRegressionWhenParallelEqualsCapacity(t *testing.T) 
 		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: &fakeContainerStarter{}}),
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -9106,7 +9086,7 @@ func TestRunBatch_ContainerCapacityZeroInConfigMeansUnlimited(t *testing.T) {
 	}
 	store := &fakeConfigStore{config: &config.Config{Agent: "test-agent", ContainerCapacity: 0, MaxContainers: 0, Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -9166,7 +9146,7 @@ func TestRunBatch_ContainerCapacityZeroRequestMeansUnlimited(t *testing.T) {
 	}
 	store := &fakeConfigStore{config: &config.Config{Agent: "test-agent", ContainerCapacity: 2, MaxContainers: 0, Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -9194,7 +9174,7 @@ func TestRunBatch_WorktreeSandboxIgnoresContainerSettings(t *testing.T) {
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 	runnables := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithRunnableFactory(runnables),
 		WithSandboxFactory(&freshSandboxFactory{}),
@@ -9253,7 +9233,7 @@ func TestRunBatch_UsesNonInteractiveRunPath(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
 
@@ -9277,7 +9257,7 @@ func TestRunBatch_RejectsKeychainAuthAgent(t *testing.T) {
 			42: {Number: 42, Title: "Fix bug"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Name: "opencode", Command: "opencode", KeychainAuth: true}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": {Name: "opencode", Command: "opencode", KeychainAuth: true}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -9304,7 +9284,7 @@ func TestRunBatch_DefaultSandbox_ResolvesToPodman(t *testing.T) {
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithContainerRuntimeFactory(factory),
 	)
@@ -9332,7 +9312,7 @@ func TestRunBatch_PodmanMissingFallsBackToDocker(t *testing.T) {
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithContainerRuntimeFactory(factory),
 	)
@@ -9352,7 +9332,7 @@ func TestRunBatch_NeitherRuntimeAvailable_ReturnsError(t *testing.T) {
 			42: {Number: 42, Title: "Fix bug"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err == nil {
@@ -9370,7 +9350,7 @@ func TestRunBatch_SharedContainer_ReturnsErrorWhenDockerUnavailable(t *testing.T
 			42: {Number: 42, Title: "Fix bug"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Sandbox: "docker"})
 	if err == nil {
@@ -9390,7 +9370,7 @@ func TestRunBatch_ReturnsErrorWhenBuildImageFails(t *testing.T) {
 	starter := &fakeContainerStarter{buildImageErr: errors.New("build failed")}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
@@ -9458,7 +9438,7 @@ func TestRunBatch_UsesDotGitconfigIdentityOverRepoLocalConfig(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil)
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -9512,7 +9492,7 @@ func TestRunBatch_UsesXDGGitIdentityWhenDotGitconfigLacksIdentity(t *testing.T) 
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil)
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -9555,7 +9535,7 @@ func TestRunBatch_FallsBackToRepoLocalGitIdentity(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil)
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -9603,7 +9583,7 @@ func TestRunBatch_FailsWhenNoGitIdentityResolved(t *testing.T) {
 	}
 
 	var errBuf bytes.Buffer
-	o := NewOrchestrator(client, &noopRenderer{}, store, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
 		WithErrorLog(&errBuf),
 	)
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}})
@@ -9671,7 +9651,7 @@ func TestRunBatch_ContainerCapacityOneReturnsErrorWhenDockerUnavailable(t *testi
 			42: {Number: 42, Title: "Fix bug"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil)
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Sandbox: "docker", ContainerCapacity: 1, ContainerCapacitySet: true})
 	if err == nil {
@@ -10388,7 +10368,7 @@ func TestOrchestrator_EmitsRunQueuedEventWhenBlocked(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -10459,7 +10439,7 @@ func TestOrchestrator_QueuedEventCarriesIssueTitle(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -10522,7 +10502,7 @@ func TestOrchestrator_RunQueuedOnlyForWaitingIssues(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 	)
 
@@ -10588,7 +10568,7 @@ func TestSyncBaseBranchRoutesWarningsToRunErrorLog(t *testing.T) {
 func TestSyncBaseBranchSerializesAcrossParallelCalls(t *testing.T) {
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
-	o := NewOrchestrator(nil, nil, nil, nil,
+	o := newTestOrchestrator(nil, nil, nil, nil,
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: func(repoPath, sourceBranch string) error {
 			cur := inFlight.Add(1)
 			defer inFlight.Add(-1)
@@ -10636,7 +10616,7 @@ func TestSyncBaseBranchSerializesAgainstRealGitFetch(t *testing.T) {
 		runGit(t, dir, "push", "origin", "main")
 	}
 
-	o := NewOrchestrator(nil, nil, nil, nil,
+	o := newTestOrchestrator(nil, nil, nil, nil,
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: nil}),
 	)
 
@@ -10678,7 +10658,7 @@ func TestRunBatch_LogsAbortedForQueuedRunOnCancel(t *testing.T) {
 		blockRunnable := &blockingRunnable{delayAfterCancel: 50 * time.Millisecond, running: make(chan struct{})}
 		spyLog := &spyEventLog{}
 
-		o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+		o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 			WithSandboxFactory(factory),
 			WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 		)
@@ -10729,7 +10709,7 @@ func TestRunBatch_LogsAbortedForQueuedRunOnCancel(t *testing.T) {
 		}
 		spyLog := &spyEventLog{}
 
-		o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+		o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 			WithRunnableFactory(factory),
 		)
 
@@ -10774,7 +10754,7 @@ func TestRunBatch_CascadesAbortFromBlockerToDependents(t *testing.T) {
 	blockRunnable := &blockingRunnable{delayAfterCancel: 50 * time.Millisecond, running: make(chan struct{})}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -10902,7 +10882,7 @@ func TestOrchestrator_AbortIssue_AlreadyFinishedReturnsErrNoSuchIssue(t *testing
 	}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{IssueNumber: 42, Status: "success"}}}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
@@ -10933,7 +10913,7 @@ func TestOrchestrator_AbortIssue_ActiveRun(t *testing.T) {
 	blockRunnable := &blockingRunnable{delayAfterCancel: 50 * time.Millisecond, running: make(chan struct{})}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(factory),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: blockRunnable}),
 	)
@@ -10998,7 +10978,7 @@ func TestOrchestrator_ConcurrentBatchesKeepPhaseOutputIsolated(t *testing.T) {
 		PRs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 	}
 	runnables := &concurrentBatchRunnableFactory{started: make(chan struct{}, 2), release: make(chan struct{})}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees",
 		Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}}, nil, WithSandboxFactory(&freshSandboxFactory{}), WithRunnableFactory(runnables))
@@ -11114,7 +11094,7 @@ printf '%s\n' "$@" >> "$SANDMAN_TEST_CALLS/other"
 
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "docker", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "docker", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithContainerRuntimeFactory(factory),
 		WithSandboxFactory(sbFactory),
 	)
@@ -11215,7 +11195,7 @@ func TestOrchestrator_AbortIssue_ActiveRunWorktree_KillsSleepChild(t *testing.T)
 
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(sbFactory),
 		WithRunnableFactory(factory),
 	)
@@ -11416,7 +11396,7 @@ func TestOrchestrator_AbortIssue_SiblingIsNotSignalled(t *testing.T) {
 	}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(twoSandboxFactory),
 		WithRunnableFactory(runFactory),
 	)
@@ -11556,7 +11536,7 @@ func TestOrchestrator_AbortIssue_QueuedRun(t *testing.T) {
 	}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(factory),
 	)
@@ -11611,7 +11591,7 @@ func TestOrchestrator_AbortIssue_BlockedRun(t *testing.T) {
 	}
 	spyLog := &spyEventLog{}
 
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(factory),
 	)
@@ -11759,7 +11739,7 @@ func TestRunBatch_CallsRestoreHostPathsAfterSuccessfulRun(t *testing.T) {
 	}
 	sb := &fakeSandbox{}
 	factory := &fakeSandboxFactory{sandbox: sb}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(factory),
 	)
 
@@ -11800,7 +11780,7 @@ func TestRunBatch_RestoresHostPathsBeforeSuccessfulReconcile(t *testing.T) {
 		},
 	}
 	var errorBuf bytes.Buffer
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: mergedPR(branch, "")},
@@ -12342,14 +12322,6 @@ func TestRunBatch_PerRowRunIDsShareBatchPrefix(t *testing.T) {
 		WithSandboxFactory(factory),
 		WithRunnableFactory(runnables),
 	)
-	oldBranchExists := branchExists
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchExists = sandbox.BranchExists
-	branchValidationEnabled = true
-	t.Cleanup(func() {
-		branchExists = oldBranchExists
-		branchValidationEnabled = oldBranchValidationEnabled
-	})
 
 	_, err = o.RunBatch(context.Background(), Request{
 		Issues:     []int{42, 43, 44},
@@ -12423,7 +12395,7 @@ func TestRunBatch_ContinuedRunReplaysPreviousRunID(t *testing.T) {
 		results: []AgentRunResult{{IssueNumber: 42, Status: "success"}},
 	}
 	spyLog := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -12560,7 +12532,7 @@ func TestRunBatch_ReportsStartupPhases(t *testing.T) {
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 		PRs:    map[string]*github.PR{branch: mergedPR(branch, "")},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(&byIssueRunnableFactory{results: map[int]AgentRunResult{42: {IssueNumber: 42, Status: "success"}}}),
 	)
@@ -12583,9 +12555,6 @@ func TestValidateBatchBranches_UsesPreparedTitleWithoutFetchingIssue(t *testing.
 
 	log := &spyEventLog{}
 	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, log)
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchValidationEnabled = true
-	t.Cleanup(func() { branchValidationEnabled = oldBranchValidationEnabled })
 
 	if err := o.validateBatchBranches(context.Background(), Request{Issues: []int{42}, IssueTitles: map[int]string{42: "Prepared title"}}, "main"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -12609,9 +12578,6 @@ func TestValidateBatchBranches_ReadsEventLogOnce(t *testing.T) {
 	}
 	log := &spyEventLog{}
 	o := NewOrchestrator(&fakeGitHubClient{Issues: issues}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, log)
-	oldBranchValidationEnabled := branchValidationEnabled
-	branchValidationEnabled = true
-	t.Cleanup(func() { branchValidationEnabled = oldBranchValidationEnabled })
 
 	if err := o.validateBatchBranches(context.Background(), Request{Issues: numbers, IssueTitles: titles}, "main"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -12893,7 +12859,7 @@ func TestRunBatch_ClaudeOAuthTokenNeverLeaves(t *testing.T) {
 
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
 	sb := &fakeSandbox{}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{Agent: "claude", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 			AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")}}}, nil,
 		WithErrorLog(io.Discard),
@@ -12965,7 +12931,7 @@ func TestRunBatch_ClaudeCredentialRotationReachesHost(t *testing.T) {
 		}
 		return errors.New("no ~/.claude snapshot mounted")
 	}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{Agent: "claude", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 			AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")}}}, nil,
 		WithErrorLog(io.Discard),

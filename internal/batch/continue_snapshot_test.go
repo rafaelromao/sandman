@@ -45,7 +45,7 @@ func TestRunBatch_ModeContinueCopiesOriginalTaskToRunFolder(t *testing.T) {
 		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 		PRs:    map[string]*github.PR{branch: {Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&noopRenderer{},
 		&fakeConfigStore{

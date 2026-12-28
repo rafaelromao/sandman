@@ -83,7 +83,7 @@ func runProofPass(t *testing.T, logPath string, client *proofGitHubClient, facto
 		// not foreclose a later legitimate await in the same session.
 		runOpts.awaitResumeMax = 3
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,

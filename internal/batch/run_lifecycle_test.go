@@ -74,7 +74,7 @@ func TestRunExecutorLifecycleContract(t *testing.T) {
 				defer cancel()
 				factory := &lifecycleRunnableFactory{t: t, client: client, kind: kind, branch: branch, outcomes: scenario.outcomes, cancel: cancel}
 				resets := 0
-				o := NewOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{retryReset: func(context.Context, sandbox.Sandbox, string, string) error { resets++; return nil }}))
+				o := newTestOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{retryReset: func(context.Context, sandbox.Sandbox, string, string) error { resets++; return nil }}))
 				factory.socketPath = daemon.RunSocketPath(o.layout.BatchDir(row.BatchID), runID)
 				executor := o.newRunExecutor(ctx, bc, &fakeSandboxFactory{sandbox: sb}, nil)
 				// The batch normally owns final endpoint cleanup; always clean the
@@ -175,7 +175,7 @@ func TestRunExecutorLifecycleAwaitOwnsOnlyItsEndpoint(t *testing.T) {
 		"43-second": {Number: 73, State: "open", HeadRefName: "43-second", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}}
 	el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard),
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{
 			{Status: "success", Branch: "42-first"}, {Status: "success", Branch: "43-second"},
 		}}), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }}))

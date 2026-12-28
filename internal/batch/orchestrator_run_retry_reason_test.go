@@ -87,7 +87,7 @@ func TestRunSingle_EmitsRunRetryWithAgentFailedReason(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: nil},
@@ -183,7 +183,7 @@ func TestRunSingle_EmitsRunRetryWithAgentStalledReason(t *testing.T) {
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&noopRenderer{},
 		&fakeConfigStore{config: cfg},
@@ -273,7 +273,7 @@ func TestRunSingle_EmitsRunRetryWithKillTimeoutReasonOnParentCtxCancel(t *testin
 	// Override the process so the first runnable can be killed.
 	first := &ctxCancelRunnable{proc: proc}
 	second := &fakeRunnable{result: AgentRunResult{Status: "success", Branch: branch}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "rendered prompt"},
 		nil,

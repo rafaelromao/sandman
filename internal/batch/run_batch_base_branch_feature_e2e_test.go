@@ -140,7 +140,7 @@ cleanup_worktrees: false
 	}
 	store := &config.FileStore{Path: configPath}
 	engine := &prompt.Engine{}
-	o := NewOrchestrator(client, engine, store, nil)
+	o := newTestOrchestrator(client, engine, store, nil)
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, BaseBranch: "feature-x"})
 	if err != nil {

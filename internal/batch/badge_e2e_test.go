@@ -86,7 +86,7 @@ func badgeE2EBuildOrchestrator(t *testing.T, lister PRLister, runner SandmanRunn
 	t.Helper()
 	cfgStore := &fakeConfigStore{config: badgeE2EConfig()}
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		badgeE2EGitHub(),
 		badgeE2ENoopRenderer{},
 		cfgStore,

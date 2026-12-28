@@ -47,7 +47,7 @@ func runIdleGateCase(t *testing.T, mode IssueMode, prevRunID string, pr *github.
 	}
 	runOpts := gateTestRunOptions()
 	runOpts.awaitResumeMax = 1
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,

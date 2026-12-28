@@ -135,9 +135,6 @@ func issueRef(num int) *int {
 	return &n
 }
 
-var branchExists = sandbox.BranchExists
-var branchValidationEnabled = true
-
 func resolveRetries(req Request, cfg *config.Config) int {
 	if req.Retries >= 0 {
 		return req.Retries
@@ -363,7 +360,7 @@ func (o *Orchestrator) validateBatchBranches(ctx context.Context, req Request, b
 }
 
 func (o *Orchestrator) validateBatchBranchesWithIndex(ctx context.Context, req Request, baseBranch string, index eventLogIndex) error {
-	if !branchValidationEnabled || len(req.Issues) == 0 {
+	if o.skipBranchValidation || len(req.Issues) == 0 {
 		return nil
 	}
 
@@ -393,7 +390,7 @@ func (o *Orchestrator) validateBatchBranchesWithIndex(ctx context.Context, req R
 		}
 
 		for _, branch := range collectIssueBranchesFromIndex(num, title, req.Branches[num], baseBranch, index) {
-			if !branchExists(repoRoot, branch) {
+			if !sandbox.BranchExists(repoRoot, branch) {
 				continue
 			}
 			key := fmt.Sprintf("#%d (%s)", num, branch)
@@ -489,6 +486,11 @@ type Orchestrator struct {
 	// Tests in this package set fields on this struct directly to drive
 	// injected behaviour.
 	runSessionOpts runSessionOptions
+
+	// skipBranchValidation starts a batch without the check for leftover
+	// branches. Only tests set it, because the check reads the branches of the
+	// repository they run in.
+	skipBranchValidation bool
 
 	// verifyPath is the verify chain invoked by the alreadyResolved
 	// short-circuit in runOnce. Production code leaves it nil; the

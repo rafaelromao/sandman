@@ -80,7 +80,7 @@ func TestInformalApprovalExecutor_ReadyContinuationSurvivesGitHubTimeout(t *test
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: workDir}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return *now }
-	o := NewOrchestrator(recovering, &retryRenderer{result: "task"}, nil, log,
+	o := newTestOrchestrator(recovering, &retryRenderer{result: "task"}, nil, log,
 		WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithErrorLog(io.Discard), WithRunSessionOpts(opts))
 	bc := BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
 		AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver(), Retries: 3}
@@ -180,7 +180,7 @@ func TestInformalApprovalExecutor_WaitsResumesMergesAndReleasesDependent(t *test
 			}
 			sb := &retrySandbox{workDir: workDir}
 			sbFactory := &retrySandboxFactory{sandbox: sb}
-			o := NewOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
+			o := newTestOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
 				WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithErrorLog(io.Discard), WithRunSessionOpts(opts))
 			bc := BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
 				AgentName: "test-agent", AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver(), Retries: 3}

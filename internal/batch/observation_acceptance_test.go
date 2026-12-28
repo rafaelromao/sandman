@@ -181,7 +181,7 @@ func startQuotaPauseFixture(t *testing.T, onPaused, onPausedAwait func(*quotaPau
 	if err := ApplyReadyContinuations(&request, ready, layout, 1800); err != nil {
 		t.Fatal(err)
 	}
-	o := NewOrchestrator(f.client, &noopRenderer{}, &fakeConfigStore{config: cfg}, f.log,
+	o := newTestOrchestrator(f.client, &noopRenderer{}, &fakeConfigStore{config: cfg}, f.log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}),
 		WithRunnableFactory(factory),
@@ -338,7 +338,7 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 	var firstWait *daemon.RunWait
 	var runID string
 	var waitErr error
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil },
 		awaitWait: func(context.Context, time.Duration) error {
 			if firstWait == nil {

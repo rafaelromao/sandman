@@ -33,7 +33,7 @@ func TestContextRolloverRecovery(t *testing.T) {
 		PRs: map[string]*github.PR{branch: nil},
 	}
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -139,17 +139,13 @@ func TestContextRolloverConfiguredPhrase(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	previousBranchValidation := branchValidationEnabled
-	branchValidationEnabled = false
-	t.Cleanup(func() { branchValidationEnabled = previousBranchValidation })
-
 	sb := &contextRolloverSandbox{
 		workDir:     filepath.Join(workDir, "worktree"),
 		errorPhrase: "Provider Context Exhausted",
 	}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Configured context", State: "closed"}},
 			PRs:    map[string]*github.PR{"42-configured-context": mergedPR("42-configured-context", "Closes #42")},
@@ -198,7 +194,7 @@ func TestContextRolloverConfiguredPhrasePromptOnly(t *testing.T) {
 		errorPhrase: "Provider Context Exhausted",
 	}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		&config.FileStore{Path: configPath},
@@ -443,7 +439,7 @@ func TestContextRolloverWorktreeSandbox(t *testing.T) {
 	}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -561,7 +557,7 @@ func TestContextRolloverFinalFailure(t *testing.T) {
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{
 		42: {Number: 42, Title: "Retry context", State: "closed"},
 	}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -652,7 +648,7 @@ func TestContextRolloverCancellation(t *testing.T) {
 	}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel context", State: "closed"}}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -703,7 +699,7 @@ func TestContextRolloverCancellationDuringRecoveryPreparation(t *testing.T) {
 	sb := &contextRolloverSandbox{workDir: filepath.Join(workDir, "worktree")}
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Cancel recovery preparation", State: "closed"}}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -759,7 +755,7 @@ func TestContextRecoveryTaskWriteFailure(t *testing.T) {
 	factory := &contextRolloverRunnableFactory{sandbox: sb}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	writeCalls := 0
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Recover task", State: "closed"}}, PRs: map[string]*github.PR{branch: nil}},
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -935,7 +931,7 @@ func TestContextExhaustedCleanupErrorPropagated(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,
@@ -1003,7 +999,7 @@ func TestFinalContextExhaustedFailureRecordsCleanup(t *testing.T) {
 		},
 	}
 
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "# Task\n\nInitial task."},
 		nil,

@@ -118,7 +118,7 @@ func newHeartbeatOrchestrator(client *fakeGitHubClient, sbFactory *fakeSandboxFa
 		RunIdleTimeout: cfgRunIdleTimeout,
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	return NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
+	return newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
 		append([]OrchestratorOpt{
 			WithSandboxFactory(sbFactory),
 			WithRunnableFactory(runFactory),

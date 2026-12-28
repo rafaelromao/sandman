@@ -149,7 +149,7 @@ func TestRunBatch_RepairsNonClosingPRReferenceBeforeAgentMerges(t *testing.T) {
 	}
 	runnable := &prCreatingRunnable{client: client, branch: branch, pr: pr}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(workDir, "worktree")}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		&fakeConfigStore{config: &config.Config{
@@ -204,7 +204,7 @@ func TestRunBatch_RefreshesOpenClosingGuardSnapshotAfterFailedAttemptMerge(t *te
 	}
 	runnable := &prCreatingRunnable{client: client, branch: branch, pr: pr, status: "failure"}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(workDir, "worktree")}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		&fakeConfigStore{config: &config.Config{

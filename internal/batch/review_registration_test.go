@@ -139,7 +139,7 @@ func migratePendingReviewGeneration(t *testing.T, workDir string, prNumber int) 
 func TestReviewRegistration_RunSessionReceivesConfiguredSeams(t *testing.T) {
 	store := &registrationStoreStub{}
 	now := time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC)
-	o := NewOrchestrator(nil, nil, nil, nil, WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(nil, nil, nil, nil, WithRunSessionOpts(runSessionOptions{
 		reviewRegistrationStore: store,
 		reviewRegistrationNow:   func() time.Time { return now },
 	}))
