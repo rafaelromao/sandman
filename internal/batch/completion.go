@@ -80,7 +80,7 @@ func mergedPRBaseMismatchCompletion(pr *github.PR, expectedBase string) map[stri
 		pullRequest = pr.Number
 	}
 	return map[string]any{
-		"reason":        "merged-pr-base-mismatch",
+		"reason":        string(mergedPRBaseMismatchReason),
 		"pull_request":  pullRequest,
 		"actual_base":   actualBase,
 		"expected_base": strings.TrimSpace(expectedBase),

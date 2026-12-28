@@ -156,7 +156,7 @@ func startWithBackMerge(d lifecycleDecision, pr *github.PR, headSHA string) life
 		}
 		next = backMergeFirstAction(pr) + ", then " + followUp
 	}
-	merge := lifecycleRemediationDecision(gateMergeConflict, "MERGE_CONFLICT", next, pr, d.extras)
+	merge := lifecycleRemediationDecision(gateMergeConflict, mergeConflictReason, next, pr, d.extras)
 	merge.backMerge = true
 	return merge
 }
@@ -232,7 +232,7 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 			strings.EqualFold(in.pr.HeadRefOid, in.headSHA) && in.headSHA != "" &&
 			strings.EqualFold(strings.TrimSpace(in.pr.StatusCheckRollup), "success") &&
 			!ciActive(in.pr, in.headSHA) &&
-			!strings.EqualFold(strings.TrimSpace(in.pr.ReviewDecision), "CHANGES_REQUESTED") &&
+			!strings.EqualFold(strings.TrimSpace(in.pr.ReviewDecision), githubChangesRequested) &&
 			!strings.EqualFold(strings.TrimSpace(in.pr.MergeStateStatus), "DIRTY") &&
 			!strings.EqualFold(strings.TrimSpace(in.pr.MergeStateStatus), "CONFLICTING") &&
 			!baseBehind(in.pr) {
@@ -253,7 +253,7 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 			}
 		}
 		if in.requireReview && decision.action == lifecycleResume && decision.gate == gateReadyToMerge && in.retainedEvidence.outcome != retainedReviewApproval {
-			return lifecycleRemediationDecision(gateReviewRequestRequired, "REVIEW_REQUEST_REQUIRED", "deliver a confirmed current-head delegated-review request and obtain request-scoped approval before merge work", in.pr, in.retainedEvidence.payload)
+			return lifecycleRemediationDecision(gateReviewRequestRequired, reviewRequestRequiredReason, "deliver a confirmed current-head delegated-review request and obtain request-scoped approval before merge work", in.pr, in.retainedEvidence.payload)
 		}
 		return decision
 	case lifecycleGateUnavailable:
@@ -263,39 +263,34 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 			action:        lifecycleFailure,
 			gate:          lifecycleGateUnavailable,
 			handled:       true,
-			failureExtras: map[string]any{"reason": "PULL_REQUEST_CLOSED", "next_action": "publish a recoverable implementation pull request before continuing"},
+			failureExtras: map[string]any{"reason": string(pullRequestClosedReason), "next_action": "publish a recoverable implementation pull request before continuing"},
 		}
 	default:
 		return unhandled(gate)
 	}
 }
 
-// Structured terminal-failure reasons for lifecycle policy failures. A run
-// must never enter a waiting state whose reason is not already being
-// resolved, and must never wait for work it should perform itself
-// (issue #2743): failures carry the evidence and next action instead.
+// Next actions of the lifecycle policy failures. A run must never enter a
+// waiting state whose reason is not already being resolved, and must never
+// wait for work it should perform itself (issue #2743): failures carry the
+// evidence and next action instead.
 const (
-	idleGateReason                  = "EXTERNAL_GATE_IDLE"
-	idleGateNextAction              = "confirm an external operation is resolving the gate (running CI or a confirmed review request) or advance the pull-request head; the run cannot wait without active resolution"
-	implementorActionRequiredReason = "IMPLEMENTOR_ACTION_REQUIRED"
+	idleGateNextAction = "confirm an external operation is resolving the gate (running CI or a confirmed review request) or advance the pull-request head; the run cannot wait without active resolution"
 	// approvedHeadKey marks idle-gate evidence whose current head is already
 	// approved: it never asks for a review and exhaustion holds the Run.
 	approvedHeadKey        = "head_approved"
 	approvedIdleNextAction = "the current head is already approved: re-read the pull request, merge the base branch first only if GitHub reports it BEHIND, DIRTY or CONFLICTING, then run the merge gate; do not request another review"
-	missingPRReason        = "PULL_REQUEST_MISSING"
 	missingPRNextAction    = "push the implementation branch and create the pull request before yielding to review or CI"
-	stateErrorReason       = "REVIEW_STATE_ERROR"
 	stateErrorNextAction   = "inspect the retained review state for the pull request, repair or clear the corrupt artifacts, and continue with a confirmed review request"
-	lookupGateReason       = "GATE_LOOKUP_FAILED"
 	lookupGateNextAction   = "GitHub stayed unavailable for 24 hours; once it recovers, run `sandman run <issue> --continue`, which starts a fresh 24-hour recovery window"
 )
 
 // lifecycleGateFailureEvidence identifies the unusable gate snapshot and
 // required next action without carrying the lifecycle payload keys "gate"
 // or "await". A finished run must remain unmistakably terminal.
-func lifecycleGateFailureEvidence(reason, nextAction string, gate gate, pr *github.PR, headSHA string) map[string]any {
+func lifecycleGateFailureEvidence(reason reason, nextAction string, gate gate, pr *github.PR, headSHA string) map[string]any {
 	extras := map[string]any{
-		"reason":            reason,
+		"reason":            string(reason),
 		"next_action":       nextAction,
 		"external_gate":     string(gate),
 		"expected_head_sha": strings.TrimSpace(headSHA),
@@ -314,12 +309,12 @@ func lifecycleGateFailureEvidence(reason, nextAction string, gate gate, pr *gith
 // request-scoped evidence when no in-session implementation resume budget
 // remains. It writes terminal diagnostics only, never an await payload.
 func remediationBudgetFailureEvidence(gate gate, evidence map[string]any, nextAction string) map[string]any {
-	return classifiedLifecycleFailureEvidence(gate, evidence, "REMEDIATION_BUDGET_EXHAUSTED", nextAction)
+	return classifiedLifecycleFailureEvidence(gate, evidence, remediationBudgetExhaustedReason, nextAction)
 }
 
-func classifiedLifecycleFailureEvidence(gate gate, evidence map[string]any, reason, nextAction string) map[string]any {
+func classifiedLifecycleFailureEvidence(gate gate, evidence map[string]any, reason reason, nextAction string) map[string]any {
 	extras := map[string]any{
-		"reason":        reason,
+		"reason":        string(reason),
 		"next_action":   nextAction,
 		"external_gate": string(gate),
 	}
@@ -431,7 +426,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 	// Resolve conflicts first: failed checks on the old head must not hide
 	// newly actionable integration work behind a stalled CI repair signature.
 	if pr != nil && (strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING")) {
-		return lifecycleRemediationDecision(gateMergeConflict, "MERGE_CONFLICT", "merge the base branch (no rebase), resolve conflicts, and push a new head", pr, evidence.payload)
+		return lifecycleRemediationDecision(gateMergeConflict, mergeConflictReason, "merge the base branch (no rebase), resolve conflicts, and push a new head", pr, evidence.payload)
 	}
 	rollup := ""
 	if pr != nil {
@@ -448,7 +443,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 			extras["pull_request"] = pr.Number
 			extras["head_sha"] = pr.HeadRefOid
 			if rollup == "failure" {
-				extras["reason"] = "CI_FAILURE"
+				extras["reason"] = string(ciFailureReason)
 			} else {
 				delete(extras, "reason")
 			}
@@ -475,7 +470,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 			extras["head_sha"] = pr.HeadRefOid
 			extras[ciRerunPrerequisiteKey] = prerequisite
 			extras[ciRerunActionKey] = action.payload()
-			extras["reason"] = "CI_FAILURE"
+			extras["reason"] = string(ciFailureReason)
 			extras["next_action"] = "wait for the identified current-head workflow run to finish, then resume implementation-owned CI remediation"
 			extras["gate"] = string(lifecycleGatePending)
 			extras["await"] = true
@@ -496,7 +491,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 			}
 			extras["pull_request"] = pr.Number
 			extras["head_sha"] = pr.HeadRefOid
-			extras["reason"] = "CI_FAILURE"
+			extras["reason"] = string(ciFailureReason)
 			extras["next_action"] = "wait for the running current-head CI to finish, then judge the failed check again"
 			extras["gate"] = string(lifecycleGatePending)
 			extras["await"] = true
@@ -506,7 +501,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 				lifecycleGatePending, evidence.payload,
 			)
 		}
-		decision := lifecycleRemediationDecision(gateCIFailure, "CI_FAILURE", "inspect current-head CI with gh pr checks and repair the failing checks", pr, evidence.payload)
+		decision := lifecycleRemediationDecision(gateCIFailure, ciFailureReason, "inspect current-head CI with gh pr checks and repair the failing checks", pr, evidence.payload)
 		decision.ciRepairRequired = true
 		decision.ciExecutionID = strings.TrimSpace(pr.CIExecutionID)
 		return decision
@@ -522,7 +517,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 	// back-merge. It is branch-owned work once no external operation is live
 	// and no review feedback is waiting to be addressed.
 	if backMergeRequired(pr, headSHA, evidence, reviewRequested) {
-		return lifecycleRemediationDecision(gateMergeConflict, "MERGE_CONFLICT", backMergeNextAction(pr), pr, evidence.payload)
+		return lifecycleRemediationDecision(gateMergeConflict, mergeConflictReason, backMergeNextAction(pr), pr, evidence.payload)
 	}
 	if attemptNeedsRetry(attemptStatus) &&
 		!activeWaitAuthorized(gate, pr, headSHA, reviewRequested) &&
@@ -549,7 +544,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 		return resolvingLifecycleDecision(outcomes, activeResolvingRows(pr, headSHA, reviewRequested),
 			lifecycleGatePending, evidence, reviewChangesRequestedFor(pr), hardFailureFor(pr))
 	}
-	reviewChangesRequested := pr != nil && strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), "CHANGES_REQUESTED")
+	reviewChangesRequested := pr != nil && strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), githubChangesRequested)
 	hardFailure := pr != nil && (strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "failure") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "DIRTY") || strings.EqualFold(strings.TrimSpace(pr.MergeStateStatus), "CONFLICTING"))
 	// Current-request approval is evaluated before any feedback. While CI is
 	// pending, keep the approved request waiting instead of spending a repair
@@ -568,7 +563,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 		}
 		extras["gate"] = string(gateReadyToMerge)
 		extras["await"] = true
-		extras["reason"] = "REVIEW_APPROVED"
+		extras["reason"] = string(reviewApprovedReason)
 		extras["next_action"] = "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate"
 		return lifecycleDecision{
 			action:  lifecycleResume,
@@ -636,7 +631,7 @@ func decideRecoverableLifecycle(in recoverableLifecycleFacts) lifecycleDecision 
 			extras: map[string]any{
 				"gate":        string(gateReadyToMerge),
 				"await":       true,
-				"reason":      "PULL_REQUEST_READY",
+				"reason":      string(pullRequestReadyReason),
 				"next_action": "revalidate current pull-request gates and execute the normal pull-request merge gate",
 			},
 		}
@@ -735,7 +730,7 @@ func backMergeFirstAction(pr *github.PR) string {
 }
 
 func reviewChangesRequestedFor(pr *github.PR) bool {
-	return pr != nil && strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), "CHANGES_REQUESTED")
+	return pr != nil && strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), githubChangesRequested)
 }
 
 func hardFailureFor(pr *github.PR) bool {
@@ -1087,14 +1082,14 @@ func decidedAwaitWithEvidence(gate gate, evidence retainedReviewEvidence, review
 	return decision
 }
 
-func lifecycleRemediationDecision(gate gate, reason, nextAction string, pr *github.PR, retained map[string]any) lifecycleDecision {
+func lifecycleRemediationDecision(gate gate, reason reason, nextAction string, pr *github.PR, retained map[string]any) lifecycleDecision {
 	extras := cloneLifecycleExtras(retained)
 	if extras == nil {
 		extras = map[string]any{}
 	}
 	extras["pull_request"] = pr.Number
 	extras["head_sha"] = pr.HeadRefOid
-	extras["reason"] = reason
+	extras["reason"] = string(reason)
 	extras["next_action"] = nextAction
 	return lifecycleDecision{action: lifecycleResume, gate: gate, handled: true, extras: extras}
 }
@@ -1853,7 +1848,7 @@ func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdi
 				if execution, isReplacement := managedCIReplacementWait(evidence.payload); isReplacement {
 					deadlineEvidence := cloneLifecycleExtras(deadlines)
 					deadlineEvidence["gate"] = string(gateCIWaitTimeout)
-					deadlineEvidence["reason"] = "CI_WAIT_TIMEOUT"
+					deadlineEvidence["reason"] = string(ciWaitTimeoutReason)
 					deadlineEvidence["next_action"] = lifecycleDeadlineNextAction(gateCIWaitTimeout)
 					deadlineEvidence["pull_request"] = pr.Number
 					deadlineEvidence["head_sha"] = headSHA
@@ -1891,7 +1886,7 @@ func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdi
 				decision.extras = extras
 			} else {
 				deadlines["gate"] = string(gate)
-				deadlines["reason"] = lifecycleDeadlineReason(gate)
+				deadlines["reason"] = string(lifecycleDeadlineReason(gate))
 				deadlines["next_action"] = lifecycleDeadlineNextAction(gate)
 				deadlines["pull_request"] = pr.Number
 				deadlines["head_sha"] = headSHA
@@ -1918,7 +1913,7 @@ func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdi
 			decision.extras["next_action"] = approvedIdleNextAction
 			decision.extras[approvedHeadKey] = true
 		} else if strings.TrimSpace(snapshot.reviewCommand) != "" {
-			decision = lifecycleRemediationDecision(gateReviewRequestRequired, "REVIEW_REQUEST_REQUIRED", "deliver a confirmed current-head delegated-review request before yielding or attempting merge work", pr, evidence.payload)
+			decision = lifecycleRemediationDecision(gateReviewRequestRequired, reviewRequestRequiredReason, "deliver a confirmed current-head delegated-review request before yielding or attempting merge work", pr, evidence.payload)
 		} else if snapshot.blindReview &&
 			strings.EqualFold(strings.TrimSpace(pr.StatusCheckRollup), "success") && !ciActive(pr, headSHA) {
 			decision = blindReviewRequiredDecision(pr, evidence.payload)
@@ -1993,7 +1988,7 @@ func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdi
 	extras["await"] = true
 	if headReconcileErr != nil && (decision.action == lifecycleAwait || decision.action == lifecycleResume) {
 		extras["gate"] = string(gatePRHeadChanged)
-		extras["reason"] = "PR_HEAD_RECONCILE_REQUIRED"
+		extras["reason"] = string(prHeadReconcileRequiredReason)
 		extras["pull_request"] = pr.Number
 		extras["head_sha"] = strings.TrimSpace(pr.HeadRefOid)
 		extras["worktree_head_sha"] = strings.TrimSpace(worktreeHeadSHA)
@@ -2058,7 +2053,7 @@ func decideStoppedAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdict {
 			return lifecycleVerdict{Action: lifecycleAborted}
 		}
 		return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
-			"reason":      missingPRReason,
+			"reason":      string(missingPRReason),
 			"next_action": missingPRNextAction,
 			"branch":      snapshot.branch,
 			"gate":        string(gateOwnedWorkRequired),
@@ -2094,7 +2089,7 @@ func decideStoppedAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdict {
 	case attemptCIWaitStateError:
 		return lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
 			"gate":        string(gateCIWaitTimeout),
-			"reason":      "CI_WAIT_STATE_ERROR",
+			"reason":      string(ciWaitStateErrorReason),
 			"next_action": "inspect the persisted CI wait state and repair the current pull-request checks",
 		}}
 	case attemptCIEvidenceInconclusive:
@@ -2339,9 +2334,9 @@ func lifecycleDeadlineSeconds(value any) (int64, bool) {
 	return 0, false
 }
 
-func lifecycleDeadlineReason(gate gate) string {
+func lifecycleDeadlineReason(gate gate) reason {
 	if gate == gateCIWaitTimeout {
-		return "CI_WAIT_TIMEOUT"
+		return ciWaitTimeoutReason
 	}
 	return reviewTimeoutReason
 }

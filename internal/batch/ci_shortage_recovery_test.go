@@ -73,7 +73,7 @@ func TestShortageRecovery_ReentryBeforeAwait(t *testing.T) {
 				t.Fatalf("re-entry replayed request: %v", h.client.reruns)
 			}
 			if mode == "refused" {
-				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != ciRerunRefusedReason ||
+				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(ciRerunRefusedReason) ||
 					verdict.Evidence["refusal_cause"] != "recorded cause" {
 					t.Fatalf("want recorded refusal, got %+v", verdict)
 				}
@@ -558,7 +558,7 @@ func TestShortageRecovery_ReturnToRetiredBaseKeepsFreshWindow(t *testing.T) {
 	h.persist(t, wait)
 	h.now = start.Add(24 * time.Hour)
 	got := h.observe(t, lifecycleObservationRequest{})
-	if got.Action != lifecycleFailure || got.Evidence["reason"] != ciRecoveryExhaustedReason || len(h.client.reruns) != 1 {
+	if got.Action != lifecycleFailure || got.Evidence["reason"] != string(ciRecoveryExhaustedReason) || len(h.client.reruns) != 1 {
 		t.Fatalf("fresh window did not exhaust without replay: %+v", got)
 	}
 }
@@ -703,7 +703,7 @@ func TestShortageRecovery_PermanentRefusalEndsTheRun(t *testing.T) {
 
 	verdict := h.observe(t, lifecycleObservationRequest{})
 
-	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRerunRefusedReason {
+	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != string(ciRerunRefusedReason) {
 		t.Fatalf("verdict = %+v, want a prompt CI_RERUN_REFUSED failure", verdict)
 	}
 	if verdict.Evidence["workflow_id"] != int64(273743359) || verdict.Evidence["workflow_run"] != int64(101) ||
@@ -739,7 +739,7 @@ func TestShortageRecovery_FinalReadAtTheBound(t *testing.T) {
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
 		state, ok := ciShortageRecoveryFromEvidence(verdict.Evidence)
-		if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRecoveryExhaustedReason ||
+		if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != string(ciRecoveryExhaustedReason) ||
 			!ok || len(state.ShortageChecks) == 0 || state.LastOutcome == "" {
 			t.Fatalf("verdict = %+v, want CI_RECOVERY_EXHAUSTED with shortage evidence and the last outcome", verdict)
 		}

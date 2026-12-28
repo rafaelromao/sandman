@@ -122,7 +122,7 @@ func (f *githubRecoveryFixture) observe(ctx context.Context) lifecycleVerdict {
 
 func githubRecoveryOf(t *testing.T, verdict lifecycleVerdict) githubRecovery {
 	t.Helper()
-	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) || verdict.Evidence["reason"] != githubUnavailableReason {
+	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) || verdict.Evidence["reason"] != string(githubUnavailableReason) {
 		t.Fatalf("verdict = %s/%v, want a github-unavailable wait", verdict.status(), verdict.Evidence)
 	}
 	recovery, ok := githubRecoveryFromEvidence(verdict.Evidence)
@@ -302,7 +302,7 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationPersistsRecoveryWindow(t 
 		Action: lifecycleAwait,
 		Evidence: map[string]any{
 			"gate":   string(gateReviewTimeout),
-			"reason": reviewTimeoutReason,
+			"reason": string(reviewTimeoutReason),
 			"review_request": map[string]any{
 				"deadline_unix_seconds": reviewDeadline.Unix(),
 			},
@@ -507,7 +507,7 @@ func TestGitHubRecovery_LastWaitStopsAtOriginalBound(t *testing.T) {
 			f.session().emitAwait(t.Context(), f.runID, AgentRunResult{Branch: gateTestBranch}, wait.Evidence)
 			checks := f.status.calls
 			f.now = bound
-			if v := f.observe(t.Context()); v.Action != lifecycleFailure || v.Evidence["reason"] != lookupGateReason || f.status.calls != checks+1 {
+			if v := f.observe(t.Context()); v.Action != lifecycleFailure || v.Evidence["reason"] != string(lookupGateReason) || f.status.calls != checks+1 {
 				t.Fatalf("at bound: %s/%v, want final gated failure", v.status(), v.Evidence)
 			}
 		})
@@ -527,7 +527,7 @@ func TestGitHubRecovery_TwentyFourHoursFail(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	f.status.report.Outage = false
 	verdict := f.observe(t.Context())
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != lookupGateReason || verdict.Evidence["lookup_error"] != "lookup-failed" {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(lookupGateReason) || verdict.Evidence["lookup_error"] != "lookup-failed" {
 		t.Fatalf("after 24 hours = %s/%v, want GATE_LOOKUP_FAILED", verdict.status(), verdict.Evidence)
 	}
 	if _, ok := verdict.Evidence["gate"]; ok {
@@ -547,7 +547,7 @@ func TestGitHubRecovery_ContinueStartsFreshWindow(t *testing.T) {
 	if verdict := f.observe(t.Context()); verdict.Action != lifecycleFailure {
 		t.Fatalf("expired window = %s, want failure", verdict.status())
 	}
-	_ = f.log.Log(events.Event{Type: "run.finished", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"status": "failure", "reason": lookupGateReason}})
+	_ = f.log.Log(events.Event{Type: "run.finished", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"status": "failure", "reason": string(lookupGateReason)}})
 	previous := f.runID
 	f.runID = "261031020000-gh-42"
 	_ = f.log.Log(events.Event{Type: "run.continued", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": previous}})

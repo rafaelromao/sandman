@@ -719,7 +719,7 @@ func TestDecideImplementationPRLifecycle_EmptyPRHeadFailsIdle(t *testing.T) {
 	if !d.handled || d.action != lifecycleFailure || d.gate != lifecycleGatePending {
 		t.Fatalf("empty head decision = %+v, want handled pending idle failure", d)
 	}
-	if d.failureExtras["reason"] != idleGateReason {
+	if d.failureExtras["reason"] != string(idleGateReason) {
 		t.Fatalf("failure reason = %v, want %q", d.failureExtras["reason"], idleGateReason)
 	}
 }
@@ -733,7 +733,7 @@ func TestDecideImplementationPRLifecycle_ActiveResolutionGatesWaiting(t *testing
 			ReviewDecision: "REVIEW_REQUIRED", MergeStateStatus: "BLOCKED", HeadRefOid: "current-sha"}
 	}
 	idle := decideImplementationPRLifecycle(implementationPRFacts{pr: pendingPR(), headSHA: "current-sha"})
-	if !idle.handled || idle.action != lifecycleFailure || idle.failureExtras["reason"] != idleGateReason {
+	if !idle.handled || idle.action != lifecycleFailure || idle.failureExtras["reason"] != string(idleGateReason) {
 		t.Fatalf("idle decision = %+v, want handled idle failure", idle)
 	}
 	requested := decideImplementationPRLifecycle(implementationPRFacts{pr: pendingPR(), headSHA: "current-sha", reviewRequested: true})
@@ -757,14 +757,14 @@ func TestDecideImplementationPRLifecycle_ActiveResolutionGatesWaiting(t *testing
 		pr: pendingPR(), headSHA: "current-sha",
 		retainedEvidence: retainedReviewEvidence{present: true, stateError: true},
 	})
-	if !stateErr.handled || stateErr.action != lifecycleFailure || stateErr.failureExtras["reason"] != stateErrorReason {
+	if !stateErr.handled || stateErr.action != lifecycleFailure || stateErr.failureExtras["reason"] != string(stateErrorReason) {
 		t.Fatalf("state-error decision = %+v, want handled state-error failure", stateErr)
 	}
 	expired := decideImplementationPRLifecycle(implementationPRFacts{
 		pr: pendingPR(), headSHA: "current-sha",
 		retainedEvidence: retainedReviewEvidence{present: true, outcome: retainedReviewTimeout},
 	})
-	if !expired.handled || expired.action != lifecycleFailure || expired.failureExtras["reason"] != reviewTimeoutReason {
+	if !expired.handled || expired.action != lifecycleFailure || expired.failureExtras["reason"] != string(reviewTimeoutReason) {
 		t.Fatalf("expired decision = %+v, want handled review-timeout failure", expired)
 	}
 }

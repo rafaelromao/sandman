@@ -1686,7 +1686,7 @@ func TestReviewRegistration_WriteFailureCannotWaitOnAggregateReadyGate(t *testin
 
 	observedLifecycle1501 := session.observeLifecycleForTest(context.Background(), workDir, gateTestBranch, "", "run-test")
 	status, extras, handled := observedLifecycle1501.status(), observedLifecycle1501.Evidence, observedLifecycle1501.handled()
-	if !handled || status != "failure" || extras["reason"] != stateErrorReason {
+	if !handled || status != "failure" || extras["reason"] != string(stateErrorReason) {
 		t.Fatalf("write failure ready gate = (%q, %#v, %t), want review-state failure", status, extras, handled)
 	}
 	if _, ok := extras["gate"]; ok {
@@ -2100,7 +2100,7 @@ func TestReviewRegistration_GateRefreshesAfterHeadRevalidationFailure(t *testing
 	if !handled || status != "failure" {
 		t.Fatalf("refreshed live gate = (%q, %#v, %t), want failure", status, extras, handled)
 	}
-	if extras["reason"] != idleGateReason {
+	if extras["reason"] != string(idleGateReason) {
 		t.Fatalf("refreshed live reason = %v, want %q", extras["reason"], idleGateReason)
 	}
 }
@@ -2158,7 +2158,7 @@ func TestReviewRegistration_HeadRefreshFailureDoesNotReuseReadySnapshot(t *testi
 	if !handled || status != "failure" {
 		t.Fatalf("head refresh failure gate = (%q, %#v, %t), want failure", status, extras, handled)
 	}
-	if extras["reason"] != idleGateReason {
+	if extras["reason"] != string(idleGateReason) {
 		t.Fatalf("head refresh reason = %v, want %q", extras["reason"], idleGateReason)
 	}
 }

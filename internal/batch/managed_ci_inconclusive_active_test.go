@@ -397,7 +397,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 				{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 				{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
 					"await": true, "await_reason": string(gateGitHubUnavailable), "gate": string(gateGitHubUnavailable),
-					"reason": githubUnavailableReason, "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
+					"reason": string(githubUnavailableReason), "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
 					githubRecoveryKey: map[string]any{
 						"protocol":                    githubRecoveryProtocol,
 						"window_started_unix_seconds": started.Unix(),

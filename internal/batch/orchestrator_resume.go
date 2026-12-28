@@ -14,12 +14,6 @@ import (
 // runSessionOptions.awaitResumeMax is zero (the production default).
 const defaultAwaitResumeMax = 3
 
-// ownedWorkRetryReason is the run.retry reason for an attempt that exited
-// cleanly while the lifecycle selected work the implementor still owns
-// (publish the pull request, deliver the review request). It is not an
-// agent failure.
-const ownedWorkRetryReason = "lifecycle-owned-work"
-
 // Entry re-evaluation machinery for resuming agent work on PR lifecycle
 // transitions (issue #2595). A session that re-enters a run whose PR gate is
 // already resolvable must not launch the agent blindly: a merely pending gate
@@ -51,15 +45,15 @@ func (s *runSession) resumeEvidenceFor(ctx context.Context, branch string, extra
 	switch evidenceGate(evidence) {
 	case gateReadyToMerge:
 		setDefaultEvidence(evidence, "outcome", string(gateReadyToMerge))
-		setDefaultEvidence(evidence, "reason", "REVIEW_APPROVED")
+		setDefaultEvidence(evidence, "reason", string(reviewApprovedReason))
 		setDefaultEvidence(evidence, "next_action", "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate")
 	case gateActionableFeedback:
 		setDefaultEvidence(evidence, "outcome", string(gateActionableFeedback))
-		setDefaultEvidence(evidence, "reason", actionableFeedbackReason)
+		setDefaultEvidence(evidence, "reason", string(actionableFeedbackReason))
 		setDefaultEvidence(evidence, "next_action", actionableFeedbackNextAction)
 	case gatePRHeadChanged:
 		setDefaultEvidence(evidence, "outcome", string(gatePRHeadChanged))
-		setDefaultEvidence(evidence, "reason", "PR_HEAD_RECONCILE_REQUIRED")
+		setDefaultEvidence(evidence, "reason", string(prHeadReconcileRequiredReason))
 		setDefaultEvidence(evidence, "next_action", "safely reconcile the implementation worktree to the exact current pull-request head, then revalidate review, CI, and mergeability")
 	}
 	if s.deps.github.client != nil {
@@ -243,18 +237,18 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch string, gate 
 	if ctx.Err() != nil || s.deps.eventLog == nil {
 		return
 	}
-	reason := "feedback"
+	reason := feedbackResumeReason
 	switch gate {
 	case gateReadyToMerge:
-		reason = "approval"
+		reason = approvalResumeReason
 	case gateCIWaitTimeout:
-		reason = "CI_WAIT_TIMEOUT"
+		reason = ciWaitTimeoutReason
 	case gateCIFailure:
-		reason = "CI_FAILURE"
+		reason = ciFailureReason
 	case gateMergeConflict:
-		reason = "MERGE_CONFLICT"
+		reason = mergeConflictReason
 	case gatePRHeadChanged:
-		reason = "PR_HEAD_RECONCILE_REQUIRED"
+		reason = prHeadReconcileRequiredReason
 	}
 	event := events.Event{
 		Type:      events.TypeRunResumed,
@@ -262,7 +256,7 @@ func (s *runSession) emitResume(ctx context.Context, runID, branch string, gate 
 		RunID:     runID,
 		Issue:     s.issueNumber,
 		Payload: map[string]any{
-			"reason":        reason,
+			"reason":        string(reason),
 			"gate":          string(gate),
 			"branch":        branch,
 			"base_branch":   s.baseBranch,

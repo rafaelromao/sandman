@@ -598,11 +598,11 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 // stalledHoldExtras and continuityHoldExtras are the two ways a Run parks in
 // an AFK-continuity wait.
 func stalledHoldExtras() map[string]any {
-	return map[string]any{"gate": string(gateActionableFeedback), "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
+	return map[string]any{"gate": string(gateActionableFeedback), "reason": string(resumeStalledReason), "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
 }
 
 func continuityHoldExtras() map[string]any {
-	return map[string]any{"gate": string(lifecycleGatePending), "reason": idleGateReason, "continuity_hold": true}
+	return map[string]any{"gate": string(lifecycleGatePending), "reason": string(idleGateReason), "continuity_hold": true}
 }
 
 // ciWaitExtras is an ordinary external wait: not a hold.

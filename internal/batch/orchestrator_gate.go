@@ -70,7 +70,7 @@ func checkPRExternalGateForPR(pr *github.PR, headSHA string, requireHead bool) g
 	if hasCIFailure {
 		return lifecycleGateFailed
 	}
-	if review == "CHANGES_REQUESTED" {
+	if review == githubChangesRequested {
 		return lifecycleGateFailed
 	}
 	if mergeStatus == "DIRTY" || mergeStatus == "CONFLICTING" {
@@ -165,7 +165,7 @@ func retainedEvidenceFromHandoff(registration *reviewRequestRegistration, handof
 	// an approved current-head request into another repair launch.
 	switch {
 	case handoff.Outcome == retainedReviewApproval:
-		evidence.payload = handoff.payloadFor(gateReadyToMerge, "REVIEW_APPROVED", "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate")
+		evidence.payload = handoff.payloadFor(gateReadyToMerge, reviewApprovedReason, "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate")
 		if request, ok := evidence.payload["review_request"].(map[string]any); ok {
 			request["outcome"] = "approved"
 			if handoff.Classification != nil {

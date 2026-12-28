@@ -1683,7 +1683,7 @@ func TestExternalGate_CanonicalRegistrationRejectsDifferentTriggerEvidence(t *te
 	if !handled || status != "failure" {
 		t.Fatalf("different-trigger evidence = (%q, %#v, %t), want terminal expiry", status, extras, handled)
 	}
-	if extras["reason"] != reviewRequestExpiredReason {
+	if extras["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("different-trigger reason = %v, want request expiry rather than feedback", extras["reason"])
 	}
 	if extras["external_gate"] != string(gateReviewTimeout) {
@@ -1720,7 +1720,7 @@ func TestExternalGate_CanonicalRegistrationRejectsEvidenceAfterTrustedDeadline(t
 	if !handled || status != "failure" {
 		t.Fatalf("post-deadline feedback = (%q, %#v, %t), want terminal expiry", status, extras, handled)
 	}
-	if extras["reason"] != reviewRequestExpiredReason {
+	if extras["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("post-deadline reason = %v, want request expiry rather than feedback", extras["reason"])
 	}
 	if extras["external_gate"] != string(gateReviewTimeout) {
@@ -2435,7 +2435,7 @@ func TestExternalGate_LateFeedbackPreservesExistingFailedGatePrecedence(t *testi
 				t.Fatalf("late feedback precedence = (%q, %#v, %t), want %s", status, extras, handled, tt.wantStatus)
 			}
 			if tt.wantStatus == "failure" {
-				if extras["reason"] != idleGateReason {
+				if extras["reason"] != string(idleGateReason) {
 					t.Fatalf("late feedback reason = %v, want %q", extras["reason"], idleGateReason)
 				}
 				return
@@ -2929,7 +2929,7 @@ func TestExternalGate_MissingPRFailsWithPublicationNextAction(t *testing.T) {
 	}
 	observedLifecycle2792 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, "missing-pr-branch", "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle2792.status(), observedLifecycle2792.Evidence, observedLifecycle2792.handled()
-	if !handled || status != "resume" || extras["reason"] != missingPRReason {
+	if !handled || status != "resume" || extras["reason"] != string(missingPRReason) {
 		t.Fatalf("missing PR result = (%q, %#v, %t), want bounded publication recovery", status, extras, handled)
 	}
 	if extras["branch"] != "missing-pr-branch" || extras["next_action"] != missingPRNextAction {
@@ -3357,7 +3357,7 @@ func TestExternalGate_LateApprovalRejectsMissingClassification(t *testing.T) {
 	}
 	observedLifecycle3218 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle3218.status(), observedLifecycle3218.Evidence, observedLifecycle3218.handled()
-	if !handled || status != "failure" || extras["reason"] != reviewRequestExpiredReason {
+	if !handled || status != "failure" || extras["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("missing classification result = (%q, %#v, %t), want terminal expiry without trusting the unclassified approval", status, extras, handled)
 	}
 }
@@ -3390,7 +3390,7 @@ func TestExternalGate_LateApprovalRejectsConflictingFormalEvidence(t *testing.T)
 	// resume), but the live approval on the ready gate is an actively
 	// resolving operation, so the run awaits the merge path with the
 	// invalid-record diagnostic attached instead of parking on the error.
-	if !handled || status != "failure" || extras["reason"] != stateErrorReason {
+	if !handled || status != "failure" || extras["reason"] != string(stateErrorReason) {
 		t.Fatalf("conflicting formal evidence result = (%q, %#v, %t), want review-state failure", status, extras, handled)
 	}
 	if _, ok := extras["gate"]; ok {
@@ -3425,7 +3425,7 @@ func TestExternalGate_LateApprovalIgnoresMissingObservedHead(t *testing.T) {
 	// Issue #2743: the headless record is ignored, but the live approval on
 	// the ready gate keeps the merge path alive with the invalid-record
 	// diagnostic attached.
-	if !handled || status != "failure" || extras["reason"] != stateErrorReason {
+	if !handled || status != "failure" || extras["reason"] != string(stateErrorReason) {
 		t.Fatalf("missing observed head result = (%q, %#v, %t), want review-state failure", status, extras, handled)
 	}
 	if _, ok := extras["gate"]; ok {
@@ -3454,7 +3454,7 @@ func TestExternalGate_LateApprovalLookupFailureCannotFallThroughToAggregateAppro
 	if !handled || status != "await" {
 		t.Fatalf("lookup failure result = (%q, %#v, %t), want a GitHub recovery wait", status, extras, handled)
 	}
-	if extras["gate"] != string(gateGitHubUnavailable) || extras["reason"] != githubUnavailableReason {
+	if extras["gate"] != string(gateGitHubUnavailable) || extras["reason"] != string(githubUnavailableReason) {
 		t.Fatalf("lookup failure = %#v, want the github-unavailable wait", extras)
 	}
 }
@@ -4147,7 +4147,7 @@ func TestRunSingle_FailedExternalGateEndsWithoutRetry(t *testing.T) {
 					t.Fatalf("status = %q, want failure", result.Status)
 				}
 				finished := findEvent(logs, "run.finished")
-				if finished == nil || finished.Payload["reason"] != idleGateReason {
+				if finished == nil || finished.Payload["reason"] != string(idleGateReason) {
 					t.Fatalf("finished reason = %v, want %q", finished, idleGateReason)
 				}
 				return
@@ -4210,7 +4210,7 @@ func TestHandleExternalGateKeepsPersistentStaleApprovalPending(t *testing.T) {
 	if !handled || status != "failure" {
 		t.Fatalf("stale gate = (%q, %#v, %t), want failure", status, extras, handled)
 	}
-	if extras["reason"] != idleGateReason {
+	if extras["reason"] != string(idleGateReason) {
 		t.Fatalf("stale gate reason = %v, want %q", extras["reason"], idleGateReason)
 	}
 	if resolverCalls != 1 {
@@ -4241,7 +4241,7 @@ func TestHandleExternalGateHostPathRestoreFailureRemainsPending(t *testing.T) {
 	if !handled || status != "failure" {
 		t.Fatalf("restore failure gate = (%q, %#v, %t), want failure", status, extras, handled)
 	}
-	if extras["reason"] != idleGateReason {
+	if extras["reason"] != string(idleGateReason) {
 		t.Fatalf("restore failure reason = %v, want %q", extras["reason"], idleGateReason)
 	}
 }
@@ -4271,7 +4271,7 @@ func TestHandleExternalGateRoutesUnvalidatedHeadsToReconciliationOrFailure(t *te
 				return "current-sha", nil
 			},
 			wantStatus: "failure",
-			wantReason: idleGateReason,
+			wantReason: string(idleGateReason),
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

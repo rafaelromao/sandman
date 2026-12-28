@@ -156,7 +156,7 @@ func TestInformalApprovalLifecycle_ExpiredDeliveredRequestTerminatesWithoutAppro
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "failure" || extras["reason"] != reviewRequestExpiredReason {
+	if !handled || status != "failure" || extras["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("expired delivered request = (%s, %v, %t), want terminal request-expiry evidence", status, extras, handled)
 	}
 	if extras["reason"] == "REVIEW_REQUEST_REQUIRED" {
@@ -288,7 +288,7 @@ func TestInformalApprovalLifecycle_LateRequestedChangesRemainBlocking(t *testing
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != actionableFeedbackReason {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != string(actionableFeedbackReason) {
 		t.Fatalf("late formal requested changes lifecycle = (%s, %v, %t), want actionable repair after canonical import", status, extras, handled)
 	}
 	registration, err = readFileReviewRegistration(paths.NewLayout(nil, workDir).PRReviewRegistrationPath(pr.Number))
@@ -516,7 +516,7 @@ func TestInformalApprovalLifecycle_FailedCriteriaRemainActionable(t *testing.T) 
 				pr.StatusCheckRollup = "success"
 				observedLifecycle209 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 				status, extras, handled := observedLifecycle209.status(), observedLifecycle209.Evidence, observedLifecycle209.handled()
-				if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != informalFeedbackReason {
+				if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != string(informalFeedbackReason) {
 					t.Fatalf("failed assessment = %s/%v, want actionable feedback", status, extras)
 				}
 			})

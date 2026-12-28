@@ -33,6 +33,21 @@ func TestCentralizedVocabulary_TypedValuesNeverBecomeInterfaces(t *testing.T) {
 	}
 }
 
+// A second spelling of a name can drift from the one the events use, and
+// nothing else would notice. Tests are free to use literals: that is how they
+// pin the names.
+func TestCentralizedVocabulary_EveryNameIsSpelledOnce(t *testing.T) {
+	t.Parallel()
+	found, unused := secondSpellings(batchSource(t))
+	if len(found) > 0 {
+		t.Errorf("a gate or reason is spelled outside %s; use its constant, or add a word with another meaning to sharedWords:\n%s",
+			vocabularyFile, strings.Join(found, "\n"))
+	}
+	if len(unused) > 0 {
+		t.Errorf("sharedWords or checkDetails lists %q, which no longer needs an exception", unused)
+	}
+}
+
 // Every line of the planted package that a guard must report names that guard
 // in a comment. A guard that reports any other line fails too.
 func TestCentralizedVocabularyGuards_ReportThePlantedLines(t *testing.T) {

@@ -1068,7 +1068,7 @@ func TestEntryReevaluation_ModeContinueInformalFeedbackResumesAgentWithEvidence(
 		t.Fatalf("await event = %#v, want no wait: a stalled feedback relaunch ends the Run", awaited)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != string(gateActionableFeedback) {
+	if finished == nil || finished.Payload["reason"] != string(reviewFeedbackStalledReason) || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish event = %#v, want %s on the actionable-feedback gate", finished, reviewFeedbackStalledReason)
 	}
 	if request, ok := finished.Payload["review_request"].(map[string]any); !ok || request["informal_feedback"] == nil {
@@ -1328,7 +1328,7 @@ func TestRunSingle_InformalFeedbackResumesWithinSameAttempt(t *testing.T) {
 		t.Fatalf("await event = %#v, want no wait: a stalled feedback relaunch ends the Run", awaited)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != string(gateActionableFeedback) {
+	if finished == nil || finished.Payload["reason"] != string(reviewFeedbackStalledReason) || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish event = %#v, want %s on the actionable-feedback gate", finished, reviewFeedbackStalledReason)
 	}
 	if request, ok := finished.Payload["review_request"].(map[string]any); !ok || request["informal_feedback"] == nil {
@@ -1477,7 +1477,7 @@ func TestRunSingle_StaleReviewRequestFailsAfterHeadAdvance(t *testing.T) {
 	if finished == nil {
 		t.Fatalf("run.finished event not found: %v", logs)
 	}
-	if status, _ := finished.Payload["status"].(string); status != "failure" || finished.Payload["reason"] != idleGateReason {
+	if status, _ := finished.Payload["status"].(string); status != "failure" || finished.Payload["reason"] != string(idleGateReason) {
 		t.Fatalf("run.finished = %#v, want structured idle-gate failure", finished)
 	}
 	if countEventsByType(logs, "run.started") != 1 || countEventsByType(logs, "run.continued") != 1 {

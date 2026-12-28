@@ -112,7 +112,7 @@ func TestBlindReviewContradictedApprovalIsNeitherApprovalNorFeedback(t *testing.
 	}
 	pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "success", MergeStateStatus: "CLEAN"}
 	decided := decideImplementationPRLifecycle(implementationPRFacts{pr: pr, headSHA: "head", blindReview: true, retainedEvidence: got})
-	if decided.action != lifecycleResume || decided.extras["reason"] != blindReviewRequiredReason {
+	if decided.action != lifecycleResume || decided.extras["reason"] != string(blindReviewRequiredReason) {
 		t.Fatalf("contradicted blind approval decision = %+v, want another blind review round", decided)
 	}
 }
@@ -163,7 +163,7 @@ func TestBlindReviewBlockedApprovalDoesNotRequestAnotherRound(t *testing.T) {
 		t.Fatalf("blocked blind approval must not merge or delegate: %+v", result)
 	}
 	for _, event := range result.events {
-		if event.Payload["gate"] == string(gateReadyToMerge) || event.Payload["reason"] == blindReviewRequiredReason {
+		if event.Payload["gate"] == string(gateReadyToMerge) || event.Payload["reason"] == string(blindReviewRequiredReason) {
 			t.Fatalf("blocked approved head mislabeled as ready or needing review: %+v", event)
 		}
 	}
@@ -216,7 +216,7 @@ func TestBlindReviewRequiredIsOwnedWorkNotADelegatedWait(t *testing.T) {
 		pr: pr, headSHA: "head", blindReview: true,
 	}
 	got := decideImplementationPRLifecycle(facts)
-	if got.action != lifecycleResume || got.extras["reason"] != blindReviewRequiredReason {
+	if got.action != lifecycleResume || got.extras["reason"] != string(blindReviewRequiredReason) {
 		t.Fatalf("green PR must resume blind review: %+v", got)
 	}
 	facts.retainedEvidence = blindReviewEvidenceFromComments([]github.PRComment{
@@ -229,7 +229,7 @@ func TestBlindReviewRequiredIsOwnedWorkNotADelegatedWait(t *testing.T) {
 }
 
 func TestAFKContinuityContract_BlindReviewStallEndsTheRunAndNewHeadResumes(t *testing.T) {
-	evidence := map[string]any{"gate": string(gateBlindReviewRequired), "reason": blindReviewRequiredReason}
+	evidence := map[string]any{"gate": string(gateBlindReviewRequired), "reason": string(blindReviewRequiredReason)}
 	s := &runSession{decisionPRHead: "head"}
 	s.lastResumeSignature = resumeSignature(evidence, "head")
 	s.lastResumeRound = repairRound(evidence, "head")
@@ -285,7 +285,7 @@ func TestAFKContinuityContract_BlindReviewStallEndsTheRun(t *testing.T) {
 
 	t.Run("a Run an earlier binary parked on the hold", func(t *testing.T) {
 		evidence := map[string]any{
-			"gate": string(gateBlindReviewRequired), "reason": blindReviewRequiredReason,
+			"gate": string(gateBlindReviewRequired), "reason": string(blindReviewRequiredReason),
 			"pull_request": continuityPR, "head_sha": "head-1", "await": true,
 		}
 		signature := resumeSignature(evidence, "head-1")
@@ -352,7 +352,7 @@ func TestAFKContinuityContract_ConfiguredCommandIgnoresBlindApproval(t *testing.
 	}
 	found := false
 	for _, event := range result.events {
-		if event.Payload["reason"] == blindReviewRequiredReason {
+		if event.Payload["reason"] == string(blindReviewRequiredReason) {
 			t.Fatal("configured command entered blind-review mode")
 		}
 		if event.Payload["reason"] == "REVIEW_REQUEST_REQUIRED" {

@@ -156,7 +156,7 @@ func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *tes
 		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
 			"await": true, "await_reason": string(gateGitHubUnavailable), "gate": string(gateGitHubUnavailable),
-			"reason": githubUnavailableReason, "lookup_error": "lookup-failed", "branch": gateTestBranch,
+			"reason": string(githubUnavailableReason), "lookup_error": "lookup-failed", "branch": gateTestBranch,
 			githubRecoveryKey: window,
 		}},
 	}}

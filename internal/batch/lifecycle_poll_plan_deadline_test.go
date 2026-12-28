@@ -192,7 +192,7 @@ func TestObserveLifecycleUsesInjectedClockForDeadline(t *testing.T) {
 	verdict := newLifecycleObserver(s).waitForTransition(context.Background(), lifecycleObservationRequest{RunID: "run"}, AgentRunResult{}, lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{
 		"review_request": map[string]any{"deadline_unix_seconds": deadline.Unix()},
 	}})
-	if verdict.Action != lifecycleResume || verdict.Evidence["reason"] != reviewTimeoutReason {
+	if verdict.Action != lifecycleResume || verdict.Evidence["reason"] != string(reviewTimeoutReason) {
 		t.Fatalf("observation = (%v, %#v), want deadline resume without confirmed request identity", verdict.Action, verdict.Evidence)
 	}
 	if waits != 0 {
@@ -242,7 +242,7 @@ func TestWaitForTransition_ExpiredCanonicalReviewWithoutResolverTerminates(t *te
 	if verdict.Action != lifecycleFailure {
 		t.Fatalf("expired canonical request = %s, want terminal failure", verdict.status())
 	}
-	if verdict.Evidence["reason"] != reviewRequestExpiredReason || verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
+	if verdict.Evidence["reason"] != string(reviewRequestExpiredReason) || verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
 		t.Fatalf("terminal expiry evidence = %v, want REVIEW_REQUEST_EXPIRED without wait markers", verdict.Evidence)
 	}
 }
@@ -258,14 +258,14 @@ func TestApplyExpiredReviewOutcomeUsesRequestExpiryReasonAndGate(t *testing.T) {
 	verdict := observer.applyExpiredReviewOutcome(continuityBranch, "run-expired-review", lifecycleVerdict{
 		Action: lifecycleResume,
 		Evidence: map[string]any{
-			"gate": string(gateReviewRequestRequired), "reason": reviewTimeoutReason,
+			"gate": string(gateReviewRequestRequired), "reason": string(reviewTimeoutReason),
 			"await": true, "review_request": confirmedExpiryProbeRequest(),
 		},
 	})
 	if verdict.Action != lifecycleFailure {
 		t.Fatalf("expiry with review-request gate = %s, want terminal operation-gate outcome", verdict.status())
 	}
-	if verdict.Evidence["reason"] != reviewRequestExpiredReason ||
+	if verdict.Evidence["reason"] != string(reviewRequestExpiredReason) ||
 		verdict.Evidence["external_gate"] != string(gateReviewTimeout) ||
 		verdict.Evidence["next_action"] != reviewRequestExpiredNextAction ||
 		verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
@@ -340,7 +340,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 	if verdict.Action != lifecycleFailure {
 		t.Fatalf("expired canonical registration with terminal table row = %+v, want failure", verdict)
 	}
-	if verdict.Evidence["reason"] != reviewRequestExpiredReason || verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
+	if verdict.Evidence["reason"] != string(reviewRequestExpiredReason) || verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
 		t.Fatalf("terminal canonical expiry evidence = %v, want REVIEW_REQUEST_EXPIRED without wait markers", verdict.Evidence)
 	}
 	if got := canonical.Request.DeadlineUnixSeconds; int64(got) >= now.Unix() {
@@ -591,7 +591,7 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 	for _, event := range []events.Event{
 		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: now.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: now.Add(-time.Minute), Payload: map[string]any{
-			"await": true, "branch": gateTestBranch, "gate": string(gateReviewTimeout), "reason": reviewTimeoutReason,
+			"await": true, "branch": gateTestBranch, "gate": string(gateReviewTimeout), "reason": string(reviewTimeoutReason),
 			"external_gate": string(gateReviewTimeout), "continuity_hold": true,
 			"review_request": map[string]any{
 				"protocol": "review-wait/v1", "repository": "owner/repo", "pull_request": 17,
@@ -632,7 +632,7 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 	exhausted := newSession("success")
 	exhausted.resumeCount = exhausted.resumeCapFor()
 	ended := newLifecycleObserver(exhausted).Observe(context.Background(), request)
-	if ended.Action != lifecycleFailure || stringEvidence(ended.Evidence, "reason") != reviewRequestExpiredReason {
+	if ended.Action != lifecycleFailure || stringEvidence(ended.Evidence, "reason") != string(reviewRequestExpiredReason) {
 		t.Fatalf("exhausted expired review = %s/%v, want terminal request expiry", ended.status(), ended.Evidence)
 	}
 
@@ -642,7 +642,7 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 	}
 
 	restarted := newLifecycleObserver(newSession("success")).Observe(context.Background(), request)
-	if restarted.Action != lifecycleFailure || stringEvidence(restarted.Evidence, "reason") != reviewRequestExpiredReason {
+	if restarted.Action != lifecycleFailure || stringEvidence(restarted.Evidence, "reason") != string(reviewRequestExpiredReason) {
 		t.Fatalf("restarted observation of the unchanged expiry = %s/%v, want terminal request expiry", restarted.status(), restarted.Evidence)
 	}
 }

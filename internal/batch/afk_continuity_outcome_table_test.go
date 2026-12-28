@@ -44,10 +44,10 @@ type continuityProbe struct {
 // (see ADR-0063).
 func continuityContractRows() []continuityContractRow {
 	owned := gateOwnedWorkRequired
-	relaunch := func(gate gate, reason string) map[string]any {
-		return map[string]any{"gate": string(gate), "reason": reason, "pull_request": continuityPR, "head_sha": continuityProbeHead}
+	relaunch := func(gate gate, reason reason) map[string]any {
+		return map[string]any{"gate": string(gate), "reason": string(reason), "pull_request": continuityPR, "head_sha": continuityProbeHead}
 	}
-	ownedWork := func(gate gate, reason, reviewDecision string) map[string]any {
+	ownedWork := func(gate gate, reason reason, reviewDecision string) map[string]any {
 		evidence := relaunch(gate, reason)
 		evidence["expected_head_sha"] = continuityProbeHead
 		evidence["review_decision"] = reviewDecision
@@ -237,7 +237,7 @@ func githubWindowProbe(expired bool) continuityProbe {
 			recovery, expired, false,
 		)
 		if expired && table.outcome(continuityRow{gate: gateGitHubUnavailable, reason: githubUnavailableReason, cause: causeExpired}) == outcomeTerminal &&
-			verdict.Evidence["reason"] != lookupGateReason {
+			verdict.Evidence["reason"] != string(lookupGateReason) {
 			t.Fatalf("expired GitHub recovery window = %v, want %s", verdict.Evidence, lookupGateReason)
 		}
 		return probedOutcome(t, verdict)
@@ -287,7 +287,7 @@ func capacityWaitProbe(pinnedBy func(*testing.T)) continuityProbe {
 
 // failureReasonProbe observes the failure-reason classification on a pull
 // request that is open at its current head.
-func failureReasonProbe(reason string) continuityProbe {
+func failureReasonProbe(reason reason) continuityProbe {
 	return continuityProbe{consultsTable: true, observe: func(t *testing.T, table continuityTable) continuityOutcomeKind {
 		pr := continuityProbePR()
 		decision := lifecycleDecision{
@@ -304,14 +304,14 @@ func expiredRequestProbe() continuityProbe {
 	return continuityProbe{consultsTable: true, observe: func(t *testing.T, table continuityTable) continuityOutcomeKind {
 		verdict, ended := expiredReviewTerminal(table,
 			lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{
-				"gate": string(gateReviewRequestRequired), "reason": reviewTimeoutReason, "review_request": confirmedExpiryProbeRequest(),
+				"gate": string(gateReviewRequestRequired), "reason": string(reviewTimeoutReason), "review_request": confirmedExpiryProbeRequest(),
 			}},
 		)
 		if ended {
 			if verdict.Action != lifecycleFailure {
 				t.Fatalf("expired request decision = %s, want terminal failure", verdict.status())
 			}
-			if verdict.Evidence["reason"] != reviewRequestExpiredReason {
+			if verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 				t.Fatalf("expired request reason = %v, want %s", verdict.Evidence["reason"], reviewRequestExpiredReason)
 			}
 			return outcomeTerminal
@@ -531,7 +531,7 @@ func TestAFKContinuityContract_OutcomeTableDecidesExits(t *testing.T) {
 
 	t.Run("stall_precedes_exhaustion_policy", func(t *testing.T) {
 		for _, evidence := range []map[string]any{
-			{"gate": string(gateActionableFeedback), "reason": actionableFeedbackReason},
+			{"gate": string(gateActionableFeedback), "reason": string(actionableFeedbackReason)},
 			{"gate": string(gateCIWaitTimeout), "reason": "CI_WAIT_STATE_ERROR"},
 		} {
 			stalled := relaunchProbe(causeStall, evidence, false).observe(t, continuityOutcomes)
@@ -540,7 +540,7 @@ func TestAFKContinuityContract_OutcomeTableDecidesExits(t *testing.T) {
 			}
 		}
 		for _, evidence := range []map[string]any{
-			{"gate": string(gateActionableFeedback), "reason": actionableFeedbackReason},
+			{"gate": string(gateActionableFeedback), "reason": string(actionableFeedbackReason)},
 			{"gate": string(gateCIWaitTimeout), "reason": "CI_WAIT_STATE_ERROR"},
 		} {
 			exhausted := relaunchProbe(causeExhausted, evidence, false).observe(t, continuityOutcomes)
@@ -589,7 +589,7 @@ func TestAFKContinuityContract_OutcomeTableShape(t *testing.T) {
 			t.Errorf("failure row %+v is keyed by gate; failure reasons are classified by reason alone", row)
 		}
 	}
-	for _, reason := range []string{"", "SOMETHING_NEW"} {
+	for _, reason := range []reason{"", "SOMETHING_NEW"} {
 		if got := continuityOutcomes.outcome(continuityRow{gate: lifecycleGatePending, reason: reason, cause: causeFailure}); got != outcomeTerminal {
 			t.Errorf("unknown failure reason %q -> %s, want terminal", reason, got)
 		}
@@ -602,7 +602,7 @@ func TestAFKContinuityContract_OutcomeTableShape(t *testing.T) {
 func TestContinuityRepeatedSignaturePreservesTerminalPrecedence(t *testing.T) {
 	t.Run("formal requested changes remain terminal", func(t *testing.T) {
 		evidence := map[string]any{
-			"gate": string(gateBlindReviewRequired), "reason": actionableFeedbackReason,
+			"gate": string(gateBlindReviewRequired), "reason": string(actionableFeedbackReason),
 			"pull_request": continuityPR, "head_sha": continuityProbeHead,
 		}
 		signature := resumeSignature(evidence, continuityProbeHead)
@@ -614,7 +614,7 @@ func TestContinuityRepeatedSignaturePreservesTerminalPrecedence(t *testing.T) {
 
 	t.Run("exhaustion wins over an otherwise stalling repeat", func(t *testing.T) {
 		evidence := map[string]any{
-			"gate": string(gateActionableFeedback), "reason": informalFeedbackReason,
+			"gate": string(gateActionableFeedback), "reason": string(informalFeedbackReason),
 			"pull_request": continuityPR, "head_sha": continuityProbeHead,
 		}
 		signature := resumeSignature(evidence, continuityProbeHead)

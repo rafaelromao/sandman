@@ -361,7 +361,7 @@ func TestCIRerunRecoveryUnreadableHistoryFailsClosedFromItsWaitLease(t *testing.
 	}}
 	row := RowSpec{RunID: "run", IssueNumber: 42, BatchID: "batch", BaseBranch: "main", Branches: map[int]string{42: "42-work"}}
 	verdict := e.observeAwaitingRowLifecycle(context.Background(), row)
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "reason") != ciRecoveryStateUnavailableReason {
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "reason") != string(ciRecoveryStateUnavailableReason) {
 		t.Fatalf("unreadable recovery history = %s/%v, want a fail-closed wait", verdict.status(), verdict.Evidence)
 	}
 	if client.issueCalls != 0 || client.findCalls != 0 || client.jobCalls != 0 || len(client.rerunCalls) != 0 {
@@ -705,7 +705,7 @@ func TestCIRerunRecoveryExpiresWithoutStatusCheckOrMutation(t *testing.T) {
 	verdict := newLifecycleObserver(newRunSession(e, row)).Observe(context.Background(), lifecycleObservationRequest{
 		Branch: "42-work", RunID: row.RunID, AttemptStatus: "success",
 	})
-	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != ciRecoveryExhaustedReason {
+	if verdict.Action != lifecycleFailure || stringEvidence(verdict.Evidence, "reason") != string(ciRecoveryExhaustedReason) {
 		t.Fatalf("expiry verdict = %s/%v, want terminal CI recovery exhaustion", verdict.status(), verdict.Evidence)
 	}
 	if len(status.requested) != 0 || client.findCalls != 1 || client.jobCalls != 0 || len(client.rerunCalls) != 0 {

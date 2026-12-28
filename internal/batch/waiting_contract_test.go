@@ -1012,7 +1012,7 @@ func TestWaitingContract_MissingPublicationUsesConfiguredRetryBudget(t *testing.
 		t.Fatalf("publication: launches=%d status=%q events=%v", len(factory.created), result.Status, log.snapshot())
 	}
 	finished := findEvent(log.snapshot(), "run.finished")
-	if finished == nil || finished.Payload["reason"] != missingPRReason || finished.Payload["retries_done"] != 1 {
+	if finished == nil || finished.Payload["reason"] != string(missingPRReason) || finished.Payload["retries_done"] != 1 {
 		t.Fatalf("publication budget outcome=%#v", finished)
 	}
 }

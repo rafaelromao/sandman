@@ -1619,7 +1619,7 @@ func continuityScenarios(t *testing.T) []continuityScenario {
 			name: "negative/unplaced closed PR without publication", retries: 2, ownedWorkRetries: true,
 			pr:           github.PR{State: "closed", HeadRefOid: "old-head"},
 			worktreeHead: func(*continuityGitHub) string { return "base-head" },
-			want:         "failed:" + missingPRReason, maxLaunches: 3,
+			want:         "failed:" + string(missingPRReason), maxLaunches: 3,
 		},
 		// Negative control: a closed pull request is permanent.
 		continuityScenario{
@@ -1692,7 +1692,7 @@ func TestAFKContinuityContract_RealIncidentsMergeOrWait(t *testing.T) {
 			if sc.wantExpiredEvidence {
 				var finished *events.Event
 				for _, event := range outcome.current() {
-					if event.Type == "run.finished" && event.Payload["reason"] == reviewRequestExpiredReason {
+					if event.Type == "run.finished" && event.Payload["reason"] == string(reviewRequestExpiredReason) {
 						finished = &event
 						break
 					}
@@ -1752,7 +1752,7 @@ func TestAFKContinuityContract_RealIncidentsMergeOrWait(t *testing.T) {
 					t.Fatalf("retries = %v, want %d owned-work retries", reasons, sc.retries)
 				}
 				for _, reason := range reasons {
-					if reason != ownedWorkRetryReason {
+					if reason != string(ownedWorkRetryReason) {
 						t.Fatalf("retry reasons = %v, want %s", reasons, ownedWorkRetryReason)
 					}
 				}
@@ -2025,7 +2025,7 @@ func TestAFKContinuityContract_ForegroundOutageRecoveryReturnsToAgentFailure(t *
 		t.Fatalf("foreground failed attempt skipped its GitHub recovery wait\nevents: %s", continuityEventSummary(outcome.events))
 	}
 	for _, event := range outcome.current() {
-		if event.Type == "run.finished" && event.Payload["reason"] == idleGateReason {
+		if event.Type == "run.finished" && event.Payload["reason"] == string(idleGateReason) {
 			t.Fatalf("foreground recovery terminalized as an idle-gate failure: %v", event.Payload)
 		}
 	}
@@ -2754,11 +2754,18 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 	// waits, relaunch or merge work, or belong to the ordinary retry path.
 	nonTerminal := map[string]bool{
 		"PULL_REQUEST_READY": true, "REVIEW_APPROVED": true,
-		informalFeedbackReason: true, resumeStalledReason: true, "CI_FAILURE": true, "MERGE_CONFLICT": true,
-		ciShortageRecoveryReason:     true, // the runner-shortage recovery wait, never a failure
-		"PR_HEAD_RECONCILE_REQUIRED": true, "AGENT_USAGE_LIMIT": true,
-		ownedWorkRetryReason: true, contextExhaustedRetryReason: true,
+		string(informalFeedbackReason): true, string(resumeStalledReason): true, "CI_FAILURE": true, "MERGE_CONFLICT": true,
+		string(ciShortageRecoveryReason): true, // the runner-shortage recovery wait, never a failure
+		"PR_HEAD_RECONCILE_REQUIRED":     true, "AGENT_USAGE_LIMIT": true,
+		string(ownedWorkRetryReason): true, string(contextExhaustedRetryReason): true,
 		"AGENT_FAILED": true, "agent-failed": true,
+		// Reasons of run.retry and run.resumed, and of capacity and quota waits.
+		"agent-stalled": true, "kill-timeout": true, "approval": true, "feedback": true,
+		"capacity-wait": true, "quota-probe-ready": true, "usage-limit-paused": true,
+		// The idle watchdog and the operator stops end a launch, not a
+		// lifecycle decision about an open pull request.
+		"run_idle_timeout": true, "AGENT_AUTHENTICATION": true,
+		"AGENT_PERMISSION_MODE": true, "AGENT_QUOTA_PHRASES": true,
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -2782,7 +2789,7 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 			dynamicAssignments[expression] = true
 		}
 	}
-	if !seen[idleGateReason] || !seen["PULL_REQUEST_CLOSED"] || !seen["REMEDIATION_BUDGET_EXHAUSTED"] {
+	if !seen[string(idleGateReason)] || !seen["PULL_REQUEST_CLOSED"] || !seen["REMEDIATION_BUDGET_EXHAUSTED"] {
 		t.Fatalf("reason scan found %v, want the lifecycle reason literals", seen)
 	}
 	for reason := range seen {
@@ -2798,12 +2805,12 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 			t.Errorf("dynamic lifecycle reason assignment %q is not classified", expression)
 		}
 	}
-	for _, reason := range []string{idleGateReason, reviewTimeoutReason, "CI_WAIT_TIMEOUT", githubUnavailableReason, blindReviewRequiredReason} {
+	for _, reason := range []reason{idleGateReason, reviewTimeoutReason, "CI_WAIT_TIMEOUT", githubUnavailableReason, blindReviewRequiredReason} {
 		if !lifecycleFailureRecoverable(reason) {
 			t.Errorf("%s must wait for external recovery, as rc2 did", reason)
 		}
 	}
-	for _, reason := range []string{"PULL_REQUEST_CLOSED", "REVIEW_REQUEST_REQUIRED", "REMEDIATION_BUDGET_EXHAUSTED", reviewFeedbackStalledReason, reviewRequestExpiredReason, "merged-pr-missing-closing-reference", "merged-pr-base-mismatch", "SOMETHING_NEW"} {
+	for _, reason := range []reason{"PULL_REQUEST_CLOSED", "REVIEW_REQUEST_REQUIRED", "REMEDIATION_BUDGET_EXHAUSTED", reviewFeedbackStalledReason, reviewRequestExpiredReason, "merged-pr-missing-closing-reference", "merged-pr-base-mismatch", "SOMETHING_NEW"} {
 		if lifecycleFailureRecoverable(reason) {
 			t.Errorf("%s must stay terminal", reason)
 		}
@@ -2812,7 +2819,7 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 
 func TestAFKContinuityContract_DeadlineReasonProducersAreClassified(t *testing.T) {
 	for _, gate := range []gate{gateReviewTimeout, gateCIWaitTimeout} {
-		reason := lifecycleDeadlineReason(gate)
+		reason := string(lifecycleDeadlineReason(gate))
 		if _, ok := lifecycleFailureReasons[reason]; !ok {
 			t.Errorf("deadline reason producer for gate %q returned unclassified reason %q", gate, reason)
 		}
@@ -2827,14 +2834,14 @@ type lifecycleFailureReferences struct {
 var lifecycleReasonAssignmentSources = map[string]bool{
 	"lifecycleRemediationDecision:reason":                                                        true, // Call sites supply classified reason literals/constants.
 	"lifecycleFailureRecoverable:continuityRow.reason=reason":                                    true,
-	"failureContinuity:continuityRow.reason=stringEvidence(failure, \"reason\")":                 true, // The selected failure reason is classified by its caller.
+	"failureContinuity:continuityRow.reason=evidenceReason(failure)":                             true, // The selected failure reason is classified by its caller.
 	"applyContinuity:continuityRow.reason=continuityOutcomeReason(verdict.Evidence, causeStall)": true, // Resume-signature reasons flow from lifecycle evidence.
 	"applyContinuity:continuityRow.reason=continuityOutcomeReason(verdict.Evidence, cause)":      true,
 	"finalOwnedWorkContinuityRow:continuityRow.reason=reason":                                    true,
 	"expiredReviewTerminal:row.reason":                                                           true, // The expiry row is keyed by its classified timeout reason.
 	"expiredReviewTerminal:reviewRequestExpiredReason":                                           true, // Expiry terminalizes under its dedicated permanent reason.
 	"expiredReviewTerminal:field:row.reason=reviewTimeoutReason":                                 true, // The fallback is the classified timeout reason.
-	"expiredReviewTerminal:continuityRow.reason=stringEvidence(verdict.Evidence, \"reason\")":    true,
+	"expiredReviewTerminal:continuityRow.reason=evidenceReason(verdict.Evidence)":                true,
 	"githubRecoveryDisposition:continuityRow.reason=githubUnavailableReason":                     true,
 	"recordGitHubLookupFailure:continuityRow.reason=githubUnavailableReason":                     true,
 	"waitForTransition:lifecycleDeadlineReason(gate)":                                            true, // The closed deadline-gate switch returns classified reasons.
@@ -2848,6 +2855,20 @@ var lifecycleReasonAssignmentSources = map[string]bool{
 	"ciShortageExhausted:continuityRow.reason=ciRecoveryExhaustedReason":                         true,
 	"ciShortageRefused:continuityRow.reason=ciRerunRefusedReason":                                true,
 	"ciShortageUnavailable:continuityRow.reason=ciRecoveryStateUnavailableReason":                true,
+
+	// Constants of the vocabulary: each is classified where it is declared.
+	"Observe:ciWaitTimeoutReason":                                       true,
+	"Observe:continuityRow.reason=ciWaitTimeoutReason":                  true,
+	"beginCIRerunRecovery:continuityRow.reason=ciFailureReason":         true,
+	"ciRecoveryAwait:ciFailureReason":                                   true,
+	"decideLifecycleForAttempt:ciWaitTimeoutReason":                     true,
+	"decideLifecycleForAttempt:prHeadReconcileRequiredReason":           true,
+	"decideRecoverableLifecycle:ciFailureReason":                        true,
+	"decideRecoverableLifecycle:reviewApprovedReason":                   true,
+	"learnReviewRequest:mergeConflictReason":                            true,
+	"ordinaryRetryAfterGitHubRecovery:agentFailedReason":                true,
+	"ordinaryRetryAfterGitHubRecovery:agentFailedRetryReason":           true,
+	"quotaLifecycleDecision:continuityRow.reason=agentUsageLimitReason": true,
 }
 
 func lifecycleReasonAssignmentClassified(expression string) bool {

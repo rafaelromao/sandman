@@ -160,7 +160,7 @@ func (d *rowDriver) drive(ctx context.Context, run RunSpec, state *rowDriverStat
 	accept := func(verdict lifecycleVerdict) error {
 		switch verdict.Action {
 		case lifecycleAwait:
-			if stringEvidence(verdict.Evidence, "reason") == ciRecoveryStateUnavailableReason {
+			if evidenceReason(verdict.Evidence) == ciRecoveryStateUnavailableReason {
 				// Keep the last valid checkpoint intact. It carries the bound
 				// and mutation evidence needed when history is readable again.
 				state.awaiting, state.ready = true, false
@@ -213,7 +213,7 @@ func (d *rowDriver) drive(ctx context.Context, run RunSpec, state *rowDriverStat
 	}
 	acceptQuotaReady := func() error {
 		state.cursor.quotaAllowance = state.cursor.quotaAllowance.startProbe(d.clock.Now())
-		extras := map[string]any{"gate": string(continuityGateQuota), "reason": "quota-probe-ready", "next_action": "recheck provider availability and continue through configured ordinary retries when polling is consumed"}
+		extras := map[string]any{"gate": string(continuityGateQuota), "reason": string(quotaProbeReadyReason), "next_action": "recheck provider availability and continue through configured ordinary retries when polling is consumed"}
 		for key, value := range state.cursor.quotaAllowance.quotaReadyEvidence() {
 			extras[key] = value
 		}

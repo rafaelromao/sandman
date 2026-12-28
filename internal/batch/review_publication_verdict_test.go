@@ -389,7 +389,7 @@ func TestReviewPublicationVerdict_ContradictedDaemonApprovalIsRequestedChanges(t
 					pr.StatusCheckRollup = checks
 					observed := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 					status, extras, handled := observed.status(), observed.Evidence, observed.handled()
-					if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != informalFeedbackReason {
+					if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != string(informalFeedbackReason) {
 						t.Fatalf("contradicted daemon approval = %s/%v, want a feedback relaunch", status, extras)
 					}
 					request, _ := extras["review_request"].(map[string]any)
