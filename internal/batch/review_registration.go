@@ -22,11 +22,11 @@ import (
 
 const reviewRegistrationProtocol = "review-registration/v1"
 
-// staleReviewEvidenceError reports retained review evidence that is not bound
-// to the current head or request, or whose head could not be confirmed. The
-// live gate ignores such evidence. Any other error means that the retained
-// state is corrupt or unreadable. The type adds no text, because the messages
-// are persisted evidence.
+// staleReviewEvidenceError marks the errors for which the live gate ignores
+// retained review evidence as stale: a head or a request state that does not
+// match, a head that could not be confirmed, and a few inconsistent
+// classifications. Every other error is a state error. The type adds no text,
+// because the messages are persisted evidence.
 type staleReviewEvidenceError struct{ err error }
 
 func (e *staleReviewEvidenceError) Error() string { return e.err.Error() }

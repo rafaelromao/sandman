@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,14 +114,16 @@ func (f *retainedEvidenceFixture) edit(t *testing.T, change func(record map[stri
 func (f *retainedEvidenceFixture) requireDiagnostic(t *testing.T, currentHead, wantError string, wantStale, wantQuiet bool) {
 	t.Helper()
 	evidence := f.session.retainedLifecycleEvidence(t.Context(), f.layout.RepoRoot, f.pr, currentHead)
-	if !evidence.present || evidence.diagnosticErr == nil {
+	if evidence.diagnosticErr == nil {
 		t.Fatalf("evidence = %#v, want a diagnostic", evidence)
 	}
 	if got := evidence.diagnosticErr.Error(); got != wantError {
 		t.Errorf("diagnostic = %q, want %q", got, wantError)
 	}
-	if stale := !evidence.stateError; stale != wantStale {
-		t.Errorf("stale = %t, want %t for %q", stale, wantStale, wantError)
+	// Evidence with a diagnostic never carries an outcome or a payload.
+	want := retainedReviewEvidence{present: true, stateError: !wantStale, diagnosticErr: evidence.diagnosticErr}
+	if !reflect.DeepEqual(evidence, want) {
+		t.Errorf("evidence = %#v, want %#v", evidence, want)
 	}
 	f.log.Reset()
 	f.session.invalidRetainedReviewDiagnostic("feature", evidence.diagnosticErr)
@@ -326,7 +327,7 @@ func TestRetainedLifecycleEvidence_ClassifiesRefusedWrites(t *testing.T) {
 	}{
 		{name: "head changed", liveHead: "newer-sha", wantError: "review registration head changed: pull-request head changed during registration", wantStale: true},
 		{name: "head lookup failed", headErr: errors.New("refresh unavailable"), wantError: "revalidate pull-request head: refresh unavailable", wantStale: true},
-		{name: "head lookup failed with other words", headErr: errors.New("no observed head"), wantError: "revalidate pull-request head: no observed head", wantStale: true},
+		{name: "head lookup failed with an observed head in the message", headErr: errors.New("no observed head"), wantError: "revalidate pull-request head: no observed head", wantStale: true},
 	}
 	for _, writer := range writers {
 		for _, cause := range causes {
@@ -337,6 +338,8 @@ func TestRetainedLifecycleEvidence_ClassifiesRefusedWrites(t *testing.T) {
 				fixture.requireDiagnostic(t, "current-sha", writer.prefix+cause.wantError, cause.wantStale, false)
 			})
 		}
+		// The loader treats each "file does not exist" as "nothing retained yet",
+		// also when it comes from starting gh.
 		t.Run(writer.name+"/head lookup found no file", func(t *testing.T) {
 			fixture, client := newRetainedEvidenceFixture(t, "sm-retained-")
 			writer.prepare(t, fixture)
@@ -359,8 +362,9 @@ func TestRetainedLifecycleEvidence_ClassifiesInvalidLegacyArtifacts(t *testing.T
 	fixture.requireDiagnostic(t, "current-sha", "legacy review artifacts are invalid", false, false)
 }
 
-// A file error is a state error whatever the folders are called: a worktree is
-// named after its branch.
+// A file error is a state error whatever the folders are called. A worktree is
+// named after its branch, so a path can contain words such as "head" and
+// "superseded" that also describe stale evidence.
 func TestRetainedLifecycleEvidence_ClassifiesFileErrors(t *testing.T) {
 	for _, dirHint := range []string{"sm-retained-", "sm-ahead-", "sm-superseded-"} {
 		t.Run(dirHint+"registration", func(t *testing.T) {
@@ -374,6 +378,19 @@ func TestRetainedLifecycleEvidence_ClassifiesFileErrors(t *testing.T) {
 			path := fixture.layout.PRReviewRegistrationPath(17) + ".lock"
 			replaceWithFolder(t, path)
 			fixture.requireDiagnostic(t, "current-sha", "persist observed review evidence: open registration lock: open "+path+": is a directory", false, false)
+		})
+		t.Run(dirHint+"write", func(t *testing.T) {
+			fixture, _ := newRetainedEvidenceFixture(t, dirHint)
+			path := fixture.layout.PRReviewRegistrationPath(17)
+			registration, err := readFileReviewRegistration(path)
+			if err != nil {
+				t.Fatalf("read registration: %v", err)
+			}
+			fixture.session.reviewRegistrationStore = &registrationStoreStub{
+				records:  map[string]reviewRequestRegistration{path: registration},
+				writeErr: &fs.PathError{Op: "rename", Path: path, Err: errors.New("disk full")},
+			}
+			fixture.requireDiagnostic(t, "current-sha", "persist observed review evidence: rename "+path+": disk full", false, false)
 		})
 	}
 }
@@ -431,16 +448,16 @@ func TestRetainedLifecycleEvidence_ClassifiesRegistrationsThatDoNotDecode(t *tes
 	}
 }
 
-// The type decides, not the words: the same text from elsewhere is no evidence
-// of another head.
-func TestRetainedLifecycleEvidence_ForeignErrorWithStaleWordsIsAStateError(t *testing.T) {
+// The type of the error decides, not its text: a store error with the text of a
+// stale head stays a state error.
+func TestRetainedLifecycleEvidence_StoreErrorWithTheTextOfAStaleHeadIsAStateError(t *testing.T) {
 	fixture, _ := newRetainedEvidenceFixture(t, "sm-retained-")
 	fixture.session.reviewRegistrationStore = &registrationStoreStub{readErr: errors.New(headMismatchText)}
 	fixture.requireDiagnostic(t, "current-sha", "read review registration: "+headMismatchText, false, false)
 }
 
-// The code that classifies these errors must ask for their type. Text that is
-// passed on, for example into a diagnostic, is fine.
+// This code must ask for the type of an error. It may use the text only as a
+// value in a diagnostic, or to implement an Error method.
 func TestErrorClassifiers_DoNotReadErrorText(t *testing.T) {
 	for _, site := range []struct{ path, function string }{
 		{path: "orchestrator_gate.go"},
@@ -456,30 +473,26 @@ func TestErrorClassifiers_DoNotReadErrorText(t *testing.T) {
 		checked := 0
 		for _, declaration := range file.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
-			if !ok || (site.function != "" && function.Name.Name != site.function) {
+			if !ok || function.Name.Name == "Error" || (site.function != "" && function.Name.Name != site.function) {
 				continue
 			}
 			checked++
+			diagnosticValues := map[ast.Node]bool{}
 			ast.Inspect(function, func(node ast.Node) bool {
-				call, ok := node.(*ast.CallExpr)
-				if ok && slices.ContainsFunc(call.Args, isErrorText) {
-					t.Errorf("%s passes the text of an error to a function: use errors.Is or errors.As", files.Position(call.Pos()))
+				switch node := node.(type) {
+				case *ast.KeyValueExpr:
+					diagnosticValues[node.Value] = true
+				case *ast.CallExpr:
+					method, ok := node.Fun.(*ast.SelectorExpr)
+					if ok && method.Sel.Name == "Error" && len(node.Args) == 0 && !diagnosticValues[node] {
+						t.Errorf("%s reads the text of an error: use errors.Is or errors.As", files.Position(node.Pos()))
+					}
 				}
 				return true
 			})
 		}
 		if checked == 0 {
-			t.Errorf("%s has no function %s to check", site.path, site.function)
+			t.Errorf("%s has no function %q to check", site.path, site.function)
 		}
 	}
-}
-
-// isErrorText reports whether the expression is a call of an Error method.
-func isErrorText(expression ast.Expr) bool {
-	call, ok := expression.(*ast.CallExpr)
-	if !ok || len(call.Args) != 0 {
-		return false
-	}
-	method, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && method.Sel.Name == "Error"
 }

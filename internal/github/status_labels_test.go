@@ -24,6 +24,8 @@ type labelResult struct {
 	stdout string
 	stderr string
 	fail   bool
+	// missing stands for a gh that is not installed.
+	missing bool
 }
 
 func (r *labelRunner) Run(ctx context.Context, name string, arg ...string) *exec.Cmd {
@@ -33,6 +35,9 @@ func (r *labelRunner) Run(ctx context.Context, name string, arg ...string) *exec
 		return exec.CommandContext(ctx, "echo")
 	}
 	res := r.results[idx]
+	if res.missing {
+		return exec.CommandContext(ctx, "gh-not-installed")
+	}
 	if res.fail {
 		return exec.CommandContext(ctx, "sh", "-c", `printf '%s' "$0" >&2; exit 1`, res.stderr)
 	}
@@ -181,8 +186,8 @@ func TestCLIClient_EnsureLabel_SurfacesOtherFailures(t *testing.T) {
 	}
 }
 
-// gh tells a script about an API error only in its text. These outputs, in the
-// forms that gh prints, decide whether GitHub answered 404.
+// gh tells a script about an API error only in its text. These outputs, most of
+// them in the forms that gh prints, decide whether GitHub answered 404.
 func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
@@ -195,6 +200,7 @@ func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
 		{name: "letter case", output: "gh: not found (http 404)", wantNotFound: true},
 		{name: "after the response body", output: `{"message":"Not Found","status":"404"}gh: Not Found (HTTP 404)`, wantNotFound: true},
 		{name: "with rate limit text", output: "gh: secondary rate limit (HTTP 404)", wantNotFound: true},
+		{name: "with outage text", output: "gh: connection reset by peer (HTTP 404)", wantNotFound: true},
 		{name: "before another status", output: "HTTP 404 from upstream\ngh: Validation Failed (HTTP 422)", wantNotFound: true},
 		{name: "after another status", output: "HTTP 422 from upstream\ngh: Not Found (HTTP 404)", wantNotFound: true},
 		{name: "forbidden", output: "gh: Resource not accessible by integration (HTTP 403)"},
@@ -203,7 +209,7 @@ func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
 		{name: "protocol version", output: "HTTP/2.0 404 Not Found"},
 		{name: "status in the body only", output: `{"message":"Not Found","status":"404"}`},
 		{name: "no status", output: "gh: repository not found"},
-		{name: "missing gh", output: `exec: "gh": executable file not found in $PATH`},
+		{name: "missing gh in the output", output: `exec: "gh": executable file not found in $PATH`},
 		{name: "no output"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,46 +217,84 @@ func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
 			failure := labelResult{fail: true, stderr: tt.output}
 			client := &CLIClient{runner: &labelRunner{results: []labelResult{{stdout: labelRepoView}, failure, failure, failure, failure}}}
 
-			removeErr := client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention")
-			wantErr := "gh api remove issue label: gh api remove issue label: exit status 1"
+			wantFailure := ": exit status 1"
 			if tt.output != "" {
-				wantErr += "\n" + tt.output
+				wantFailure += "\n" + tt.output
 			}
-			if tt.wantNotFound {
-				if removeErr != nil {
-					t.Errorf("RemoveIssueLabel = %v, want success for an absent label", removeErr)
-				}
-			} else if removeErr == nil || removeErr.Error() != wantErr {
-				t.Errorf("RemoveIssueLabel = %v, want %q", removeErr, wantErr)
+			wantRemoveErr, wantPermission, wantPermissionErr := "", "none", ""
+			if !tt.wantNotFound {
+				wantRemoveErr = "gh api remove issue label: gh api remove issue label" + wantFailure
+				wantPermission = ""
+				wantPermissionErr = "gh api collaborator permission: gh api collaborator permission" + wantFailure
 			}
 
-			permission, permissionErr := client.CollaboratorPermission(t.Context(), "alice")
-			if tt.wantNotFound != (permission == "none" && permissionErr == nil) {
-				t.Errorf("CollaboratorPermission = %q, %v, want a missing user: %t", permission, permissionErr, tt.wantNotFound)
+			if got := errorText(client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention")); got != wantRemoveErr {
+				t.Errorf("RemoveIssueLabel error = %q, want %q", got, wantRemoveErr)
+			}
+			permission, err := client.CollaboratorPermission(t.Context(), "alice")
+			if got := errorText(err); permission != wantPermission || got != wantPermissionErr {
+				t.Errorf("CollaboratorPermission = %q, error %q, want %q, error %q", permission, got, wantPermission, wantPermissionErr)
 			}
 		})
 	}
 }
 
-// GitHub's answer stays readable below the other error types, also when the
-// call ended because its context did.
-func TestCommandError_KeepsGitHubAnswerBelowOtherTypes(t *testing.T) {
-	cancelled, cancel := context.WithCancel(t.Context())
-	cancel()
+// errorText returns "" for success.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestCLIClient_MissingGHIsNotAnAbsentLabel(t *testing.T) {
+	client := &CLIClient{runner: &labelRunner{results: []labelResult{{stdout: labelRepoView}, {missing: true}, {missing: true}}}}
+
+	if err := client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention"); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("RemoveIssueLabel = %v, want the missing binary", err)
+	}
+	if err := client.EnsureLabel(t.Context(), ImplementedLabel); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("EnsureLabel = %v, want the missing binary", err)
+	}
+}
+
+// cancellingRunner ends the caller's context while the label is removed. The
+// command still reports what GitHub answered.
+type cancellingRunner struct {
+	labelRunner
+	cancel context.CancelFunc
+	output string
+}
+
+func (r *cancellingRunner) Run(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	if len(r.calls) == 0 {
+		return r.labelRunner.Run(ctx, name, arg...)
+	}
+	r.cancel()
+	return exec.Command("sh", "-c", `printf '%s' "$0" >&2; exit 1`, r.output)
+}
+
+func TestCLIClient_RemoveIssueLabel_ReadsTheAnswerOfACancelledCall(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		ctx    context.Context
-		output string
-		is     func(error) bool
+		output      string
+		wantRemoved bool
 	}{
-		{name: "rate limit", ctx: t.Context(), output: "gh: rate limit (HTTP 404)", is: IsRateLimited},
-		{name: "outage", ctx: t.Context(), output: "gh: connection reset by peer (HTTP 404)", is: IsTransient},
-		{name: "cancelled", ctx: cancelled, output: "gh: Not Found (HTTP 404)", is: func(err error) bool { return errors.Is(err, context.Canceled) }},
+		{output: "gh: Label does not exist (HTTP 404)", wantRemoved: true},
+		{output: "gh: Resource not accessible (HTTP 403)"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			err := commandError(tt.ctx, "gh api", errors.New("exit status 1"), []byte(tt.output))
-			if !tt.is(err) || !isHTTPNotFound(err) || isAlreadyExists(err) {
-				t.Errorf("commandError = %#v, want its own type and GitHub's 404", err)
+		t.Run(tt.output, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client := &CLIClient{runner: &cancellingRunner{
+				labelRunner: labelRunner{results: []labelResult{{stdout: labelRepoView}}}, cancel: cancel, output: tt.output,
+			}}
+
+			err := client.RemoveIssueLabel(ctx, 7, "sandman:needs-attention")
+			if tt.wantRemoved && err != nil {
+				t.Errorf("RemoveIssueLabel = %v, want success for an absent label", err)
+			}
+			if !tt.wantRemoved && !errors.Is(err, context.Canceled) {
+				t.Errorf("RemoveIssueLabel = %v, want context.Canceled", err)
 			}
 		})
 	}
@@ -274,16 +318,15 @@ func TestCLIClient_EnsureLabel_ReadsAlreadyExistsFromGHOutput(t *testing.T) {
 			client := &CLIClient{runner: &labelRunner{results: []labelResult{{fail: true, stderr: tt.output}}}}
 
 			err := client.EnsureLabel(t.Context(), ImplementedLabel)
-			wantErr := "gh label create: gh label create: exit status 1"
-			if tt.output != "" {
-				wantErr += "\n" + tt.output
-			}
-			if tt.wantExists {
-				if err != nil {
-					t.Errorf("EnsureLabel = %v, want success for an existing label", err)
+			wantErr := ""
+			if !tt.wantExists {
+				wantErr = "gh label create: gh label create: exit status 1"
+				if tt.output != "" {
+					wantErr += "\n" + tt.output
 				}
-			} else if err == nil || err.Error() != wantErr {
-				t.Errorf("EnsureLabel = %v, want %q", err, wantErr)
+			}
+			if got := errorText(err); got != wantErr {
+				t.Errorf("EnsureLabel error = %q, want %q", got, wantErr)
 			}
 		})
 	}

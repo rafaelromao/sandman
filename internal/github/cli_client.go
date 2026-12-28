@@ -678,12 +678,13 @@ func commandError(ctx context.Context, errMsg string, err error, out []byte) err
 }
 
 // commandFailure is a failed gh command with the answer that GitHub gave. gh
-// passes that answer to a script only as text, so newCommandFailure reads it
-// once and callers ask with errors.As. The type adds nothing to the message.
+// passes that answer to a script only as text. newCommandFailure is the place
+// that reads the statuses and "already exists" from it; callers ask for them
+// with errors.As. The type adds nothing to the message.
 type commandFailure struct {
 	err error
-	// httpStatuses holds each HTTP status that the output names. gh prints
-	// its own line, such as "gh: Not Found (HTTP 404)", after the response body.
+	// httpStatuses holds each status that the output writes as "HTTP nnn",
+	// which is how gh reports it: "gh: Not Found (HTTP 404)".
 	httpStatuses []int
 	// alreadyExists is set when the output says that something already exists.
 	alreadyExists bool
@@ -707,14 +708,15 @@ func newCommandFailure(err error, out []byte) *commandFailure {
 	return failure
 }
 
-// isHTTPNotFound reports GitHub's own 404. A bare "not found" is not enough: a
-// missing gh binary says that too.
+// isHTTPNotFound reports whether the output of a failed gh command names HTTP
+// 404. A bare "not found" is not enough: a missing gh binary says that too.
 func isHTTPNotFound(err error) bool {
 	var failure *commandFailure
 	return errors.As(err, &failure) && slices.Contains(failure.httpStatuses, http.StatusNotFound)
 }
 
-// isAlreadyExists reports that gh refused to create something that exists.
+// isAlreadyExists reports whether gh refused to create something because it
+// already exists.
 func isAlreadyExists(err error) bool {
 	var failure *commandFailure
 	return errors.As(err, &failure) && failure.alreadyExists
