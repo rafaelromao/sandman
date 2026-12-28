@@ -34,7 +34,7 @@ func TestLifecycleMatrix_CIBeforeApprovalWaitsThenResumesOnApproval(t *testing.T
 	answer.CreatedAt = now.Add(-time.Second)
 	client.comments = append(client.comments, answer)
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
-	if verdict.Action != lifecycleResume || verdict.Evidence["gate"] != gateReadyToMerge || verdict.Evidence["reason"] != "REVIEW_APPROVED" {
+	if verdict.Action != lifecycleResume || verdict.Evidence["gate"] != string(gateReadyToMerge) || verdict.Evidence["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("answered request = %s/%v, want approval merge resume", verdict.status(), verdict.Evidence)
 	}
 }

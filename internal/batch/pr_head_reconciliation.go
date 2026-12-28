@@ -10,8 +10,6 @@ import (
 	"github.com/rafaelromao/sandman/internal/hostgit"
 )
 
-const gatePRHeadChanged = "pull-request-head-changed"
-
 func (s *runSession) livePRHeadForLifecycle(ctx context.Context, workDir, branch string, pr *github.PR, currentHead string, currentHeadErr error) (string, string, error) {
 	if pr == nil {
 		return currentHead, currentHead, nil

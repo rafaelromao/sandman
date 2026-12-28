@@ -703,7 +703,7 @@ func TestMissingCapability_ShortageRerunLeavesTheOrdinaryVerdict(t *testing.T) {
 	}
 
 	log = newLog()
-	if refused := observe(with, log); refused.Action != lifecycleFailure || refused.Evidence["reason"] != ciRerunRefusedReason || reruns != 1 {
+	if refused := observe(with, log); refused.Action != lifecycleFailure || refused.Evidence["reason"] != string(ciRerunRefusedReason) || reruns != 1 {
 		t.Fatalf("with = %+v after %d reruns, want the refused rerun", refused, reruns)
 	}
 	// The refusal is on record. A client that cannot rerun does not read the
@@ -722,7 +722,7 @@ func TestMissingCapability_ShortageRerunLeavesTheOrdinaryVerdict(t *testing.T) {
 	if got := observe(without, newLog(broken)); !reflect.DeepEqual(got, ordinary) {
 		t.Errorf("without, damaged history = %+v, want %+v", got, ordinary)
 	}
-	if got := observe(with, newLog(broken)); got.Evidence["reason"] != ciRecoveryStateUnavailableReason {
+	if got := observe(with, newLog(broken)); got.Evidence["reason"] != string(ciRecoveryStateUnavailableReason) {
 		t.Errorf("with, damaged history = %+v, want it reported", got)
 	}
 

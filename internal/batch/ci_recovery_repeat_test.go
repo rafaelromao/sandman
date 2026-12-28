@@ -71,7 +71,7 @@ func TestCIRerunRecoveryRepeatFailureKeepsWindowAndRerunsAgain(t *testing.T) {
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	second := e.observeAwaitingRowLifecycle(context.Background(), row)
 	state, valid := ciRecoveryFromEvidence(second.Evidence)
-	if second.Action != lifecycleAwait || stringEvidence(second.Evidence, "gate") != ciRecoveryGate || !valid {
+	if second.Action != lifecycleAwait || stringEvidence(second.Evidence, "gate") != string(ciRecoveryGate) || !valid {
 		t.Fatalf("repeat failure left the window: %s/%v", second.status(), second.Evidence)
 	}
 	if len(client.rerunCalls) != 2 || client.rerunCalls[0] != 21 || client.rerunCalls[1] != 31 {

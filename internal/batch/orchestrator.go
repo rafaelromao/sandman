@@ -1913,16 +1913,16 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 // panics so the new condition is added to the ADR and the mapping
 // explicitly, rather than collapsing to an empty string that violates
 // the slice-3 contract "never null, never empty" (#1501 acceptance #3).
-func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx context.Context) string {
+func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx context.Context) reason {
 	switch previousStatus {
 	case "failure":
-		return "agent-failed"
+		return agentFailedRetryReason
 	case "aborted":
 		if abortedByHeartbeat {
-			return "agent-stalled"
+			return agentStalledRetryReason
 		}
 		if parentCtx != nil && parentCtx.Err() != nil {
-			return "kill-timeout"
+			return killTimeoutRetryReason
 		}
 	}
 	panic(fmt.Sprintf("mapRetryReason: unmapped previous_status=%q abortedByHeartbeat=%v; add a vocabulary arm via ADR-0035", previousStatus, abortedByHeartbeat))
@@ -1936,7 +1936,7 @@ func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx co
 // event both tail. issueNumber == 0 denotes a prompt-only run, matching the
 // existing prompt-only convention (issue: 0 in the JSON payload). No-op when
 // the orchestrator has no event log.
-func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttempts int, previousStatus, reason, logPath string, issueNumber int) {
+func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttempts int, previousStatus string, reason reason, logPath string, issueNumber int) {
 	if eventLog == nil {
 		return
 	}
@@ -1949,7 +1949,7 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 			"attempt":         attempt,
 			"max_attempts":    maxAttempts,
 			"previous_status": previousStatus,
-			"reason":          reason,
+			"reason":          string(reason),
 			"branch":          branch,
 			"last_log_lines":  readRetryLogLines(logPath, 3),
 		},

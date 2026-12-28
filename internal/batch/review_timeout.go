@@ -16,15 +16,6 @@ import (
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
 
-const (
-	gateReviewTimeout          = "review-timeout"
-	gateReviewTimeoutError     = "review-timeout-state-error"
-	gateActionableFeedback     = "actionable-feedback"
-	reviewTimeoutReason        = "REVIEW_TIMEOUT"
-	reviewRequestExpiredReason = "REVIEW_REQUEST_EXPIRED"
-	actionableFeedbackReason   = "REVIEW_CHANGES_REQUESTED"
-)
-
 const reviewTimeoutNextAction = "inspect the retained delegated-review request and continue after a new confirmed review trigger or a resolved pull-request gate"
 
 const reviewRequestExpiredNextAction = "check that `sandman review` is running, then continue with `sandman run --continue`"
@@ -535,7 +526,7 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		}
 	}
 	for _, evidence := range requestedChanges {
-		if err := validateFormalEvidence(evidence, "CHANGES_REQUESTED", request.HeadSHA); err != nil || !containsEvidence(formalReviews, evidence) {
+		if err := validateFormalEvidence(evidence, githubChangesRequested, request.HeadSHA); err != nil || !containsEvidence(formalReviews, evidence) {
 			return fmt.Errorf("review classification requested-changes evidence is invalid")
 		}
 	}
@@ -692,7 +683,7 @@ func validateClassificationSources(sources map[string]any, request reviewRequest
 			}
 			if key == "formal_reviews" {
 				state := strings.ToUpper(stringValue(evidence, "state"))
-				if state != "COMMENTED" && state != "APPROVED" && state != "CHANGES_REQUESTED" && state != "DISMISSED" {
+				if state != "COMMENTED" && state != "APPROVED" && state != githubChangesRequested && state != "DISMISSED" {
 					return nil, nil, nil, fmt.Errorf("review classification formal source has invalid state")
 				}
 			}
@@ -733,7 +724,7 @@ func validateLateRequestEvidence(evidence map[string]any, source string, request
 	case "formal_reviews":
 		commitID, validCommitID := evidenceCommitID(evidence)
 		switch strings.ToUpper(stringValue(evidence, "state")) {
-		case "CHANGES_REQUESTED":
+		case githubChangesRequested:
 			return true
 		case "APPROVED":
 			return stringValue(evidence, "head_status") == "current" && validCommitID && strings.EqualFold(commitID, request.HeadSHA)
@@ -852,7 +843,7 @@ func formalEvidenceMatchesSources(sources, approvals, ambiguousApprovals, reques
 	expectedRequestedChanges := make([]map[string]any, 0, len(requestedChanges))
 	for _, evidence := range sources {
 		switch {
-		case strings.EqualFold(stringValue(evidence, "state"), "CHANGES_REQUESTED"):
+		case strings.EqualFold(stringValue(evidence, "state"), githubChangesRequested):
 			expectedRequestedChanges = append(expectedRequestedChanges, evidence)
 		case strings.EqualFold(stringValue(evidence, "state"), "APPROVED") && stringValue(evidence, "head_status") == "current":
 			expectedApprovals = append(expectedApprovals, evidence)
@@ -1062,7 +1053,7 @@ func (h *reviewTimeoutHandoff) payload() map[string]any {
 	return h.payloadFor(gateReviewTimeout, reviewTimeoutReason, reviewTimeoutNextAction)
 }
 
-func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[string]any {
+func (h *reviewTimeoutHandoff) payloadFor(gate gate, reason reason, nextAction string) map[string]any {
 	reviewRequest := map[string]any{
 		"protocol":                  h.Request.Protocol,
 		"repository":                h.Request.Repository,
@@ -1080,7 +1071,7 @@ func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[s
 		"elapsed_seconds":           valueOrZero(h.State.ElapsedSeconds),
 		"state":                     h.State.State,
 		"response_counts":           h.ResponseCounts,
-		"reason":                    reason,
+		"reason":                    string(reason),
 		"wait_reason":               h.State.Reason,
 		"next_action":               nextAction,
 	}
@@ -1088,7 +1079,7 @@ func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[s
 		reviewRequest["classification"] = h.Classification.Raw
 	}
 	return map[string]any{
-		"reason":         reason,
+		"reason":         string(reason),
 		"next_action":    nextAction,
 		"review_request": reviewRequest,
 	}
@@ -1107,7 +1098,7 @@ func (h *reviewTimeoutHandoff) hasActionableFeedback() bool {
 	}
 	currentEvidence := false
 	for _, evidence := range h.Classification.RequestedChanges {
-		if !strings.EqualFold(stringValue(evidence, "state"), "CHANGES_REQUESTED") {
+		if !strings.EqualFold(stringValue(evidence, "state"), githubChangesRequested) {
 			return false
 		}
 		withinRequest := classificationTimestampInWindow(stringValue(evidence, "response_timestamp"), h.Request, h.Classification.WindowEnd)

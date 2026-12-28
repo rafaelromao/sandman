@@ -38,7 +38,7 @@ func TestInformalApprovalLifecycle_AuthorLookupFailureWaitsForGitHub(t *testing.
 
 	client.PermissionErr = nil
 	recovered := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
-	if status := recovered.status(); status != "resume" || recovered.Evidence["gate"] != gateReadyToMerge {
+	if status := recovered.status(); status != "resume" || recovered.Evidence["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("recovered lookup = %s/%v, want the writer's approval to resume merge work", status, recovered.Evidence)
 	}
 }

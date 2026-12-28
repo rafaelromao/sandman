@@ -210,7 +210,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			name:        "late changes requested resumes implementation",
 			publication: lateTopLevelPublication(trigger, lateChangesRequestedBody, head),
 			wantAction:  lifecycleResume,
-			wantReason:  informalFeedbackReason,
+			wantReason:  string(informalFeedbackReason),
 			wantSavedID: "publication-1",
 			wantRefresh: true,
 		},
@@ -251,20 +251,20 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			name:        "non-actionable acknowledgement still expires",
 			publication: lateTopLevelPublication(trigger, "Thanks for the update, I will take a look shortly.", head),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
 			name:        "no response still expires",
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
 			name:        "stale-head response does not resolve",
 			publication: lateTopLevelPublication(trigger, lateChangesRequestedBody, "stale-head"),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
@@ -276,7 +276,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 				return comment
 			}(),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 	}
