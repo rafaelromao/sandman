@@ -1,6 +1,8 @@
 package events
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -12,8 +14,10 @@ import (
 // serialize cache updates with both local and cross-process appends.
 type IncrementalLog struct {
 	*JSONLLogger
-	cache []Event
-	last  unix.Stat_t
+	cache    []Event
+	last     unix.Stat_t
+	digest   []byte
+	complete bool
 }
 
 // NewIncrementalLog keeps Log and LogDurable on the supplied logger.
@@ -38,14 +42,8 @@ func (l *IncrementalLog) Read() ([]Event, error) {
 		if err := unix.Fstat(int(f.Fd()), &info); err != nil {
 			return fmt.Errorf("stat event log: %w", err)
 		}
-		if info.Size != l.last.Size {
-			raw, err := io.ReadAll(io.NewSectionReader(f, l.last.Size, info.Size-l.last.Size))
-			if err != nil {
-				return fmt.Errorf("read event log: %w", err)
-			}
-			next, _ := parseLogLines(string(raw))
-			l.cache = append(l.cache, next...)
-			l.last = info
+		if err := l.refresh(f, info); err != nil {
+			return err
 		}
 		snapshot = l.cache
 		return nil
@@ -54,6 +52,45 @@ func (l *IncrementalLog) Read() ([]Event, error) {
 		return nil, err
 	}
 	return cloneEvents(snapshot), nil
+}
+
+// A larger file might also be a truncate-and-rewrite. Validate the
+// previous prefix before decoding just the tail. Unchanged polls need
+// only metadata, including ctime for rewrites that restore mtime.
+func (l *IncrementalLog) refresh(f *os.File, info unix.Stat_t) error {
+	old := l.last
+	same := info.Dev == old.Dev && info.Ino == old.Ino
+	if same && info.Size == old.Size && info.Mtim == old.Mtim && info.Ctim == old.Ctim {
+		return nil
+	}
+	h := sha256.New()
+	var offset int64
+	var prefix []Event
+	if same && info.Size > old.Size && l.complete {
+		if _, err := io.CopyN(h, io.NewSectionReader(f, 0, old.Size), old.Size); err != nil {
+			return fmt.Errorf("verify event log prefix: %w", err)
+		}
+		if bytes.Equal(h.Sum(nil), l.digest) {
+			offset = old.Size
+			prefix = l.cache
+		} else {
+			h.Reset()
+		}
+	}
+	raw := make([]byte, info.Size-offset)
+	if _, err := f.ReadAt(raw, offset); err != nil {
+		return fmt.Errorf("read event log: %w", err)
+	}
+	next, bad := parseLogLines(string(raw))
+	if err := l.quarantine(bad); err != nil {
+		return err
+	}
+	h.Write(raw)
+	l.digest = h.Sum(nil)
+	l.cache = append(prefix, next...)
+	l.last = info
+	l.complete = len(raw) > 0 && raw[len(raw)-1] == '\n'
+	return nil
 }
 
 // Clone outside the file lock. Cached records are immutable, including
