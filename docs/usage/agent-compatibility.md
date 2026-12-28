@@ -264,7 +264,7 @@ an `EBADENGINE` warning at install time and still installs.
 |---------|------|-------------------------------|-------|
 | worktree | macOS or Linux | The host login (macOS Keychain or `~/.claude/.credentials.json`), or `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` exported in your shell | Worktree runs inherit the host environment |
 | container | macOS or Linux (recommended) | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, exported in the shell that runs Sandman | The container receives the variable by name only; its value never appears on a command line or under `.sandman/`, and `~/.claude/.credentials.json` stays out of the snapshot |
-| container | Linux | `~/.claude/.credentials.json` rides along in the `~/.claude` snapshot and is reconciled with the host around every launch | The snapshot lives under `.sandman/batches/<batch-id>/config/` and is kept with the batch; keep `.sandman/` gitignored |
+| container | Linux | `~/.claude/.credentials.json` rides along in the `~/.claude` snapshot and is reconciled with the host around every launch | The snapshot lives under `.sandman/batches/<batch-id>/config/`, readable by your user only, and is removed when the batch ends. After a crash the next `sandman run`, `sandman clean --stale` or review daemon start removes it. Keep `.sandman/` gitignored |
 | container | macOS | The Keychain never reaches a container. Export the token as above, or pass `ANTHROPIC_API_KEY` with `pass_env` (below) | A passed value is in no process's arguments and in no file under `.sandman/`. The same user and root can read it in the environment of the agent's processes and of the `docker` or `podman` command that starts them |
 
 Subscription sign-ins refresh with single-use refresh tokens: whichever copy

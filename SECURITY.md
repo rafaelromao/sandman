@@ -84,6 +84,16 @@ A fetch also starts Git in a repository that this one borrows objects from (`obj
 
 Sandman's commands still honor the rest of the repository configuration, such as external diff and filter drivers, credential helpers, `core.sshCommand`, `gc.recentObjectsHook` and remote URLs. Each of these can name a program that Git runs. Git commands you run yourself honor all of it, including hooks and an fsmonitor an agent set. Before you run Git in a repository that an untrusted container agent used, check that `.git` is the directory you expect, then check `.git/config`, `.git/hooks/`, `.git/modules/*/config`, `.git/modules/*/hooks/` and each `.git/worktrees/*/config.worktree`.
 
+### Credential snapshots
+
+A container gets copies of your agent config, Git and `gh` configuration (with the `gh` token filled in) and, for an SSH remote, `~/.ssh`. The copies are in `.sandman/batches/<batch-id>/config/`, or `config/` in the Run's folder for a review.
+
+- Only your user can read them on the host: directories are `0700` and files `0600` from the moment they are created. A file that its owner can execute keeps that bit (`0700`), because agents run hook and plugin scripts from their config.
+- The copy of `~/.ssh` leaves out `authorized_keys`, `authorized_keys2`, `environment` and `rc`, which only an SSH server reads. The rest is copied, not just the key of the current remote. Which key, certificate, `known_hosts` or included file a connection needs depends on your SSH configuration, `core.sshCommand` and the other hosts an agent reaches, and signing commits with SSH needs a key that no remote names. Leaving out a file that one of these needs would break the Run.
+- The copies are deleted when the batch or review ends. After a crash, the next `sandman run`, `sandman clean --stale`, `sandman clean --all` or review daemon start deletes them once the process that made them is gone. If the host name has changed since, or the crash was on another host, it takes `sandman clean --stale` or `--all`, which first records the crashed Runs as ended. A copy it cannot prove unused or cannot delete is named in a warning; see [Config snapshot sweep](docs/architecture/disk-layout.md#config-snapshot-sweep).
+- A crash while the review daemon probes whether a usage limit has ended leaves copies in a `sandman-config-*` folder in the system's temporary directory. They are private to your user, but no command deletes them yet.
+- File modes do not separate containers from each other. The repository is mounted at `/workspace`, so an agent can read the snapshots of other batches that are running. Give the agents of one repository only credentials that all of them may use.
+
 The Git guard that Sandman puts first on the agent's `PATH` prevents accidental worktree pruning. It is not a security boundary: an agent can run another Git executable.
 
 ## Attribution

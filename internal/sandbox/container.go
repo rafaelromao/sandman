@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/hostgit"
@@ -414,24 +415,37 @@ const maxCopyDepth = 50
 // so callers can opt large mutable subtrees out of the snapshot. Returns the mount
 // pairs and a cleanup function that removes the `config` subdirectory. The caller
 // owns parentDir; passing a run-owned parent path keeps the snapshot lifecycle
-// tied to that run.
+// tied to that run. The snapshot counts as in use, see ProbeSnapshotOwner, until
+// cleanup has run or the process ends, so the caller must keep cleanup until the
+// last container that mounts the snapshot is gone.
 func ResolveConfigMounts(parentDir string, dirs, files, excludes []string) ([]ConfigMount, func(), error) {
 	if parentDir == "" {
 		return nil, nil, fmt.Errorf("parent dir is required for config snapshot")
 	}
-	if err := os.RemoveAll(filepath.Join(parentDir, "config")); err != nil {
+	if err := removeSnapshotIn(parentDir); err != nil {
 		return nil, nil, fmt.Errorf("clear stale config snapshot: %w", err)
 	}
 	snapshotDir, err := os.MkdirTemp(parentDir, ".config-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create config snapshot dir: %w", err)
 	}
-	publishedDir := filepath.Join(parentDir, "config")
+	// Held before the directory gets its public name, so that nobody ever
+	// finds a snapshot in use without its lock.
+	owner, err := holdSnapshot(snapshotDir)
+	if err != nil {
+		_ = os.RemoveAll(snapshotDir)
+		return nil, nil, fmt.Errorf("claim config snapshot dir: %w", err)
+	}
+	publishedDir := filepath.Join(parentDir, SnapshotDirName)
 	if err := os.Rename(snapshotDir, publishedDir); err != nil {
 		_ = os.RemoveAll(snapshotDir)
+		_ = owner.Close()
 		return nil, nil, fmt.Errorf("publish config snapshot dir: %w", err)
 	}
-	cleanup := func() { _ = os.RemoveAll(publishedDir) }
+	cleanup := sync.OnceFunc(func() {
+		_ = removeSnapshotIn(parentDir)
+		_ = owner.Close()
+	})
 
 	excludeSet := buildExcludeSet(excludes)
 
@@ -539,7 +553,7 @@ func copyResolved(src, dst string, depth int, excludeSet map[string]bool) error 
 }
 
 func copyResolvedDir(src, dst string, depth int, excludeSet map[string]bool) error {
-	if err := os.MkdirAll(dst, 0755); err != nil {
+	if err := os.MkdirAll(dst, snapshotDirMode); err != nil {
 		return err
 	}
 
@@ -569,7 +583,7 @@ func copyResolvedFile(src, dst string) error {
 		}
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), snapshotDirMode); err != nil {
 		return err
 	}
 
@@ -579,16 +593,38 @@ func copyResolvedFile(src, dst string) error {
 	}
 	defer srcFile.Close()
 
-	dstFile, err := os.Create(dst)
+	return writeSnapshotFile(dst, srcFile, srcInfo.Mode())
+}
+
+// snapshotDirMode and snapshotFileMode keep the copied credentials private to
+// the host user, whatever the modes of the originals are.
+const snapshotDirMode os.FileMode = 0700
+
+// snapshotFileMode is 0600, plus the owner's execute bit of a source that has
+// one: agents run hook, skill and plugin scripts straight from their config.
+func snapshotFileMode(src os.FileMode) os.FileMode {
+	return 0600 | src&0100
+}
+
+// writeSnapshotFile writes content to dst, which has its final mode before it
+// holds any of that content.
+func writeSnapshotFile(dst string, content io.Reader, srcMode os.FileMode) error {
+	mode := snapshotFileMode(srcMode)
+	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
-	defer dstFile.Close()
-
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
+	// The mode above does not apply to a file that already exists, and the
+	// umask can take bits from a new one.
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
 		return err
 	}
-	return os.Chmod(dst, srcInfo.Mode().Perm())
+	if _, err := io.Copy(file, content); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // DetectRemoteScheme returns "ssh" or "https" for the origin remote.
