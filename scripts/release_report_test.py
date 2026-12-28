@@ -65,6 +65,26 @@ class ReleaseReportTests(unittest.TestCase):
 
 
 class ReleasePipelineTests(unittest.TestCase):
+    # Include a similarly named package to prove the split is an exact
+    # package match and not a suffix or substring filter.
+    CMD = 'github.com/rafaelromao/sandman/internal/cmd'
+    OTHERS = ['github.com/rafaelromao/sandman/internal/batch',
+              'github.com/rafaelromao/sandman/internal/cmd/fixture',
+              'github.com/rafaelromao/sandman/internal/portal']
+
+    def fake_go(self, root, test_behavior):
+        binary = root / 'go'
+        binary.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json, os, sys\n'
+            'if sys.argv[1] == "list":\n'
+            '    assert sys.argv[1:] == ["list", "-tags", "e2e", "./..."]\n'
+            f'    print(os.environ.get("PACKAGE_LIST", {repr(chr(10).join([self.CMD] + self.OTHERS))}))\n'
+            '    sys.exit(int(os.environ.get("LIST_RC", "0")))\n'
+            + test_behavior
+        )
+        binary.chmod(0o755)
+
     def test_smoke_manifest_requires_a_build_for_each_toolchain_and_agent(self):
         manifest = json.loads(Path(__file__).with_name('release_scenarios.json').read_text())
         for preset in ['Elixir', 'Python', 'Dotnet', 'Go', 'Node', 'Ruby', 'Java', 'Rust', 'Generic']:
@@ -127,9 +147,7 @@ class ReleasePipelineTests(unittest.TestCase):
             root = Path(directory)
             (root / 'scripts').symlink_to(scripts, target_is_directory=True)
             (root / 'regression-artifacts').mkdir()
-            binary = root / 'go'
-            binary.write_text('#!/usr/bin/env python3\nimport json,sys,os\nprint(json.dumps(sys.argv[1:]))\nsys.exit(int(os.environ["FAKE_RC"]))\n')
-            binary.chmod(0o755)
+            self.fake_go(root, 'print(json.dumps(sys.argv[1:]))\nsys.exit(int(os.environ["FAKE_RC"]))\n')
             for tier in ['unit', 'smoke', 'integration', 'scripted', 'scripted-host']:
                 env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
                            RELEASE_TIER=tier, FAKE_RC='7')
@@ -145,13 +163,9 @@ class ReleasePipelineTests(unittest.TestCase):
                     separate = ('scripted', 'scripted-host', 'local-live', 'smoke')
                     expected = {row['test'].split('/')[0] for row in manifest['scenarios'] if row['tier'] in (separate if tier == 'integration' else (tier,))}
                     if tier == 'integration':
-                        generic = '^TestPresetMatrixHarness_GenericBuildsWithEditedDockerfile$'
-                        selector, suffix = selector.rsplit('|', 1)
-                        self.assertEqual(suffix, generic)
-                        self.assertEqual(calls[1], ['test', '-tags', 'e2e', '-json', '-count=1',
-                                                     '-timeout', '90m', './internal/cmd', '-run', generic])
-                        self.assertTrue(any(row['tier'] == 'integration' and row['test'] == generic[1:-1]
-                                            for row in manifest['scenarios']))
+                        common = ['test', '-tags', 'e2e', '-json', '-count=1', '-timeout', '90m']
+                        self.assertEqual(calls[0], common + self.OTHERS + ['-skip', selector])
+                        self.assertEqual(calls[1], common + ['./internal/cmd', '-skip', selector])
                     self.assertEqual(set(selector[2:-2].split('|')), expected)
                 self.assertIn('-count=1', args)
 
@@ -161,15 +175,11 @@ class ReleasePipelineTests(unittest.TestCase):
             root = Path(directory)
             (root / 'scripts').symlink_to(scripts, target_is_directory=True)
             (root / 'regression-artifacts').mkdir()
-            binary = root / 'go'
-            binary.write_text(
-                '#!/usr/bin/env python3\n'
-                'import json, os, sys\n'
-                'phase = "isolated" if "-run" in sys.argv else "parallel"\n'
+            self.fake_go(root,
+                'phase = "isolated" if "./internal/cmd" in sys.argv else "parallel"\n'
                 'print(json.dumps(phase))\n'
                 'sys.exit(int(os.environ[phase]))\n'
             )
-            binary.chmod(0o755)
             for parallel, isolated, expected in [(0, 0, 0), (7, 0, 7), (0, 8, 8), (7, 8, 7)]:
                 with self.subTest(parallel=parallel, isolated=isolated):
                     env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
@@ -181,6 +191,30 @@ class ReleasePipelineTests(unittest.TestCase):
                     self.assertEqual([json.loads(line) for line in
                                       (root / 'regression-artifacts/events.jsonl').read_text().splitlines()],
                                      ['parallel', 'isolated'])
+
+
+    def test_integration_package_discovery_fails_closed(self):
+        scripts = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'scripts').symlink_to(scripts, target_is_directory=True)
+            (root / 'regression-artifacts').mkdir()
+            self.fake_go(root, 'raise AssertionError("go test must not run after invalid discovery")\n')
+            for packages, list_rc, expected in [
+                (self.OTHERS, 7, 7),
+                (self.OTHERS, 0, 2),
+                ([self.CMD], 0, 2),
+                ([self.CMD, self.CMD] + self.OTHERS, 0, 2),
+            ]:
+                with self.subTest(packages=packages, list_rc=list_rc):
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                               RELEASE_TIER='integration', PACKAGE_LIST='\n'.join(packages),
+                               LIST_RC=str(list_rc))
+                    result = subprocess.run(['bash', str(scripts / 'release_tier.sh')], cwd=root,
+                                            env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual((root / 'regression-artifacts/exit-code').read_text().strip(), str(expected))
+                    self.assertNotIn('go test must not run', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
