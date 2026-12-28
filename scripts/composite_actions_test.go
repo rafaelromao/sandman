@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -357,6 +358,124 @@ func TestOpenCodeInstallUsesTheReleasePin(t *testing.T) {
 			}
 			if got := readFileText(t, filepath.Join(dir, "output")); got != tc.output {
 				t.Errorf("step output = %q, want %q", got, tc.output)
+			}
+		})
+	}
+}
+
+// pinnedChromeFindings returns what would let a new Chrome release reach the
+// browser tests without a change in this repository.
+func pinnedChromeFindings(name, source string) []string {
+	if name != "actions/setup-chrome/action.yml" {
+		if strings.Contains(source, "uses: browser-actions/setup-chrome@") {
+			return []string{"install Chrome with ./.github/actions/setup-chrome, which holds the only Chrome version"}
+		}
+		return nil
+	}
+	pins := regexp.MustCompile(`(?m)^ +chrome-version: \d+(\.\d+){3}$`).FindAllString(source, -1)
+	if len(pins) == 0 || len(pins) != strings.Count(source, "uses: browser-actions/setup-chrome@") {
+		return []string{"pin all four parts of chrome-version in every step"}
+	}
+	return nil
+}
+
+func TestBrowserJobsUseOnePinnedChrome(t *testing.T) {
+	callers := make(map[string]int)
+	for _, file := range automationFiles(t) {
+		name, source := automationName(file), readRepositoryFile(t, file)
+		for _, finding := range pinnedChromeFindings(name, source) {
+			t.Errorf("%s: %s", name, finding)
+		}
+		if calls := strings.Count(source, "uses: ./.github/actions/setup-chrome\n"); calls > 0 {
+			callers[name] = calls
+		}
+	}
+	if want := map[string]int{"go.yml": 1, "release-regression-tier.yml": 1}; !maps.Equal(callers, want) {
+		t.Errorf("setup-chrome calls = %v, want %v", callers, want)
+	}
+}
+
+func TestPinnedChromeFindings(t *testing.T) {
+	const action, step = "actions/setup-chrome/action.yml", "      uses: browser-actions/setup-chrome@v2\n"
+	version := func(value string) string { return step + "      with:\n        chrome-version: " + value + "\n" }
+	for _, tc := range []struct{ name, file, source, want string }{
+		{"exact version", action, version("120.0.6099.109"), ""},
+		{"channel", action, version("stable"), "pin all four parts"},
+		{"major version", action, version("120"), "pin all four parts"},
+		{"build without its patch", action, version("120.0.6099"), "pin all four parts"},
+		{"default channel", action, step, "pin all four parts"},
+		{"second step without a version", action, version("120.0.6099.109") + step, "pin all four parts"},
+		{"shared action", "go.yml", "        uses: ./.github/actions/setup-chrome\n", ""},
+		{"direct call", "go.yml", "        uses: browser-actions/setup-chrome@v2\n", "install Chrome with"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(pinnedChromeFindings(tc.file, tc.source), "\n")
+			if (got == "") != (tc.want == "") || !strings.HasPrefix(got, tc.want) {
+				t.Errorf("findings = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetupChromePassesOnTheInstalledBrowser(t *testing.T) {
+	// readRepositoryFile would hide the commit of the pinned action.
+	action := readFileText(t, localActionsDir+"/setup-chrome/action.yml")
+	for _, required := range []string{
+		`(?m)^      id: install\n      uses: browser-actions/setup-chrome@[a-f0-9]{40} # v\d+\.\d+\.\d+$`,
+		`(?m)^        install-dependencies: true$`,
+		`(?m)^  chrome-path:\n.*\n    value: \$\{\{ steps\.install\.outputs\.chrome-path \}\}$`,
+	} {
+		if !regexp.MustCompile(required).MatchString(action) {
+			t.Errorf("setup-chrome does not match %s", required)
+		}
+	}
+}
+
+// nodeVersionFindings returns what would let a Node-run test pass in one job and
+// fail in another. It takes the text of all workflows and actions.
+func nodeVersionFindings(source string) []string {
+	var findings []string
+	versions := make(map[string]bool)
+	matches := regexp.MustCompile(`(?m)^ +node-version: (\d+(?:\.\d+\.\d+)?)$`).FindAllStringSubmatch(source, -1)
+	for _, match := range matches {
+		versions[match[1]] = true
+	}
+	if steps := strings.Count(source, "uses: actions/setup-node@"); len(matches) != steps {
+		findings = append(findings, fmt.Sprintf("%d setup-node steps, but %d name a version", steps, len(matches)))
+	}
+	if len(versions) > 1 {
+		findings = append(findings, fmt.Sprintf("several Node versions: %q", slices.Sorted(maps.Keys(versions))))
+	}
+	return findings
+}
+
+func TestNodeJobsUseOneVersion(t *testing.T) {
+	var source string
+	for _, file := range automationFiles(t) {
+		source += readRepositoryFile(t, file)
+	}
+	for _, finding := range nodeVersionFindings(source) {
+		t.Error(finding)
+	}
+}
+
+func TestNodeVersionFindings(t *testing.T) {
+	const step = "        uses: actions/setup-node@v7\n"
+	version := func(value string) string { return step + "        with:\n          node-version: " + value + "\n" }
+	for _, tc := range []struct {
+		name, source string
+		want         []string
+	}{
+		{"one major version", version("20") + version("20"), nil},
+		{"one exact version", version("20.1.0") + version("20.1.0"), nil},
+		{"two versions", version("20") + version("18"), []string{"several Node versions"}},
+		{"major and exact version", version("20") + version("20.1.0"), []string{"several Node versions"}},
+		{"no version", version("20") + step, []string{"2 setup-node steps, but 1 name"}},
+		{"alias", version("lts/*"), []string{"1 setup-node steps, but 0 name"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nodeVersionFindings(tc.source); !slices.EqualFunc(got, tc.want, strings.HasPrefix) {
+				t.Errorf("findings = %q, want prefixes %q", got, tc.want)
 			}
 		})
 	}
