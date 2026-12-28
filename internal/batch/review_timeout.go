@@ -461,7 +461,11 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		"deadline_unix_seconds": request.DeadlineUnixSeconds,
 	} {
 		if !classificationValueEqual(classificationRequest[key], want) {
-			return fmt.Errorf("review classification request %s does not match retained request", key)
+			mismatch := fmt.Errorf("review classification request %s does not match retained request", key)
+			if key == "head_sha" {
+				return &staleReviewEvidenceError{err: mismatch}
+			}
+			return mismatch
 		}
 	}
 	classificationTriggerID, triggerIDOK := classificationRequest["trigger_id"].(string)
@@ -469,7 +473,7 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		return fmt.Errorf("review classification request trigger_id does not match retained request")
 	}
 	if stringValue(raw, "observed_head_sha") != request.HeadSHA || !strings.EqualFold(strings.TrimSpace(currentHead), request.HeadSHA) {
-		return fmt.Errorf("review classification head does not match the retained request")
+		return staleReviewEvidencef("review classification head does not match the retained request")
 	}
 	requestState := stringValue(raw, "request_state")
 	if requestState != "active" && requestState != "superseded" {
@@ -613,7 +617,7 @@ func classificationWindowEnd(raw map[string]any, request reviewRequestEnvelope) 
 	nextValue, nextPresent := window["next_trigger"]
 	if (!endPresent || endValue == nil) && (!nextPresent || nextValue == nil) {
 		if stringValue(raw, "request_state") != "active" {
-			return "", fmt.Errorf("superseded review classification is missing its next trigger")
+			return "", staleReviewEvidencef("superseded review classification is missing its next trigger")
 		}
 		return "", nil
 	}
@@ -667,7 +671,7 @@ func validateClassificationSources(sources map[string]any, request reviewRequest
 			}
 			headStatus := stringValue(evidence, "head_status")
 			if headStatus != "current" && headStatus != "stale" && headStatus != "unknown" {
-				return nil, nil, nil, fmt.Errorf("review classification source %s has invalid head status", key)
+				return nil, nil, nil, staleReviewEvidencef("review classification source %s has invalid head status", key)
 			}
 			if key == "top_level" && headStatus != "current" {
 				return nil, nil, nil, fmt.Errorf("review classification top-level evidence is not current")
@@ -678,12 +682,12 @@ func validateClassificationSources(sources map[string]any, request reviewRequest
 					return nil, nil, nil, fmt.Errorf("review classification top-level evidence body is invalid")
 				}
 				if strings.HasPrefix(body, request.TriggerPrefix) {
-					return nil, nil, nil, fmt.Errorf("review classification includes a trigger as response evidence")
+					return nil, nil, nil, staleReviewEvidencef("review classification includes a trigger as response evidence")
 				}
 			}
 			if key != "top_level" {
 				if err := validateEvidenceHeadStatus(evidence, request.HeadSHA); err != nil {
-					return nil, nil, nil, fmt.Errorf("review classification source %s has inconsistent head status", key)
+					return nil, nil, nil, staleReviewEvidencef("review classification source %s has inconsistent head status", key)
 				}
 			}
 			if key == "formal_reviews" {

@@ -95,7 +95,7 @@ func (c *CLIClient) RemoveIssueLabel(ctx context.Context, issueNumber int, name 
 	cmd := c.command(callCtx, "gh", "api", "-X", "DELETE",
 		fmt.Sprintf("repos/%s/%s/issues/%d/labels/%s", owner, repo, issueNumber, url.PathEscape(name)))
 	if _, err := c.runCmd(callCtx, cmd, "gh api remove issue label"); err != nil {
-		if isLabelNotFound(err) {
+		if isHTTPNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("gh api remove issue label: %w", err)
@@ -114,7 +114,7 @@ func (c *CLIClient) EnsureLabel(ctx context.Context, label StatusLabel) error {
 	cmd := c.command(callCtx, "gh", "label", "create", label.Name,
 		"--color", label.Color, "--description", label.Description)
 	if _, err := c.runCmd(callCtx, cmd, "gh label create"); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "already exists") {
+		if isAlreadyExists(err) {
 			return nil
 		}
 		return fmt.Errorf("gh label create: %w", err)
@@ -130,13 +130,6 @@ func validateLabelCall(issueNumber int, name string) error {
 		return fmt.Errorf("label name must not be empty")
 	}
 	return nil
-}
-
-// isLabelNotFound reports GitHub's own 404, the only answer that means the
-// label is already absent. A bare "not found" is not enough: a missing gh
-// binary says that too.
-func isLabelNotFound(err error) bool {
-	return strings.Contains(strings.ToLower(err.Error()), "http 404")
 }
 
 // Ensure CLIClient keeps the optional status-label capability the runtime uses.
