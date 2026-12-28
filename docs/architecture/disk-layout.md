@@ -25,7 +25,7 @@ Every persisted Sandman artifact lives under `<repo>/.sandman/` (with two docume
 │   └── <batchID>/
 │       ├── batch.json                  # batch manifest
 │       ├── batch.sock                  # batch control socket
-│       ├── config/                     # container config snapshot (batch-owned)
+│       ├── config/                     # container config snapshot (batch-owned, only while in use)
 │       └── runs/<runID>/
 │           ├── run.json                # row manifest (atomic-rename)
 │           ├── run.log                 # O_APPEND prefixed stdout/stderr
@@ -36,7 +36,7 @@ Every persisted Sandman artifact lives under `<repo>/.sandman/` (with two docume
 │           ├── pending-publication.json # exact redacted review publication outbox
 │           ├── review-snapshot.json    # review provenance: request, head, prior-review flag, reviewer, prompt template (atomic-rename)
 │           ├── review-contract.json    # review report contract diagnostic (atomic-rename)
-│           └── config/                 # per-row container config snapshot
+│           └── config/                 # per-row container config snapshot (review Runs, only while in use)
 ├── reviews/
 │   ├── review-prompt.md                # scaffold (init only)
 │   ├── quality-rules.md                # scaffold (init only)
@@ -153,7 +153,7 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `batches/<batchID>/` | runtime | orchestrator (batch start) | orchestrator, portal, attach client | `sandman archive` / `sandman clean` (retained while any row is needed) | per batch |
 | `batches/<batchID>/batch.json` | runtime, atomic-rename | orchestrator (batch start, status change) | orchestrator, portal | `sandman archive` / `sandman clean` | per batch |
 | `batches/<batchID>/batch.sock` | runtime | daemon on start | attach client, orchestrator | daemon on stop | per batch |
-| `batches/<batchID>/config/` | runtime, container snapshot | `PrepareContainerConfigMounts` | container runtime (bind-mount) | `sandman clean` (retained with batch) | per batch |
+| `batches/<batchID>/config/` | runtime, container snapshot (directories `0700`, files `0600` plus the owner's execute bit) | `PrepareContainerConfigMounts` | container runtime (bind-mount) | the owning process when the batch ends, else the [snapshot sweep](#config-snapshot-sweep) | per batch |
 | `batches/<batchID>/runs/<runID>/` | runtime | orchestrator (per-row execution path) | orchestrator, portal | `sandman archive run` / `sandman clean` (retained after success) | per AgentRun |
 | `batches/<batchID>/runs/<runID>/run.json` | runtime, atomic-rename | orchestrator (run start, status change, finish) | orchestrator, portal, attach client | `sandman archive` / `sandman clean` | per AgentRun |
 | `batches/<batchID>/runs/<runID>/run.log` | runtime, O_APPEND | `AgentRun.Execute` (prefixed stdout/stderr) | `readPortalTextFile`, attach client | never (run log is canonical per-run artefact) | per AgentRun |
@@ -165,7 +165,8 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `batches/<batchID>/runs/<runID>/pending-publication.json` | runtime, atomic-rename | review daemon, before posting (exact redacted body plus publication identity) | review daemon (post, restart rehydrate with remote duplicate check) | review daemon, only after the post is acknowledged; deleting the worktree `decision.md` does not clear it | per unacknowledged review publication |
 | `batches/<batchID>/runs/<runID>/review-snapshot.json` | runtime, atomic-rename | review daemon, at launch (request, reviewed head, prior-review flag, reviewer agent and model, review prompt template path, digest and origin) | review daemon (publication provenance and staleness; contract diagnostic) | `sandman archive` / `sandman clean` (retained with Run) | per delegated review AgentRun |
 | `batches/<batchID>/runs/<runID>/review-contract.json` | runtime, atomic-rename | review daemon, when it copies `decision.md` (verdict, escalation level, contract gaps, reviewer and template identity) | operators diagnosing review quality; never lifecycle or approval state | `sandman archive` / `sandman clean` (retained with Run) | per delegated review decision |
-| `batches/<batchID>/runs/<runID>/config/` | runtime, container snapshot | `PrepareContainerConfigMounts` | container runtime (bind-mount) | `sandman clean` (retained with Run) | per AgentRun |
+| `batches/<batchID>/runs/<runID>/config/` | runtime, container snapshot (same modes) | `PrepareContainerConfigMounts`, for review Runs | container runtime (bind-mount) | the owning process when the Run ends, else the [snapshot sweep](#config-snapshot-sweep) | per AgentRun |
+| `.../config/.sandman-owner.lock` | runtime, advisory lock | `ResolveConfigMounts`, before the snapshot gets its name | snapshot sweep | removed last, with its snapshot | per config snapshot |
 | `reviews/review-prompt.md` | scaffold | `sandman init` | review daemon (materialization + live template render) | repo (manual) | init only |
 | `reviews/quality-rules.md` | scaffold | `sandman init` | review daemon (prompt materialization) | repo (manual) | init only |
 | `reviews/quota-pause.json` | runtime, atomic-rename | review daemon (usage-limit review failure / probe, for OpenCode and Claude Code review agents): `paused_until` is the next probe (trusted provider reset or ten minutes), `provider_reset` the trusted reset itself | review daemon (startup / tick; a restarted daemon probes once before a future `paused_until`), managed review observer | active pause closes on a successful probe; completed intervals are retained | provider-wide quota recovery |
@@ -186,11 +187,40 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `state/<N>.review_request.json.state` | legacy compatibility evidence | existing versioned wait path (legacy only) | runtime diagnostics / versioned wait compatibility | implementor review lifecycle | per confirmed request |
 | `state/<N>.review_request.json.state.snapshot.json` | runtime, atomic-rename | versioned review wait | existing review classifier | implementor review lifecycle | per observation |
 
+## Config snapshot sweep
+
+A config snapshot holds credentials copied from the host, so it lives only as
+long as something uses it. The process that creates one holds an advisory lock
+on `.sandman-owner.lock` in it, and removes the snapshot when the batch or
+review Run ends. If the process dies first, the kernel frees the lock.
+
+`sandman run` and the review daemon sweep at startup, and `sandman clean --stale`
+and `--all` sweep after recovering crashed Runs. The sweep decides for each
+snapshot:
+
+| Snapshot | Removed when |
+|----------|--------------|
+| With an owner file | its lock is free, whatever the Run status is |
+| Without one, from an earlier release | its batch has no live socket and every Run it served is terminal by `events.RunState.IsTerminal` |
+
+Everything else stays. A snapshot in use stays silently. One that the sweep
+cannot prove unused, cannot delete, or finds behind a symbolic link is named in a
+warning, and the sweep goes on with the next one.
+
+The sweep covers `config/` in the batch folders and in their Run folders:
+
+- under `batches/` and `archive/`;
+- in folders that `batches.json` places elsewhere under `.sandman/`. One outside
+  `.sandman/` is named in a warning and left alone.
+
+It does not cover `.sandman/runs/<runID>/config/` from before the per-batch
+layout, `batches/runs/<runID>/`, or the temporary parent described below.
+
 ## Out-of-layout
 
 The following artefacts do **not** live under `<repo>/.sandman/` and are documented here for completeness. They are out-of-layout by design — they are either shared across repos (skills) or out-of-repo tempdirs (config-snapshot fallback).
 
-- **`os.MkdirTemp("", "sandman-config-*")`** — the **config-snapshot parent tempdir**, used by `PrepareContainerConfigMounts` when the caller passes an empty `runDir`. This is an out-of-repo tempdir because the agent's `ConfigDirs` / `ConfigFiles` mount resolution needs a parent to host the resolved snapshot tree when no run-owned parent is available. The directory is removed by the cleanup function returned from `prepareSnapshotParent`.
+- **`os.MkdirTemp("", "sandman-config-*")`** — the **config-snapshot parent tempdir**, used by `PrepareContainerConfigMounts` when the caller passes an empty `runDir`. This is an out-of-repo tempdir because the agent's `ConfigDirs` / `ConfigFiles` mount resolution needs a parent to host the resolved snapshot tree when no run-owned parent is available. The directory is removed by the cleanup function returned from `prepareSnapshotParent`. Review quota probes use it. The snapshot sweep does not cover it, so a crash during a probe leaves the copied credentials there, readable by the host user only; delete the directory by hand.
 - **`os.MkdirTemp(parentDir, ".config-*")`** — the **config-snapshot subdir**, atomically renamed to `<parentDir>/config/` immediately after creation. When `parentDir` is a run-owned path, this lands back under `.sandman/batches/<batchID>/runs/<runID>/config/` and is on-layout; when `parentDir` is the tempdir parent above, this is the out-of-layout half of the same pair.
 - **`~/.agents/skills/sandman/**`** — the **shared Sandman skill tree**, installed by `sandman init` into the user's home directory. This is repo-scoped *content* but not repo-scoped *location*: it is a single installed tree shared across every repo on the host, so it is intentionally out of the per-repo `.sandman/` layout. See `CONTEXT.md` §Sandman Skill.
 - **`~/.claude/skills/sandman` and `~/.claude/skills/sandman-<mode>`** — **symlinks into the shared skill tree** created by skill sync so Claude Code, which discovers skills only under `~/.claude/skills/<name>/`, finds the Sandman skills. Links are replaced atomically (temporary link + rename); a real file or directory at a link path is left untouched.

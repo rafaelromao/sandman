@@ -46,5 +46,12 @@ Before mounting, Sandman will copy each config directory and file to a batch-sco
 
 - The copy-resolve step is batch-scoped: one copy per config path per batch, shared across all AgentRuns in that batch.
 - The snapshot lives under `.sandman/runs/<run-id>/config/` and is cleaned up when the run dir is removed, regardless of success or failure. **Superseded by ADR-0014.** The snapshot lives under `.sandman/batches/<batchID>/runs/<runID>/config/` per ADR-0014; the path cited above was the pre-#1238 location. See ADR-0014 for the move out of `/tmp` and the stale-snapshot sweep added to `sandman run`, `sandman run --continue`, and `sandman clean`.
+
+  > **Later change (annotated 2026-12-27, #3140):** The copy no longer keeps the
+  > modes of the originals. Directories are `0700` and files `0600`, plus the
+  > owner's execute bit. The copy of `~/.ssh` leaves out the files that only an
+  > SSH server reads. The rest of `~/.ssh` stays, because the files a remote
+  > needs cannot be told apart safely; `SECURITY.md` gives the reasons.
+
 - Isolation is strengthened: config files cannot accidentally escape the container or modify host files through symlink traversal.
 - Large config directories should be reviewed: users with multi-GB config trees may want to exclude cache-like subdirectories from `config_dirs`.
