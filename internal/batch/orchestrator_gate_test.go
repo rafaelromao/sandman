@@ -3553,9 +3553,6 @@ func runCleanGateCaseForIssue(t *testing.T, issueState string, pr *github.PR) (A
 
 	sb := &retrySandbox{workDir: filepath.Join(workDir, "worktree")}
 	seedContinuationTask(t, sb.workDir)
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{
@@ -3791,9 +3788,6 @@ func TestRunSingle_PendingDelegatedReviewDoesNotConsumeRetries(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(worktreePath, ".sandman", "task.md"), []byte("# Task\n"), 0o644); err != nil {
 		t.Fatalf("seed task: %v", err)
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	// The agent posts the review trigger mid-session: the factory seeds the

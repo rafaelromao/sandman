@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -164,5 +165,27 @@ func TestRunSession_MarksRetriesInTheLogByDefault(t *testing.T) {
 	}
 	if want := strings.Repeat("--- retry 1/3 ---\n", 2); string(got) != want {
 		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestRunSession_ReadsTheWorktreeHeadByDefault(t *testing.T) {
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	want, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &runSession{}
+
+	if got, err := session.currentGateHeadSnapshot(dir); err != nil || got != strings.TrimSpace(string(want)) {
+		t.Errorf("head = %q, %v, want %s", got, err, want)
+	}
+	if got, err := session.currentGateHeadSnapshot(filepath.Join(dir, "missing")); err == nil {
+		t.Errorf("head of a missing worktree = %q, want an error", got)
+	}
+	// The test binary runs in a repository, which must not answer for a Run
+	// that has no worktree.
+	if got, err := session.currentGateHeadSnapshot(""); err != nil || got != "" {
+		t.Errorf("head without a worktree = %q, %v, want nothing", got, err)
 	}
 }

@@ -240,5 +240,3 @@ func currentBranchHead(workDir string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
-
-var currentBranchHeadFn = currentBranchHead

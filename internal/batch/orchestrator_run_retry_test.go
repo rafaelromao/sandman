@@ -33,9 +33,6 @@ func TestRunSingle_ExternalGateAwaitPrecedesAgentRetry(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 	// The PR remains open with a pending external gate for the whole run.
 	// A failed attempt must yield to the active external operation before
 	// generic retry handling.
@@ -62,7 +59,7 @@ func TestRunSingle_ExternalGateAwaitPrecedesAgentRetry(t *testing.T) {
 		// try to run `git reset --hard` on the retrySandbox (which would
 		// return an error from its execErrors slice and short-circuit the
 		// loop with a failure errResult).
-		WithRunSessionOpts(runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -125,9 +122,6 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -148,6 +142,7 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
 	)
+	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
@@ -195,9 +190,6 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -217,6 +209,7 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -346,9 +339,6 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -368,6 +358,7 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "CONFLICTING", nil
 	}
@@ -432,9 +423,6 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -454,6 +442,7 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
+	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
@@ -693,9 +682,6 @@ func TestRunSingle_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 
 	branch := "42-fix-bug"
 	rtSandbox := &retrySandbox{workDir: filepath.Join(workDir, "worktree")}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 	pr := &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch}
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -713,6 +699,7 @@ func TestRunSingle_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 			{IssueNumber: 42, Status: "failure", Branch: branch},
 		}}),
 	)
+	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -1145,9 +1132,6 @@ func TestRunSingle_ClosedIssueNoPRReturnsSuccess(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
@@ -1166,7 +1150,7 @@ func TestRunSingle_ClosedIssueNoPRReturnsSuccess(t *testing.T) {
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
-		WithRunSessionOpts(runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -1221,9 +1205,6 @@ func TestRunSingle_RetryBannersUseRetriesBudgetAsDenominator(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	// Closed PR + unmerged: every attempt's status flips to
 	// "failure" in the post-attempt check, so the orchestrator
@@ -1248,7 +1229,7 @@ func TestRunSingle_RetryBannersUseRetriesBudgetAsDenominator(t *testing.T) {
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
-		WithRunSessionOpts(runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -1337,9 +1318,6 @@ func TestRunSingle_InitialAttemptOnlyHasNoBanner(t *testing.T) {
 	// writes the run log via execStdout; retrySandbox returns
 	// execErrors and does not write to the log file.
 	rtSandbox := &fakeSandbox{workDir: filepath.Join(workDir, "worktree"), execStdout: "agent output\n"}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 	// Running CI is the actively resolving operation the await below is
 	// pinned to (issue #2743).
 	pr := &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}

@@ -33,9 +33,6 @@ func runIdleGateCase(t *testing.T, mode IssueMode, prevRunID string, pr *github.
 	if mode == ModeContinue {
 		seedContinuationTask(t, sb.workDir)
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{
