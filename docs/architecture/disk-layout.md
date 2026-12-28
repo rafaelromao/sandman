@@ -73,11 +73,11 @@ so Sandman creates them for their owner only:
 | Run folders, `batches/<batchID>/runs/<runID>/` | `0700` |
 | `archive/` and the directories that Sandman creates under it | `0700` |
 
-A mode applies when Sandman creates the file or directory. It does not tighten
-an event log, run log or archive directory that already exists, and it never
-changes modes recursively, so it cannot follow a symlink to change something
-elsewhere. The batch and per-row socket servers still set the folder that holds
-their socket to `0700`.
+A mode applies when Sandman creates the file or directory. An event log, run
+log or archive directory that already exists keeps its mode: Sandman runs no
+`chmod` on them and never changes modes recursively. The batch and per-row
+socket servers still set the folder that holds their socket to `0700`, and
+follow a symlink if that folder is one.
 
 A repository that already has an event log therefore keeps the old mode of that
 file, usually `0644`. To close such a repository to the other users of the host,
@@ -91,11 +91,13 @@ This one change stops them reaching anything below `.sandman/`, including the
 configuration, prompts and worktrees. It does not protect a file outside
 `.sandman/` that a symlink inside it points to.
 
-Other users of the host, members of your group included, can't read the files
-that Sandman now creates. The same applies between your own accounts: logs
-created by a run started with `sudo` belong to root, and your user can no longer
-read them. A run's container is mapped to the user that runs Sandman, so it
-still reads them.
+Other users of the host, members of your group included, can't read the event
+log files, run logs, run folders and archive directories that Sandman now
+creates. Worktrees, the configuration and prompts keep their usual modes, so run
+the same `chmod` in a new repository to close them too. The limit also applies
+between your own accounts: logs created by a run started with `sudo` belong to
+root, and your user can no longer read them. A run's container is mapped to the
+user that runs Sandman, so it still reads them.
 
 ## Per-artifact table
 
