@@ -137,13 +137,50 @@ class ReleasePipelineTests(unittest.TestCase):
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 7, result.stderr)
                 self.assertEqual((root / 'regression-artifacts/exit-code').read_text().strip(), '7')
-                args = json.loads((root / 'regression-artifacts/events.jsonl').read_text())
+                calls = [json.loads(line) for line in (root / 'regression-artifacts/events.jsonl').read_text().splitlines()]
+                self.assertEqual(len(calls), 2 if tier == 'integration' else 1)
+                args = calls[0]
                 if tier != 'unit':
                     selector = args[args.index('-skip' if tier == 'integration' else '-run') + 1]
                     separate = ('scripted', 'scripted-host', 'local-live', 'smoke')
                     expected = {row['test'].split('/')[0] for row in manifest['scenarios'] if row['tier'] in (separate if tier == 'integration' else (tier,))}
+                    if tier == 'integration':
+                        generic = '^TestPresetMatrixHarness_GenericBuildsWithEditedDockerfile$'
+                        selector, suffix = selector.rsplit('|', 1)
+                        self.assertEqual(suffix, generic)
+                        self.assertEqual(calls[1], ['test', '-tags', 'e2e', '-json', '-count=1',
+                                                     '-timeout', '90m', './internal/cmd', '-run', generic])
+                        self.assertTrue(any(row['tier'] == 'integration' and row['test'] == generic[1:-1]
+                                            for row in manifest['scenarios']))
                     self.assertEqual(set(selector[2:-2].split('|')), expected)
                 self.assertIn('-count=1', args)
+
+    def test_isolated_integration_build_preserves_each_phase_exit(self):
+        scripts = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'scripts').symlink_to(scripts, target_is_directory=True)
+            (root / 'regression-artifacts').mkdir()
+            binary = root / 'go'
+            binary.write_text(
+                '#!/usr/bin/env python3\n'
+                'import json, os, sys\n'
+                'phase = "isolated" if "-run" in sys.argv else "parallel"\n'
+                'print(json.dumps(phase))\n'
+                'sys.exit(int(os.environ[phase]))\n'
+            )
+            binary.chmod(0o755)
+            for parallel, isolated, expected in [(0, 0, 0), (7, 0, 7), (0, 8, 8), (7, 8, 7)]:
+                with self.subTest(parallel=parallel, isolated=isolated):
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                               RELEASE_TIER='integration', parallel=str(parallel), isolated=str(isolated))
+                    result = subprocess.run(['bash', str(scripts / 'release_tier.sh')], cwd=root,
+                                            env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual((root / 'regression-artifacts/exit-code').read_text().strip(), str(expected))
+                    self.assertEqual([json.loads(line) for line in
+                                      (root / 'regression-artifacts/events.jsonl').read_text().splitlines()],
+                                     ['parallel', 'isolated'])
 
 
 if __name__ == '__main__':
