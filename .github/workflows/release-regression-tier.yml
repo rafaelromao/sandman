@@ -50,14 +50,11 @@ jobs:
         id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Set up Chromium
         id: chrome
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
-        with:
-          chrome-version: stable
-          install-dependencies: true
+        uses: ./.github/actions/setup-chrome
 
       - name: Set up Podman
         id: podman
