@@ -78,15 +78,13 @@ func firstLines(s string, n int) string {
 }
 
 func TestReadTaskContent_ReadError(t *testing.T) {
-	orig := readFileFn
-	readFileFn = func(string) ([]byte, error) {
-		return nil, os.ErrPermission
-	}
-	t.Cleanup(func() { readFileFn = orig })
-
-	_, _, err := ReadTaskContent("/nonexistent/task.md")
+	// A directory exists but cannot be read as a file.
+	content, exists, err := ReadTaskContent(t.TempDir())
 	if err == nil {
 		t.Fatal("expected error for unreadable path, got nil")
+	}
+	if content != "" || exists {
+		t.Fatalf("content = %q, exists = %t, want neither a Task nor the default one", content, exists)
 	}
 }
 
