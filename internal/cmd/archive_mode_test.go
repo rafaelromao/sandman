@@ -30,7 +30,7 @@ func TestArchiveSubcommandsCreateOwnerOnlyArchiveDirectories(t *testing.T) {
 			if err := session.Prepare(daemon.BatchManifest{BatchId: "dead-1", CreatedAt: created}); err != nil {
 				t.Fatal(err)
 			}
-			batchDir := session.RunDir()
+			batchDir := daemon.BatchDir(filepath.Join(dir, ".sandman"), "dead-1")
 			if err := daemon.WriteRunManifest(batchDir, "dead-1", batchindex.RunManifest{RunID: "dead-1", BatchID: "dead-1", CreatedAt: created}); err != nil {
 				t.Fatal(err)
 			}
