@@ -937,13 +937,13 @@ func TestSecurityWorkflowContract(t *testing.T) {
 		}
 	}
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "make workflow-check"} {
+	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "run: bash scripts/pinned_tools.sh install actionlint shellcheck", "make workflow-check"} {
 		if !strings.Contains(ci, required) {
 			t.Errorf("missing %s", required)
 		}
 	}
 	scan := readRepositoryFile(t, "../.github/workflows/security-check.yml")
-	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "govulncheck@v1.1.4", "gitleaks/v8@v8.24.3", "make security-check", "timeout-minutes: 15"} {
+	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "run: bash scripts/pinned_tools.sh install govulncheck gitleaks", "make security-check", "timeout-minutes: 15"} {
 		if !strings.Contains(scan, required) {
 			t.Errorf("missing %s", required)
 		}

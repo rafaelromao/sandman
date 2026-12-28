@@ -1,0 +1,8 @@
+# The only place of these versions. See "Pinned scanners and validators" in
+# docs/development/testing.md before you change one.
+#
+# The third column is the SHA-256 of the linux.x86_64.tar.xz release archive.
+govulncheck v1.1.4
+gitleaks    v8.24.3
+actionlint  v1.7.7
+shellcheck  v0.10.0 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87

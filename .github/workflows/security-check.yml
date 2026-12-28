@@ -16,9 +16,7 @@ jobs:
         with:
           go-version-file: .go-version
       - name: Install pinned scanners
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-          go install github.com/zricethezav/gitleaks/v8@v8.24.3
+        run: bash scripts/pinned_tools.sh install govulncheck gitleaks
       - name: Security validation
         env:
           # The live scanner tests must run here; a missing scanner is a failure, not a skip.
