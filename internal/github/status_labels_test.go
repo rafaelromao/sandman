@@ -181,6 +181,90 @@ func TestCLIClient_EnsureLabel_SurfacesOtherFailures(t *testing.T) {
 	}
 }
 
+// gh tells a script about an API error only in its text. These outputs, in the
+// forms that gh prints, decide whether GitHub answered 404.
+func TestCLIClient_ReadsNotFoundFromGHOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		output       string
+		wantNotFound bool
+	}{
+		{name: "message and status", output: "gh: Label does not exist (HTTP 404)", wantNotFound: true},
+		{name: "status alone", output: "gh: HTTP 404", wantNotFound: true},
+		{name: "status first", output: "HTTP 404: Not Found (https://api.github.com/repos/owner/sandman)", wantNotFound: true},
+		{name: "letter case", output: "gh: not found (http 404)", wantNotFound: true},
+		{name: "after the response body", output: `{"message":"Not Found","status":"404"}gh: Not Found (HTTP 404)`, wantNotFound: true},
+		{name: "with rate limit text", output: "gh: secondary rate limit (HTTP 404)", wantNotFound: true},
+		{name: "before another status", output: "HTTP 404 from upstream\ngh: Validation Failed (HTTP 422)", wantNotFound: true},
+		{name: "after another status", output: "HTTP 422 from upstream\ngh: Not Found (HTTP 404)", wantNotFound: true},
+		{name: "forbidden", output: "gh: Resource not accessible by integration (HTTP 403)"},
+		{name: "validation", output: "gh: Validation Failed (HTTP 422)"},
+		{name: "server error", output: "gh: Internal Server Error (HTTP 500)"},
+		{name: "protocol version", output: "HTTP/2.0 404 Not Found"},
+		{name: "status in the body only", output: `{"message":"Not Found","status":"404"}`},
+		{name: "no status", output: "gh: repository not found"},
+		{name: "missing gh", output: `exec: "gh": executable file not found in $PATH`},
+		{name: "no output"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// One failed removal and up to three attempts to read a permission.
+			failure := labelResult{fail: true, stderr: tt.output}
+			client := &CLIClient{runner: &labelRunner{results: []labelResult{{stdout: labelRepoView}, failure, failure, failure, failure}}}
+
+			removeErr := client.RemoveIssueLabel(t.Context(), 7, "sandman:needs-attention")
+			wantErr := "gh api remove issue label: gh api remove issue label: exit status 1"
+			if tt.output != "" {
+				wantErr += "\n" + tt.output
+			}
+			if tt.wantNotFound {
+				if removeErr != nil {
+					t.Errorf("RemoveIssueLabel = %v, want success for an absent label", removeErr)
+				}
+			} else if removeErr == nil || removeErr.Error() != wantErr {
+				t.Errorf("RemoveIssueLabel = %v, want %q", removeErr, wantErr)
+			}
+
+			permission, permissionErr := client.CollaboratorPermission(t.Context(), "alice")
+			if tt.wantNotFound != (permission == "none" && permissionErr == nil) {
+				t.Errorf("CollaboratorPermission = %q, %v, want a missing user: %t", permission, permissionErr, tt.wantNotFound)
+			}
+		})
+	}
+}
+
+func TestCLIClient_EnsureLabel_ReadsAlreadyExistsFromGHOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		output     string
+		wantExists bool
+	}{
+		{name: "gh label create", output: `label with name "sandman:implemented" already exists; use ` + "`--force`" + ` to update its color and description`, wantExists: true},
+		{name: "validation details", output: "HTTP 422: Validation Failed (https://api.github.com/repos/owner/sandman/labels)\nLabel.name already exists", wantExists: true},
+		{name: "letter case", output: "Label Already Exists", wantExists: true},
+		{name: "error code only", output: `{"errors":[{"resource":"Label","code":"already_exists","field":"name"}]}`},
+		{name: "other validation", output: "HTTP 422: Validation Failed (https://api.github.com/repos/owner/sandman/labels)"},
+		{name: "not found", output: "HTTP 404: Not Found (https://api.github.com/repos/owner/sandman/labels)"},
+		{name: "no output"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &CLIClient{runner: &labelRunner{results: []labelResult{{fail: true, stderr: tt.output}}}}
+
+			err := client.EnsureLabel(t.Context(), ImplementedLabel)
+			wantErr := "gh label create: gh label create: exit status 1"
+			if tt.output != "" {
+				wantErr += "\n" + tt.output
+			}
+			if tt.wantExists {
+				if err != nil {
+					t.Errorf("EnsureLabel = %v, want success for an existing label", err)
+				}
+			} else if err == nil || err.Error() != wantErr {
+				t.Errorf("EnsureLabel = %v, want %q", err, wantErr)
+			}
+		})
+	}
+}
+
 func TestCLIClient_LabelCallsRejectInvalidInputWithoutCallingGH(t *testing.T) {
 	runner := &labelRunner{}
 	client := &CLIClient{runner: runner}
