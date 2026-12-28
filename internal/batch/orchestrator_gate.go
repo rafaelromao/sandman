@@ -299,14 +299,8 @@ func canonicalReviewHandoff(registration *reviewRequestRegistration, currentHead
 }
 
 func retainedEvidenceIsStale(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "observed head") {
-		return false
-	}
-	return strings.Contains(message, "head") || strings.Contains(message, "superseded") || strings.Contains(message, "includes a trigger") || strings.Contains(message, "state does not match")
+	var stale *staleReviewEvidenceError
+	return errors.As(err, &stale)
 }
 
 func (s *runSession) invalidRetainedReviewDiagnostic(branch string, err error) map[string]any {

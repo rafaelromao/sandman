@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"reflect"
@@ -321,8 +324,7 @@ func TestRetainedLifecycleEvidence_ClassifiesRefusedWrites(t *testing.T) {
 	}{
 		{name: "head changed", liveHead: "newer-sha", wantError: "review registration head changed: pull-request head changed during registration", wantStale: true},
 		{name: "head lookup failed", headErr: errors.New("refresh unavailable"), wantError: "revalidate pull-request head: refresh unavailable", wantStale: true},
-		// Today a word of the foreign message decides.
-		{name: "head lookup failed with other words", headErr: errors.New("no observed head"), wantError: "revalidate pull-request head: no observed head", wantStale: false},
+		{name: "head lookup failed with other words", headErr: errors.New("no observed head"), wantError: "revalidate pull-request head: no observed head", wantStale: true},
 	}
 	for _, writer := range writers {
 		for _, cause := range causes {
@@ -355,41 +357,33 @@ func TestRetainedLifecycleEvidence_ClassifiesInvalidLegacyArtifacts(t *testing.T
 	fixture.requireDiagnostic(t, "current-sha", "legacy review artifacts are invalid", false, false)
 }
 
+// A file error is a state error whatever the folders are called: a worktree is
+// named after its branch.
 func TestRetainedLifecycleEvidence_ClassifiesFileErrors(t *testing.T) {
-	for _, tt := range []struct {
-		dirHint   string
-		wantStale bool
-	}{
-		{dirHint: "sm-retained-"},
-		// Today a word in the name of a parent folder decides.
-		{dirHint: "sm-ahead-", wantStale: true},
-		{dirHint: "sm-superseded-", wantStale: true},
-	} {
-		t.Run(tt.dirHint+"registration", func(t *testing.T) {
-			fixture, _ := newRetainedEvidenceFixture(t, tt.dirHint)
+	for _, dirHint := range []string{"sm-retained-", "sm-ahead-", "sm-superseded-"} {
+		t.Run(dirHint+"registration", func(t *testing.T) {
+			fixture, _ := newRetainedEvidenceFixture(t, dirHint)
 			path := fixture.layout.PRReviewRegistrationPath(17)
 			replaceWithFolder(t, path)
-			fixture.requireDiagnostic(t, "current-sha", "read review registration: read "+path+": is a directory", tt.wantStale, false)
+			fixture.requireDiagnostic(t, "current-sha", "read review registration: read "+path+": is a directory", false, false)
 		})
-		t.Run(tt.dirHint+"lock", func(t *testing.T) {
-			fixture, _ := newRetainedEvidenceFixture(t, tt.dirHint)
+		t.Run(dirHint+"lock", func(t *testing.T) {
+			fixture, _ := newRetainedEvidenceFixture(t, dirHint)
 			path := fixture.layout.PRReviewRegistrationPath(17) + ".lock"
 			replaceWithFolder(t, path)
-			fixture.requireDiagnostic(t, "current-sha", "persist observed review evidence: open registration lock: open "+path+": is a directory", tt.wantStale, false)
+			fixture.requireDiagnostic(t, "current-sha", "persist observed review evidence: open registration lock: open "+path+": is a directory", false, false)
 		})
 	}
 }
 
 func TestRetainedLifecycleEvidence_ClassifiesSidecarsThatCannotBeInspected(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		path      func(paths.Layout) string
-		wantStale bool
+		name string
+		path func(paths.Layout) string
 	}{
 		{name: "request", path: func(l paths.Layout) string { return l.PRReviewRequestPath(17) }},
 		{name: "state", path: func(l paths.Layout) string { return l.PRReviewRequestStatePath(17) }},
-		// Today the name of the file, 17.head_sha, decides.
-		{name: "head", path: func(l paths.Layout) string { return l.PRHeadShaPath(17) }, wantStale: true},
+		{name: "head", path: func(l paths.Layout) string { return l.PRHeadShaPath(17) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture, _ := newRetainedEvidenceFixture(t, "sm-retained-")
@@ -401,7 +395,7 @@ func TestRetainedLifecycleEvidence_ClassifiesSidecarsThatCannotBeInspected(t *te
 			if err := os.Symlink(path, path); err != nil {
 				t.Fatalf("create symlink loop: %v", err)
 			}
-			fixture.requireDiagnostic(t, "current-sha", "inspect legacy review evidence: stat "+path+": too many levels of symbolic links", tt.wantStale, false)
+			fixture.requireDiagnostic(t, "current-sha", "inspect legacy review evidence: stat "+path+": too many levels of symbolic links", false, false)
 		})
 	}
 }
@@ -413,12 +407,10 @@ func TestRetainedLifecycleEvidence_ClassifiesRegistrationsThatDoNotDecode(t *tes
 		path       string
 		value      any
 		wantPrefix string
-		wantStale  bool
 	}{
 		{path: "request.repository", value: 7, wantPrefix: "read review registration: json: "},
-		// Today the name of the field decides.
-		{path: "request.head_sha", value: 7, wantPrefix: "read review registration: json: ", wantStale: true},
-		{path: "state.observed_head_sha", value: 7, wantPrefix: "read review registration: json: ", wantStale: true},
+		{path: "request.head_sha", value: 7, wantPrefix: "read review registration: json: "},
+		{path: "state.observed_head_sha", value: 7, wantPrefix: "read review registration: json: "},
 		{path: "state.evidence.classification", value: []any{}, wantPrefix: invalidClassificationText + "decode review classification: json: "},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
@@ -430,9 +422,46 @@ func TestRetainedLifecycleEvidence_ClassifiesRegistrationsThatDoNotDecode(t *tes
 			if !errors.As(evidence.diagnosticErr, &decodeErr) || !strings.HasPrefix(evidence.diagnosticErr.Error(), tt.wantPrefix) {
 				t.Fatalf("diagnostic = %v, want a decode error that starts with %q", evidence.diagnosticErr, tt.wantPrefix)
 			}
-			if stale := !evidence.stateError; stale != tt.wantStale {
-				t.Errorf("stale = %t, want %t for %v", stale, tt.wantStale, evidence.diagnosticErr)
+			if !evidence.stateError {
+				t.Errorf("%v is stale, want a state error", evidence.diagnosticErr)
 			}
+		})
+	}
+}
+
+// The type decides, not the words: the same text from elsewhere is no evidence
+// of another head.
+func TestRetainedLifecycleEvidence_ForeignErrorWithStaleWordsIsAStateError(t *testing.T) {
+	fixture, _ := newRetainedEvidenceFixture(t, "sm-retained-")
+	fixture.session.reviewRegistrationStore = &registrationStoreStub{readErr: errors.New(headMismatchText)}
+	fixture.requireDiagnostic(t, "current-sha", "read review registration: "+headMismatchText, false, false)
+}
+
+// The code that classifies these errors must ask for their type. Text that is
+// passed on, for example into a diagnostic, is fine.
+func TestErrorClassifiers_DoNotReadErrorText(t *testing.T) {
+	for _, path := range []string{
+		"orchestrator_gate.go",
+		"review_registration.go",
+	} {
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			for _, arg := range call.Args {
+				if text, ok := arg.(*ast.CallExpr); ok && len(text.Args) == 0 {
+					if method, ok := text.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "Error" {
+						t.Errorf("%s passes the text of an error to a function: use errors.Is or errors.As", files.Position(call.Pos()))
+					}
+				}
+			}
+			return true
 		})
 	}
 }
