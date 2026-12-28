@@ -60,7 +60,7 @@ jobs:
 
       - name: Validate change-request title regex
         run: |
-          if ! echo "$TITLE" | grep -Eq '^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+'; then
+          if ! grep -Eq '^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+' <<<"$TITLE"; then
             echo "::error::Change-request title '$TITLE' does not match the Conventional Commits regex documented in AGENTS.md." >&2
             echo "::error::Expected: ^(feat|fix|perf|chore|docs|refactor|test|build|ci|revert|feat!|fix!|perf!)(\([a-z0-9-]+\))?!?: .+" >&2
             exit 1

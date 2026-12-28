@@ -912,6 +912,47 @@ func TestPortalBrowserInventoryMatchesChromiumScenarios(t *testing.T) {
 	}
 }
 
+// Runs the title step of CI as GitHub does: with bash -e, and the title only in
+// the environment.
+func TestTitleCheckAcceptsOnlyConventionalTitles(t *testing.T) {
+	var ci struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readRepositoryFile(t, "../.github/workflows/go.yml")), &ci); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, step := range ci.Jobs["semantic-pull-request"].Steps {
+		script += step.Run
+	}
+	if script == "" {
+		t.Fatal("semantic-pull-request has no title step")
+	}
+	for title, accepted := range map[string]bool{
+		"feat: add a flag":                 true,
+		"fix(batch-run)!: keep the row":    true,
+		"perf!: read once":                 true,
+		"docs: quote \"$HOME\" and `x` \\": true,
+		"":                                 false,
+		"-n":                               false,
+		"add a flag":                       false,
+		"feature: add a flag":              false,
+		"fix(Batch): keep the row":         false,
+		"fix:keep the row":                 false,
+		" fix: keep the row":               false,
+	} {
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Env = append(os.Environ(), "TITLE="+title)
+		if output, err := cmd.CombinedOutput(); (err == nil) != accepted {
+			t.Errorf("title %q: accepted = %t, want %t\n%s", title, err == nil, accepted, output)
+		}
+	}
+}
+
 func TestSecurityWorkflowContract(t *testing.T) {
 	version := strings.TrimSpace(readRepositoryFile(t, "../.go-version"))
 	if !strings.Contains(readRepositoryFile(t, "../go.mod"), "toolchain go"+version) {
