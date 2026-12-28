@@ -1252,10 +1252,12 @@ availability or version acceptance. Diagnose a canary failure as a fixture,
 installation, or CLI compatibility failure; it is not evidence of a hosted
 provider outage.
 
-The regular Linux build also runs two credential-free Podman fixtures:
+The regular Linux build also runs three credential-free Podman fixtures:
 `TestPermissionFakeAgentHomeIsolatedFromHostState` (the real container startup
-path must not snapshot host agent state) and `TestPythonBuildSecretIsTransient`
-(the build secret never persists in the image). Neither makes a provider
+path must not snapshot host agent state), `TestPythonBuildSecretIsTransient`
+(the build secret never persists in the image) and
+`TestContainerReadsOwnerOnlyRunFiles` (a run's container still reads the
+owner-only event log, run log and archived run log). None makes a provider
 request. Diagnostics are included as `container-permissions` in the existing
 Linux build reports; the broader provider suites remain release-only.
 
