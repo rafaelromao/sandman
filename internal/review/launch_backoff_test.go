@@ -236,7 +236,7 @@ func TestDaemon_RetryStateDoesNotDependOnRecordOrder(t *testing.T) {
 			if reversed {
 				records[0], records[1] = records[1], records[0]
 			}
-			d := &Daemon{nextAttempt: map[int]map[string]time.Time{}, launchAttempts: map[int]map[string]int{}}
+			d := &reviewRetries{nextAttempt: map[int]map[string]time.Time{}, launchAttempts: map[int]map[string]int{}}
 			for _, record := range records {
 				record.CommentID = "c1"
 				d.hydrateRetryLocked(backoffPR, record)

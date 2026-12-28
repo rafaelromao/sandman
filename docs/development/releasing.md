@@ -229,12 +229,12 @@ change what goes with it:
 
 | Pin | Where | Also update |
 |-----|-------|-------------|
-| `DefaultMISEVersion` | `scaffolder.go` | `miseChecksums`, from `SHASUMS256.txt` in the mise release (`linux-x64.tar.gz` and `linux-arm64.tar.gz`) |
-| `DefaultRTKVersion` | `scaffolder.go` | `rtkChecksums`, from `checksums.txt` in the RTK release (the two `unknown-linux-musl` archives) |
-| `DefaultPMDVersion` | `scaffolder.go` | `pmdChecksums`: PMD publishes no checksum file, so run `sha256sum` on the release's `-bin.zip` |
+| `DefaultMISEVersion` | `catalog.go` | `miseChecksums`, from `SHASUMS256.txt` in the mise release (`linux-x64.tar.gz` and `linux-arm64.tar.gz`) |
+| `DefaultRTKVersion` | `catalog.go` | `rtkChecksums`, from `checksums.txt` in the RTK release (the two `unknown-linux-musl` archives) |
+| `DefaultPMDVersion` | `catalog.go` | `pmdChecksums`: PMD publishes no checksum file, so run `sha256sum` on the release's `-bin.zip` |
 | `bookwormSlimDigest` | `image_pins.go` | nothing; use the index digest of `debian:bookworm-slim`, not one architecture's |
 | `DefaultUVVersion`, `bundlerReleases` | `image_pins.go` | the minimum Ruby of each Bundler release |
-| Go `latest` in `bundledGoVersionCatalog` | `scaffolder.go` | the entries for its own minor and the previous one, which `lts` resolves to |
+| Go `latest` in `bundledGoVersionCatalog` | `catalog.go` | the entries for its own minor and the previous one, which `lts` resolves to |
 
 `internal/scaffold/scaffolder_test.go` and `internal/cmd/init_test.go` spell out the
 bundled mise and RTK steps on purpose, so update them too. The unit tests fail when
