@@ -1431,7 +1431,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 				evidence["await_reason"] = string(lifecycleGatePending)
 				if deadline, ok := lifecycleCIWaitDeadline(evidence); ok && !now.Before(deadline) {
 					evidence["reason"] = "CI_WAIT_TIMEOUT"
-					evidence["gate"] = gateCIWaitTimeout
+					evidence["gate"] = string(gateCIWaitTimeout)
 					return o.applyContinuityDisposition(
 						continuityRow{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeFailure},
 						lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}, lifecycleVerdict{})
@@ -1501,7 +1501,7 @@ func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) l
 		evidence["next_action"] = "GitHub recovered, but the configured ordinary retry budget is exhausted"
 		return lifecycleVerdict{Action: lifecycleFailure, Evidence: evidence, Kind: lifecycleVerdictOrdinaryRetry}
 	}
-	evidence["gate"] = "agent-failed-retry"
+	evidence["gate"] = string(gateAgentFailedRetry)
 	evidence["reason"] = "agent-failed"
 	evidence["next_action"] = "resume the configured ordinary retry after GitHub recovery"
 	return lifecycleVerdict{Action: lifecycleResume, Evidence: evidence, Kind: lifecycleVerdictOrdinaryRetry}
@@ -1512,7 +1512,7 @@ func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) l
 // override as every other observed action.
 func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifecycleObservationRequest, result AgentRunResult, initial lifecycleVerdict) lifecycleVerdict {
 	verdict := initial
-	if stringEvidence(initial.Evidence, "gate") == ciRecoveryGate {
+	if evidenceGate(initial.Evidence) == ciRecoveryGate {
 		request.CIRecoveryRequired = true
 	}
 	plan := o.lifecyclePollIntervals(verdict.Evidence)
@@ -1559,7 +1559,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 				}
 			} else {
 				evidence := cloneLifecycleExtras(verdict.Evidence)
-				evidence["gate"] = gate
+				evidence["gate"] = string(gate)
 				evidence["reason"] = lifecycleDeadlineReason(gate)
 				evidence["next_action"] = lifecycleDeadlineNextAction(gate)
 				deadlineVerdict := lifecycleVerdict{Action: lifecycleResume, Evidence: evidence}
@@ -1609,7 +1609,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 			verdict = failureForUnhandledObservation(verdict)
 		}
 		if verdict.Action == lifecycleAwait {
-			request.CIRecoveryRequired = stringEvidence(verdict.Evidence, "gate") == ciRecoveryGate
+			request.CIRecoveryRequired = evidenceGate(verdict.Evidence) == ciRecoveryGate
 			if stringEvidence(verdict.Evidence, "reason") != ciRecoveryStateUnavailableReason &&
 				(!ciRecoveryWait || awaitOperationChanged(previousEvidence, verdict.Evidence)) {
 				o.emitAwait(ctx, request.RunID, result, verdict.Evidence)
@@ -1625,7 +1625,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 // loop. An expired review leaves current-head CI that is still within its own
 // deadline untouched. A GitHub recovery wait never passes through here: it
 // retains its operation and original deadline until GitHub recovers.
-func (o *lifecycleObserver) dropExpiredOperationBounds(evidence map[string]any, gate string) {
+func (o *lifecycleObserver) dropExpiredOperationBounds(evidence map[string]any, gate gate) {
 	delete(evidence, "review_request")
 	if gate == gateReviewTimeout && hasUnexpiredCIWait(evidence, o.runtimeNow()) {
 		return
@@ -1685,10 +1685,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	signatureEvidence := verdict.Evidence
 	if verdict.ImplementorWork {
 		signatureEvidence = cloneLifecycleExtras(verdict.Evidence)
-		signatureEvidence["gate"] = gateOwnedWorkRequired
+		signatureEvidence["gate"] = string(gateOwnedWorkRequired)
 	} else if verdict.ciRepairRequired && stringEvidence(verdict.Evidence, "reason") == "CI_FAILURE" {
 		signatureEvidence = cloneLifecycleExtras(verdict.Evidence)
-		signatureEvidence["gate"] = "ci-failure"
+		signatureEvidence["gate"] = string(gateCIFailure)
 		if verdict.ciExecutionID != "" {
 			signatureEvidence["ci_execution_id"] = verdict.ciExecutionID
 		} else {
@@ -1774,7 +1774,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	}
 	if containsSignature(stalled, signature) || (firstIdentity && firstIdentityMatchesHold(stalled, signature)) {
 		row := continuityRow{
-			gate:   stringEvidence(verdict.Evidence, "gate"),
+			gate:   evidenceGate(verdict.Evidence),
 			reason: continuityOutcomeReason(verdict.Evidence, causeStall),
 			cause:  causeStall,
 		}
@@ -1797,7 +1797,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		}
 		return verdict
 	}
-	gate := stringEvidence(verdict.Evidence, "gate")
+	gate := evidenceGate(verdict.Evidence)
 	used := o.resumeCount
 	if gate == gateActionableFeedback {
 		used = o.feedbackAllowance.usedFor(allowanceRound)
@@ -1863,7 +1863,7 @@ func finalOwnedWorkContinuityRow(evidence map[string]any, reviewCommand string) 
 }
 
 func continuityOutcomeReason(evidence map[string]any, cause continuityCause) string {
-	gate := stringEvidence(evidence, "gate")
+	gate := evidenceGate(evidence)
 	reason := stringEvidence(evidence, "reason")
 	ownedFormalChanges := gate == gateOwnedWorkRequired && reason == idleGateReason &&
 		strings.EqualFold(strings.TrimSpace(stringEvidence(evidence, "review_decision")), "CHANGES_REQUESTED")
@@ -1954,7 +1954,7 @@ func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lif
 	evidence["pull_request"] = request["pull_request"]
 	evidence["head_sha"] = request["head_sha"]
 	evidence["reason"] = reviewRequestExpiredReason
-	evidence["external_gate"] = row.gate
+	evidence["external_gate"] = string(row.gate)
 	evidence["next_action"] = reviewRequestExpiredNextAction
 	if _, observed := evidence["review_run_observed"]; !observed {
 		evidence["review_run_observed"] = false
@@ -1976,7 +1976,7 @@ func (o *lifecycleObserver) resumeUnavailable(ctx context.Context, verdict lifec
 	return lifecycleVerdict{
 		Action: lifecycleFailure,
 		Evidence: remediationBudgetFailureEvidence(
-			stringEvidence(verdict.Evidence, "gate"),
+			evidenceGate(verdict.Evidence),
 			verdict.Evidence,
 			nextAction,
 		),

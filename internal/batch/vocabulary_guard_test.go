@@ -3,6 +3,7 @@ package batch
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/constant"
 	"go/importer"
 	"go/parser"
@@ -13,11 +14,24 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // vocabularyFile declares every gate and reason of the package.
 const vocabularyFile = "vocabulary.go"
+
+// A gate or reason is typed inside the package and a plain string in a payload.
+// A typed value in a map[string]any encodes to the same JSON, but .(string),
+// events.PayloadString and a comparison with a string no longer see it, so a
+// Run could take the wrong recovery path with no error. Tests are checked too:
+// payload["gate"] == gateReadyToMerge is never true.
+func TestCentralizedVocabulary_TypedValuesNeverBecomeInterfaces(t *testing.T) {
+	t.Parallel()
+	if found := interfaceLeaks(batchSource(t)); len(found) > 0 {
+		t.Errorf("a gate or reason becomes an interface value; convert it with string(...) first:\n%s", strings.Join(found, "\n"))
+	}
+}
 
 // Every line of the planted package that a guard must report names that guard
 // in a comment. A guard that reports any other line fails too.
@@ -67,6 +81,7 @@ type checkedSource struct {
 	fset  *token.FileSet
 	files []*ast.File
 	info  *types.Info
+	scope *types.Scope
 }
 
 // checkSource type-checks the files as one package. Dependencies are read from
@@ -85,14 +100,47 @@ func checkSource(paths []string) (checkedSource, error) {
 		source.files = append(source.files, file)
 	}
 	config := types.Config{Importer: importer.ForCompiler(source.fset, "source", nil)}
-	_, err := config.Check(batchPackagePath, source.fset, source.files, source.info)
-	return source, err
+	checked, err := config.Check(batchPackagePath, source.fset, source.files, source.info)
+	if err != nil {
+		return source, err
+	}
+	source.scope = checked.Scope()
+	return source, nil
 }
 
 func (s checkedSource) report(node ast.Node) string {
 	position := s.fset.Position(node.Pos())
 	expr, _ := node.(ast.Expr)
 	return fmt.Sprintf("%s:%d: %s", filepath.Base(position.Filename), position.Line, types.ExprString(expr))
+}
+
+// loadBatchSource type-checks this package once, with its tests and the ones
+// behind the e2e tag. The external test package is left out: it cannot name an
+// unexported type.
+var loadBatchSource = sync.OnceValues(func() (checkedSource, error) {
+	context := build.Default
+	context.BuildTags = append(slices.Clone(context.BuildTags), "e2e")
+	batch, err := context.ImportDir(".", 0)
+	if err != nil {
+		return checkedSource{}, err
+	}
+	return checkSource(slices.Concat(batch.GoFiles, batch.TestGoFiles))
+})
+
+// batchSource returns this package. It fails without the types, because a guard
+// that looks for a renamed type would find nothing.
+func batchSource(t *testing.T) checkedSource {
+	t.Helper()
+	source, err := loadBatchSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"gate", "reason"} {
+		if source.scope.Lookup(name) == nil {
+			t.Fatalf("the package declares no type %s", name)
+		}
+	}
+	return source
 }
 
 // isGateOrReason reports whether t is the gate or reason type, or holds one as

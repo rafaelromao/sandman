@@ -142,7 +142,7 @@ func TestLifecycleObservation_InconclusiveFailureGuards(t *testing.T) {
 		{
 			name: "unreadable history cannot rule out a retained replacement", active: true, log: unreadableEventLog{},
 			check: func(t *testing.T, verdict lifecycleVerdict) {
-				if verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["gate"] != gateGitHubUnavailable {
+				if verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 					t.Fatalf("verdict = %s/%v, want a fail-closed GitHub wait", verdict.status(), verdict.Evidence)
 				}
 			},
@@ -396,7 +396,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			log := &spyEventLog{events: []events.Event{
 				{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 				{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
-					"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
+					"await": true, "await_reason": string(gateGitHubUnavailable), "gate": string(gateGitHubUnavailable),
 					"reason": githubUnavailableReason, "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
 					githubRecoveryKey: map[string]any{
 						"protocol":                    githubRecoveryProtocol,
@@ -426,7 +426,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			}
 
 			early := observe(started.Add(10*time.Minute - time.Second))
-			if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
+			if early.Action != lifecycleAwait || early.Evidence["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
 			}
 			if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {

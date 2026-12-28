@@ -344,7 +344,7 @@ func TestWaitingContract_CancelledRemediationDoesNotResume(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := &runSession{deps: runDeps{github: resolveGitHubRoles(&fakeGitHubClient{})}}
-	_, resume, err := s.resumePromptFromGate(ctx, &fakeSandbox{workDir: root}, "branch", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{"gate": gateReadyToMerge, "pull_request": 17, "head_sha": "head"}})
+	_, resume, err := s.resumePromptFromGate(ctx, &fakeSandbox{workDir: root}, "branch", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{"gate": string(gateReadyToMerge), "pull_request": 17, "head_sha": "head"}})
 	if err != nil {
 		t.Fatalf("resumePromptFromGate: %v", err)
 	}
@@ -974,7 +974,7 @@ func TestWaitingContract_ObservationErrorKeepsOnlyEstablishedDeadline(t *testing
 			verdict := s.observeLifecycleWithHostPathsForTest(context.Background(), root, gateTestBranch, "", "row", true)
 			status, extras := verdict.status(), verdict.Evidence
 			// Issue #2938: either way the Run waits for GitHub to recover.
-			if status != "await" || extras["gate"] != gateGitHubUnavailable {
+			if status != "await" || extras["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("established=%v observation=%q %v, want the GitHub recovery wait", established, status, extras)
 			}
 			if established {

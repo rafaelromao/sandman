@@ -213,7 +213,7 @@ func (d *rowDriver) drive(ctx context.Context, run RunSpec, state *rowDriverStat
 	}
 	acceptQuotaReady := func() error {
 		state.cursor.quotaAllowance = state.cursor.quotaAllowance.startProbe(d.clock.Now())
-		extras := map[string]any{"gate": "usage-limit", "reason": "quota-probe-ready", "next_action": "recheck provider availability and continue through configured ordinary retries when polling is consumed"}
+		extras := map[string]any{"gate": string(continuityGateQuota), "reason": "quota-probe-ready", "next_action": "recheck provider availability and continue through configured ordinary retries when polling is consumed"}
 		for key, value := range state.cursor.quotaAllowance.quotaReadyEvidence() {
 			extras[key] = value
 		}

@@ -199,7 +199,7 @@ func (s *runSession) execute(ctx context.Context) (AgentRunResult, bool) {
 					s.quotaAllowance = s.quotaAllowance.startProbe(s.runtimeNow()).withProviderReset(result.UsageLimitResetAt)
 					result.UsageLimitDeadline = s.quotaAllowance.deadlineEstimate()
 					extras := map[string]any{
-						"await_reason":                     "usage-limit",
+						"await_reason":                     string(continuityGateQuota),
 						"usage_limit_poll_seconds":         int(usageLimitPollInterval / time.Second),
 						"usage_limit_retry_window_seconds": int(usageLimitRetryWindow / time.Second),
 					}

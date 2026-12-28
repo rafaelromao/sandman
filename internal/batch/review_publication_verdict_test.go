@@ -17,7 +17,7 @@ func TestReviewPublicationVerdict_DaemonChangesRequestedIsFeedback(t *testing.T)
 	pr.StatusCheckRollup = "success"
 	observedLifecycle17 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := observedLifecycle17.status(), observedLifecycle17.Evidence, observedLifecycle17.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("daemon changes requested = %s/%v, want actionable feedback", status, extras)
 	}
 }
@@ -30,7 +30,7 @@ func TestReviewPublicationVerdict_UnknownDaemonVerdictIsNeverFeedback(t *testing
 	pr.StatusCheckRollup = "success"
 	observedLifecycle29 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := observedLifecycle29.status(), observedLifecycle29.Evidence, observedLifecycle29.handled()
-	if handled && status == "resume" && extras["gate"] == gateActionableFeedback {
+	if handled && status == "resume" && extras["gate"] == string(gateActionableFeedback) {
 		t.Fatalf("unknown daemon verdict = %s/%v, must not relaunch for feedback", status, extras)
 	}
 }
@@ -389,7 +389,7 @@ func TestReviewPublicationVerdict_ContradictedDaemonApprovalIsRequestedChanges(t
 					pr.StatusCheckRollup = checks
 					observed := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 					status, extras, handled := observed.status(), observed.Evidence, observed.handled()
-					if !handled || status != "resume" || extras["gate"] != gateActionableFeedback || extras["reason"] != informalFeedbackReason {
+					if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != informalFeedbackReason {
 						t.Fatalf("contradicted daemon approval = %s/%v, want a feedback relaunch", status, extras)
 					}
 					request, _ := extras["review_request"].(map[string]any)
@@ -434,7 +434,7 @@ func TestReviewPublicationVerdict_UnknownVerdictBesideSeverityFindingWaits(t *te
 				pr.StatusCheckRollup = "success"
 				observed := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 				status, extras, handled := observed.status(), observed.Evidence, observed.handled()
-				if handled && status == "resume" && (extras["reason"] == "REVIEW_APPROVED" || extras["gate"] == gateActionableFeedback) {
+				if handled && status == "resume" && (extras["reason"] == "REVIEW_APPROVED" || extras["gate"] == string(gateActionableFeedback)) {
 					t.Fatalf("unknown daemon verdict = %s/%v, want neither merge work nor a feedback relaunch", status, extras)
 				}
 			})

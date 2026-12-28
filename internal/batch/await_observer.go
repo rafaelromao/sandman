@@ -278,7 +278,7 @@ func awaitDeadlineSignature(extras map[string]any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	data, err := json.Marshal(map[string]any{"gate": gate, "deadline_unix_seconds": deadline.Unix()})
+	data, err := json.Marshal(map[string]any{"gate": string(gate), "deadline_unix_seconds": deadline.Unix()})
 	return string(data), err == nil
 }
 

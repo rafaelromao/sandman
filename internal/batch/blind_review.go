@@ -157,7 +157,7 @@ func blindReviewEvidenceFromComments(comments []github.PRComment, pullRequest in
 			present: true,
 			outcome: retainedReviewApproval,
 			payload: map[string]any{
-				"gate":         gateReadyToMerge,
+				"gate":         string(gateReadyToMerge),
 				"await":        true,
 				"reason":       "REVIEW_APPROVED",
 				"next_action":  "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate",
@@ -172,7 +172,7 @@ func blindReviewEvidenceFromComments(comments []github.PRComment, pullRequest in
 			present:    true,
 			actionable: true,
 			payload: map[string]any{
-				"gate":         gateActionableFeedback,
+				"gate":         string(gateActionableFeedback),
 				"await":        true,
 				"reason":       actionableFeedbackReason,
 				"next_action":  actionableFeedbackNextAction,

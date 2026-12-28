@@ -812,7 +812,7 @@ func seedFailedRun(log *spyEventLog, runID, reason string) {
 	for i := 1; i <= 3; i++ {
 		event := events.Event{Type: "run.retry", RunID: runID, Issue: 42, Timestamp: at.Add(time.Duration(i) * time.Minute), Payload: map[string]any{"reason": "agent-failed", "previous_status": "failure"}}
 		if reason == "REMEDIATION_BUDGET_EXHAUSTED" {
-			event = events.Event{Type: "run.resumed", RunID: runID, Issue: 42, Timestamp: event.Timestamp, Payload: map[string]any{"reason": "feedback", "gate": gateActionableFeedback}}
+			event = events.Event{Type: "run.resumed", RunID: runID, Issue: 42, Timestamp: event.Timestamp, Payload: map[string]any{"reason": "feedback", "gate": string(gateActionableFeedback)}}
 		}
 		_ = log.Log(event)
 	}
@@ -861,7 +861,7 @@ func (o continuityOutcome) count(eventType string) int {
 
 func (o continuityOutcome) waitedForGitHubRecovery() bool {
 	for _, event := range o.current() {
-		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
+		if event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) {
 			return true
 		}
 	}
@@ -1476,7 +1476,7 @@ func continuityScenarios(t *testing.T) []continuityScenario {
 				postContinuityInformalFeedback, postContinuityInformalFeedback,
 				postContinuityInformalFeedback, postContinuityInformalFeedback,
 			},
-			want: "failed:REMEDIATION_BUDGET_EXHAUSTED", wantGate: gateActionableFeedback, wantLaunches: 4,
+			want: "failed:REMEDIATION_BUDGET_EXHAUSTED", wantGate: string(gateActionableFeedback), wantLaunches: 4,
 		},
 		// Productive multi-round review (rc2 kept going): four rounds of formal
 		// CHANGES_REQUESTED, each addressed with a new head and a new request.
@@ -1698,7 +1698,7 @@ func TestAFKContinuityContract_RealIncidentsMergeOrWait(t *testing.T) {
 					}
 				}
 				if finished == nil ||
-					finished.Payload["external_gate"] != gateReviewTimeout ||
+					finished.Payload["external_gate"] != string(gateReviewTimeout) ||
 					finished.Payload["pull_request"] != continuityPR ||
 					finished.Payload["head_sha"] != "head-1" ||
 					finished.Payload["review_run_observed"] != sc.wantReviewRunObserved ||
@@ -1723,7 +1723,7 @@ func TestAFKContinuityContract_RealIncidentsMergeOrWait(t *testing.T) {
 			if sc.githubWait {
 				waited := false
 				for _, event := range outcome.current() {
-					waited = waited || event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable
+					waited = waited || event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable)
 				}
 				if !waited {
 					t.Fatalf("the Run never waited for GitHub to recover\nevents: %s", continuityEventSummary(outcome.events))
@@ -1903,7 +1903,7 @@ func TestAFKContinuityContract_FailedAuthorLookupWaitsForGitHub(t *testing.T) {
 	}
 	waited := false
 	for _, event := range outcome.current() {
-		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable && event.Payload["lookup_error"] == reviewAuthorLookupError {
+		if event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) && event.Payload["lookup_error"] == reviewAuthorLookupError {
 			waited = true
 		}
 	}
@@ -2093,7 +2093,7 @@ func TestAFKContinuityContract_GitHubRecoveryPreservesOrdinaryRetryBudget(t *tes
 			}
 			waits := 0
 			for _, event := range outcome.current() {
-				if event.Type != "run.await" || event.Payload["await_reason"] != gateGitHubUnavailable {
+				if event.Type != "run.await" || event.Payload["await_reason"] != string(gateGitHubUnavailable) {
 					continue
 				}
 				waits++
@@ -2224,7 +2224,7 @@ func TestAFKContinuityContract_InconclusiveCIWithRunningCIWaitsOnCI(t *testing.T
 				// wait after every GitHub wait counts: the Run leaves GitHub
 				// recovery for the running CI.
 				switch event.Payload["gate"] {
-				case gateGitHubUnavailable:
+				case string(gateGitHubUnavailable):
 					githubWaits++
 					ciWaits = 0
 				case string(lifecycleGatePending):
@@ -2301,7 +2301,7 @@ func TestAFKContinuityContract_AdmissionOutagePreservesSelectedRetryBudget(t *te
 	events := outcome.current()
 	retainedAdmissionHandoff := false
 	for index, event := range events {
-		if event.Type != "run.await" || event.Payload["await_reason"] != gateGitHubUnavailable {
+		if event.Type != "run.await" || event.Payload["await_reason"] != string(gateGitHubUnavailable) {
 			continue
 		}
 		state, ok := ordinaryRetryFromEvidence(event.Payload)
@@ -2420,7 +2420,7 @@ func TestAFKContinuityContract_RestartedAdmissionOutagePreservesRetryBudget(t *t
 		if event.Type == "run.capacity_queued" && events.PayloadFlag(event.Payload, "ready_continuation") {
 			requeued = event
 		}
-		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
+		if event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) {
 			outageAwait = event
 		}
 	}
@@ -2517,7 +2517,7 @@ func TestAFKContinuityContract_QuotaPausedAdmissionOutagePreservesRetryBudget(t 
 			g.lookupErr = errors.New("gh pr list: exit status 1 during quota-paused admission")
 			g.mu.Unlock()
 		}
-		if event.RunID == runID && event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
+		if event.RunID == runID && event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) {
 			cancel()
 		}
 	}}
@@ -2553,7 +2553,7 @@ func TestAFKContinuityContract_QuotaPausedAdmissionOutagePreservesRetryBudget(t 
 	for {
 		found := false
 		for _, event := range log.snapshot() {
-			if event.RunID == runID && event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
+			if event.RunID == runID && event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) {
 				found = true
 				break
 			}
@@ -2585,7 +2585,7 @@ func TestAFKContinuityContract_QuotaPausedAdmissionOutagePreservesRetryBudget(t 
 		if event.Type == "run.capacity_queued" && event.Payload["reason"] == "usage-limit-paused" {
 			paused = event
 		}
-		if event.Type == "run.await" && event.Payload["await_reason"] == gateGitHubUnavailable {
+		if event.Type == "run.await" && event.Payload["await_reason"] == string(gateGitHubUnavailable) {
 			outage = event
 		}
 	}
@@ -2715,7 +2715,7 @@ func TestAFKContinuityContract_StalledConfirmedCIRerunResumesAfterRuntimeRecover
 	}
 	client.eventLog = log
 	stalled := e.observeAwaitingRowLifecycle(t.Context(), row)
-	if stalled.Action != lifecycleAwait || stringEvidence(stalled.Evidence, "gate") != ciRecoveryGate {
+	if stalled.Action != lifecycleAwait || stringEvidence(stalled.Evidence, "gate") != string(ciRecoveryGate) {
 		t.Fatalf("confirmed rerun stall = %s/%v, want qualified CI recovery wait", stalled.status(), stalled.Evidence)
 	}
 	if err := e.persistObservedAwait(context.Background(), row, stalled.Evidence); err != nil {
@@ -2811,7 +2811,7 @@ func TestAFKContinuityContract_LifecycleFailureReasonsAreClassified(t *testing.T
 }
 
 func TestAFKContinuityContract_DeadlineReasonProducersAreClassified(t *testing.T) {
-	for _, gate := range []string{gateReviewTimeout, gateCIWaitTimeout} {
+	for _, gate := range []gate{gateReviewTimeout, gateCIWaitTimeout} {
 		reason := lifecycleDeadlineReason(gate)
 		if _, ok := lifecycleFailureReasons[reason]; !ok {
 			t.Errorf("deadline reason producer for gate %q returned unclassified reason %q", gate, reason)

@@ -98,7 +98,7 @@ func ciRecoveryFixture(t *testing.T, now time.Time, client *ciRecoveryFakeClient
 		WorkflowCheckNames: prerequisite["workflow_check_names"].([]string),
 	}
 	await := map[string]any{
-		"await": true, "await_reason": ciRecoveryGate, "gate": ciRecoveryGate,
+		"await": true, "await_reason": string(ciRecoveryGate), "gate": string(ciRecoveryGate),
 		"reason": "CI_FAILURE", "branch": "42-work", "batch_id": "batch",
 		"base_branch": "main", "pull_request": 17, "head_sha": "head",
 		ciRecoveryKey: recovery.payload(), ciRerunActionKey: action.payload(),
@@ -246,7 +246,7 @@ func TestCIRerunRecoveryQualificationUsesOnlyConfirmedPredecessorReceipts(t *tes
 	wait := observer.Observe(t.Context(), lifecycleObservationRequest{
 		Branch: "42-work", RunID: "current-run", HostPathsReady: true, AttemptStatus: "success",
 	})
-	if wait.Action != lifecycleAwait || stringEvidence(wait.Evidence, "gate") != ciRecoveryGate {
+	if wait.Action != lifecycleAwait || stringEvidence(wait.Evidence, "gate") != string(ciRecoveryGate) {
 		t.Fatalf("matching predecessor receipt = %s/%v, want a CI recovery wait at entry", wait.status(), wait.Evidence)
 	}
 	state, ok := ciRecoveryFromEvidence(wait.Evidence)
@@ -317,7 +317,7 @@ func TestCIRerunRecoveryStaysQuietUntilItsScheduledAttempt(t *testing.T) {
 	log := &spyEventLog{}
 	e, row := ciRecoveryFixture(t, now, client, log, status)
 	verdict := e.observeAwaitingRowLifecycle(context.Background(), row)
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != ciRecoveryGate {
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != string(ciRecoveryGate) {
 		t.Fatalf("verdict = %s/%v, want the retained CI recovery wait", verdict.status(), verdict.Evidence)
 	}
 	if client.issueCalls != 0 || client.findCalls != 0 || client.jobCalls != 0 || len(client.rerunCalls) != 0 || len(status.requested) != 0 {
@@ -550,7 +550,7 @@ func TestCIRerunRecoveryReturnsToLifecycleWhenRerunTurnsGreen(t *testing.T) {
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	pr.StatusCheckRollup = "success"
 	second := e.observeAwaitingRowLifecycle(context.Background(), row)
-	if stringEvidence(second.Evidence, "gate") == ciRecoveryGate || stringEvidence(second.Evidence, "reason") == "CI_FAILURE" {
+	if stringEvidence(second.Evidence, "gate") == string(ciRecoveryGate) || stringEvidence(second.Evidence, "reason") == "CI_FAILURE" {
 		t.Fatalf("green rerun did not return to normal lifecycle: %s/%v", second.status(), second.Evidence)
 	}
 	if len(client.rerunCalls) != 1 {
@@ -594,7 +594,7 @@ func TestCIRerunRecoveryDoesNotAuthorizeRerunForDifferentFailureOrHead(t *testin
 			e, row := ciRecoveryFixture(t, now, client, log, status)
 			makeCIRRecoveryDue(t, log, now)
 			verdict := e.observeAwaitingRowLifecycle(context.Background(), row)
-			if verdict.Action == lifecycleAwait && stringEvidence(verdict.Evidence, "gate") == ciRecoveryGate {
+			if verdict.Action == lifecycleAwait && stringEvidence(verdict.Evidence, "gate") == string(ciRecoveryGate) {
 				t.Fatalf("unrelated evidence stayed in CI recovery: %s/%v", verdict.status(), verdict.Evidence)
 			}
 			if len(client.rerunCalls) != 0 {

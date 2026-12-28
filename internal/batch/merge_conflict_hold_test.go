@@ -101,7 +101,7 @@ func TestMergeConflictHold_FirstRequestAfterAStallWithoutOneWaits(t *testing.T) 
 // The relaxed match belongs to merge-conflict holds only: review gates still
 // relaunch when a request appears after a stall without one.
 func TestMergeConflictHold_EquivalenceStaysConfined(t *testing.T) {
-	for _, gate := range []string{gateActionableFeedback, gateBlindReviewRequired} {
+	for _, gate := range []string{string(gateActionableFeedback), string(gateBlindReviewRequired)} {
 		t.Run(gate, func(t *testing.T) {
 			without := map[string]any{"gate": gate, "reason": informalFeedbackReason, "head_sha": "head-1"}
 			with := cloneLifecycleExtras(without)
@@ -286,7 +286,7 @@ func observeLogged(t *testing.T, s *runSession, log *spyEventLog, observations .
 		switch verdict.Action {
 		case lifecycleResume:
 			s.recordResume(verdict.Evidence, false)
-			s.emitResume(t.Context(), "run", "b", stringEvidence(verdict.Evidence, "gate"), verdict.Evidence)
+			s.emitResume(t.Context(), "run", "b", evidenceGate(verdict.Evidence), verdict.Evidence)
 		case lifecycleAwait:
 			s.emitAwait(t.Context(), "run", AgentRunResult{Branch: "b"}, verdict.Evidence)
 		}
@@ -589,7 +589,7 @@ func TestMergeConflictHold_KnownRequestTakesPriority(t *testing.T) {
 		}
 	})
 	t.Run("feedback identified T1 before request-less CI repairs", func(t *testing.T) {
-		feedback := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+		feedback := map[string]any{"gate": string(gateActionableFeedback), "reason": informalFeedbackReason, "head_sha": "head-1",
 			"review_request": map[string]any{"trigger_id": "T1", "responses": []any{map[string]any{"id": "R1"}}}}
 		ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
 		setup := func(t *testing.T) *runSession {
@@ -706,7 +706,7 @@ func TestMergeConflictHold_CarriedEntryKeepsItsFirstBinding(t *testing.T) {
 // observation, so a replacement request never claims relaunches spent before
 // it appeared, while the returning known request gets no extra allowance.
 func TestMergeConflictHold_ReplacementDoesNotClaimEarlierRelaunches(t *testing.T) {
-	feedback := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+	feedback := map[string]any{"gate": string(gateActionableFeedback), "reason": informalFeedbackReason, "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": "T1", "responses": []any{map[string]any{"id": "R1"}}}}
 	ci := triggerEvidence("ci-failure", "CI_FAILURE", "")
 	t1, t2 := mergeConflictEvidence("T1", "R1"), mergeConflictEvidence("T2", "R2")

@@ -27,7 +27,7 @@ func hostRewritten(body string) string {
 func TestBlindReviewEvidenceAcceptsHostSuffixedApproval(t *testing.T) {
 	body := hostRewritten(reviewpub.BlindBody("## Decision\nAPPROVED", "head"))
 	got := blindReviewEvidenceFromComments([]github.PRComment{{ID: "host", Body: body}}, 17, "head")
-	if got.outcome != retainedReviewApproval || got.payload["gate"] != gateReadyToMerge {
+	if got.outcome != retainedReviewApproval || got.payload["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("host-suffixed current-head approval must authorize merge work: %+v", got)
 	}
 }

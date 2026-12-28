@@ -15,7 +15,6 @@ import (
 const (
 	ciRecoveryKey                    = "ci_recovery"
 	ciRecoveryProtocol               = "ci-recovery/v1"
-	ciRecoveryGate                   = "ci-recovery"
 	ciRecoveryExhaustedReason        = "CI_RECOVERY_EXHAUSTED"
 	ciRecoveryStateUnavailableReason = "CI_RECOVERY_STATE_UNAVAILABLE"
 	ciRecoveryInterval               = 10 * time.Minute
@@ -202,7 +201,7 @@ func (o *lifecycleObserver) ciRecoveryWindow(runID string) (ciRecoveryState, map
 	}
 	run := states[runID]
 	if !run.IsAwaiting() || run.IsCapacityQueued() || run.AwaitEvent == nil ||
-		stringEvidence(run.AwaitEvent.Payload, "gate") != ciRecoveryGate {
+		evidenceGate(run.AwaitEvent.Payload) != ciRecoveryGate {
 		return ciRecoveryState{}, nil, false, false
 	}
 	base := cloneLifecycleExtras(run.AwaitEvent.Payload)
@@ -296,8 +295,8 @@ func ciRecoveryAwait(base map[string]any, branch string, recovery ciRecoveryStat
 	if evidence == nil {
 		evidence = map[string]any{}
 	}
-	evidence["gate"] = ciRecoveryGate
-	evidence["await_reason"] = ciRecoveryGate
+	evidence["gate"] = string(ciRecoveryGate)
+	evidence["await_reason"] = string(ciRecoveryGate)
 	evidence["reason"] = "CI_FAILURE"
 	evidence["branch"] = branch
 	evidence["pull_request"] = recovery.PullRequest
@@ -315,7 +314,7 @@ func ciRecoveryAwait(base map[string]any, branch string, recovery ciRecoveryStat
 func (o *lifecycleObserver) ciRecoveryFailure(recovery ciRecoveryState) lifecycleVerdict {
 	evidence := map[string]any{
 		"reason":         ciRecoveryExhaustedReason,
-		"external_gate":  ciRecoveryGate,
+		"external_gate":  string(ciRecoveryGate),
 		"next_action":    "inspect the diagnosed current-head CI failure and continue with `sandman run --continue`",
 		"pull_request":   recovery.PullRequest,
 		"head_sha":       recovery.HeadSHA,
@@ -331,7 +330,7 @@ func (o *lifecycleObserver) ciRecoveryFailure(recovery ciRecoveryState) lifecycl
 
 func (o *lifecycleObserver) ciRecoveryUnavailable(branch string) lifecycleVerdict {
 	evidence := map[string]any{
-		"gate": ciRecoveryGate, "await_reason": ciRecoveryGate, "branch": branch,
+		"gate": string(ciRecoveryGate), "await_reason": string(ciRecoveryGate), "branch": branch,
 		"reason":            ciRecoveryStateUnavailableReason,
 		"observation_error": "CI recovery history could not be safely rehydrated",
 	}
@@ -384,7 +383,7 @@ func confirmedCIRerunReceipt(log events.EventLog, runID string, issue int, branc
 				}
 				lastAttempt = max(lastAttempt, action.ObservedAttempt-1)
 			}
-			if current == runID && event.Type == events.TypeRunAwait && stringEvidence(event.Payload, "gate") == ciRecoveryGate {
+			if current == runID && event.Type == events.TypeRunAwait && evidenceGate(event.Payload) == ciRecoveryGate {
 				state, valid := ciRecoveryFromEvidence(event.Payload)
 				if !valid || state.Receipt.confirmsRecoveryFor(prerequisite) {
 					// This Run has already spent its window for the target.
@@ -458,7 +457,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 		LastWorkflowAttempt: lastAttempt,
 	}
 	wait := lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{
-		"gate": ciRecoveryGate, "await_reason": ciRecoveryGate, "reason": "CI_FAILURE",
+		"gate": string(ciRecoveryGate), "await_reason": string(ciRecoveryGate), "reason": "CI_FAILURE",
 		"branch": branch, "pull_request": recovery.PullRequest, "head_sha": recovery.HeadSHA,
 		ciRecoveryKey: recovery.payload(), ciRerunActionKey: action.payload(),
 		ciRecoveryPrerequisiteKey: cloneLifecycleExtras(prerequisite),
@@ -472,7 +471,7 @@ func (o *lifecycleObserver) beginCIRerunRecovery(branch, runID string, evidence 
 }
 
 func (o *lifecycleObserver) beginCIRerunRecoveryIfQualified(branch, runID string, verdict lifecycleVerdict, row continuityRow) (lifecycleVerdict, bool) {
-	if !verdict.ciRepairRequired || row.gate != "ci-failure" || row.reason != "CI_FAILURE" ||
+	if !verdict.ciRepairRequired || row.gate != gateCIFailure || row.reason != "CI_FAILURE" ||
 		(row.cause != causeStall && row.cause != causeExhausted) {
 		return lifecycleVerdict{}, false
 	}

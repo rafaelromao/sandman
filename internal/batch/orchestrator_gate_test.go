@@ -572,7 +572,7 @@ func TestExternalGate_RequestScopedApprovalResumesAfterReview(t *testing.T) {
 	if resumedEvt == nil {
 		t.Fatalf("run.resumed event not found: %v", logs)
 	}
-	if got := resumedEvt.Payload["gate"]; got != gateReadyToMerge {
+	if got := resumedEvt.Payload["gate"]; got != string(gateReadyToMerge) {
 		t.Fatalf("resumed gate = %v, want live ready-to-merge", got)
 	}
 	if got := resumedEvt.Payload["reason"]; got != "approval" {
@@ -935,7 +935,7 @@ func TestRunSingle_StaleReviewRequestKeepsCIWaitAndRecordsDiagnosticQuietly(t *t
 		t.Fatalf("await payload lacks current-head CI evidence: %#v", awaitEvt.Payload)
 	}
 	diagnostic, ok := awaitEvt.Payload["review_diagnostic"].(map[string]any)
-	if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != gateReviewTimeoutError ||
+	if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != string(gateReviewTimeoutError) ||
 		diagnostic["error"] != "review registration head does not match the current pull request" {
 		t.Fatalf("run.await review_diagnostic = %#v, want the unchanged stale-head diagnostic", awaitEvt.Payload["review_diagnostic"])
 	}
@@ -1139,7 +1139,7 @@ func TestExternalGate_RetainedRecordDiagnosticDoesNotChangeLiveGate(t *testing.T
 		t.Fatalf("diagnostic await carries blocker: %#v", extras)
 	}
 	diagnostic, ok := extras["review_diagnostic"].(map[string]any)
-	if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != gateReviewTimeoutError || diagnostic["error"] == "" {
+	if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != string(gateReviewTimeoutError) || diagnostic["error"] == "" {
 		t.Fatalf("retained review diagnostic = %#v, want concrete invalid-record error", extras["review_diagnostic"])
 	}
 }
@@ -1176,7 +1176,7 @@ func TestExternalGate_ExpiredReviewWaitsForActiveCI(t *testing.T) {
 		t.Fatalf("expired review request remained active operation evidence: %#v", extras["review_request"])
 	}
 	expired, ok := extras["expired_operation_diagnostic"].(map[string]any)
-	if !ok || expired["gate"] != gateReviewTimeout {
+	if !ok || expired["gate"] != string(gateReviewTimeout) {
 		t.Fatalf("expired operation diagnostic = %#v, want review-timeout evidence kept separately", extras["expired_operation_diagnostic"])
 	}
 	if _, ok := expired["evidence"].(map[string]any); !ok {
@@ -1413,7 +1413,7 @@ func TestExternalGate_LiveFailedStatePrecedesActionableEvidence(t *testing.T) {
 		t.Fatal("late formal requested changes did not preserve continuation mode")
 	}
 	resumedEvt := findEvent(logs, "run.resumed")
-	if resumedEvt == nil || resumedEvt.Payload["gate"] != gateActionableFeedback {
+	if resumedEvt == nil || resumedEvt.Payload["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("resumed event = %#v, want actionable-feedback gate", resumedEvt)
 	}
 	if got := resumedEvt.Payload["reason"]; got != "feedback" {
@@ -1469,7 +1469,7 @@ func TestExternalGate_RespondedFormalChangesRequestedIsActionable(t *testing.T) 
 	}
 	observedLifecycle1353 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1353.status(), observedLifecycle1353.Evidence, observedLifecycle1353.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("responded formal requested changes = (%q, %#v, %t), want resume/actionable-feedback", status, extras, handled)
 	}
 }
@@ -1504,7 +1504,7 @@ func TestExternalGate_CanonicalRegistrationPreservesMatchingFormalFeedback(t *te
 	}
 	observedLifecycle1387 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1387.status(), observedLifecycle1387.Evidence, observedLifecycle1387.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("canonical matching formal feedback = (%q, %#v, %t), want resume/actionable-feedback", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -1531,7 +1531,7 @@ func TestExternalGate_CanonicalRegistrationPreservesMatchingInformalFeedback(t *
 	}
 	observedLifecycle1413 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1413.status(), observedLifecycle1413.Evidence, observedLifecycle1413.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("canonical matching informal feedback = (%q, %#v, %t), want resume/actionable-feedback", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -1557,7 +1557,7 @@ func TestExternalGate_CanonicalRegistrationResumesCurrentHeadApproval(t *testing
 	}
 	observedLifecycle1438 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1438.status(), observedLifecycle1438.Evidence, observedLifecycle1438.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("canonical current-head approval = (%q, %#v, %t), want resume/ready-to-merge", status, extras, handled)
 	}
 	if extras["reason"] != "REVIEW_APPROVED" {
@@ -1582,7 +1582,7 @@ func TestExternalGate_CanonicalTopLevelApprovalResumesCurrentHead(t *testing.T) 
 	}
 	observedLifecycle1462 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-top-level-approval", "current-sha")
 	status, extras, handled := observedLifecycle1462.status(), observedLifecycle1462.Evidence, observedLifecycle1462.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("canonical top-level approval = (%q, %#v, %t), want resume/ready-to-merge", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -1608,7 +1608,7 @@ func TestExternalGate_CanonicalApprovalForOlderHeadDoesNotResume(t *testing.T) {
 	}
 	observedLifecycle1487 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-stale-approval", "new-head")
 	status, extras, handled := observedLifecycle1487.status(), observedLifecycle1487.Evidence, observedLifecycle1487.handled()
-	if !handled || status != "resume" || extras["gate"] != gateOwnedWorkRequired {
+	if !handled || status != "resume" || extras["gate"] != string(gateOwnedWorkRequired) {
 		t.Fatalf("older-head approval = (%q, %#v, %t), want owned-work recovery without merge approval", status, extras, handled)
 	}
 }
@@ -1686,7 +1686,7 @@ func TestExternalGate_CanonicalRegistrationRejectsDifferentTriggerEvidence(t *te
 	if extras["reason"] != reviewRequestExpiredReason {
 		t.Fatalf("different-trigger reason = %v, want request expiry rather than feedback", extras["reason"])
 	}
-	if extras["external_gate"] != gateReviewTimeout {
+	if extras["external_gate"] != string(gateReviewTimeout) {
 		t.Fatalf("different-trigger evidence authorized feedback/merge: %#v", extras)
 	}
 	diagnostic, ok := extras["review_diagnostic"].(map[string]any)
@@ -1723,7 +1723,7 @@ func TestExternalGate_CanonicalRegistrationRejectsEvidenceAfterTrustedDeadline(t
 	if extras["reason"] != reviewRequestExpiredReason {
 		t.Fatalf("post-deadline reason = %v, want request expiry rather than feedback", extras["reason"])
 	}
-	if extras["external_gate"] != gateReviewTimeout {
+	if extras["external_gate"] != string(gateReviewTimeout) {
 		t.Fatalf("post-deadline evidence authorized feedback: %#v", extras)
 	}
 }
@@ -1760,7 +1760,7 @@ func TestExternalGate_CanonicalRegistrationTreatsMissingSidecarsAsPendingDiagnos
 	if !ok || diagnostic["status"] != "valid" {
 		t.Fatalf("missing-sidecar diagnostics = %#v, want canonical valid diagnostic", extras["review_diagnostic"])
 	}
-	if diagnostic["reason"] == gateReviewTimeoutError {
+	if diagnostic["reason"] == string(gateReviewTimeoutError) {
 		t.Fatalf("missing sidecars became a state error: %#v", diagnostic)
 	}
 }
@@ -1813,7 +1813,7 @@ func TestExternalGate_RespondedInformalFeedbackIsActionable(t *testing.T) {
 	}
 	observedLifecycle1687 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1687.status(), observedLifecycle1687.Evidence, observedLifecycle1687.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) {
 		t.Fatalf("responded informal feedback = (%q, %#v, %t), want resume/actionable-feedback", status, extras, handled)
 	}
 	if got, _ := extras["reason"].(string); got != "REVIEW_INFORMAL_FEEDBACK" {
@@ -1855,7 +1855,7 @@ func TestExternalGate_PendingWithConcreteInformalFeedbackIsActionable(t *testing
 	if !handled || status != "resume" {
 		t.Fatalf("pending gate with concrete informal feedback = (%q, %#v, %t), want resume", status, extras, handled)
 	}
-	if got, _ := extras["gate"].(string); got != gateActionableFeedback {
+	if got, _ := extras["gate"].(string); got != string(gateActionableFeedback) {
 		t.Fatalf("gate = %q, want actionable-feedback", got)
 	}
 	if got, _ := extras["reason"].(string); got != "REVIEW_INFORMAL_FEEDBACK" {
@@ -2099,7 +2099,7 @@ func TestExternalGate_RespondedCurrentHeadApprovalResumesReadyToMerge(t *testing
 	}
 	observedLifecycle1965 := session.observeLifecycleAtHeadForTest(context.Background(), workDir, gateTestBranch, "", "run-test", "current-sha")
 	status, extras, handled := observedLifecycle1965.status(), observedLifecycle1965.Evidence, observedLifecycle1965.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("responded current-head approval = (%q, %#v, %t), want resume ready-to-merge", status, extras, handled)
 	}
 }
@@ -2651,7 +2651,7 @@ func TestExternalGate_ReviewTimeoutRetainsResponseCounters(t *testing.T) {
 		t.Fatalf("expired operation diagnostic = %#v", awaitEvt.Payload["expired_operation_diagnostic"])
 	}
 	request, ok := expiredOperation["evidence"].(map[string]any)
-	if !ok || expiredOperation["gate"] != gateReviewTimeout {
+	if !ok || expiredOperation["gate"] != string(gateReviewTimeout) {
 		t.Fatalf("expired review evidence = %#v, want diagnostic-only review request", expiredOperation)
 	}
 	counts, ok := request["response_counts"].(map[string]any)
@@ -3187,7 +3187,7 @@ func TestExternalGate_LateCurrentHeadApprovalResumesMergeWorkBeforeEnding(t *tes
 		t.Fatalf("run.retry events = %d, want 0", countEventsByType(logs, "run.retry"))
 	}
 	resumedEvt := findEvent(logs, "run.resumed")
-	if resumedEvt == nil || resumedEvt.Payload["gate"] != gateReadyToMerge {
+	if resumedEvt == nil || resumedEvt.Payload["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("resumed event = %#v, want %q gate", resumedEvt, gateReadyToMerge)
 	}
 	requireExhaustedFinish(t, logs, gateReadyToMerge)
@@ -3272,7 +3272,7 @@ func TestExternalGate_LateStaleApprovalFailsWithoutActiveRequest(t *testing.T) {
 			if extras["reason"] == nil {
 				t.Fatalf("late stale approval has no structured failure reason: %#v", extras)
 			}
-			if extras["gate"] == gateReadyToMerge || extras["gate"] == gateActionableFeedback {
+			if extras["gate"] == string(gateReadyToMerge) || extras["gate"] == string(gateActionableFeedback) {
 				t.Fatalf("stale approval authorized merge/feedback: %#v", extras)
 			}
 		})
@@ -3454,7 +3454,7 @@ func TestExternalGate_LateApprovalLookupFailureCannotFallThroughToAggregateAppro
 	if !handled || status != "await" {
 		t.Fatalf("lookup failure result = (%q, %#v, %t), want a GitHub recovery wait", status, extras, handled)
 	}
-	if extras["gate"] != gateGitHubUnavailable || extras["reason"] != githubUnavailableReason {
+	if extras["gate"] != string(gateGitHubUnavailable) || extras["reason"] != githubUnavailableReason {
 		t.Fatalf("lookup failure = %#v, want the github-unavailable wait", extras)
 	}
 }
@@ -4262,7 +4262,7 @@ func TestHandleExternalGateRoutesUnvalidatedHeadsToReconciliationOrFailure(t *te
 			},
 			prHead:     "current-sha",
 			wantStatus: "resume",
-			wantGate:   gatePRHeadChanged,
+			wantGate:   string(gatePRHeadChanged),
 			wantReason: "PR_HEAD_RECONCILE_REQUIRED",
 		},
 		{
@@ -4454,7 +4454,7 @@ func TestCheckPRExternalGateHeadFreshnessPreservesPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got != tt.want {
+			if string(got) != tt.want {
 				t.Fatalf("gate = %q, want %q", got, tt.want)
 			}
 		})
@@ -4483,7 +4483,7 @@ func TestHandleExternalGateHeadLookupFailureProducesReconciliationResume(t *test
 	if !handled || status != "resume" {
 		t.Fatalf("fallback gate = (%q, %#v, %t), want actionable resume", status, extras, handled)
 	}
-	if got := extras["gate"]; got != gatePRHeadChanged || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
+	if got := extras["gate"]; got != string(gatePRHeadChanged) || extras["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
 		t.Fatalf("fallback gate = (%v, %v), want head reconciliation", got, extras["reason"])
 	}
 }

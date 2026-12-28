@@ -41,7 +41,7 @@ func (g *batchRowDriverGates) capacityDisposition() (rowObservationOutcome, erro
 	wait := lifecycleVerdict{
 		Action: lifecycleAwait,
 		Evidence: map[string]any{
-			"gate":        row.gate,
+			"gate":        string(row.gate),
 			"reason":      "capacity-wait",
 			"await":       true,
 			"next_action": "resume when batch execution capacity is available",
@@ -51,7 +51,7 @@ func (g *batchRowDriverGates) capacityDisposition() (rowObservationOutcome, erro
 		Action: lifecycleFailure,
 		Evidence: map[string]any{
 			"reason":        "CAPACITY_WAIT",
-			"external_gate": row.gate,
+			"external_gate": string(row.gate),
 			"next_action":   "resume the run when batch execution capacity is available",
 		},
 	}
@@ -96,7 +96,7 @@ func (g *batchRowDriverGates) RecordQuotaPaused(run RunSpec, cursor Continuation
 		return nil
 	}
 	extras := map[string]any{
-		"gate": "usage-limit", "reason": "usage-limit-paused",
+		"gate": string(continuityGateQuota), "reason": "usage-limit-paused",
 		"next_action": "resume after provider usage limit resets; Sandman did not start another run while suspended",
 	}
 	extras = g.retainSelectedOrdinaryRetry(run, extras, nil)

@@ -39,7 +39,7 @@ func stalledFeedbackExtrasFor(t *testing.T, body, trigger string, responseIDs ..
 		})
 	}
 	extras := map[string]any{
-		"gate": gateActionableFeedback, "reason": informalFeedbackReason,
+		"gate": string(gateActionableFeedback), "reason": informalFeedbackReason,
 		"pull_request": 17, "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": trigger, "informal_feedback": feedback},
 	}
@@ -72,7 +72,7 @@ func TestReviewFeedbackStalled_UnchangedInformalRelaunchEndsTheRun(t *testing.T)
 			t.Errorf("terminal evidence carries the wait marker %q: %v", marker, verdict.Evidence)
 		}
 	}
-	if verdict.Evidence["external_gate"] != gateActionableFeedback {
+	if verdict.Evidence["external_gate"] != string(gateActionableFeedback) {
 		t.Errorf("external_gate = %v, want %s", verdict.Evidence["external_gate"], gateActionableFeedback)
 	}
 	if verdict.Evidence["pull_request"] != 17 && verdict.Evidence["pull_request"] != float64(17) {
@@ -215,7 +215,7 @@ func TestReviewFeedbackStalled_FinishRecordsFeedbackAndNextAction(t *testing.T) 
 	if result.Status != "failure" || finished == nil {
 		t.Fatalf("stalled feedback was not finished: result=%+v events=%+v", result, log.snapshot())
 	}
-	if finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["stalled_resume"] != signature || finished.Payload["external_gate"] != gateActionableFeedback {
+	if finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["stalled_resume"] != signature || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish evidence = %+v, want the reason, the stalled resume signature and the gate", finished.Payload)
 	}
 	if next, _ := finished.Payload["next_action"].(string); !strings.Contains(next, "`sandman run --continue`") {

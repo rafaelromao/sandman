@@ -539,7 +539,7 @@ func TestEntryReevaluation_ModeContinueTopLevelApprovalResumesAgentWithEvidence(
 		t.Fatalf("run.retry events = %d, want 0", got)
 	}
 	resumedEvt := findEvent(logs, "run.resumed")
-	if resumedEvt == nil || resumedEvt.Payload["gate"] != gateReadyToMerge {
+	if resumedEvt == nil || resumedEvt.Payload["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("run.resumed gate = %v, want ready-to-merge", resumedEvt.Payload["gate"])
 	}
 	if resumedEvt.Payload["reason"] != "approval" {
@@ -1068,7 +1068,7 @@ func TestEntryReevaluation_ModeContinueInformalFeedbackResumesAgentWithEvidence(
 		t.Fatalf("await event = %#v, want no wait: a stalled feedback relaunch ends the Run", awaited)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != gateActionableFeedback {
+	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish event = %#v, want %s on the actionable-feedback gate", finished, reviewFeedbackStalledReason)
 	}
 	if request, ok := finished.Payload["review_request"].(map[string]any); !ok || request["informal_feedback"] == nil {
@@ -1328,7 +1328,7 @@ func TestRunSingle_InformalFeedbackResumesWithinSameAttempt(t *testing.T) {
 		t.Fatalf("await event = %#v, want no wait: a stalled feedback relaunch ends the Run", awaited)
 	}
 	finished := findEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != gateActionableFeedback {
+	if finished == nil || finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish event = %#v, want %s on the actionable-feedback gate", finished, reviewFeedbackStalledReason)
 	}
 	if request, ok := finished.Payload["review_request"].(map[string]any); !ok || request["informal_feedback"] == nil {

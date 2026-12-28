@@ -1142,7 +1142,7 @@ func TestReviewRegistration_StaleRequestObservationsStayQuiet(t *testing.T) {
 			t.Fatalf("observation %d = (%q, %#v, %t), want the CI-authorized await/pending", observation, verdict.status(), verdict.Evidence, verdict.handled())
 		}
 		diagnostic, ok := verdict.Evidence["review_diagnostic"].(map[string]any)
-		if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != gateReviewTimeoutError ||
+		if !ok || diagnostic["status"] != "invalid" || diagnostic["reason"] != string(gateReviewTimeoutError) ||
 			diagnostic["error"] != "review registration head does not match the current pull request" {
 			t.Fatalf("observation %d review_diagnostic = %#v, want the unchanged stale-head diagnostic", observation, verdict.Evidence["review_diagnostic"])
 		}

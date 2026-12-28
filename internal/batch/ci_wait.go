@@ -21,7 +21,6 @@ const (
 	// ciWaitTimeout is deliberately separate from review_timeout. CI has no
 	// reviewer request to supply a deadline, so the runtime owns this budget.
 	ciWaitTimeout       = 30 * time.Minute
-	gateCIWaitTimeout   = "ci-wait-timeout"
 	ciWaitSupersededKey = "ci_wait_superseded"
 )
 

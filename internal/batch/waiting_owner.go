@@ -154,7 +154,7 @@ func (o *waitOwner) checkpoint(row RowSpec, ready bool, nextPoll time.Duration) 
 			// operation deadline; it keeps the ordinary ownerless grace.
 			record.OperationID, record.OperationDeadline = continuityHoldOperation(row.RunID), time.Time{}
 		}
-		if state.AwaitReason() == "usage-limit" {
+		if gate(state.AwaitReason()) == continuityGateQuota {
 			record.UsageLimitProbe = true
 			record.OperationID, record.OperationDeadline = "quota:"+row.RunID, time.Time{}
 		}

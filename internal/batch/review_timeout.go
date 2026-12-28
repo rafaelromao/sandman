@@ -17,9 +17,6 @@ import (
 )
 
 const (
-	gateReviewTimeout          = "review-timeout"
-	gateReviewTimeoutError     = "review-timeout-state-error"
-	gateActionableFeedback     = "actionable-feedback"
 	reviewTimeoutReason        = "REVIEW_TIMEOUT"
 	reviewRequestExpiredReason = "REVIEW_REQUEST_EXPIRED"
 	actionableFeedbackReason   = "REVIEW_CHANGES_REQUESTED"
@@ -1062,7 +1059,7 @@ func (h *reviewTimeoutHandoff) payload() map[string]any {
 	return h.payloadFor(gateReviewTimeout, reviewTimeoutReason, reviewTimeoutNextAction)
 }
 
-func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[string]any {
+func (h *reviewTimeoutHandoff) payloadFor(gate gate, reason, nextAction string) map[string]any {
 	reviewRequest := map[string]any{
 		"protocol":                  h.Request.Protocol,
 		"repository":                h.Request.Repository,

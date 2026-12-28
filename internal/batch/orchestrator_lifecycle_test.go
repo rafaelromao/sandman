@@ -355,12 +355,12 @@ func TestLifecycle_FailedAttemptsLoadRetainedReviewEvidenceBeforeRetry(t *testin
 		name           string
 		writeState     func(*testing.T, string)
 		reviewDecision string
-		wantGate       lifecycleGate
+		wantGate       gate
 	}{
 		{name: "actionable feedback", writeState: func(t *testing.T, workDir string) {
 			writeInformalRespondedClassification(t, workDir, "Please fix the race in internal/socketpath/socketpath.go.")
-		}, reviewDecision: "REVIEW_REQUIRED", wantGate: lifecycleGate(gateActionableFeedback)},
-		{name: "approval", writeState: writeCurrentHeadApprovalClassification, reviewDecision: "APPROVED", wantGate: lifecycleGateReady},
+		}, reviewDecision: "REVIEW_REQUIRED", wantGate: gate(gateActionableFeedback)},
+		{name: "approval", writeState: writeCurrentHeadApprovalClassification, reviewDecision: "APPROVED", wantGate: gateReadyToMerge},
 	}
 	for _, tc := range cases {
 		for _, attemptStatus := range []string{"failure", "aborted"} {
@@ -534,7 +534,7 @@ func TestDecideImplementationPRLifecycle_NonResolvedGates(t *testing.T) {
 	cases := []struct {
 		name       string
 		pr         *github.PR
-		wantGate   lifecycleGate
+		wantGate   gate
 		wantAction lifecycleAction
 	}{
 		{
@@ -547,25 +547,25 @@ func TestDecideImplementationPRLifecycle_NonResolvedGates(t *testing.T) {
 			name: "ci failure",
 			pr: &github.PR{Number: 42, State: "open", StatusCheckRollup: "failure",
 				ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN", HeadRefOid: "current-sha"},
-			wantGate: lifecycleGate("ci-failure"), wantAction: lifecycleResume,
+			wantGate: gate("ci-failure"), wantAction: lifecycleResume,
 		},
 		{
 			name: "merge conflict",
 			pr: &github.PR{Number: 42, State: "open", StatusCheckRollup: "success",
 				ReviewDecision: "APPROVED", MergeStateStatus: "CONFLICTING", HeadRefOid: "current-sha"},
-			wantGate: lifecycleGate("merge-conflict"), wantAction: lifecycleResume,
+			wantGate: gate("merge-conflict"), wantAction: lifecycleResume,
 		},
 		{
 			name: "dirty merge takes priority over failed CI",
 			pr: &github.PR{Number: 42, State: "open", StatusCheckRollup: "failure",
 				ReviewDecision: "APPROVED", MergeStateStatus: "DIRTY", HeadRefOid: "current-sha"},
-			wantGate: lifecycleGate("merge-conflict"), wantAction: lifecycleResume,
+			wantGate: gate("merge-conflict"), wantAction: lifecycleResume,
 		},
 		{
 			name: "conflicting merge takes priority over failed CI",
 			pr: &github.PR{Number: 42, State: "open", StatusCheckRollup: "failure",
 				ReviewDecision: "APPROVED", MergeStateStatus: "CONFLICTING", HeadRefOid: "current-sha"},
-			wantGate: lifecycleGate("merge-conflict"), wantAction: lifecycleResume,
+			wantGate: gate("merge-conflict"), wantAction: lifecycleResume,
 		},
 		{
 			// A stale changes-requested decision with no actionable
@@ -588,7 +588,7 @@ func TestDecideImplementationPRLifecycle_NonResolvedGates(t *testing.T) {
 			name: "ready to merge",
 			pr: &github.PR{Number: 42, State: "open", MergeStateStatus: "CLEAN",
 				HeadRefOid: "current-sha"},
-			wantGate: lifecycleGateReady, wantAction: lifecycleResume,
+			wantGate: gateReadyToMerge, wantAction: lifecycleResume,
 		},
 		{
 			// A drifted head with no running CI and no confirmed request
@@ -636,7 +636,7 @@ func TestDecideImplementationPRLifecycle_FailedAttemptsKeepExternalGates(t *test
 				headSHA:       "current-sha",
 				attemptStatus: status,
 			})
-			if !d.handled || d.action != lifecycleResume || d.gate != lifecycleGate("ci-failure") {
+			if !d.handled || d.action != lifecycleResume || d.gate != gate("ci-failure") {
 				t.Fatalf("decision = %+v, want handled CI remediation resume", d)
 			}
 		})
@@ -648,7 +648,7 @@ func TestDecideImplementationPRLifecycle_FailedAttemptsKeepExternalGates(t *test
 				headSHA:       "current-sha",
 				attemptStatus: status,
 			})
-			if !d.handled || d.action != lifecycleResume || d.gate != lifecycleGate("merge-conflict") {
+			if !d.handled || d.action != lifecycleResume || d.gate != gate("merge-conflict") {
 				t.Fatalf("decision = %+v, want handled conflict remediation resume", d)
 			}
 		})
@@ -675,7 +675,7 @@ func TestDecideImplementationPRLifecycle_FailedAttemptsKeepExternalGates(t *test
 					actionable: true,
 				},
 			})
-			if !d.handled || d.action != lifecycleResume || d.gate != lifecycleGate("actionable-feedback") {
+			if !d.handled || d.action != lifecycleResume || d.gate != gate("actionable-feedback") {
 				t.Fatalf("decision = %+v, want handled feedback resume", d)
 			}
 		})
@@ -690,7 +690,7 @@ func TestDecideImplementationPRLifecycle_FailedAttemptsKeepExternalGates(t *test
 					outcome: retainedReviewApproval,
 				},
 			})
-			if !d.handled || d.action != lifecycleResume || d.gate != lifecycleGateReady {
+			if !d.handled || d.action != lifecycleResume || d.gate != gateReadyToMerge {
 				t.Fatalf("decision = %+v, want handled approval resume", d)
 			}
 		})
@@ -743,14 +743,14 @@ func TestDecideImplementationPRLifecycle_ActiveResolutionGatesWaiting(t *testing
 	approved := &github.PR{Number: 42, State: "open", ReviewDecision: "APPROVED",
 		MergeStateStatus: "CLEAN", HeadRefOid: "current-sha"}
 	readyResume := decideImplementationPRLifecycle(implementationPRFacts{pr: approved, headSHA: "current-sha"})
-	if !readyResume.handled || readyResume.action != lifecycleResume || readyResume.gate != lifecycleGateReady {
+	if !readyResume.handled || readyResume.action != lifecycleResume || readyResume.gate != gateReadyToMerge {
 		t.Fatalf("ready gate decision = %+v, want implementor resume", readyResume)
 	}
 	requestScopedApproval := decideImplementationPRLifecycle(implementationPRFacts{
 		pr: approved, headSHA: "current-sha",
 		retainedEvidence: retainedReviewEvidence{outcome: retainedReviewApproval},
 	})
-	if !requestScopedApproval.handled || requestScopedApproval.action != lifecycleResume || requestScopedApproval.gate != lifecycleGateReady {
+	if !requestScopedApproval.handled || requestScopedApproval.action != lifecycleResume || requestScopedApproval.gate != gateReadyToMerge {
 		t.Fatalf("request-scoped approval decision = %+v, want ready resume", requestScopedApproval)
 	}
 	stateErr := decideImplementationPRLifecycle(implementationPRFacts{
@@ -776,7 +776,7 @@ func TestDecideImplementationPRLifecycle_PendingReviewOnReadyPRStillAwaits(t *te
 		headSHA:         "current-sha",
 		reviewRequested: true,
 	})
-	if !d.handled || d.action != lifecycleAwait || d.gate != lifecycleGateReady {
+	if !d.handled || d.action != lifecycleAwait || d.gate != gateReadyToMerge {
 		t.Fatalf("pending review on ready PR = %+v, want await on ready gate", d)
 	}
 }

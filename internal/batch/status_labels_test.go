@@ -598,7 +598,7 @@ func TestStatusLabels_ExplicitAbortOfStartedRunClearsNeedsAttention(t *testing.T
 // stalledHoldExtras and continuityHoldExtras are the two ways a Run parks in
 // an AFK-continuity wait.
 func stalledHoldExtras() map[string]any {
-	return map[string]any{"gate": gateActionableFeedback, "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
+	return map[string]any{"gate": string(gateActionableFeedback), "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig-1"}}
 }
 
 func continuityHoldExtras() map[string]any {

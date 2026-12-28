@@ -45,20 +45,10 @@ const (
 	outcomeTerminal continuityOutcomeKind = "terminal"
 )
 
-// Gates of the external operations whose waits the table pins.
-const (
-	continuityGateCurrentHeadCI = "current-head-ci"
-	continuityGateReviewRequest = "review-request"
-	continuityGateQuota         = "usage-limit"
-	continuityGateCapacity      = "capacity"
-	continuityGateCIRecovery    = ciRecoveryGate
-	continuityGateShortage      = ciShortageRecoveryGate
-)
-
 // continuityRow keys one outcome by gate, reason and cause. An empty gate or
 // reason matches any.
 type continuityRow struct {
-	gate   string
+	gate   gate
 	reason string
 	cause  continuityCause
 }
@@ -136,8 +126,8 @@ var continuityOutcomes = continuityTable{
 	{gate: gateCIWaitTimeout, reason: "CI_WAIT_STATE_ERROR", cause: causeStall}:           outcomeHold,
 	{gate: gateBlindReviewRequired, reason: blindReviewRequiredReason, cause: causeStall}: outcomeTerminal, // a blind round an unchanged relaunch could not finish (#3001)
 	{gate: gateReadyToMerge, cause: causeStall}:                                           outcomeTerminal, // merge work an unchanged relaunch could not finish (#3001)
-	{gate: "ci-failure", reason: "CI_FAILURE", cause: causeStall}:                         outcomeTerminal, // CI repair an unchanged relaunch could not finish (#3001)
-	{gate: "merge-conflict", reason: "MERGE_CONFLICT", cause: causeStall}:                 outcomeHold,
+	{gate: gateCIFailure, reason: "CI_FAILURE", cause: causeStall}:                        outcomeTerminal, // CI repair an unchanged relaunch could not finish (#3001)
+	{gate: gateMergeConflict, reason: "MERGE_CONFLICT", cause: causeStall}:                outcomeHold,
 	{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeStall}:               outcomeHold,
 	{gate: gateReviewTimeout, reason: reviewTimeoutReason, cause: causeStall}:             outcomeHold,
 	{gate: gatePRHeadChanged, reason: "PR_HEAD_RECONCILE_REQUIRED", cause: causeStall}:    outcomeHold,
@@ -161,8 +151,8 @@ var continuityOutcomes = continuityTable{
 	{gate: gateOwnedWorkRequired, reason: actionableFeedbackReason, cause: causeExhausted}:        outcomeTerminal,
 	{gate: gateActionableFeedback, reason: informalFeedbackReason, cause: causeExhausted}:         outcomeTerminal, // informal feedback that used up its per-head allowance (#3001)
 	{gate: gateReadyToMerge, cause: causeExhausted}:                                               outcomeTerminal, // merge work that used up its allowance (#3001)
-	{gate: "ci-failure", reason: "CI_FAILURE", cause: causeExhausted}:                             outcomeTerminal, // CI repair that used up its allowance (#3001)
-	{gate: "merge-conflict", reason: "MERGE_CONFLICT", cause: causeExhausted}:                     outcomeHold,
+	{gate: gateCIFailure, reason: "CI_FAILURE", cause: causeExhausted}:                            outcomeTerminal, // CI repair that used up its allowance (#3001)
+	{gate: gateMergeConflict, reason: "MERGE_CONFLICT", cause: causeExhausted}:                    outcomeHold,
 	{gate: gateBlindReviewRequired, reason: blindReviewRequiredReason, cause: causeExhausted}:     outcomeTerminal, // a blind round that used up its allowance (#3001)
 	{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeExhausted}:                   outcomeHold,
 	{gate: gateReviewTimeout, reason: reviewTimeoutReason, cause: causeExhausted}:                 outcomeHold,
@@ -191,7 +181,7 @@ func quotaLifecycleDecision(table continuityTable) lifecycleVerdict {
 	wait := lifecycleVerdict{
 		Action: lifecycleAwait,
 		Evidence: map[string]any{
-			"gate":        row.gate,
+			"gate":        string(row.gate),
 			"reason":      row.reason,
 			"await":       true,
 			"next_action": "resume after provider usage limit resets",
@@ -201,7 +191,7 @@ func quotaLifecycleDecision(table continuityTable) lifecycleVerdict {
 		Action: lifecycleFailure,
 		Evidence: map[string]any{
 			"reason":        row.reason,
-			"external_gate": row.gate,
+			"external_gate": string(row.gate),
 			"next_action":   "retry with an agent provider that has available capacity or resume after its usage limit resets",
 		},
 	}

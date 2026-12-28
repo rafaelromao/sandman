@@ -276,7 +276,7 @@ func TestShortageRecovery_IncidentReRunsFailedJobsInsteadOfRepair(t *testing.T) 
 
 	verdict := h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
 
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate {
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) {
 		t.Fatalf("verdict = %+v, want a runtime-owned ci-shortage-recovery wait", verdict)
 	}
 	if verdict.ciRepairRequired || verdict.ImplementorWork {
@@ -371,7 +371,7 @@ func TestShortageRecovery_RequestScope(t *testing.T) {
 				}
 				return
 			}
-			if stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate {
+			if stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) {
 				t.Fatalf("verdict = %+v, want the shortage recovery wait", verdict)
 			}
 		})
@@ -385,7 +385,7 @@ func TestShortageRecovery_NoRequestWithoutVerifiedShortage(t *testing.T) {
 
 	verdict := h.observe(t, lifecycleObservationRequest{})
 
-	if len(h.client.reruns) != 0 || stringEvidence(verdict.Evidence, "gate") == ciShortageRecoveryGate {
+	if len(h.client.reruns) != 0 || stringEvidence(verdict.Evidence, "gate") == string(ciShortageRecoveryGate) {
 		t.Fatalf("verdict = %+v with %d reruns, want no runtime rerun without a verified shortage", verdict, len(h.client.reruns))
 	}
 }
@@ -772,7 +772,7 @@ func TestShortageRecovery_FinalReadAtTheBound(t *testing.T) {
 		pr.StatusCheckRollup, pr.CIFailedWorkflow = "success", nil
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
-		if verdict.Action == lifecycleFailure || stringEvidence(verdict.Evidence, "gate") == ciShortageRecoveryGate {
+		if verdict.Action == lifecycleFailure || stringEvidence(verdict.Evidence, "gate") == string(ciShortageRecoveryGate) {
 			t.Fatalf("verdict = %+v, want ordinary review flow after green CI", verdict)
 		}
 	})
@@ -1057,7 +1057,7 @@ func TestShortageRecovery_WinsOverAStalledRepairLedger(t *testing.T) {
 
 	plain.client.results = []github.ManagedCIRerunResult{{Outcome: github.ManagedCIRerunConfirmed}}
 	verdict := plain.observe(t, lifecycleObservationRequest{})
-	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != ciShortageRecoveryGate ||
+	if verdict.Action != lifecycleAwait || stringEvidence(verdict.Evidence, "gate") != string(ciShortageRecoveryGate) ||
 		len(plain.client.reruns) != 1 {
 		t.Fatalf("verdict = %+v with %d reruns, want runtime recovery despite the stalled repair", verdict, len(plain.client.reruns))
 	}

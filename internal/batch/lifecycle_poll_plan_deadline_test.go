@@ -230,7 +230,7 @@ func TestWaitForTransition_ExpiredCanonicalReviewWithoutResolverTerminates(t *te
 		Request: request,
 		State:   reviewWaitState{Protocol: "review-wait/v1", State: "pending"},
 	}).payloadFor(gateReviewRequestRequired, reviewTimeoutReason, reviewTimeoutNextAction)
-	evidence["gate"] = gateReviewRequestRequired
+	evidence["gate"] = string(gateReviewRequestRequired)
 	evidence["await"] = true
 
 	verdict := observer.waitForTransition(
@@ -258,7 +258,7 @@ func TestApplyExpiredReviewOutcomeUsesRequestExpiryReasonAndGate(t *testing.T) {
 	verdict := observer.applyExpiredReviewOutcome(continuityBranch, "run-expired-review", lifecycleVerdict{
 		Action: lifecycleResume,
 		Evidence: map[string]any{
-			"gate": gateReviewRequestRequired, "reason": reviewTimeoutReason,
+			"gate": string(gateReviewRequestRequired), "reason": reviewTimeoutReason,
 			"await": true, "review_request": confirmedExpiryProbeRequest(),
 		},
 	})
@@ -266,7 +266,7 @@ func TestApplyExpiredReviewOutcomeUsesRequestExpiryReasonAndGate(t *testing.T) {
 		t.Fatalf("expiry with review-request gate = %s, want terminal operation-gate outcome", verdict.status())
 	}
 	if verdict.Evidence["reason"] != reviewRequestExpiredReason ||
-		verdict.Evidence["external_gate"] != gateReviewTimeout ||
+		verdict.Evidence["external_gate"] != string(gateReviewTimeout) ||
 		verdict.Evidence["next_action"] != reviewRequestExpiredNextAction ||
 		verdict.Evidence["gate"] != nil || verdict.Evidence["await"] != nil {
 		t.Fatalf("terminal expiry evidence = %v, want request-expiry reason and gate without wait markers", verdict.Evidence)
@@ -370,7 +370,7 @@ func TestDecideLifecycleForAttempt_ExpiredCanonicalReviewUsesContinuityOutcome(t
 		Request: canonical.Request,
 		State:   reviewWaitState{Protocol: "review-wait/v1", State: "pending"},
 	}).payloadFor(gateReviewRequestRequired, reviewTimeoutReason, reviewTimeoutNextAction)
-	activeEvidence["gate"] = gateReviewRequestRequired
+	activeEvidence["gate"] = string(gateReviewRequestRequired)
 	activeEvidence["await"] = true
 	activeEvidence["ci_wait"] = ciWait
 	session.opts.lifecycleWait = func(context.Context, time.Duration) error {
@@ -449,7 +449,7 @@ func TestExpiredCIWaitPrecedesInDeadlineReview(t *testing.T) {
 	currentNow = ciDeadline.Add(time.Second)
 	expired := newLifecycleObserver(session).Observe(context.Background(), request)
 	if expired.Action != lifecycleResume ||
-		stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+		stringEvidence(expired.Evidence, "gate") != string(gateCIWaitTimeout) ||
 		stringEvidence(expired.Evidence, "reason") != "CI_WAIT_TIMEOUT" {
 		t.Fatalf("batch observation of expired CI with an in-deadline review = %s/%v, want resume/CI_WAIT_TIMEOUT",
 			expired.status(), expired.Evidence)
@@ -482,7 +482,7 @@ func TestExpiredCIWaitPrecedesInDeadlineReview(t *testing.T) {
 
 	waited := observer.waitForTransition(context.Background(), request, AgentRunResult{}, initial)
 	if waited.Action != lifecycleResume ||
-		stringEvidence(waited.Evidence, "gate") != gateCIWaitTimeout ||
+		stringEvidence(waited.Evidence, "gate") != string(gateCIWaitTimeout) ||
 		stringEvidence(waited.Evidence, "reason") != "CI_WAIT_TIMEOUT" {
 		t.Fatalf("foreground expiry of CI with an in-deadline review = %s/%v, want resume/CI_WAIT_TIMEOUT",
 			waited.status(), waited.Evidence)
@@ -591,8 +591,8 @@ func TestObserve_ExpiredReviewHoldRechecksResolversOnRestart(t *testing.T) {
 	for _, event := range []events.Event{
 		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: now.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: now.Add(-time.Minute), Payload: map[string]any{
-			"await": true, "branch": gateTestBranch, "gate": gateReviewTimeout, "reason": reviewTimeoutReason,
-			"external_gate": gateReviewTimeout, "continuity_hold": true,
+			"await": true, "branch": gateTestBranch, "gate": string(gateReviewTimeout), "reason": reviewTimeoutReason,
+			"external_gate": string(gateReviewTimeout), "continuity_hold": true,
 			"review_request": map[string]any{
 				"protocol": "review-wait/v1", "repository": "owner/repo", "pull_request": 17,
 				"head_sha": "current-sha", "trigger_id": "https://github.com/owner/repo/pull/17#issuecomment-1001",

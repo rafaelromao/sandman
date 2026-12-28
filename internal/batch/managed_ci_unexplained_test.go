@@ -155,7 +155,7 @@ func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *tes
 	log := &spyEventLog{events: []events.Event{
 		{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 		{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
-			"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
+			"await": true, "await_reason": string(gateGitHubUnavailable), "gate": string(gateGitHubUnavailable),
 			"reason": githubUnavailableReason, "lookup_error": "lookup-failed", "branch": gateTestBranch,
 			githubRecoveryKey: window,
 		}},
@@ -176,7 +176,7 @@ func TestGitHubRecovery_LegacyUnexplainedCIWaitResumesRepairAtNextAttempt(t *tes
 	}
 
 	early := observe(started.Add(10*time.Minute - time.Second))
-	if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
+	if early.Action != lifecycleAwait || early.Evidence["gate"] != string(gateGitHubUnavailable) {
 		t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
 	}
 	if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {
@@ -242,7 +242,7 @@ func TestLifecycleObservation_IncompleteOrUnattributedDependentEvidenceKeepsWait
 			workflow, observation := issue3083CI("owner/repo", 17, "current-sha")
 			test.mutate(workflow, &observation)
 			verdict := observeManagedCIEvidence(t, workflow, observation, &fakeGitHubStatus{report: github.StatusReport{Indicator: "none"}})
-			if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable {
+			if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("verdict = %s/%v, want a github-unavailable wait", verdict.status(), verdict.Evidence)
 			}
 			request, _ := managedCIRequestForPR(issue3083PR(workflow), "current-sha", "owner/repo")

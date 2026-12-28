@@ -1923,13 +1923,13 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 			name:       "optional lookup failed",
 			err:        errors.New("Actions read unavailable"),
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIReadFailedLookupError,
+			wantGate:   string(gateGitHubUnavailable), wantLookupError: managedCIReadFailedLookupError,
 		},
 		{
 			name:        "incomplete response",
 			observation: github.ManagedCIObservation{},
 			wantAction:  lifecycleAwait,
-			wantGate:    gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
+			wantGate:    string(gateGitHubUnavailable), wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "unknown failure classification",
@@ -1946,7 +1946,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				}},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
+			wantGate:   string(gateGitHubUnavailable), wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "dependent failure without confirmed shortage cause",
@@ -1964,7 +1964,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				}},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
+			wantGate:   string(gateGitHubUnavailable), wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name:         "confirmed independent source failure survives unknown classification",
@@ -2048,7 +2048,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIReadFailedLookupError,
+			wantGate:   string(gateGitHubUnavailable), wantLookupError: managedCIReadFailedLookupError,
 		},
 		{
 			name:         "confirmed independent source failure survives contradictory replacement",
@@ -2098,7 +2098,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 				},
 			},
 			wantAction: lifecycleAwait,
-			wantGate:   gateGitHubUnavailable, wantLookupError: managedCIInconclusiveLookupError,
+			wantGate:   string(gateGitHubUnavailable), wantLookupError: managedCIInconclusiveLookupError,
 		},
 		{
 			name: "shortage has no verified replacement",
@@ -2183,7 +2183,7 @@ func TestLifecycleObservation_UnknownManagedCILookupWaitsForGitHubRecovery(t *te
 			if verdict.Action != test.wantAction || verdict.Evidence["gate"] != test.wantGate {
 				t.Fatalf("managed CI lookup verdict = %+v, want action %v and gate %q", verdict, test.wantAction, test.wantGate)
 			}
-			if test.wantGate == gateGitHubUnavailable {
+			if test.wantGate == string(gateGitHubUnavailable) {
 				recovery, ok := verdict.Evidence[githubRecoveryKey].(map[string]any)
 				if !ok {
 					t.Fatalf("inconclusive managed CI observation did not enter bounded GitHub recovery: %#v", verdict.Evidence)
@@ -2313,7 +2313,7 @@ func TestLifecycleObservation_ReplacementSuccessRetainsOriginalCITimeout(t *test
 	now = time.Unix(deadline, 0).UTC()
 	expired := observer.Observe(t.Context(), request)
 	if expired.Action != lifecycleAwait || !continuityHoldPayload(expired.Evidence) ||
-		stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+		stringEvidence(expired.Evidence, "gate") != string(gateCIWaitTimeout) ||
 		stringEvidence(expired.Evidence, "reason") != "CI_WAIT_TIMEOUT" ||
 		stringEvidence(expired.Evidence, "replacement_ci_outcome") != "passed_required_check_rollup_stale" {
 		t.Fatalf("replacement wait expiry = %+v, want the existing CI_WAIT_TIMEOUT hold with stale-rollup diagnosis", expired)
@@ -2414,7 +2414,7 @@ func TestLifecycleObservation_RefreshesRetainedReplacementDespiteStaleFailureRol
 	session.opts.now = func() time.Time { return now }
 	expired := observer.Observe(t.Context(), request)
 	if expired.Action != lifecycleAwait || !continuityHoldPayload(expired.Evidence) ||
-		stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+		stringEvidence(expired.Evidence, "gate") != string(gateCIWaitTimeout) ||
 		stringEvidence(expired.Evidence, "replacement_ci_outcome") != "passed_required_check_rollup_stale" {
 		t.Fatalf("refreshed replacement expiry = %+v, want the existing CI timeout hold", expired)
 	}
@@ -2507,7 +2507,7 @@ func TestLifecycleObservation_EmptyRollupKeepsVerifiedReplacementWait(t *testing
 			now = time.Unix(deadline, 0).UTC()
 			expired := newLifecycleObserver(newSession()).Observe(t.Context(), request)
 			if expired.Action != lifecycleAwait || !continuityHoldPayload(expired.Evidence) ||
-				stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+				stringEvidence(expired.Evidence, "gate") != string(gateCIWaitTimeout) ||
 				stringEvidence(expired.Evidence, "replacement_ci_outcome") != test.wantOutcome {
 				t.Fatalf("empty-rollup replacement expiry = %+v, want the existing CI timeout hold", expired)
 			}
@@ -3228,7 +3228,7 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 			}
 			expired := newLifecycleObserver(restarted).Observe(t.Context(), request)
 			if expired.Action != lifecycleAwait || !continuityHoldPayload(expired.Evidence) ||
-				stringEvidence(expired.Evidence, "gate") != gateCIWaitTimeout ||
+				stringEvidence(expired.Evidence, "gate") != string(gateCIWaitTimeout) ||
 				stringEvidence(expired.Evidence, "reason") != "CI_WAIT_TIMEOUT" ||
 				stringEvidence(expired.Evidence, "replacement_ci_outcome") != "pending_past_deadline" {
 				t.Fatalf("pending replacement expiry = %+v, want the existing CI_WAIT_TIMEOUT hold", expired)
@@ -3255,7 +3255,7 @@ func TestLifecycleObservation_NonterminalReplacementExpiryUsesCITimeoutHold(t *t
 				t.Fatalf("authoritative green PR rollup left the replacement wait active: %+v", expired.Evidence)
 			}
 			green := newLifecycleObserver(restarted).Observe(t.Context(), request)
-			if stringEvidence(green.Evidence, "gate") == gateCIWaitTimeout ||
+			if stringEvidence(green.Evidence, "gate") == string(gateCIWaitTimeout) ||
 				stringEvidence(green.Evidence, "reason") == "CI_WAIT_TIMEOUT" {
 				t.Fatalf("green current-head rollup still timed out its replacement wait: %+v", green)
 			}
@@ -3306,7 +3306,7 @@ func TestLifecycleObservation_VerdictTable(t *testing.T) {
 			pr: &github.PR{Number: 17, State: "open", HeadRefOid: "current-sha", StatusCheckRollup: "success",
 				ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN"},
 			wantAction: lifecycleResume,
-			wantGate:   gateReadyToMerge,
+			wantGate:   string(gateReadyToMerge),
 		},
 		{
 			name: "verified merge completion",
