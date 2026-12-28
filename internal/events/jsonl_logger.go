@@ -11,6 +11,12 @@ import (
 	"syscall"
 )
 
+// fileMode is the mode of the files that JSONLLogger creates. The log and its
+// malformed-line sidecar hold agent output and repository content, and whoever
+// can open the lock file can hold the lock, so they are for the owner only. A
+// file that already exists keeps its mode.
+const fileMode = 0o600
+
 // JSONLLogger writes events to a JSONL file. Every public operation takes an
 // advisory flock on Path+".lock". The lock file is deliberately permanent:
 // unlinking it can split mutual exclusion between processes holding old and
@@ -106,7 +112,7 @@ func (l *JSONLLogger) withLock(operation func() error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	lock, err := os.OpenFile(l.Path+".lock", os.O_CREATE|os.O_RDWR, 0644)
+	lock, err := os.OpenFile(l.Path+".lock", os.O_CREATE|os.O_RDWR, fileMode)
 	if err != nil {
 		return fmt.Errorf("open event log lock: %w", err)
 	}
@@ -187,7 +193,7 @@ func (l *JSONLLogger) quarantineMalformed(bad [][]byte) error {
 	if err := l.hit("quarantine"); err != nil {
 		return err
 	}
-	side, err := os.OpenFile(l.Path+".malformed", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	side, err := os.OpenFile(l.Path+".malformed", os.O_APPEND|os.O_CREATE|os.O_WRONLY, fileMode)
 	if err != nil {
 		return fmt.Errorf("open quarantine sidecar: %w", err)
 	}
@@ -214,7 +220,7 @@ func (l *JSONLLogger) ensureOpen() (*os.File, error) {
 	if l.file != nil {
 		return l.file, nil
 	}
-	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_RDWR|os.O_CREATE, 0644)
+	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_RDWR|os.O_CREATE, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("open event log: %w", err)
 	}
