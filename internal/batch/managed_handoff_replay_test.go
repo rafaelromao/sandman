@@ -141,7 +141,7 @@ func TestIncidentReplay_ReadyReviewAndCIDoNotPreemptActiveVerification(t *testin
 		return nil
 	}
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: workDir}}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
 		WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithErrorLog(io.Discard), WithRunSessionOpts(opts))
 	bc := BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
 		AgentName: "test-agent", AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver(), Retries: 3}

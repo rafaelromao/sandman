@@ -67,6 +67,11 @@ Two cooperating changes, scoped together:
    > the probe's process group does not outlive it. The decision above
    > is otherwise unchanged.
 
+   > **Later change (annotated 2026-12-28, #3153):**
+   > `sandbox.ExecCommandFn` is gone; `ContainerSandbox` has a field in
+   > its place. `opencode.VersionProbe` is still a package-level seam.
+   > The decision above is otherwise unchanged.
+
 2. **Self-resolution** — `sandman init` resolves the opencode
    version through the same probe seam. When the host reports a
    non-empty version, the new `RUN npm install -g opencode-ai@<X>`

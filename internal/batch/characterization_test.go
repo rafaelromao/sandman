@@ -105,7 +105,7 @@ func charNetBase(t *testing.T, opts ...OrchestratorOpt) (*Orchestrator, *events.
 			"test-agent": {Command: "true"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
 		append([]OrchestratorOpt{
 			WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(dir, "wt", "42")}}),
 			WithRunSessionOpts(runSessionOptions{foregroundLifecycle: true}),
@@ -151,7 +151,7 @@ func charNetIssueAbort(t *testing.T) (context.Context, Request, *Orchestrator, *
 			"test-agent": {Command: "true"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{process: makeFakeProcess(), workDir: filepath.Join(dir, "wt", "42")}}),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: runnable}),
 	)
@@ -187,7 +187,7 @@ func charNetPromptOnlyBase(t *testing.T, opts ...OrchestratorOpt) (*Orchestrator
 			"test-agent": {Command: "true"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
 		append([]OrchestratorOpt{
 			WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(dir, "wt", "prompt-only")}}),
 		}, opts...)...,
@@ -229,7 +229,7 @@ func charNetPromptOnlyAbort(t *testing.T) (context.Context, Request, *Orchestrat
 			"test-agent": {Command: "true"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{process: makeFakeProcess(), workDir: filepath.Join(dir, "wt", "prompt-only")}}),
 		WithRunnableFactory(&blockingRunnableFactory{runnable: runnable}),
 	)
@@ -287,7 +287,7 @@ func charNetIssueRetrySuccess(t *testing.T) (context.Context, Request, *Orchestr
 			"test-agent": {Command: "true"},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, el,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{workDir: filepath.Join(dir, "wt", "42")}}),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{
 			{IssueNumber: 42, Status: "failure", Branch: "42-fix-bug"},

@@ -45,7 +45,7 @@ func TestRunExecutor_ForegroundLifecycleWaitKeepsSessionUntilMerge(t *testing.T)
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -131,7 +131,7 @@ func TestRunExecutor_ForegroundLifecycleWaitRepeatsFinalPollInterval(t *testing.
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -185,7 +185,7 @@ func TestRunBatch_ExplicitAbortDuringForegroundWaitBlocksDependent(t *testing.T)
 		{IssueNumber: 43, Status: "success", Branch: "43-dependent"},
 	}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -286,7 +286,7 @@ func TestRunBatch_ForegroundWaitRetainsCapacityForIndependentSibling(t *testing.
 		44: {IssueNumber: 44, Status: "success", Branch: "44-sibling"},
 	}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -434,7 +434,7 @@ func TestRunExecutor_ExhaustedMergeResumeEndsInsteadOfObserving(t *testing.T) {
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -492,7 +492,7 @@ func TestRunExecutor_ForegroundWaitCoversPullRequestPublication(t *testing.T) {
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -553,7 +553,7 @@ func TestRunExecutor_ContinuationForegroundWaitCoversPullRequestPublication(t *t
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},

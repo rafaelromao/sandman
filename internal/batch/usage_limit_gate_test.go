@@ -29,7 +29,7 @@ func TestUsageLimitGate_TerminalFailureDoesNotAssignSiblingOutcome(t *testing.T)
 			43: &controlledRunnable{result: AgentRunResult{IssueNumber: 43, Status: "success", Branch: "43-second"}},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
 	)

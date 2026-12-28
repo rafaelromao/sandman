@@ -96,7 +96,7 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&claudeUsageLimitSandboxFactory{sandbox: sb}),
 		WithRunnableFactory(&usageLimitRetryRunnableFactory{}),

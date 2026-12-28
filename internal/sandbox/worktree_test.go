@@ -1815,33 +1815,19 @@ func TestStrandedWorktree_ResolvesRelativeWorktreeBase(t *testing.T) {
 	}
 }
 
-func TestWorktreeSandbox_StartDoesNotInvokeReconcileSeam(t *testing.T) {
-	// PR #2377 rewrote the override path to reuse the existing
-	// branch via `git worktree add -f <path> <branch>` instead of
-	// delete-and-recreate. With the new flow, the override path
-	// never calls the `reconcileStrandedFn` seam (there is no
-	// `git branch -D` to recover from). The seam is still wired
-	// up for `ClearIssueArtifacts` recovery (see the orchestrator
-	// tests), but `WorktreeSandbox.Start` no longer reaches it.
-	//
-	// This test pins the new contract: a stranded main-repo
-	// holder with the seam armed is observed as a no-op (the
-	// seam is not called), and Start succeeds because the
-	// override path detaches the parent and reuses the branch.
-	prev := reconcileStrandedFn
-	defer func() { reconcileStrandedFn = prev }()
-
-	called := false
-	reconcileStrandedFn = func(repoPath, worktreeBase, branch, sourceBranch string) error {
-		called = true
-		return nil
-	}
-
+// An override start on a parent that is on the branch detaches the parent and
+// reuses the branch (PR #2377). Deleting and re-creating the branch would open
+// a window in which another worktree can lose it. Git drops the reflog of a
+// branch it deletes, so the entries from before the start prove that nothing
+// did.
+func TestWorktreeSandbox_OverrideStartReusesTheBranchTheParentHolds(t *testing.T) {
 	dir := t.TempDir()
 	initGitRepo(t, dir)
 	const branch = "42-fix-bug"
-	runGit(t, dir, "branch", branch)
-	runGit(t, dir, "checkout", branch)
+	runGit(t, dir, "checkout", "-b", branch)
+	commitGitFile(t, dir, "work.txt", "work\n", "work on the branch")
+	tip := runGit(t, dir, "rev-parse", branch)
+	history := runGit(t, dir, "reflog", "show", "--format=%H %gs", branch)
 
 	worktreeBase := filepath.Join(dir, ".sandman", "worktrees")
 	s := NewWorktreeSandbox(dir, worktreeBase, branch, "main")
@@ -1854,8 +1840,17 @@ func TestWorktreeSandbox_StartDoesNotInvokeReconcileSeam(t *testing.T) {
 		removeBranch(t, dir, branch)
 	})
 
-	if called {
-		t.Errorf("reconcileStrandedFn seam should NOT be invoked from WorktreeSandbox.Start after the PR #2377 reuse-the-branch refactor")
+	if got := runGit(t, dir, "rev-parse", branch); got != tip {
+		t.Errorf("branch tip = %s, want %s", got, tip)
+	}
+	if got := runGit(t, dir, "reflog", "show", "--format=%H %gs", branch); !strings.HasSuffix(got, history) {
+		t.Errorf("the branch was deleted and re-created; reflog:\n%s\nwant it to end with:\n%s", got, history)
+	}
+	if head := strings.TrimSpace(runGit(t, dir, "rev-parse", "--abbrev-ref", "HEAD")); head != "HEAD" {
+		t.Errorf("parent HEAD = %s, want it detached", head)
+	}
+	if head := strings.TrimSpace(runGit(t, s.WorkDir(), "rev-parse", "--abbrev-ref", "HEAD")); head != branch {
+		t.Errorf("worktree HEAD = %s, want %s", head, branch)
 	}
 }
 
@@ -2901,8 +2896,7 @@ func TestWorktreeSandbox_StartPreservesMainRepoBranch_OnMainRepoBranch(t *testin
 // than the target, the recovery loop must refuse to detach the parent
 // (which would silently mutate the operator's HEAD) and refuse to drop
 // the ref (which would leave the foreign worktree's symbolic HEAD
-// dangling against a deleted ref). The guard is verified via the
-// reconcileStrandedFn seam.
+// dangling against a deleted ref).
 func TestDefaultReconcileStrandedBranch_RefusesWhenParentHEADMismatches(t *testing.T) {
 	dir := t.TempDir()
 	initGitRepo(t, dir)

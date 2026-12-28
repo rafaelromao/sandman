@@ -134,7 +134,7 @@ func permissionModeStoppedResult() AgentRunResult {
 
 func newPermissionModeOrchestrator(t *testing.T, dir string, client *fakeGitHubClient, log *spyEventLog, launches *int) *Orchestrator {
 	t.Helper()
-	return NewOrchestrator(client, &noopRenderer{},
+	return newTestOrchestrator(client, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
 			Agent:       "test-agent",
 			Sandbox:     "worktree",

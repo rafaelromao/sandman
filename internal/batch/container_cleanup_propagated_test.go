@@ -37,7 +37,7 @@ func TestContextRollover_CleanupErrorWrappingPreservedViaContainerPath(t *testin
 	sandboxFactory := sandboxFactoryFunc(func(repoPath, worktreeBase, branch, sourceBranch string, container sandbox.Container) sandbox.Sandbox {
 		return sb
 	})
-	o := NewOrchestrator(client, &retryRenderer{result: "prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "prompt"}, nil, eventLog,
 		WithSandboxFactory(sandboxFactory),
 		WithRunnableFactory(factory),
 	)

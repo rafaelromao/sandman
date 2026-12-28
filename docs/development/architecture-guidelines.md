@@ -80,18 +80,31 @@ The per-run executor holds `runDeps` (`internal/batch/row_spec.go`): `github`
 and `reviewAuthors`. Four of them are not injected: `layout` is computed,
 `RunBatch` connects `quotaProgress` and `quotaLimit` to its quota gate, and the
 executor creates `reviewAuthors`. Test the orchestrator through
-`OrchestratorOpt` options on `NewOrchestrator`: `WithRunnableFactory`,
-`WithSandboxFactory`, `WithContainerRuntimeFactory`, `WithErrorLog`,
-`WithRunSessionOpts`, `WithContextRolloverLiteralAdditions`,
-`WithHeartbeatTickInterval`, `WithClosingGuardTickInterval`, and
-`WithVerifyPath`. Production also uses `WithBadgeHooker` and `WithGitHubStatus`;
+`OrchestratorOpt` options on `NewOrchestrator`, or on `newTestOrchestrator`
+inside the package: `WithRunnableFactory`, `WithSandboxFactory`,
+`WithContainerRuntimeFactory`, `WithErrorLog`, `WithRunSessionOpts`,
+`WithContextRolloverLiteralAdditions`, `WithHeartbeatTickInterval`,
+`WithClosingGuardTickInterval`, and `WithVerifyPath`. Production also uses `WithBadgeHooker` and `WithGitHubStatus`;
 the latter injects the githubstatus.com checker into `runDeps.githubStatus`
-(nil = attempt).
+(nil = attempt). `WithRunSessionOpts` replaces all session options, with the
+defaults that `NewOrchestrator` sets. An in-package test that needs those
+defaults sets the one field in `runSessionOpts` instead.
 `batch.Request` carries the public batch inputs, not factories. Fake the
 row-driver, executor, and gate interfaces or the documented factory interfaces.
 `RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
 the per-Run `Sandbox`. New implementations plug in by satisfying those
 interfaces without changing the orchestrator.
+
+Do not add a package variable that tests replace. Add a field to the value that
+uses it (`runDeps`, `runSessionOptions`, `Orchestrator`, or `ContainerSandbox`
+in `internal/sandbox`) and let the zero value mean the production default,
+resolved where the field is used, because tests and production also build these
+values without a constructor. `hook_guard_test.go` enforces this for
+`internal/batch` and `internal/sandbox`: it reports a package variable that has
+a function type or that is written after its declaration. A registration in an
+`init` function is allowed. In-package tests build an `Orchestrator` with
+`newTestOrchestrator`, which leaves out the check for leftover branches; tests
+of that check use `NewOrchestrator`.
 
 `githubRoles` (`internal/batch/github_roles.go`) holds the core `github.Client`
 and one role per optional GitHub capability. Constructors resolve the roles

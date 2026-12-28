@@ -85,7 +85,7 @@ func TestWaitingContract_RecoveredOwnershipFailureOfAStartedRunAppliesTheSharedT
 	log := &failedRecoveredAwaitLog{}
 	request := recoveredWaitingRun(t, &log.spyEventLog, layout)
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory))
 
 	result, _ := o.RunBatch(context.Background(), request)
@@ -116,7 +116,7 @@ func TestWaitingContract_DependencyCascadeAbortOfAStartedRunAppliesTheSharedTerm
 		43: &controlledRunnable{started: prerequisiteStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 43, Status: "aborted", Branch: "43-prerequisite"}},
 	}}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory))
 	go func() {
 		<-prerequisiteStarted

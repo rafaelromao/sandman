@@ -323,7 +323,7 @@ func (s *runSession) currentGateHeadSnapshot(workDir string) (string, error) {
 	}
 	resolver := s.opts.currentHead
 	if resolver == nil {
-		resolver = currentBranchHeadFn
+		resolver = currentBranchHead
 	}
 	headSHA, err := resolver(workDir)
 	if err != nil {

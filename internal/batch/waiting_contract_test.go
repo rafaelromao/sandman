@@ -44,7 +44,7 @@ func TestWaitingContract_PendingReviewOnCleanPRDoesNotResume(t *testing.T) {
 	opts := gateTestRunOptions()
 	opts.awaitResumeMax = 1
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}
-	o := NewOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(opts))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg:      &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -92,7 +92,7 @@ func TestWaitingContract_DependentReadmittedAfterYieldingPrerequisite(t *testing
 		}),
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, currentHead: func(string) (string, error) { return "current-sha", nil }, awaitWait: func(ctx context.Context, _ time.Duration) error {
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, currentHead: fixedHead("current-sha"), awaitWait: func(ctx context.Context, _ time.Duration) error {
 		select {
 		case <-releasePoll:
 			return nil
@@ -148,7 +148,7 @@ func TestWaitingContract_TerminalObservationUsesResolvedContainerPolicy(t *testi
 		return sb
 	})
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{Sandbox: "podman"}, SandboxMode: "podman"}, resolved, nil)
 	result := executor.finishObserved(context.Background(), RowSpec{IssueNumber: 42, RunID: "observed", Branches: map[int]string{42: "42-work"}, BaseBranch: "main"}, lifecycleVerdict{Action: lifecycleSuccess})
 	if result.Status != "success" || created != 1 || sb.starts != 0 || sb.started != 0 || sb.stops != 1 || !sb.hostPathsRestored {
@@ -177,7 +177,7 @@ func TestWaitingContract_TerminalObservationReclaimsExistingWorktreeWithoutStart
 		return observed
 	})
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: worktreeBase}}, factory, nil)
 	result := executor.finishObserved(context.Background(), RowSpec{
 		IssueNumber: 42,
@@ -205,7 +205,7 @@ func TestWaitingContract_TerminalObservationKeepsSuccessWhenCleanupFails(t *test
 	stopErr := errors.New("validated worktree removal failed")
 	log := &spyEventLog{}
 	sb := &fakeSandbox{workDir: t.TempDir(), stopError: stopErr}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{}, &fakeSandboxFactory{sandbox: sb}, nil)
 	result := executor.finishObserved(context.Background(), RowSpec{IssueNumber: 42, RunID: "observed-cleanup-failure", Branches: map[int]string{42: "42-work"}}, lifecycleVerdict{Action: lifecycleSuccess})
 
@@ -237,7 +237,7 @@ func TestWaitingContract_ManagedCleanPRRequiresDelegatedApproval(t *testing.T) {
 	}
 	log := &spyEventLog{}
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}
-	o := NewOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg:      &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -281,7 +281,7 @@ func TestWaitingContract_FreshRepairAllowanceAcrossExecutorReentry(t *testing.T)
 	opts := gateTestRunOptions()
 	opts.awaitResumeMax = 1
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}
-	o := NewOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "task"}, nil, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(opts))
 	bc := BatchConfig{
 		Cfg:      &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -318,7 +318,7 @@ func TestWaitingContract_TerminalObservationDropsActiveWaitMarkers(t *testing.T)
 	root := t.TempDir()
 	t.Chdir(root)
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{}, &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}, nil)
 	result := executor.finishObserved(context.Background(), RowSpec{IssueNumber: 42, RunID: "terminal-observation", Branches: map[int]string{42: "42-work"}}, lifecycleVerdict{
 		Action: lifecycleFailure, Evidence: map[string]any{
@@ -492,7 +492,7 @@ func TestWaitingContract_RenewalFailureStopsActiveExecution(t *testing.T) {
 		return AgentRunResult{IssueNumber: 42, Status: "aborted", Branch: "42-work"}
 	})}}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{waitOwnerPulse: func(string) <-chan time.Time { return pulse }}))
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{waitOwnerPulse: func(string) <-chan time.Time { return pulse }}))
 	request := Request{Issues: []int{42}, RunTS: "261005120000", RunShortID: "renew", Branches: map[int]string{42: "42-work"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -555,7 +555,7 @@ func TestWaitingContract_TransientRenewalFailureKeepsActiveExecution(t *testing.
 		return AgentRunResult{IssueNumber: 42, Status: "aborted", Branch: "42-work"}
 	})}}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(errorLog), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{waitOwnerPulse: func(string) <-chan time.Time { return pulse }}))
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(errorLog), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{waitOwnerPulse: func(string) <-chan time.Time { return pulse }}))
 	request := Request{Issues: []int{42}, RunTS: "261005120000", RunShortID: "retry", Branches: map[int]string{42: "42-work"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -649,7 +649,7 @@ func TestWaitingContract_ReviewerLaunchHistoryCannotPreemptApproval(t *testing.T
 			})}}
 			sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 			log := &spyEventLog{}
-			o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
+			o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
 			result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees"}, AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver()}, sbFactory, nil).Execute(context.Background(), RowSpec{
 				IssueNumber: 42, Mode: ModeContinue, RunID: "approved", Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main", RenderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 			})
@@ -759,7 +759,7 @@ func TestWaitingContract_DependencyAdmissionRequiresTerminalSuccessOnly(t *testi
 			}, closureState: tc.state, closureError: tc.readError}
 			log := &dependencyClosureLog{parentFinished: func() { client.parentFinished.Store(true) }}
 			factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{Status: "success", Branch: "42-parent"}}, 43: &controlledRunnable{result: AgentRunResult{Status: "success"}}}}
-			o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
+			o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
 				WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 			result, err := o.RunBatch(context.Background(), Request{Issues: []int{42, 43}, Branches: map[int]string{42: "42-parent", 43: "43-child"}, Dependencies: map[int][]int{43: {42}}})
 			if err != nil || result == nil || len(result.Runs) != 2 || result.Runs[0].Status != "success" || result.Runs[1].Status != "success" || !equalPriorityInts(factory.created, []int{42, 43}) {
@@ -792,7 +792,7 @@ func TestWaitingContract_DependentInitialAdmissionSurvivesReturnedAwait(t *testi
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 	log := &spyEventLog{}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{Status: "success", Branch: "42-parent"}}, 43: &controlledRunnable{result: AgentRunResult{Status: "success"}}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42, 43}, RunTS: "261004120000", RunShortID: "deps", Branches: map[int]string{42: "42-parent", 43: "43-child"}, Dependencies: map[int][]int{43: {42}}})
 	if err != nil || result == nil || result.Runs[0].Status != "await" || result.Runs[1].Status != "queued" || !equalPriorityInts(factory.created, []int{42}) {
@@ -838,7 +838,7 @@ func TestWaitingContract_LateBatchAbortRevokesReturnedAwait(t *testing.T) {
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-parent"}}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 	result, _ := o.RunBatch(ctx, Request{Issues: []int{42}, RunTS: "261004120000", RunShortID: "late", Branches: map[int]string{42: "42-parent"}})
 	if result == nil || result.Runs[0].Status != "aborted" || countEventsByType(log.snapshot(), "run.retry") != 0 || !equalPriorityInts(factory.created, []int{42}) {
@@ -881,7 +881,7 @@ func TestWaitingContract_ObservedMergeFinishesWithoutExecutionSlot(t *testing.T)
 		43: &controlledRunnable{started: busyStarted, release: releaseBusy, result: AgentRunResult{IssueNumber: 43, Status: "success", Branch: "43-busy"}},
 	}}
 	log := &waitingTerminalLog{finished: make(chan struct{})}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}),
@@ -935,7 +935,7 @@ func TestWaitingContract_CancellationDoesNotPrepareAnotherRetry(t *testing.T) {
 	}}
 	log := &spyEventLog{}
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: filepath.Join(root, "worktree")}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
 		&retryRenderer{result: "task"}, nil, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	result, _ := o.newRunExecutor(ctx, BatchConfig{
@@ -1002,7 +1002,7 @@ func TestWaitingContract_MissingPublicationUsesConfiguredRetryBudget(t *testing.
 	}}}
 	log := &spyEventLog{}
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
 		&retryRenderer{result: "task"}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg:      &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -1048,7 +1048,7 @@ func TestWaitingContract_QuotaRecoveryReadmitsSibling(t *testing.T) {
 		Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}),
 		WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(context.Context, time.Duration) error { return nil }}))
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42, 43}, Branches: map[int]string{42: "42-first", 43: "43-sibling"}, Parallel: 2, Retries: 0})
@@ -1119,7 +1119,7 @@ func TestWaitingContract_ParallelQuotaRecoveryReadmitsDeferredSibling(t *testing
 		}),
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(ctx context.Context, _ time.Duration) error {
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(ctx context.Context, _ time.Duration) error {
 		// The scheduler has registered the quota pause before this callback.
 		// run.await itself is emitted earlier, inside the executor.
 		log.limitOnce.Do(func() { close(log.limited) })
@@ -1236,7 +1236,7 @@ func TestWaitingContract_ModelProgressReadmitsSiblingBeforeRecoveryReturns(t *te
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(context.Context, time.Duration) error { return nil }}))
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}), WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(context.Context, time.Duration) error { return nil }}))
 
 	done := make(chan struct{})
 	go func() {
@@ -1292,7 +1292,7 @@ func TestWaitingContract_BatchAbortReachesQuotaDeferredRows(t *testing.T) {
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}),
 		WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, awaitWait: func(ctx context.Context, _ time.Duration) error {
 			<-ctx.Done()
@@ -1345,7 +1345,7 @@ func TestWaitingContract_QuotaRevalidatedAfterStartGate(t *testing.T) {
 		&controlledRunnable{result: AgentRunResult{Status: "success"}},
 	}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")},
 	}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}),
@@ -1404,7 +1404,7 @@ func TestWaitingContract_QuotaRecoveryRestoresCIObservation(t *testing.T) {
 	waits := 0
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}),
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}),
 		WithRunSessionOpts(runSessionOptions{releaseAwaitCapacity: true, currentHead: func(string) (string, error) { return "current-sha", nil },
 			awaitWait: func(context.Context, time.Duration) error {
 				waits++
@@ -1430,7 +1430,7 @@ func TestWaitingContract_ConsumedQuotaPollingStillPermitsOrdinaryRetries(t *test
 		{Type: "run.await", RunID: "row", Issue: 42, Payload: map[string]any{"await_reason": "usage-limit", "usage_limit_waited_seconds": 18000, "usage_limit_deadline_unix_seconds": now.Add(-time.Minute).Unix()}},
 	}}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Branch: "42-limit", Status: "failure", UsageLimitReached: true}}}}
-	o := NewOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}}, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}))
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}}, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&freshSandboxFactory{}))
 	e := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg: &config.Config{}, AgentCfg: config.BuiltInAgentPresets["opencode"].Agent("opencode"), IdentityResolver: noopIdentityResolver(), Retries: 1,
 	}, &freshSandboxFactory{}, nil)
@@ -1459,7 +1459,7 @@ func TestWaitingContract_ExpiredQuotaProbeStillFinishesVerifiedMerge(t *testing.
 		}},
 	}
 	factory := &controlledRunnableFactory{}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log,
 		WithErrorLog(io.Discard),
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),

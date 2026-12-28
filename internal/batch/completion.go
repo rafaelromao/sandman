@@ -173,15 +173,13 @@ func findOpenPRByBranch(ctx context.Context, client github.Client, branch string
 // them on this path because no issue data is available here.
 var EmptyTaskTemplate = prompt.DefaultPrompt()
 
-var readFileFn = os.ReadFile
-
 // ReadTaskContent reads the task document at the given path and returns
 // its verbatim content. The second return value is true when the file was read
 // successfully. When the file is missing (os.IsNotExist), EmptyTaskTemplate
 // is returned and exists is false. Other read errors (permission denied, I/O
 // failure) are surfaced through the error return.
 func ReadTaskContent(path string) (content string, exists bool, err error) {
-	raw, err := readFileFn(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return EmptyTaskTemplate, false, nil
@@ -209,7 +207,13 @@ func LogRetryMarker(logPath string, attempt, maxRetries int) {
 	_ = logRetryMarker(logPath, attempt, maxRetries)
 }
 
-var logRetryMarkerFn = logRetryMarker
+// markRetry is logRetryMarker, or the writer that a test injected.
+func (opts runSessionOptions) markRetry(logPath string, attempt, maxRetries int) error {
+	if opts.logRetryMarker != nil {
+		return opts.logRetryMarker(logPath, attempt, maxRetries)
+	}
+	return logRetryMarker(logPath, attempt, maxRetries)
+}
 
 func logRetryMarker(logPath string, attempt, maxRetries int) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
@@ -234,5 +238,3 @@ func currentBranchHead(workDir string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
-
-var currentBranchHeadFn = currentBranchHead

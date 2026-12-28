@@ -290,7 +290,7 @@ func TestRunExecutor_ContinuedRowSelectsOpenCodeSession(t *testing.T) {
 	}
 	factory := &capturingAgentRunFactory{agentRunCh: make(chan *AgentRun, 1)}
 	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", State: "closed"}}}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, nil,
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: sb}),
 		WithRunnableFactory(factory),
 		WithErrorLog(io.Discard),
@@ -366,7 +366,7 @@ func TestRunExecutor_LifecycleRemediationRelaunchReusesCurrentSession(t *testing
 	runOpts.awaitResumeMax = 1
 	sandboxFactory := sandboxFactoryFunc(func(string, string, string, string, sandbox.Container) sandbox.Sandbox { return sb })
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, &fakeConfigStore{config: &config.Config{
 		Agent:          "opencode",
 		DefaultAgent:   "opencode",
 		WorktreeDir:    worktree,

@@ -125,7 +125,7 @@ func TestRunExecutor_ForegroundLifecycleDefaultCadenceIsThirtySecondsFromFirstPo
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:       &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -233,7 +233,7 @@ func TestBatchObservation_DefaultCadenceWaitsThirtySecondsOnceBeforeResolution(t
 	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	// No lifecyclePollPlan override: the production default cadence applies.
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true,
 		currentHead:          func(string) (string, error) { return "current-sha", nil },
 		awaitWait: func(ctx context.Context, interval time.Duration) error {
@@ -301,7 +301,7 @@ func runCadenceCIScenario(t *testing.T, polls int, mutate func(poll int, client 
 	}}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: filepath.Join(root, "worktrees"), Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
 	poll := 0
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, scenario.log, WithErrorLog(io.Discard), WithRunnableFactory(factory),
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, scenario.log, WithErrorLog(io.Discard), WithRunnableFactory(factory),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}),
 		WithRunSessionOpts(runSessionOptions{
 			releaseAwaitCapacity: true,

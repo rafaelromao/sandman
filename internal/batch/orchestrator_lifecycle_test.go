@@ -98,7 +98,7 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 	if mode == ModeContinue {
 		runOpts.awaitResumeMax = 1
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -981,7 +981,7 @@ func TestLifecycle_MergedTerminalWritesNoExternalGateTaskSection(t *testing.T) {
 				Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
 				PRs:    map[string]*github.PR{branch: tc.pr},
 			}
-			o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+			o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 				WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 			bc := BatchConfig{
 				Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -1053,12 +1053,6 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 	workDir := testenv.MkdirShort(t, "sm-orch-")
 	t.Chdir(workDir)
 	legacyLookupCalls := 0
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		legacyLookupCalls++
-		return true, 99, "CONFLICTING", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
 	worktreePath := filepath.Join(workDir, "worktree")
 	if err := os.MkdirAll(filepath.Join(worktreePath, ".sandman"), 0o755); err != nil {
 		t.Fatalf("create worktree task directory: %v", err)
@@ -1077,7 +1071,7 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Refs #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -1085,6 +1079,10 @@ func TestLifecycle_FreshRunKeepsVerifiedMergeBeforeLegacyArbitration(t *testing.
 		AgentCfg:         config.Agent{Command: "echo hi"},
 		IdentityResolver: noopIdentityResolver(),
 		Retries:          0,
+	}
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		legacyLookupCalls++
+		return true, 99, "CONFLICTING", nil
 	}
 	result, started := o.newRunExecutor(context.Background(), bc, sbFactory, nil).Execute(context.Background(), RowSpec{
 		IssueNumber: 42, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main",
@@ -1148,7 +1146,7 @@ func TestLifecycle_FreshRunKeepsMergedFailureBeforeLegacyArbitration(t *testing.
 		mergedCalls:      1,
 		legacy:           &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(gateTestRunOptions()))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -1219,13 +1217,6 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			legacyLookupCalls := 0
-			oldLookup := lookupOpenPRFn
-			lookupOpenPRFn = func(string) (bool, int, string, error) {
-				legacyLookupCalls++
-				return true, 99, "CONFLICTING", nil
-			}
-			t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 			ctx := context.Background()
 			if tc.cancel {
 				cancelCtx, cancel := context.WithCancel(ctx)
@@ -1247,6 +1238,10 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 				baseBranch:  "main",
 				mode:        ModeContinue,
 				opts:        gateTestRunOptions(),
+			}
+			session.opts.lookupOpenPR = func(string) (bool, int, string, error) {
+				legacyLookupCalls++
+				return true, 99, "CONFLICTING", nil
 			}
 			wt := &retrySandbox{workDir: workDir}
 

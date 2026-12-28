@@ -161,7 +161,7 @@ func TestRunExecutorCIEntryResumeReceivesLatestWorktreeTask(t *testing.T) {
 	}}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	opts := gateTestRunOptions()
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(sbFactory),
 		WithRunnableFactory(factory),
@@ -246,7 +246,7 @@ func TestQuotaReentryFailsBeforeLaunchWhenTaskIsUnavailable(t *testing.T) {
 				launches++
 				return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "success"}
 			}}
-			o := NewOrchestrator(
+			o := newTestOrchestrator(
 				&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}},
 				&noopRenderer{}, nil, log,
 				WithErrorLog(io.Discard),

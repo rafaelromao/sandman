@@ -39,19 +39,6 @@ func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, veri
 		seedContinuationTask(t, wtDir)
 	}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		if openPR {
-			return true, 17, "MERGEABLE", nil
-		}
-		return false, 0, "", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	pr := (*github.PR)(nil)
 	if openPR {
 		pr = &github.PR{Number: 17, State: "open", Merged: false, HeadRefName: branch}
@@ -61,7 +48,7 @@ func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, veri
 		PRs:    map[string]*github.PR{branch: pr},
 	}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -75,6 +62,13 @@ func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, veri
 		}),
 		WithVerifyPath(verify),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		if openPR {
+			return true, 17, "MERGEABLE", nil
+		}
+		return false, 0, "", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -252,19 +246,9 @@ func TestRunSingle_AlreadyResolved_AllAbstainFallsBackToBackstop(t *testing.T) {
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
@@ -283,6 +267,10 @@ func TestRunSingle_AlreadyResolved_AllAbstainFallsBackToBackstop(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -336,19 +324,9 @@ func TestRunSingle_AlreadyResolved_AllAbstainNoOpenPRSucceeds(t *testing.T) {
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return false, 0, "", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: nil},
@@ -367,6 +345,10 @@ func TestRunSingle_AlreadyResolved_AllAbstainNoOpenPRSucceeds(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return false, 0, "", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -403,19 +385,9 @@ func TestRunSingle_AlreadyResolved_DecisionFailedFailsWithoutBackstop(t *testing
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
@@ -434,6 +406,10 @@ func TestRunSingle_AlreadyResolved_DecisionFailedFailsWithoutBackstop(t *testing
 			return VerifyFailed, []OracleCheck{{Name: "decision", Details: map[string]any{"failed": 1}}}
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -485,20 +461,10 @@ func TestRunSingle_VerifyPathReceivesPRSnapshot(t *testing.T) {
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	var seenPR *github.PR
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs: map[string]*github.PR{
@@ -528,6 +494,10 @@ func TestRunSingle_VerifyPathReceivesPRSnapshot(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -571,19 +541,9 @@ func TestRunSingle_AlreadyResolved_PreFilterRejectFallsBackToBackstop(t *testing
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "open", Merged: false, HeadRefName: branch}},
@@ -602,6 +562,10 @@ func TestRunSingle_AlreadyResolved_PreFilterRejectFallsBackToBackstop(t *testing
 			return VerifyNoSignal, []OracleCheck{{Name: "pre-filter", Details: map[string]any{"l1": false, "subset": false}}}
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -662,20 +626,10 @@ func TestRunSingle_NonAlreadyResolvedPathUnchanged(t *testing.T) {
 	wtDir := filepath.Join(workDir, "worktree")
 	rtSandbox := &retrySandbox{workDir: wtDir}
 
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
-
-	oldLookup := lookupOpenPRFn
-	lookupOpenPRFn = func(string) (bool, int, string, error) {
-		return true, 17, "MERGEABLE", nil
-	}
-	t.Cleanup(func() { lookupOpenPRFn = oldLookup })
-
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
 	verifyCalled := false
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
 			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
 			PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, HeadRefName: branch, BaseRefName: "main", Body: "Closes #42"}},
@@ -695,6 +649,10 @@ func TestRunSingle_NonAlreadyResolvedPathUnchanged(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
+	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
+		return true, 17, "MERGEABLE", nil
+	}
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{

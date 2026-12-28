@@ -52,7 +52,7 @@ func TestAFKContinuityContract_OpenCodeLimitWithHistoricalClosedPR(t *testing.T)
 		WorktreeDir: filepath.Join(root, "worktrees"), Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nRecover and publish a new PR."}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nRecover and publish a new PR."}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}),
 		WithRunnableFactory(&usageLimitRetryRunnableFactory{}),

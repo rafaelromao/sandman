@@ -351,7 +351,7 @@ func runUsageLimitBatchCaseConfigured(t *testing.T, failures, idleTimeout, retri
 	if len(gate) > 0 {
 		opts.currentHead = func(string) (string, error) { return "current-sha", nil }
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, eventLog,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}),
 		WithRunnableFactory(&usageLimitRetryRunnableFactory{}),
