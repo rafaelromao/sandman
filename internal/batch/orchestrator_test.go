@@ -63,6 +63,11 @@ func newTestOrchestrator(githubClient github.Client, renderer prompt.IssueRender
 	return o
 }
 
+// fixedHead is a currentHead that finds every worktree at the same commit.
+func fixedHead(sha string) func(string) (string, error) {
+	return func(string) (string, error) { return sha, nil }
+}
+
 func initGitRepo(t *testing.T, dir string) {
 	t.Helper()
 	remoteDir := t.TempDir()
@@ -930,7 +935,7 @@ func TestRunSingle_RetryLifecycleEndsWhenMergeWorkIsExhausted(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls = append(resetCalls, struct{ worktreePath, branch, baseBranch string }{sb.WorkDir(), branch, baseBranch})
 			if len(resetCalls) == 1 {
 				pr.Merged = true
@@ -1002,7 +1007,7 @@ func TestRunSingle_ClosedPRTerminalizesBeforeRetry(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			pr.Merged = true
 			pr.BaseRefName, pr.Body = "main", "Closes #42"
@@ -1045,7 +1050,7 @@ func TestRunSingle_RetryLookupErrorAwaitsAndPreservesBranch(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			return nil
 		}},
@@ -1108,7 +1113,7 @@ func TestRunSingle_RetryUsesContinuationContextWithoutOpenPR(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			return nil
 		}},
@@ -1205,7 +1210,7 @@ func TestRunSingle_RetryWithOpenPRFallsBackToEmptyTaskTemplate(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			return nil
 		}},
@@ -1934,7 +1939,7 @@ func TestRunSingle_RetryWithoutVerifiedMergeEndsWhenMergeWorkIsExhausted(t *test
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			pr.Merged = true
 			pr.BaseRefName, pr.Body = "main", "Closes #42"
@@ -2035,7 +2040,7 @@ func TestRunSingle_RetryUsesStageAwarePrompt(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			return nil
 		}},
@@ -2123,7 +2128,7 @@ func TestRunSingle_RetryUsesPRReviewTaskPrompt(t *testing.T) {
 		sandboxFactory: &retrySandboxFactory{
 			sandbox: rtSandbox,
 		},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			resetCalls++
 			return nil
 		}},
@@ -2213,7 +2218,7 @@ func TestRunSingle_LogsRetryCounters(t *testing.T) {
 			sandbox: rtSandbox,
 		},
 	}
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	cfg := &config.Config{WorktreeDir: "worktree", Git: config.GitConfig{BaseBranch: "main"}}
 	result, started := o.runSingle(context.Background(), context.Background(), 42, cfg, "opencode", config.Agent{Command: "opencode run {{.PromptFile}}"}, false, nil, noopIdentityResolver(), map[int]string{42: branch}, prompt.RenderConfig{}, nil, &retrySandboxFactory{sandbox: rtSandbox}, nil, false, "main", nil, 0, 0, 1, 0, "", 0, false, 0, false, false, false, "", "")
@@ -2266,7 +2271,7 @@ func TestRunSingle_LogsIssueTitleOnRunStarted(t *testing.T) {
 			sandbox: rtSandbox,
 		},
 	}
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	cfg := &config.Config{WorktreeDir: "worktree", Git: config.GitConfig{BaseBranch: "main"}}
 	result, started := o.runSingle(context.Background(), context.Background(), 42, cfg, "opencode", config.Agent{Command: "opencode run {{.PromptFile}}"}, false, nil, noopIdentityResolver(), map[int]string{42: branch}, prompt.RenderConfig{}, nil, &retrySandboxFactory{sandbox: rtSandbox}, nil, false, "main", nil, 0, 0, 1, 0, "", 0, false, 0, false, false, false, "", "")
@@ -2325,7 +2330,7 @@ func TestRunSingle_ContinuesWhenRetryMarkerWriteFails(t *testing.T) {
 			{IssueNumber: 42, Status: "failure", Branch: branch},
 			{IssueNumber: 42, Status: "success", Branch: branch},
 		}},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}},
 	}
@@ -2371,7 +2376,7 @@ func TestRunPromptOnlySingle_ContinuesWhenRetryMarkerWriteFails(t *testing.T) {
 		runnableFactory: &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "failure", Branch: branch, WorktreePath: rtSandbox.WorkDir()}
 		}},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}},
 	}
@@ -2416,7 +2421,7 @@ func TestRunPromptOnlySingle_LogsRetryMarkerInWorktreePath(t *testing.T) {
 		runnableFactory: &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
 			return AgentRunResult{Status: "failure", Branch: branch, WorktreePath: rtSandbox.WorkDir()}
 		}},
-		runSessionOpts: runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		runSessionOpts: runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}},
 	}
@@ -3515,7 +3520,6 @@ func TestRunBatch_AbortsUpfrontWhenAnyBranchExists(t *testing.T) {
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(factory),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{441, 450, 452}})
 	if err == nil {
@@ -3646,7 +3650,6 @@ func TestValidateBatchBranches_RecommendsCorrectFlagPerIssue(t *testing.T) {
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunnableFactory(factory),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
 
 	_, err := o.RunBatch(context.Background(), Request{Issues: []int{500, 600}})
 	if err == nil {
@@ -3777,7 +3780,7 @@ func TestRunBatch_OverrideClearsExistingBranchesAndProceeds(t *testing.T) {
 	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithRunnableFactory(factory),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{441, 450, 452}, Mode: map[int]IssueMode{441: ModeOverride, 450: ModeOverride, 452: ModeOverride}})
 	if err != nil {
@@ -3895,7 +3898,7 @@ func TestRunBatch_OverrideClosesOpenPRBeforeCleanup(t *testing.T) {
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithErrorLog(&logBuf),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: ModeOverride}})
 	t.Logf("logBuf: %q", logBuf.String())
@@ -4029,7 +4032,7 @@ func TestRunBatch_OverrideNoPRProceeds(t *testing.T) {
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	result, err := o.RunBatch(context.Background(), Request{Issues: []int{42}, Mode: map[int]IssueMode{42: ModeOverride}})
 	if err != nil {
@@ -5652,11 +5655,7 @@ func TestRunBatch_StartDelay_AbortsImmediatelyOnCancel(t *testing.T) {
 	case <-started2:
 		firstRelease = release2
 		secondStarted = started1
-	case <-time.After(2 * time.Second):
-		// The first runnable's start gate is a RunBatch scheduling step,
-		// not a tight timing constraint. On CI-loaded macOS runners the
-		// orchestrator + worktree setup can exceed 250 ms; the 2 s ceiling
-		// stays well under the cancel() deadline the test then exercises.
+	case <-time.After(signalLimit):
 		t.Fatal("expected first run to start")
 	}
 	cancel()

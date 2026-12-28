@@ -59,7 +59,7 @@ func TestRunSingle_ExternalGateAwaitPrecedesAgentRetry(t *testing.T) {
 		// try to run `git reset --hard` on the retrySandbox (which would
 		// return an error from its execErrors slice and short-circuit the
 		// loop with a failure errResult).
-		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -142,7 +142,7 @@ func TestRunSingle_AlreadyResolvedTaskMarkerShortCircuitsToSuccess(t *testing.T)
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
@@ -209,7 +209,7 @@ func TestRunSingle_AlreadyResolvedOpenPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -358,7 +358,7 @@ func TestRunSingle_AlreadyResolvedConflictingPREndsFailure(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "CONFLICTING", nil
 	}
@@ -442,7 +442,7 @@ func TestRunSingle_AlreadyResolvedMergedPRStillSuccess(t *testing.T) {
 			taskContent: "## Status: already resolved",
 		}),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
@@ -699,7 +699,7 @@ func TestRunSingle_EmitsZeroRunRetryEventsOnSingleAttempt(t *testing.T) {
 			{IssueNumber: 42, Status: "failure", Branch: branch},
 		}}),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 
 	cfg := &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	bc := BatchConfig{
@@ -1150,7 +1150,7 @@ func TestRunSingle_ClosedIssueNoPRReturnsSuccess(t *testing.T) {
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
-		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -1229,7 +1229,7 @@ func TestRunSingle_RetryBannersUseRetriesBudgetAsDenominator(t *testing.T) {
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: rtSandbox}),
 		WithRunnableFactory(resultFactory),
-		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }, retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)

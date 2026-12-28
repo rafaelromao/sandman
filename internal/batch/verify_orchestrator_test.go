@@ -62,7 +62,7 @@ func alreadyResolvedRunVerifying(t *testing.T, mode IssueMode, openPR bool, veri
 		}),
 		WithVerifyPath(verify),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		if openPR {
 			return true, 17, "MERGEABLE", nil
@@ -267,7 +267,7 @@ func TestRunSingle_AlreadyResolved_AllAbstainFallsBackToBackstop(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -345,7 +345,7 @@ func TestRunSingle_AlreadyResolved_AllAbstainNoOpenPRSucceeds(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return false, 0, "", nil
 	}
@@ -406,7 +406,7 @@ func TestRunSingle_AlreadyResolved_DecisionFailedFailsWithoutBackstop(t *testing
 			return VerifyFailed, []OracleCheck{{Name: "decision", Details: map[string]any{"failed": 1}}}
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -494,7 +494,7 @@ func TestRunSingle_VerifyPathReceivesPRSnapshot(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -562,7 +562,7 @@ func TestRunSingle_AlreadyResolved_PreFilterRejectFallsBackToBackstop(t *testing
 			return VerifyNoSignal, []OracleCheck{{Name: "pre-filter", Details: map[string]any{"l1": false, "subset": false}}}
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}
@@ -649,7 +649,7 @@ func TestRunSingle_NonAlreadyResolvedPathUnchanged(t *testing.T) {
 			return VerifyNoSignal, nil
 		})),
 	)
-	o.runSessionOpts.currentHead = func(string) (string, error) { return "current-sha", nil }
+	o.runSessionOpts.currentHead = fixedHead("current-sha")
 	o.runSessionOpts.lookupOpenPR = func(string) (bool, int, string, error) {
 		return true, 17, "MERGEABLE", nil
 	}

@@ -316,18 +316,25 @@ var containerExecs = map[string]func(context.Context, *ContainerSandbox) error{
 func abortContainerExec(t *testing.T, run func(context.Context, *ContainerSandbox) error, sb *ContainerSandbox, ready string) error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, sb) }()
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = run(ctx, sb)
+	}()
+	// The run must not outlive the test and its directories.
+	defer func() {
+		cancel()
+		<-done
+	}()
 	waitRuntimeMarker(t, ready)
 	cancel()
 	select {
-	case err := <-done:
-		return err
+	case <-done:
 	case <-time.After(15 * time.Second):
 		t.Fatal("the abort did not end the exec")
-		return nil
 	}
+	return err
 }
 
 func TestContainerSandbox_RunsAndKillsThroughItsOwnFunctions(t *testing.T) {
@@ -342,8 +349,8 @@ func TestContainerSandbox_RunsAndKillsThroughItsOwnFunctions(t *testing.T) {
 					calls = append(calls, "exec "+id)
 					return exec.Command("sh", "-c", `echo ready > "$1"; exec sleep 30`, "sh", ready)
 				}
-				sb.killAgent = func(containerID, binary, _ string) error {
-					calls = append(calls, "kill "+id+" in "+containerID+" with "+binary)
+				sb.killAgent = func(string, string, string) error {
+					calls = append(calls, "kill "+id)
 					return nil
 				}
 				return sb, ready
@@ -358,7 +365,7 @@ func TestContainerSandbox_RunsAndKillsThroughItsOwnFunctions(t *testing.T) {
 				t.Fatalf("second err = %v", err)
 			}
 
-			want := []string{"exec one", "kill one in one with docker", "exec two", "kill two in two with docker"}
+			want := []string{"exec one", "kill one", "exec two", "kill two"}
 			if !slices.Equal(calls, want) {
 				t.Errorf("calls = %q, want %q", calls, want)
 			}

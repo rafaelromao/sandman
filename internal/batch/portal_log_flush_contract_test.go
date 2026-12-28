@@ -356,7 +356,7 @@ func newPortalFlushFixture(t *testing.T, review bool, retries int, steps ...*por
 	factory := portalFlushSandboxFactory{sb: sb}
 	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(factory),
 		WithRunSessionOpts(runSessionOptions{
-			currentHead: func(string) (string, error) { return "head", nil },
+			currentHead: fixedHead("head"),
 			// The legacy conflict post-check is unrelated to writer completion
 			// and must not call live GitHub.
 			lookupOpenPR: func(string) (bool, int, string, error) { return false, 0, "", nil },
