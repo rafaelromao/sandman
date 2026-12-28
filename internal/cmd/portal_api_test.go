@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/portal"
 )
 
@@ -58,7 +60,8 @@ type runningPortal struct {
 func startPortal(t *testing.T, repoRoot string) *runningPortal {
 	t.Helper()
 	return startPortalWith(t, func(ctx context.Context, out io.Writer) error {
-		return portal.Serve(ctx, repoRoot, 0, "", out)
+		log := events.NewIncrementalLog(&events.JSONLLogger{Path: paths.NewLayout(nil, repoRoot).EventsLogPath})
+		return portal.Serve(ctx, repoRoot, 0, "", out, log)
 	})
 }
 

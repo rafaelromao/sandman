@@ -26,13 +26,22 @@ func NewIncrementalLog(logger *JSONLLogger) *IncrementalLog {
 }
 
 func (l *IncrementalLog) Read() ([]Event, error) {
+	list, _, err := l.ReadSince("")
+	return list, err
+}
+
+// ReadSince returns a complete snapshot and its opaque version. Passing a
+// previous nonempty version skips copying an unchanged snapshot. The
+// version is sampled under the same lock as the events it identifies.
+func (l *IncrementalLog) ReadSince(previous string) ([]Event, string, error) {
 	if _, err := os.Stat(l.Path); err != nil {
 		if os.IsNotExist(err) {
-			return []Event{}, nil
+			return []Event{}, "missing", nil
 		}
-		return nil, fmt.Errorf("stat event log: %w", err)
+		return nil, "", fmt.Errorf("stat event log: %w", err)
 	}
 	var snapshot []Event
+	var version string
 	err := l.withLock(func() error {
 		f, err := l.ensureOpen()
 		if err != nil {
@@ -45,13 +54,16 @@ func (l *IncrementalLog) Read() ([]Event, error) {
 		if err := l.refresh(f, info); err != nil {
 			return err
 		}
-		snapshot = l.cache
+		version = string(l.digest)
+		if version != previous {
+			snapshot = l.cache
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return cloneEvents(snapshot), nil
+	return cloneEvents(snapshot), version, nil
 }
 
 // A larger file might also be a truncate-and-rewrite. Validate the

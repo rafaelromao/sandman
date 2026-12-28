@@ -120,7 +120,8 @@ func TestPortal_ArchiveEndpointMovesCompletedRunToArchiveDirectory(t *testing.T)
 	}
 
 	runID := "260618113825-abcd-archive-ok"
-	recordFinishedRuns(t, repoRoot, runID)
+	logRoot := t.TempDir()
+	recordFinishedRuns(t, logRoot, runID)
 	batchDir := filepath.Join(repoRoot, ".sandman", "batches", runID)
 	liveRunDir := filepath.Join(batchDir, "runs", runID)
 	if err := os.MkdirAll(liveRunDir, 0755); err != nil {
@@ -149,7 +150,9 @@ func TestPortal_ArchiveEndpointMovesCompletedRunToArchiveDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 
-	resp, body := postPortalArchive(t, newPortalArchiveHandlerForTest(t, repoRoot, withRunsLive(false)), runID)
+	server := newPortalServerWithLog(repoRoot, DefaultHost, testPortalEventLog(logRoot))
+	withRunsLive(false)(server)
+	resp, body := postPortalArchive(t, server, runID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
 	}

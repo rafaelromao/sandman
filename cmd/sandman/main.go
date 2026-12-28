@@ -97,7 +97,7 @@ func main() {
 	ghClient := github.NewCLIClient()
 	commentPoster := github.NewGHCommentPoster(ghClient)
 	renderer := &prompt.Engine{}
-	eventLog := &events.JSONLLogger{Path: ".sandman/events.jsonl"}
+	eventLog := events.NewIncrementalLog(&events.JSONLLogger{Path: ".sandman/events.jsonl"})
 
 	deps := cmd.Dependencies{
 		BatchRunner:   batch.NewOrchestrator(ghClient, renderer, cfgStore, eventLog, batch.WithBadgeHooker(batch.NewBadgeHooker()), batch.WithGitHubStatus(github.NewStatusPageClient())),

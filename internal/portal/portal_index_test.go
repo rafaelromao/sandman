@@ -17,65 +17,52 @@ import (
 	"github.com/rafaelromao/sandman/internal/testenv"
 )
 
-func TestPortalRunsIndex_InitializesWithEventsLogPath(t *testing.T) {
-	repoRoot := t.TempDir()
-	layout := paths.NewLayout(nil, repoRoot)
-	expectedPath := layout.EventsLogPath
-
-	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
-
-	if idx.eventLogPath != expectedPath {
-		t.Fatalf("expected eventLogPath %q, got %q", expectedPath, idx.eventLogPath)
-	}
-
-	if idx.repoRoot != repoRoot {
-		t.Fatalf("expected repoRoot %q, got %q", repoRoot, idx.repoRoot)
-	}
+func testPortalEventLog(root string) events.EventLog {
+	return events.NewIncrementalLog(&events.JSONLLogger{Path: paths.NewLayout(nil, root).EventsLogPath})
 }
 
-func TestPortalRunsIndex_ReadEvents_AppendsJSONLTail(t *testing.T) {
-	repoRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoRoot, ".git"), []byte("gitdir: .git/worktrees/test\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	logPath := filepath.Join(repoRoot, ".sandman", "events.jsonl")
-	firstTS := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	writePortalLog(t, logPath, []events.Event{{Type: "run.started", Timestamp: firstTS, RunID: "260618113825-abcd-42", Issue: 42, Payload: map[string]any{"branch": "42-fix"}}})
+func newPortalServer(repoRoot, bindHost string) *portalServer {
+	return newPortalServerWithLog(repoRoot, bindHost, testPortalEventLog(repoRoot))
+}
 
-	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
-	first, err := idx.readEvents()
-	if err != nil {
-		t.Fatalf("readEvents first: %v", err)
+func TestPortalRunsIndexMatchesFullRead(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(t.TempDir(), "injected.jsonl")
+	full := &events.JSONLLogger{Path: path}
+	log := events.NewIncrementalLog(full)
+	server := newPortalServerWithLog(root, DefaultHost, log)
+	server.recoverStaleRuns = func(_ string, list []events.Event, got events.EventLog) (int, int, error) {
+		if got != log || len(list) != 1 {
+			t.Fatalf("recovery received %T, %v", got, list)
+		}
+		return 0, 0, nil
 	}
-	if len(first) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(first))
+	for i, kind := range []string{events.TypeRunStarted, events.TypeRunFinished} {
+		if err := full.Log(events.Event{Type: kind, RunID: fixtureRunID("42"), Issue: 42, Timestamp: time.Unix(1760000000+int64(i), 0), Payload: map[string]any{"status": "success", "branch": "42-test"}}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := server.recoverPortalRuns(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := server.runsIndex.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := server.runsIndex.view.compute(root, full)
+		if err != nil || len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("snapshot = %+v, full = %+v, err=%v", got, want, err)
+		}
 	}
-	info1, err := os.Stat(logPath)
-	if err != nil {
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if idx.eventsOffset != info1.Size() {
-		t.Fatalf("eventsOffset=%d, want first log size %d", idx.eventsOffset, info1.Size())
-	}
-
-	secondTS := firstTS.Add(2 * time.Minute)
-	writePortalLog(t, logPath, []events.Event{{Type: "run.finished", Timestamp: secondTS, RunID: "260618113825-abcd-42", Issue: 42, Payload: map[string]any{"status": "success", "branch": "42-fix"}}})
-	second, err := idx.readEvents()
-	if err != nil {
-		t.Fatalf("readEvents second: %v", err)
-	}
-	if len(second) != 2 {
-		t.Fatalf("expected 2 events after append, got %d", len(second))
-	}
-	info2, err := os.Stat(logPath)
-	if err != nil {
+	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if idx.eventsOffset != info2.Size() {
-		t.Fatalf("eventsOffset=%d, want appended log size %d", idx.eventsOffset, info2.Size())
-	}
-	if !second[1].Timestamp.Equal(secondTS) {
-		t.Fatalf("second event timestamp=%v, want %v", second[1].Timestamp, secondTS)
+	if _, err := server.runsIndex.Snapshot(t.Context()); err == nil {
+		t.Fatal("warm snapshot hid a read error")
 	}
 }
 
@@ -126,7 +113,7 @@ func TestPortalRunsIndex_SnapshotRecomputesAfterAwaitedRunFinishes(t *testing.T)
 		}},
 	})
 
-	idx := newPortalRunsIndex(repoRoot, &portalRunsView{})
+	idx := newPortalRunsIndex(repoRoot, testPortalEventLog(repoRoot), &portalRunsView{})
 	initial, err := idx.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("initial snapshot: %v", err)
@@ -193,9 +180,9 @@ func TestPortalRunsIndex_SummaryRecomputesAfterAwaitedRunFinishes(t *testing.T) 
 		}},
 	})
 	idx := &portalRunsIndex{
-		repoRoot:     repoRoot,
-		eventLogPath: layout.EventsLogPath,
-		view:         &portalRunsView{},
+		repoRoot: repoRoot,
+		eventLog: testPortalEventLog(repoRoot),
+		view:     &portalRunsView{},
 	}
 	initial, err := idx.SummarySnapshot(context.Background(), "")
 	if err != nil {
@@ -246,6 +233,7 @@ func TestAbortPortalRun_LooksTheRunUpInTheServersIndex(t *testing.T) {
 	idx := server.runsIndex
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
+	idx.snapshotVersion = "missing"
 	idx.snapshotCache = []portalRun{{Key: runID, RunID: runID, Kind: "completed", Status: "success", IssueLabel: "#1"}}
 	idx.mu.Unlock()
 
@@ -267,6 +255,7 @@ func TestPortalHandler_RunsServesSharedRunsIndexSnapshot(t *testing.T) {
 	idx := handler.runsIndex
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
+	idx.snapshotVersion = "missing"
 	snapshotRun := fixtureRunID("99")
 	idx.snapshotCache = []portalRun{{Key: snapshotRun, RunID: snapshotRun, Kind: "completed", Status: "success", IssueLabel: "#99"}}
 	idx.mu.Unlock()
