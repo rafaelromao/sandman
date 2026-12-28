@@ -491,7 +491,7 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 	for _, required := range []string{
 		"portal-continuity-browser:\n    runs-on: ubuntu-latest",
 		"uses: actions/setup-node@",
-		"node-version: 24",
+		"node-version: ",
 		"uses: ./.github/actions/setup-chrome\n",
 		"name: Portal continuity browser gate",
 		`SANDMAN_REQUIRE_PORTAL_BROWSER: "1"`,

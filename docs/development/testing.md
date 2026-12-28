@@ -305,9 +305,9 @@ the `opencode` AgentPreset and `@opencode/cli@2.5.1`; the manifest uses the
 same provider key. The fixture supplies v2 provider and permission
 configuration and verifies the real CLI's tool calls and results.
 
-Every Linux tier provisions Node and Chrome in the same versions as pull request CI
-([Chrome and Node versions](#chrome-and-node-versions)), and validated rootless Podman
-with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
+Every Linux tier provisions the same Chrome version and Node major version as pull
+request CI ([Chrome and Node versions](#chrome-and-node-versions)), and validated
+rootless Podman with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
 manifest. Missing tools, required tests, unexpected skips and duplicate
 executions fail validation. The only GitHub Actions job that calls a live
 provider is the release review smoke, described under Code-review evaluations.
@@ -972,7 +972,7 @@ the version:
 
 1. Take all four parts of the Stable version from the Chrome for Testing page.
 2. Optionally test it on your machine: download it for your platform and run
-   `SANDMAN_PORTAL_CHROMIUM=<path to the browser> make test-browser`.
+   `SANDMAN_PORTAL_CHROMIUM="/path/to/chrome" make test-browser`.
 3. Change `chrome-version` in the action and open a pull request. Its
    `portal-continuity-browser` job runs the browser tests with the new version.
 
@@ -982,21 +982,22 @@ check would almost always fail. Update the version from time to time, for exampl
 before a release, or when a Portal change needs a newer browser.
 
 Every job that installs Node uses the same major version, and `go test ./scripts`
-rejects a mix. The repository has no `.node-version`, `.nvmrc` or `package.json` at
-its root, because `sandman init` would read it as a sign of a Node project. To
-change the version, or to go back to an earlier one:
+rejects a mix. The minor and patch versions are not pinned. The repository has no
+`.node-version`, `.nvmrc` or `package.json` at its root, because `sandman init`
+would read any of them as a sign of a Node project. To change the version, or to go
+back to an earlier one:
 
-1. Change `node-version` in every workflow, and the version that
-   `TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage` expects.
+1. Change `node-version` in every `setup-node` step of `go.yml`,
+   `native-compatibility.yml` and `release-regression-tier.yml`.
 2. Open a pull request. Its Linux jobs run the Portal tests, install the OpenCode
    CLI and run the canary with the new version.
 3. Run Native Compatibility by hand on the branch, because its macOS build job
    also runs the Portal tests. The release tiers use the new version for the first
    time on the release branch.
 
-The OpenCode CLI needs its own npm install script. npm 12 blocks such scripts by
-default, so `scripts/install_opencode.sh` must allow it before CI uses a Node
-release that includes npm 12.
+The OpenCode CLI package runs an npm install script, and the CLI does not work
+without it. npm 12 blocks install scripts by default. Before CI uses a Node release
+with npm 12, change `scripts/install_opencode.sh` to allow that script.
 
 ### Secret scan fixtures and diagnostics
 

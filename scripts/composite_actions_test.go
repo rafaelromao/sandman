@@ -368,12 +368,13 @@ func TestOpenCodeInstallUsesTheReleasePin(t *testing.T) {
 func pinnedChromeFindings(name, source string) []string {
 	if name != "actions/setup-chrome/action.yml" {
 		if strings.Contains(source, "uses: browser-actions/setup-chrome@") {
-			return []string{"install Chrome with ./.github/actions/setup-chrome, the only place of the version"}
+			return []string{"install Chrome with ./.github/actions/setup-chrome, which holds the only Chrome version"}
 		}
 		return nil
 	}
-	if !regexp.MustCompile(`(?m)^ +chrome-version: \d+(\.\d+){3}$`).MatchString(source) {
-		return []string{"pin all four parts of chrome-version"}
+	pins := regexp.MustCompile(`(?m)^ +chrome-version: \d+(\.\d+){3}$`).FindAllString(source, -1)
+	if len(pins) == 0 || len(pins) != strings.Count(source, "uses: browser-actions/setup-chrome@") {
+		return []string{"pin all four parts of chrome-version in every step"}
 	}
 	return nil
 }
@@ -395,13 +396,15 @@ func TestBrowserJobsUseOnePinnedChrome(t *testing.T) {
 }
 
 func TestPinnedChromeFindings(t *testing.T) {
-	const action = "actions/setup-chrome/action.yml"
+	const action, step = "actions/setup-chrome/action.yml", "      uses: browser-actions/setup-chrome@v2\n"
+	version := func(value string) string { return step + "      with:\n        chrome-version: " + value + "\n" }
 	for _, tc := range []struct{ name, file, source, want string }{
-		{"exact version", action, "        chrome-version: 120.0.6099.109\n", ""},
-		{"channel", action, "        chrome-version: stable\n", "pin all four parts"},
-		{"major version", action, "        chrome-version: 120\n", "pin all four parts"},
-		{"build without its patch", action, "        chrome-version: 120.0.6099\n", "pin all four parts"},
-		{"default channel", action, "      uses: browser-actions/setup-chrome@v2\n", "pin all four parts"},
+		{"exact version", action, version("120.0.6099.109"), ""},
+		{"channel", action, version("stable"), "pin all four parts"},
+		{"major version", action, version("120"), "pin all four parts"},
+		{"build without its patch", action, version("120.0.6099"), "pin all four parts"},
+		{"default channel", action, step, "pin all four parts"},
+		{"second step without a version", action, version("120.0.6099.109") + step, "pin all four parts"},
 		{"shared action", "go.yml", "        uses: ./.github/actions/setup-chrome\n", ""},
 		{"direct call", "go.yml", "        uses: browser-actions/setup-chrome@v2\n", "install Chrome with"},
 	} {
@@ -433,12 +436,12 @@ func TestSetupChromePassesOnTheInstalledBrowser(t *testing.T) {
 func nodeVersionFindings(source string) []string {
 	var findings []string
 	versions := make(map[string]bool)
-	matches := regexp.MustCompile(`(?m)^ +node-version: (\d+)$`).FindAllStringSubmatch(source, -1)
+	matches := regexp.MustCompile(`(?m)^ +node-version: (\d+(?:\.\d+\.\d+)?)$`).FindAllStringSubmatch(source, -1)
 	for _, match := range matches {
 		versions[match[1]] = true
 	}
 	if steps := strings.Count(source, "uses: actions/setup-node@"); len(matches) != steps {
-		findings = append(findings, fmt.Sprintf("%d setup-node steps, but %d name a major version", steps, len(matches)))
+		findings = append(findings, fmt.Sprintf("%d setup-node steps, but %d name a version", steps, len(matches)))
 	}
 	if len(versions) > 1 {
 		findings = append(findings, fmt.Sprintf("several Node versions: %q", slices.Sorted(maps.Keys(versions))))
@@ -463,8 +466,10 @@ func TestNodeVersionFindings(t *testing.T) {
 		name, source string
 		want         []string
 	}{
-		{"one version", version("20") + version("20"), nil},
+		{"one major version", version("20") + version("20"), nil},
+		{"one exact version", version("20.1.0") + version("20.1.0"), nil},
 		{"two versions", version("20") + version("18"), []string{"several Node versions"}},
+		{"major and exact version", version("20") + version("20.1.0"), []string{"several Node versions"}},
 		{"no version", version("20") + step, []string{"2 setup-node steps, but 1 name"}},
 		{"alias", version("lts/*"), []string{"1 setup-node steps, but 0 name"}},
 	} {
