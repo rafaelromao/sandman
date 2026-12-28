@@ -168,7 +168,7 @@ func TestMakeTestLocalE2EDelegatesToTheLiveProviderScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		source := readRepositoryFile(t, "../.github/workflows/"+entry.Name())
+		source := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/"+entry.Name()))
 		for _, forbidden := range []string{"test-local-e2e", "local_live_provider.sh"} {
 			if strings.Contains(source, forbidden) {
 				t.Errorf("%s must not run local-only live validation: %s", entry.Name(), forbidden)

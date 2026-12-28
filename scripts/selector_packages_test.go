@@ -27,7 +27,7 @@ func TestSelectorsRunThePackagesOfTheTestsTheyName(t *testing.T) {
 	command := regexp.MustCompile(`go test (.*) -run '(\^[^']*\$)'`)
 	selectors := 0
 	for _, path := range append(workflows, "../Makefile") {
-		source := strings.ReplaceAll(readRepositoryFile(t, path), "\\\n", " ")
+		source := strings.ReplaceAll(withLocalActions(t, readRepositoryFile(t, path)), "\\\n", " ")
 		source = strings.ReplaceAll(source, "$(PORTAL_BROWSER_TESTS)", browser)
 		source = strings.ReplaceAll(source, "$$", "$")
 		for _, match := range command.FindAllStringSubmatch(source, -1) {

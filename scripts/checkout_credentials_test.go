@@ -4,7 +4,6 @@ import (
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -22,18 +21,23 @@ var credentialPersistingJobs = map[string]string{
 
 // jobsPersistingCheckoutCredentials returns the sorted names of the jobs with
 // an actions/checkout step that does not set persist-credentials to an explicit
-// false.
-func jobsPersistingCheckoutCredentials(workflow []byte) ([]string, error) {
-	var parsed struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string            `yaml:"uses"`
-				With map[string]string `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
+// false. The steps of a composite action count as one job named "runs".
+func jobsPersistingCheckoutCredentials(automation []byte) ([]string, error) {
+	type stepList struct {
+		Steps []struct {
+			Uses string            `yaml:"uses"`
+			With map[string]string `yaml:"with"`
+		} `yaml:"steps"`
 	}
-	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+	var parsed struct {
+		Jobs map[string]stepList `yaml:"jobs"`
+		Runs *stepList           `yaml:"runs"`
+	}
+	if err := yaml.Unmarshal(automation, &parsed); err != nil {
 		return nil, err
+	}
+	if parsed.Runs != nil {
+		parsed.Jobs = map[string]stepList{"runs": *parsed.Runs}
 	}
 	var jobs []string
 	for name, job := range parsed.Jobs {
@@ -69,15 +73,8 @@ func checkoutCredentialFindings(persisting []string, allowed map[string]string) 
 }
 
 func TestCheckoutsDoNotPersistCredentials(t *testing.T) {
-	files, err := filepath.Glob("../.github/workflows/*.y*ml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatal("found no workflow files")
-	}
 	var persisting []string
-	for _, file := range files {
+	for _, file := range automationFiles(t) {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -87,7 +84,7 @@ func TestCheckoutsDoNotPersistCredentials(t *testing.T) {
 			t.Fatalf("%s: %v", file, err)
 		}
 		for _, job := range jobs {
-			persisting = append(persisting, filepath.Base(file)+"/"+job)
+			persisting = append(persisting, automationName(file)+"/"+job)
 		}
 	}
 	for _, finding := range checkoutCredentialFindings(persisting, credentialPersistingJobs) {
@@ -150,6 +147,18 @@ func TestJobsPersistingCheckoutCredentials(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("jobs = %q, want %q for\n%s", got, want, workflow)
+			}
+
+			action := "runs:\n  using: composite\n  steps: " + tc.steps + "\n"
+			got, err = jobsPersistingCheckoutCredentials([]byte(action))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.persists {
+				want = []string{"runs"}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("jobs = %q, want %q for\n%s", got, want, action)
 			}
 		})
 	}
