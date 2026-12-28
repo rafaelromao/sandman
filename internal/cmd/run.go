@@ -705,7 +705,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 					branches[num] = route.branch
 					baseBranches[num] = route.savedBase
 					continueIssues = append(continueIssues, num)
-					taskPath := filepath.Join(route.worktreePath, ".sandman", "task.md")
+					taskPath := paths.WorktreeTaskPath(route.worktreePath)
 					content, err := readTaskPrompt(cmd, taskPath)
 					if err != nil {
 						return fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)

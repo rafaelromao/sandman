@@ -989,7 +989,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		req.PromptConfig.PromptFile = filepath.Join(layout.RepoRoot, ".sandman", "prompt.md")
 	}
 	if req.PromptConfig.RenderedPromptFile == "" {
-		req.PromptConfig.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		req.PromptConfig.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 	if !allContinue {
 		if err := prompt.MaterializePromptFile(req.PromptConfig); err != nil {
