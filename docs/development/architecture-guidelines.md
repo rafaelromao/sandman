@@ -44,10 +44,14 @@ evidence map: write `string(...)` where a value enters one. Read it back with
 as `external_gate`, with `gate(...)` or `reason(...)`. A typed value in a
 `map[string]any` encodes to the same JSON, but `.(string)` and a comparison with a
 string no longer see it.
+
 The `TestCentralizedVocabulary` tests fail on such a value, in tests too, and on a
-literal in non-test `internal/batch` code. Never change the text of an existing
-name, because recorded Runs hold it. The name of a reason ends in `Reason`, so
-that the continuity contract finds it and asks for its classification.
+literal in non-test `internal/batch` code. They do not follow a string variable: a
+word with a second meaning, such as `pending`, or a name that the vocabulary does
+not declare can still reach a payload through one. Never change the text of an
+existing name, because recorded Runs hold it. The name of a reason ends in
+`Reason`, so that the continuity contract finds it and asks for its
+classification.
 
 When changing lifecycle behavior:
 

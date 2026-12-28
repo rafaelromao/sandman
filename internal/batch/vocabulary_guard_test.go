@@ -99,6 +99,10 @@ type checkedSource struct {
 	scope *types.Scope
 }
 
+// The source importer would run cgo for net, which needs a C compiler. The
+// pure Go files declare the same types.
+func init() { build.Default.CgoEnabled = false }
+
 // checkSource type-checks the files as one package. Dependencies are read from
 // source, so the types other packages declare are known.
 func checkSource(paths []string) (checkedSource, error) {
@@ -380,7 +384,9 @@ func resultTypes(info *types.Info, stack []ast.Node) (list []types.Type) {
 }
 
 // sharedWords are the gates and reasons whose text also has another meaning in
-// this package. A literal of one fails only where it is a gate or a reason.
+// this package. A literal of one fails only where it is directly used as a gate
+// or a reason: one that reaches a payload through a string variable is not seen,
+// and neither is a new name that the vocabulary does not declare.
 var sharedWords = map[string]string{
 	"none":                 "a formal review decision",
 	"pending":              "a review state, a check status and a to-do status",
