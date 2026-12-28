@@ -1,12 +1,15 @@
 package events
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestIncrementalLogSnapshots(t *testing.T) {
@@ -184,5 +187,32 @@ func TestIncrementalLogQuarantineRetryAndPartialTail(t *testing.T) {
 	}
 	if got, err := log.Read(); err == nil || got != nil {
 		t.Fatalf("unreadable log returned %v, %v", got, err)
+	}
+}
+
+// Simulate a filesystem where two writes fall in the same timestamp tick.
+func TestIncrementalLogSameTickRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	log := NewIncrementalLog(&JSONLLogger{Path: path})
+	if err := log.Log(Event{RunID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	_, version, err := log.ReadSince("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Replace(data, []byte("old"), []byte("new"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(path, &log.last); err != nil {
+		t.Fatal(err)
+	}
+	got, updated, err := log.ReadSince(version)
+	if err != nil || updated == version || len(got) != 1 || got[0].RunID != "new" {
+		t.Fatalf("same-tick replacement returned %v, %v", got, err)
 	}
 }

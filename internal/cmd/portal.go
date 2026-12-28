@@ -51,7 +51,9 @@ func NewPortalCmd(deps Dependencies) *cobra.Command {
 			// The runtime log is rooted at the invocation directory. Portal
 			// can also be launched from a subdirectory (ADR-0019).
 			eventLog := deps.EventLog
-			if eventLog == nil || (deps.RepoRoot != "" && deps.RepoRoot != repoRoot) {
+			if deps.EventLogForRoot != nil && deps.RepoRoot != repoRoot {
+				eventLog = deps.EventLogForRoot(repoRoot)
+			} else if eventLog == nil {
 				eventLog = events.NewIncrementalLog(&events.JSONLLogger{Path: paths.NewLayout(nil, repoRoot).EventsLogPath})
 			}
 			return portal.Serve(ctx, repoRoot, port, host, cmd.OutOrStdout(), eventLog)

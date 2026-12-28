@@ -231,9 +231,13 @@ func TestAbortPortalRun_LooksTheRunUpInTheServersIndex(t *testing.T) {
 	runID := fixtureRunID("1")
 	server := newPortalServer(repoRoot, DefaultHost)
 	idx := server.runsIndex
+	_, version, _, readErr := idx.readSnapshot("", false)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
-	idx.snapshotVersion = "missing"
+	idx.snapshotVersion = version
 	idx.snapshotCache = []portalRun{{Key: runID, RunID: runID, Kind: "completed", Status: "success", IssueLabel: "#1"}}
 	idx.mu.Unlock()
 
@@ -253,9 +257,13 @@ func TestPortalHandler_RunsServesSharedRunsIndexSnapshot(t *testing.T) {
 	}
 	handler := newPortalHandler(repoRoot)
 	idx := handler.runsIndex
+	_, version, _, readErr := idx.readSnapshot("", false)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
-	idx.snapshotVersion = "missing"
+	idx.snapshotVersion = version
 	snapshotRun := fixtureRunID("99")
 	idx.snapshotCache = []portalRun{{Key: snapshotRun, RunID: snapshotRun, Kind: "completed", Status: "success", IssueLabel: "#99"}}
 	idx.mu.Unlock()

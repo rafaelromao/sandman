@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,6 +19,7 @@ type IncrementalLog struct {
 	last     unix.Stat_t
 	digest   []byte
 	complete bool
+	stable   bool
 }
 
 // NewIncrementalLog keeps Log and LogDurable on the supplied logger.
@@ -72,17 +74,26 @@ func (l *IncrementalLog) ReadSince(previous string) ([]Event, string, error) {
 func (l *IncrementalLog) refresh(f *os.File, info unix.Stat_t) error {
 	old := l.last
 	same := info.Dev == old.Dev && info.Ino == old.Ino
-	if same && info.Size == old.Size && info.Mtim == old.Mtim && info.Ctim == old.Ctim {
+	unchanged := same && info.Size == old.Size && info.Mtim == old.Mtim && info.Ctim == old.Ctim
+	if unchanged && l.stable {
 		return nil
 	}
+	// Two writes within a filesystem timestamp tick can share both times.
+	// Trust metadata only after verifying the contents outside that tick,
+	// allowing for filesystems with whole-second timestamp resolution.
+	stable := time.Since(time.Unix(info.Ctim.Unix())) > time.Second
 	h := sha256.New()
 	var offset int64
 	var prefix []Event
-	if same && info.Size > old.Size && l.complete {
+	if unchanged || (same && info.Size > old.Size && l.complete) {
 		if _, err := io.CopyN(h, io.NewSectionReader(f, 0, old.Size), old.Size); err != nil {
 			return fmt.Errorf("verify event log prefix: %w", err)
 		}
 		if bytes.Equal(h.Sum(nil), l.digest) {
+			if unchanged {
+				l.stable = stable
+				return nil
+			}
 			offset = old.Size
 			prefix = l.cache
 		} else {
@@ -101,6 +112,7 @@ func (l *IncrementalLog) refresh(f *os.File, info unix.Stat_t) error {
 	l.digest = h.Sum(nil)
 	l.cache = append(prefix, next...)
 	l.last = info
+	l.stable = stable
 	l.complete = len(raw) > 0 && raw[len(raw)-1] == '\n'
 	return nil
 }

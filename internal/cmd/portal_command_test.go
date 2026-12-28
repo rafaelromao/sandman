@@ -94,7 +94,7 @@ func TestPortalCommandUsesInjectedEventLog(t *testing.T) {
 		}
 	}
 	server := startPortalWith(t, func(ctx context.Context, out io.Writer) error {
-		cmd := NewPortalCmd(Dependencies{EventLog: log})
+		cmd := NewPortalCmd(Dependencies{EventLog: log, RepoRoot: "."})
 		cmd.SetOut(out)
 		cmd.SetArgs([]string{"--port", "0"})
 		return cmd.ExecuteContext(ctx)
