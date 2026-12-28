@@ -80,13 +80,15 @@ The per-run executor holds `runDeps` (`internal/batch/row_spec.go`): `github`
 and `reviewAuthors`. Four of them are not injected: `layout` is computed,
 `RunBatch` connects `quotaProgress` and `quotaLimit` to its quota gate, and the
 executor creates `reviewAuthors`. Test the orchestrator through
-`OrchestratorOpt` options on `NewOrchestrator`: `WithRunnableFactory`,
-`WithSandboxFactory`, `WithContainerRuntimeFactory`, `WithErrorLog`,
-`WithRunSessionOpts`, `WithContextRolloverLiteralAdditions`,
-`WithHeartbeatTickInterval`, `WithClosingGuardTickInterval`, and
-`WithVerifyPath`. Production also uses `WithBadgeHooker` and `WithGitHubStatus`;
+`OrchestratorOpt` options on `NewOrchestrator`, or on `newTestOrchestrator`
+inside the package: `WithRunnableFactory`, `WithSandboxFactory`,
+`WithContainerRuntimeFactory`, `WithErrorLog`, `WithRunSessionOpts`,
+`WithContextRolloverLiteralAdditions`, `WithHeartbeatTickInterval`,
+`WithClosingGuardTickInterval`, and `WithVerifyPath`. Production also uses `WithBadgeHooker` and `WithGitHubStatus`;
 the latter injects the githubstatus.com checker into `runDeps.githubStatus`
-(nil = attempt).
+(nil = attempt). `WithRunSessionOpts` replaces all session options, with the
+defaults that `NewOrchestrator` sets. An in-package test that needs those
+defaults sets the one field in `runSessionOpts` instead.
 `batch.Request` carries the public batch inputs, not factories. Fake the
 row-driver, executor, and gate interfaces or the documented factory interfaces.
 `RunnableFactory` supplies the per-Run `Runnable`; `SandboxFactory` supplies
