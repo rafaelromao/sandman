@@ -497,11 +497,13 @@ func writeRunWait(layout paths.Layout, batchDir string, record RunWait, now time
 	if err != nil {
 		return err
 	}
-	path := waitPath(batchDir, record.RunID)
+	// A schedule in a run folder creates that folder owner-only, as every
+	// creator of a run folder does.
+	path, dirMode := waitPath(batchDir, record.RunID), os.FileMode(0o700)
 	if record.InitialAdmission {
-		path = initial
+		path, dirMode = initial, 0o755
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return err
 	}
 	if err := atomicfs.WriteAtomicJSON(path, record, 0o600); err != nil {

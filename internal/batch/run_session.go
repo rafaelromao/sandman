@@ -386,7 +386,7 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 		}
 		return fmt.Errorf("read source task.md: %w", err)
 	}
-	if err := os.MkdirAll(runFolder, 0o755); err != nil {
+	if err := os.MkdirAll(runFolder, 0o700); err != nil {
 		return fmt.Errorf("create run folder: %w", err)
 	}
 	dst := filepath.Join(runFolder, "task.md")

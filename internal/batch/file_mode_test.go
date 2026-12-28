@@ -67,3 +67,22 @@ func TestLogRetryMarkerCreatesOwnerOnlyRunLog(t *testing.T) {
 	testenv.RequireMode(t, filepath.Dir(logPath), 0o700)
 	testenv.RequireMode(t, logPath, 0o600)
 }
+
+func TestSnapshotOriginalTaskCreatesOwnerOnlyRunFolder(t *testing.T) {
+	testenv.ClearUmask(t)
+	worktree := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(worktree, ".sandman"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".sandman", "task.md"), []byte("task"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runFolder := filepath.Join(t.TempDir(), "runs", "issue-42")
+
+	if err := snapshotOriginalTask(worktree, runFolder); err != nil {
+		t.Fatal(err)
+	}
+
+	testenv.RequireMode(t, runFolder, 0o700)
+	testenv.RequireMode(t, filepath.Join(runFolder, "task.md"), 0o600)
+}

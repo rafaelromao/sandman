@@ -2208,7 +2208,7 @@ func (d *Daemon) prepareReviewRun(ctx context.Context, prNumber int, commentID s
 	//lint:ignore SA1019 RunDir remains the compatibility accessor for this caller.
 	runDir := rs.RunDir()
 	reviewRunFolder := daemon.RunFolder(runDir, perRowRunID)
-	if err := os.MkdirAll(reviewRunFolder, 0755); err != nil {
+	if err := os.MkdirAll(reviewRunFolder, 0o700); err != nil {
 		_ = rs.Close()
 		return "", "", nil, nil, fmt.Errorf("create review run folder: %w", err)
 	}
