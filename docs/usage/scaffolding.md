@@ -295,16 +295,17 @@ keeps its bundled pin. Clippy follows the selected Rust toolchain.
 
 ### Python, Ruby and Java
 
-These three never follow the host, because installing a given release depends on
-builds that mise publishes for only some releases, and a distribution's release
-is often not among them.
+These three never follow the host, because ready-made builds exist for only some
+releases, and a distribution's release is often not among them.
 
 - **Python.** mise installs Python from python-build-standalone builds and
   verifies each one's GitHub attestation, so builds from before attestations
   existed fail (`python@3.10.2` and `python@3.12.1` do; Ubuntu 24.04 ships
   3.12.3).
-- **Ruby.** The recipe installs Ruby with `MISE_RUBY_COMPILE=false`, which needs a
-  precompiled build (`ruby@3.1.0` and `ruby@2.7.8` fail).
+- **Ruby.** The recipe installs Ruby with `MISE_RUBY_COMPILE=false`: mise takes a
+  precompiled build when there is one and compiles the release otherwise, as it
+  does for `ruby@3.1.0` and `ruby@2.7.8`. Compiling takes minutes, and whether a
+  release compiles depends on the image.
 - **Java.** mise's Java builds are vendor-specific, so a host release cannot be
   installed exactly.
 

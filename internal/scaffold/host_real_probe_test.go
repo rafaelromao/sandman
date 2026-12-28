@@ -206,10 +206,11 @@ func TestScaffoldHostGoBelowTheRecipeFloorIsNeverOffered(t *testing.T) {
 }
 
 // The recipe installs Python from python-build-standalone builds that mise
-// verifies by attestation, and Ruby from precompiled builds mise publishes for
-// only some releases. `python@3.10.2`, `python@3.12.1`, `ruby@3.1.0` and
-// `ruby@2.7.8` fail to install, and 3.12.3 and 3.1.2 are what Ubuntu 24.04 and
-// Debian ship. Neither follows the host, so no host release can break the image.
+// verifies by attestation: `python@3.10.2` and `python@3.12.1` fail to install.
+// Mise compiles a Ruby that has no precompiled build, such as `ruby@3.1.0`,
+// which takes minutes and depends on the image. 3.12.3 and 3.1.2 are what Ubuntu
+// 24.04 and Debian ship. Neither follows the host, so no host release can break
+// the image.
 func TestScaffoldPythonAndRubyNeverFollowTheHost(t *testing.T) {
 	for _, tc := range []struct {
 		preset, tool, host string
