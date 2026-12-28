@@ -13,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -11108,24 +11110,34 @@ func (r *concurrentBatchRunnable) Run(ctx context.Context, renderer prompt.Issue
 }
 
 // TestOrchestrator_AbortIssue_ActiveRunContainer_ReachesAbortedTerminal
-// wires a REAL *sandbox.ContainerSandbox into runSingle so the production
-// waitCmd path (negative-PGID SIGKILL via the Setpgid: true cmd.SysProcAttr
-// added in PR #1018) is exercised end-to-end. The previous abort tests use a
-// blockingRunnable + fakeSandbox, which prove the issueCtx propagates but not
-// that the underlying process is actually killed. This test closes that gap:
-// it injects a long-running `sleep 60` exec.Cmd through the
-// sandbox.ExecCommandFn seam, calls AbortIssue, and asserts (a) the cancel
-// is found, (b) a terminal run.aborted event lands, and (c) the orchestrator
-// goroutine returns within a 3 s deadline — which only happens if waitCmd
-// actually killed the sleep process.
+// wires a REAL *sandbox.ContainerSandbox into runSingle, with a fake runtime
+// CLI on PATH whose agent exec becomes a `sleep 60`. The other abort tests use
+// a blockingRunnable + fakeSandbox, which prove that the issueCtx propagates
+// but not that a process is killed. This one asserts that (a) AbortIssue finds
+// the cancel, (b) the orchestrator goroutine returns within 3 s, which needs
+// the negative-PGID SIGKILL of waitCmd to end the CLI (PR #1018), (c) a second
+// exec kills the process group that the agent recorded in the same container,
+// because ending the CLI alone leaves the agent running there, and (d) a
+// terminal run.aborted event lands.
 func TestOrchestrator_AbortIssue_ActiveRunContainer_ReachesAbortedTerminal(t *testing.T) {
 	if err := exec.Command("sleep", "0").Run(); err != nil {
 		t.Skipf("sleep command not available: %v", err)
 	}
 
 	dir := t.TempDir()
-	dockerPath := filepath.Join(dir, "docker")
-	if err := os.WriteFile(dockerPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+	calls := t.TempDir()
+	// `docker exec -it ...` starts the agent; `docker exec <container> ...`
+	// kills it. Each call leaves its arguments, one per line.
+	fakeDocker := `#!/bin/sh
+if [ "$1 $2" = "exec -it" ]; then
+	printf '%s\n' "$@" > "$SANDMAN_TEST_CALLS/agent.tmp"
+	mv "$SANDMAN_TEST_CALLS/agent.tmp" "$SANDMAN_TEST_CALLS/agent"
+	exec sleep 60
+fi
+printf '%s\n' "$@" >> "$SANDMAN_TEST_CALLS/other"
+`
+	t.Setenv("SANDMAN_TEST_CALLS", calls)
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fakeDocker), 0755); err != nil {
 		t.Fatalf("write fake docker: %v", err)
 	}
 	// Prepend the fake-docker directory to PATH so ResolveRuntime("docker")
@@ -11145,17 +11157,6 @@ func TestOrchestrator_AbortIssue_ActiveRunContainer_ReachesAbortedTerminal(t *te
 
 	wt := &fakeWorktreeForContainerAbortTest{workDir: "/host/repo/.sandman/worktrees/42-fix-bug"}
 	ctr := &fakeContainerForAbortTest{id: "container-abort-42"}
-
-	var sleepMu sync.Mutex
-	var sleepCmd *exec.Cmd
-	prevExecCommandFn := sandbox.ExecCommandFn
-	defer func() { sandbox.ExecCommandFn = prevExecCommandFn }()
-	sandbox.ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
-		sleepMu.Lock()
-		defer sleepMu.Unlock()
-		sleepCmd = exec.Command("sleep", "60")
-		return sleepCmd
-	}
 
 	starter := &fakeContainerStarter{container: ctr}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
@@ -11177,19 +11178,7 @@ func TestOrchestrator_AbortIssue_ActiveRunContainer_ReachesAbortedTerminal(t *te
 		_, _ = o.RunBatch(context.Background(), Request{Issues: []int{42}, Sandbox: "docker"})
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		sleepMu.Lock()
-		spawned := sleepCmd
-		sleepMu.Unlock()
-		if spawned != nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("expected ContainerSandbox.Exec to be reached and sleep to be spawned")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForChildReadyFileTB(t, filepath.Join(calls, "agent"), 5*time.Second)
 
 	if err := o.AbortIssue(42); err != nil {
 		t.Fatalf("AbortIssue returned error: %v", err)
@@ -11204,6 +11193,26 @@ func TestOrchestrator_AbortIssue_ActiveRunContainer_ReachesAbortedTerminal(t *te
 		// (see PR #1018 / issue #1008) and the negative-PGID kill targets
 		// the daemon's PGID instead of the sleep process group.
 		t.Fatal("orchestrator goroutine did not return within 3s — AbortIssue did not unblock the production waitCmd")
+	}
+
+	agentCall, err := os.ReadFile(filepath.Join(calls, "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	killCall, err := os.ReadFile(filepath.Join(calls, "other"))
+	if err != nil {
+		t.Fatalf("the abort sent no kill into the container: %v", err)
+	}
+	pgidFile := regexp.MustCompile(`/tmp/sandman-agent-pgid-\w+`).FindString(string(agentCall))
+	if pgidFile == "" {
+		t.Fatalf("the agent exec records no process group:\n%s", agentCall)
+	}
+	kill := strings.Split(string(killCall), "\n")
+	if want := []string{"exec", ctr.id, "sh", "-c"}; !slices.Equal(kill[:min(4, len(kill))], want) {
+		t.Fatalf("kill call = %q, want one that starts with %q", kill, want)
+	}
+	if script := strings.Join(kill[4:], "\n"); !strings.Contains(script, pgidFile) || !strings.Contains(script, "kill -KILL") {
+		t.Fatalf("the kill script does not kill the group recorded in %s: %s", pgidFile, script)
 	}
 
 	var abortedEvent *events.Event
