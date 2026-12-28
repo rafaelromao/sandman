@@ -2646,15 +2646,8 @@ func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
 		},
 	}
 	factory := &fakeSandboxFactory{sandbox: &fakeSandbox{}}
-	runnables := &fakeRunnableFactory{
-		results: []AgentRunResult{
-			{IssueNumber: 1, Status: "success"},
-			{IssueNumber: 2, Status: "success"},
-			{IssueNumber: 3, Status: "success"},
-			{IssueNumber: 4, Status: "success"},
-		},
-		delays: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
-	}
+	// The runs overlap: none ends before all have started.
+	runnables := &parallelAdmissionBarrier{want: 4, allStarted: make(chan struct{})}
 
 	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
@@ -2668,7 +2661,9 @@ func TestBatchStartGate_HonoursEffectiveParallel(t *testing.T) {
 		WithRunnableFactory(runnables),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := o.RunBatch(ctx, Request{
 		Issues:            []int{1, 2, 3, 4},
 		ContainerCapacity: 2,
 	})
@@ -8761,10 +8756,8 @@ func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
 	}
 	starter := &fakeContainerStarter{}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
-	runnables := &fakeRunnableFactory{
-		results: []AgentRunResult{{IssueNumber: 1, Status: "success"}, {IssueNumber: 2, Status: "success"}, {IssueNumber: 3, Status: "success"}, {IssueNumber: 4, Status: "success"}},
-		delays:  []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
-	}
+	// The runs overlap: none ends before all have started.
+	runnables := &parallelAdmissionBarrier{want: 4, allStarted: make(chan struct{})}
 
 	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, nil,
 		WithContainerRuntimeFactory(factory),
@@ -8772,7 +8765,9 @@ func TestRunBatch_MaxContainersAutoSpawnsContainersForCapacity(t *testing.T) {
 		WithSandboxFactory(&freshSandboxFactory{}),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{Issues: []int{1, 2, 3, 4}, Sandbox: "docker", Parallel: 4, ContainerCapacity: 2, ContainerCapacitySet: true, MaxContainers: 0, MaxContainersSet: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := o.RunBatch(ctx, Request{Issues: []int{1, 2, 3, 4}, Sandbox: "docker", Parallel: 4, ContainerCapacity: 2, ContainerCapacitySet: true, MaxContainers: 0, MaxContainersSet: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -8805,10 +8800,8 @@ func TestRunBatch_UsesConfigContainerSettingsWhenRequestUnset(t *testing.T) {
 	}
 	starter := &fakeContainerStarter{}
 	factory := &fakeContainerRuntimeFactory{starter: starter}
-	runnables := &fakeRunnableFactory{
-		results: []AgentRunResult{{IssueNumber: 1, Status: "success"}, {IssueNumber: 2, Status: "success"}},
-		delays:  []time.Duration{50 * time.Millisecond, 50 * time.Millisecond},
-	}
+	// The runs overlap: none ends before all have started.
+	runnables := &parallelAdmissionBarrier{want: 2, allStarted: make(chan struct{})}
 	store := &fakeConfigStore{config: &config.Config{Agent: "test-agent", ContainerCapacity: 1, MaxContainers: 0, Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}
 
 	o := newTestOrchestrator(client, &noopRenderer{}, store, nil,
@@ -8817,7 +8810,9 @@ func TestRunBatch_UsesConfigContainerSettingsWhenRequestUnset(t *testing.T) {
 		WithSandboxFactory(&freshSandboxFactory{}),
 	)
 
-	_, err := o.RunBatch(context.Background(), Request{Issues: []int{1, 2}, Sandbox: "docker", Parallel: 2})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := o.RunBatch(ctx, Request{Issues: []int{1, 2}, Sandbox: "docker", Parallel: 2})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
