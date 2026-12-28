@@ -93,42 +93,105 @@ func TestSnapshotOwner_OutlivesNothingButItsProcess(t *testing.T) {
 	}
 }
 
-func TestProbeSnapshotOwner_HoldsAnAbandonedSnapshotUntilReleased(t *testing.T) {
+// ownerRecord returns what a process of this host writes to the owner file.
+func ownerRecord(t *testing.T) string {
+	t.Helper()
 	parentDir := t.TempDir()
-	writeFileMode(t, filepath.Join(parentDir, "config", snapshotOwnerFile), "", 0600)
-	root := openSnapshot(t, parentDir)
+	_, cleanup, err := ResolveConfigMounts(parentDir, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	record, err := os.ReadFile(filepath.Join(parentDir, "config", snapshotOwnerFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(record)
+}
 
-	owner, release := ProbeSnapshotOwner(root)
-	if owner != SnapshotAbandoned {
-		t.Fatalf("first probe = %v, want abandoned", owner)
-	}
-	if got := probeOwner(t, parentDir); got != SnapshotInUse {
-		t.Errorf("probe while another one holds the snapshot = %v, want in use", got)
-	}
-	release()
-	if got := probeOwner(t, parentDir); got != SnapshotAbandoned {
-		t.Errorf("probe after the release = %v, want abandoned", got)
+func TestProbeSnapshotOwner_HoldsAnUnusedSnapshotUntilReleased(t *testing.T) {
+	record := ownerRecord(t)
+	for name, tt := range map[string]struct {
+		record string
+		want   SnapshotOwner
+	}{
+		"abandoned":       {record, SnapshotAbandoned},
+		"earlier release": {"", SnapshotOwnerUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parentDir := t.TempDir()
+			writeFileMode(t, filepath.Join(parentDir, "config", "auth.json"), "{}", 0600)
+			if tt.record != "" {
+				writeFileMode(t, filepath.Join(parentDir, "config", snapshotOwnerFile), tt.record, 0600)
+			}
+			owner, release := ProbeSnapshotOwner(openSnapshot(t, parentDir))
+			if owner != tt.want {
+				t.Fatalf("first probe = %v, want %v", owner, tt.want)
+			}
+			if got := probeOwner(t, parentDir); got != SnapshotInUse {
+				t.Errorf("probe while another one holds the snapshot = %v, want in use", got)
+			}
+			release()
+			if got := probeOwner(t, parentDir); got != tt.want {
+				t.Errorf("probe after the release = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
-func TestProbeSnapshotOwner_WithoutARegularOwnerFileProvesNothing(t *testing.T) {
+// A container can write to .sandman in some setups, so nothing in the snapshot
+// may make one in use look unused.
+func TestProbeSnapshotOwner_TamperingNeverFreesASnapshotInUse(t *testing.T) {
+	record := ownerRecord(t)
+	for name, tamper := range map[string]func(path string) error{
+		"owner file removed": func(path string) error { return os.Remove(path) },
+		"owner file replaced": func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.WriteFile(path, []byte(record), 0600)
+		},
+		"owner file changed": func(path string) error { return os.WriteFile(path, []byte("forged"), 0600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			parentDir := t.TempDir()
+			_, cleanup, err := ResolveConfigMounts(parentDir, nil, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			if err := tamper(filepath.Join(parentDir, "config", snapshotOwnerFile)); err != nil {
+				t.Fatal(err)
+			}
+			if got := probeOwner(t, parentDir); got != SnapshotInUse {
+				t.Errorf("owner = %v, want in use", got)
+			}
+		})
+	}
+}
+
+func TestProbeSnapshotOwner_WithoutAValidOwnerFileProvesNothing(t *testing.T) {
+	record := ownerRecord(t)
 	outside := filepath.Join(t.TempDir(), "outside")
-	writeFileMode(t, outside, "", 0600)
+	writeFileMode(t, outside, record, 0600)
 	for name, prepare := range map[string]func(path string) error{
-		"earlier release":  func(string) error { return nil },
-		"directory":        func(path string) error { return os.Mkdir(path, 0700) },
-		"link to a file":   func(path string) error { return os.Symlink(outside, path) },
-		"named pipe":       func(path string) error { return unix.Mkfifo(path, 0600) },
-		"unreadable file":  func(path string) error { return os.WriteFile(path, nil, 0000) },
-		"link to nowhere":  func(path string) error { return os.Symlink("missing", path) },
-		"link to a member": func(path string) error { return os.Symlink("auth.json", path) },
+		"earlier release":     func(string) error { return nil },
+		"another host":        func(path string) error { return os.WriteFile(path, []byte(ownerRecordOf("elsewhere")), 0600) },
+		"empty file":          func(path string) error { return os.WriteFile(path, nil, 0600) },
+		"more than a record":  func(path string) error { return os.WriteFile(path, []byte(record+record), 0600) },
+		"directory":           func(path string) error { return os.Mkdir(path, 0700) },
+		"link to a file":      func(path string) error { return os.Symlink(outside, path) },
+		"named pipe":          func(path string) error { return unix.Mkfifo(path, 0600) },
+		"unreadable file":     func(path string) error { return os.WriteFile(path, []byte(record), 0000) },
+		"link to nowhere":     func(path string) error { return os.Symlink("missing", path) },
+		"link to a valid one": func(path string) error { return os.Symlink("record", path) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "unreadable file" && os.Geteuid() == 0 {
 				t.Skip("root opens every file")
 			}
 			parentDir := t.TempDir()
-			writeFileMode(t, filepath.Join(parentDir, "config", "auth.json"), "{}", 0600)
+			writeFileMode(t, filepath.Join(parentDir, "config", "record"), record, 0600)
 			ownerPath := filepath.Join(parentDir, "config", snapshotOwnerFile)
 			if err := prepare(ownerPath); err != nil {
 				t.Fatal(err)

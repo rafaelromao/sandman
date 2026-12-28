@@ -81,7 +81,20 @@ func (f *sweepFixture) legacySnapshot(folder string) {
 func (f *sweepFixture) abandonedSnapshot(folder string) {
 	f.t.Helper()
 	f.legacySnapshot(folder)
-	f.write(folder+"/config/.sandman-owner.lock", "")
+	owned := filepath.Join(f.t.TempDir(), "batch")
+	if err := os.Mkdir(owned, 0700); err != nil {
+		f.t.Fatal(err)
+	}
+	_, cleanup, err := sandbox.ResolveConfigMounts(owned, nil, nil, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer cleanup()
+	record, err := os.ReadFile(filepath.Join(owned, "config", ".sandman-owner"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(folder+"/config/.sandman-owner", string(record))
 }
 
 // ownedSnapshot creates a snapshot in use by this process.
@@ -232,14 +245,20 @@ func TestCleanupStaleRunSnapshots_OwnerDecides(t *testing.T) {
 		f.ownedSnapshot("batches/review/runs/review-1")
 		f.reports(f.sweep())
 	})
-	t.Run("abandoned Run snapshot next to live Runs", func(t *testing.T) {
+	// The process that listens for a batch is the one that made its snapshots,
+	// so a live socket contradicts a free lock. The Run lifecycle settles it.
+	t.Run("unlocked snapshots in a live batch", func(t *testing.T) {
 		f := newSweepFixture(t)
-		f.batch("batches/live")
+		f.batch("batches/live", 1)
 		f.listen("batches/live")
-		f.ownedSnapshot("batches/live")
-		f.ownedSnapshot("batches/live/runs/running")
-		f.abandonedSnapshot("batches/live/runs/crashed")
-		f.reports(f.sweep("batches/live/runs/crashed"))
+		f.finishedRun("live", "finished", 1)
+		f.event(events.TypeRunStarted, "live", "running", 2)
+		f.ownedSnapshot("batches/live/runs/owned")
+		f.abandonedSnapshot("batches/live")
+		f.abandonedSnapshot("batches/live/runs/finished")
+		f.abandonedSnapshot("batches/live/runs/running")
+		f.abandonedSnapshot("batches/live/runs/no-event")
+		f.reports(f.sweep("batches/live/runs/finished"))
 	})
 }
 

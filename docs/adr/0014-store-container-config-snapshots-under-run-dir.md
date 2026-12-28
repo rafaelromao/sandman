@@ -25,11 +25,12 @@ We move container config snapshots out of `/tmp` and into `.sandman/runs/<run-id
 > **Later change (annotated 2026-12-27, #3140):** The snapshot is now
 > `.sandman/batches/<batch-id>/config/`, or `config/` in the folder of a review
 > Run, and the sweep covers both. Socket liveness no longer decides alone. The
-> process that creates a snapshot locks a file in it before the directory gets
-> its public name, and the sweep removes a snapshot once that lock is free. This
-> also covers a Run that crashed without a terminal event. A snapshot without
-> the file, from an earlier release, is removed only when its batch has no live
-> socket and every Run it served is terminal by `events.RunState.IsTerminal`.
+> process that creates a snapshot locks and marks the directory before it gets
+> its public name, and the sweep removes a marked snapshot once that lock is
+> free and no batch socket is live. This also covers a Run that crashed without
+> a terminal event. A snapshot without the mark, from an earlier release, or
+> with the mark of another host is removed only when, in addition, every Run it
+> served is terminal by `events.RunState.IsTerminal`.
 > The review daemon sweeps when it starts, `sandman clean` sweeps in `--all` and
 > `--stale` after recovering crashed Runs, and the sweep reports what it cannot
 > remove. See

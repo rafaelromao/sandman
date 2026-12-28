@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"context"
 	"io"
 	"io/fs"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 )
 
 // writeFileMode creates a file with exactly this mode, whatever the umask.
@@ -217,19 +215,11 @@ func TestContainerRuntimeStart_AgentUsesThePrivateSnapshot(t *testing.T) {
 	}
 }
 
-// requireDockerImage skips the test unless a Docker engine has the image or can
-// pull it.
+// requireDockerImage skips the test unless a Docker engine already has the
+// image. It never pulls one: this package belongs to the default suite.
 func requireDockerImage(t *testing.T, image string) {
 	t.Helper()
-	if err := exec.CommandContext(t.Context(), "docker", "info").Run(); err != nil {
-		t.Skipf("no usable Docker engine: %v", err)
-	}
-	if exec.CommandContext(t.Context(), "docker", "image", "inspect", image).Run() == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
-		t.Skipf("cannot pull %s: %v\n%s", image, err, out)
+	if err := exec.CommandContext(t.Context(), "docker", "image", "inspect", image).Run(); err != nil {
+		t.Skipf("no Docker engine with the image %s: %v", image, err)
 	}
 }

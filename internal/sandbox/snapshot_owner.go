@@ -1,10 +1,14 @@
 package sandbox
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"golang.org/x/sys/unix"
 
@@ -15,17 +19,35 @@ import (
 // batch or Run it belongs to.
 const SnapshotDirName = "config"
 
-// snapshotOwnerFile is the file in a config snapshot that the process using
-// the snapshot keeps locked. The kernel drops the lock when that process ends,
-// however it ends, so a free lock proves that nobody uses the snapshot.
-const snapshotOwnerFile = ".sandman-owner.lock"
+// snapshotOwnerFile marks a config snapshot whose directory its owner, the
+// process that made it, keeps locked. The kernel drops that lock when the
+// process ends, however it ends, so a marked snapshot without a lock has no
+// owner any more. There is no process id in it that another process could get.
+//
+// The lock is on the directory and not on this file, because a container can
+// write to .sandman in some setups. It could replace the file, but not the
+// directory without destroying the snapshot. Nothing it writes here makes a
+// locked snapshot look unused.
+//
+// The file names the host, because a lock is visible within one kernel only: a
+// Sandman in a virtual machine or on another host that shares the repository
+// would find a free one.
+const snapshotOwnerFile = ".sandman-owner"
+
+// ownerRecordOf returns the content of the owner file for a host name. It is a
+// digest, because agents can read the file and need not learn the name.
+func ownerRecordOf(hostname string) string {
+	sum := sha256.Sum256([]byte("sandman config snapshot\x00" + runtime.GOOS + "\x00" + hostname))
+	return hex.EncodeToString(sum[:]) + "\n"
+}
 
 // SnapshotOwner says what is known about the process that uses a snapshot.
 type SnapshotOwner int
 
 const (
-	// SnapshotOwnerUnknown means that nothing in the snapshot tells, as in
-	// one from a release without the owner file.
+	// SnapshotOwnerUnknown means that nobody seen from here uses the snapshot,
+	// but nothing in it proves that its owner is gone. One from an earlier
+	// release or from another host is like that.
 	SnapshotOwnerUnknown SnapshotOwner = iota
 	// SnapshotInUse means that the owner still runs.
 	SnapshotInUse
@@ -44,52 +66,76 @@ func (o SnapshotOwner) String() string {
 	}
 }
 
-// holdSnapshot creates the owner file in dir and locks it for this process.
+// holdSnapshot locks dir for this process and marks it with the owner file.
 // The lock lasts as long as the returned file is open and reachable. The file
 // is nil where the file system has no locks: the snapshot then has no owner
 // file, because one that is never locked would call it abandoned.
 func holdSnapshot(dir string) (*os.File, error) {
-	path := filepath.Join(dir, snapshotOwnerFile)
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	hostname, err := os.Hostname()
+	if err != nil {
+		return nil, nil
+	}
+	lock, err := os.Open(dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		_ = file.Close()
-		return nil, os.Remove(path)
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, nil
 	}
-	return file, nil
+	if err := os.WriteFile(filepath.Join(dir, snapshotOwnerFile), []byte(ownerRecordOf(hostname)), 0600); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	return lock, nil
 }
 
 // ProbeSnapshotOwner reports whether the process that made the snapshot still
-// uses it. An abandoned snapshot stays claimed for the caller until it calls
-// release, so that no one else removes it meanwhile. The probe never waits and
-// never creates the owner file.
+// uses it. A snapshot that is not in use stays locked for the caller until it
+// calls release, so that no one else removes it meanwhile. The probe never
+// waits and changes nothing in the snapshot.
 func ProbeSnapshotOwner(snapshot *os.Root) (owner SnapshotOwner, release func()) {
-	unknown := func() (SnapshotOwner, func()) { return SnapshotOwnerUnknown, func() {} }
+	lock, err := snapshot.Open(".")
+	if err != nil {
+		return SnapshotOwnerUnknown, func() {}
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = lock.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return SnapshotInUse, func() {}
+		}
+		return SnapshotOwnerUnknown, func() {}
+	}
+	release = func() { _ = lock.Close() }
+	if ownedByThisHost(snapshot) {
+		return SnapshotAbandoned, release
+	}
+	return SnapshotOwnerUnknown, release
+}
+
+// ownedByThisHost reports whether the owner file of the snapshot is one that a
+// process of this host wrote. Anything else with its name does not count.
+func ownedByThisHost(snapshot *os.Root) bool {
+	hostname, err := os.Hostname()
+	if err != nil {
+		return false
+	}
 	listed, err := snapshot.Lstat(snapshotOwnerFile)
 	if err != nil || !listed.Mode().IsRegular() {
-		return unknown()
+		return false
 	}
 	// O_NONBLOCK: a pipe that replaced the file must not block the open.
-	file, err := snapshot.OpenFile(snapshotOwnerFile, os.O_RDWR|unix.O_NONBLOCK, 0)
+	file, err := snapshot.OpenFile(snapshotOwnerFile, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return unknown()
+		return false
 	}
+	defer file.Close()
 	if opened, err := file.Stat(); err != nil || !os.SameFile(listed, opened) {
-		_ = file.Close()
-		return unknown()
+		return false
 	}
-	switch err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); {
-	case err == nil:
-		return SnapshotAbandoned, func() { _ = file.Close() }
-	case errors.Is(err, unix.EWOULDBLOCK):
-		_ = file.Close()
-		return SnapshotInUse, func() {}
-	default:
-		_ = file.Close()
-		return unknown()
-	}
+	want := ownerRecordOf(hostname)
+	record, err := io.ReadAll(io.LimitReader(file, int64(len(want))+1))
+	return err == nil && string(record) == want
 }
 
 // RemoveSnapshot deletes snapshot, which is the SnapshotDirName directory of

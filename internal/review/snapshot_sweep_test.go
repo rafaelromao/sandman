@@ -10,6 +10,7 @@ import (
 
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/sandbox"
 )
 
 // scanProbeGH calls probe when the daemon scans for the first time.
@@ -30,21 +31,32 @@ func (g scanProbeGH) ListOpenPRs(ctx context.Context) ([]github.PR, error) {
 func TestDaemon_SweepsSnapshotsBeforeTheFirstScan(t *testing.T) {
 	gh := scanProbeGH{fakeGH: &fakeGH{}, probe: make(chan func(), 1)}
 	d, buf, dir := newDaemonForTest(t, gh, &capturedRequest{}, &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "m"})
-	write := func(folder string, names ...string) string {
+	write := func(folder string, files map[string]string) string {
 		t.Helper()
 		snapshot := filepath.Join(dir, "batches", folder, "config")
 		if err := os.MkdirAll(snapshot, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range names {
-			if err := os.WriteFile(filepath.Join(snapshot, name), nil, 0600); err != nil {
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(snapshot, name), []byte(content), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return snapshot
 	}
-	abandoned := write("review-1/runs/review-1", "hosts.yml", ".sandman-owner.lock")
-	unproven := write("review-2/runs/review-2", "hosts.yml")
+	// The owner file of a snapshot that is still locked, without the lock.
+	owned := t.TempDir()
+	_, cleanup, err := sandbox.ResolveConfigMounts(owned, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	record, err := os.ReadFile(filepath.Join(owned, "config", ".sandman-owner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	abandoned := write("review-1/runs/review-1", map[string]string{"hosts.yml": "fake token", ".sandman-owner": string(record)})
+	unproven := write("review-2/runs/review-2", map[string]string{"hosts.yml": "fake token"})
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

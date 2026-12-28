@@ -166,7 +166,7 @@ event batch identity have terminal projections. See [Architecture Overview](over
 | `batches/<batchID>/runs/<runID>/review-snapshot.json` | runtime, atomic-rename | review daemon, at launch (request, reviewed head, prior-review flag, reviewer agent and model, review prompt template path, digest and origin) | review daemon (publication provenance and staleness; contract diagnostic) | `sandman archive` / `sandman clean` (retained with Run) | per delegated review AgentRun |
 | `batches/<batchID>/runs/<runID>/review-contract.json` | runtime, atomic-rename | review daemon, when it copies `decision.md` (verdict, escalation level, contract gaps, reviewer and template identity) | operators diagnosing review quality; never lifecycle or approval state | `sandman archive` / `sandman clean` (retained with Run) | per delegated review decision |
 | `batches/<batchID>/runs/<runID>/config/` | runtime, container snapshot (same modes) | `PrepareContainerConfigMounts`, for review Runs | container runtime (bind-mount) | the owning process when the Run ends, else the [snapshot sweep](#config-snapshot-sweep) | per AgentRun |
-| `.../config/.sandman-owner.lock` | runtime, advisory lock | `ResolveConfigMounts`, before the snapshot gets its name | snapshot sweep | removed last, with its snapshot | per config snapshot |
+| `.../config/.sandman-owner` | runtime, digest of the host name; marks a snapshot whose folder its owner keeps locked | `ResolveConfigMounts`, before the snapshot gets its name | snapshot sweep | removed last, with its snapshot | per config snapshot |
 | `reviews/review-prompt.md` | scaffold | `sandman init` | review daemon (materialization + live template render) | repo (manual) | init only |
 | `reviews/quality-rules.md` | scaffold | `sandman init` | review daemon (prompt materialization) | repo (manual) | init only |
 | `reviews/quota-pause.json` | runtime, atomic-rename | review daemon (usage-limit review failure / probe, for OpenCode and Claude Code review agents): `paused_until` is the next probe (trusted provider reset or ten minutes), `provider_reset` the trusted reset itself | review daemon (startup / tick; a restarted daemon probes once before a future `paused_until`), managed review observer | active pause closes on a successful probe; completed intervals are retained | provider-wide quota recovery |
@@ -190,21 +190,34 @@ event batch identity have terminal projections. See [Architecture Overview](over
 ## Config snapshot sweep
 
 A config snapshot holds credentials copied from the host, so it lives only as
-long as something uses it. The process that creates one holds an advisory lock
-on `.sandman-owner.lock` in it, and removes the snapshot when the batch or
-review Run ends. If the process dies first, the kernel frees the lock.
+long as something uses it. The process that creates one keeps an advisory lock
+on the `config/` folder, marks it with `.sandman-owner`, and removes the
+snapshot when the batch or review Run ends. If the process dies first, the
+kernel frees the lock.
 
 `sandman run` and the review daemon sweep at startup, and `sandman clean --stale`
 and `--all` sweep after recovering crashed Runs. The sweep decides for each
 snapshot:
 
-| Snapshot | Removed when |
-|----------|--------------|
-| With an owner file | its lock is free, whatever the Run status is |
-| Without one, from an earlier release | its batch has no live socket and every Run it served is terminal by `events.RunState.IsTerminal` |
+| Folder lock | `.sandman-owner` | Batch socket | Removed |
+|-------------|------------------|--------------|---------|
+| held | any | any | no |
+| free | from this host | not live | yes, whatever the Run status is: the owner is gone |
+| free | from this host | live | when every Run it served is terminal |
+| free | missing, unreadable, or from another host | not live | when every Run it served is terminal |
+| free | missing, unreadable, or from another host | live | no |
 
-Everything else stays. A snapshot in use stays silently. One that the sweep
-cannot prove unused, cannot delete, or finds behind a symbolic link is named in a
+Terminal means `events.RunState.IsTerminal`. An unknown Run, an issue of the
+batch without a Run, and an unreadable manifest, index or event log all count as
+not terminal. The status alone would not do: a crashed Run has no terminal
+event, and a batch still uses its snapshot after the last one. A snapshot from a
+release before the owner file has none, and a lock is visible within one kernel
+only, so a snapshot from another host or a virtual machine needs the Run status
+too. A container that can write to `.sandman/` can change the file, but not the
+lock on the folder, so it cannot make a locked snapshot look unused.
+
+The sweep keeps a snapshot of a live batch silently. Any other that it cannot
+prove unused, cannot delete, or finds behind a symbolic link is named in a
 warning, and the sweep goes on with the next one.
 
 The sweep covers `config/` in the batch folders and in their Run folders:

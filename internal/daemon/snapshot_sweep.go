@@ -21,10 +21,13 @@ import (
 // folders. They hold credentials copied from the host, so they must not pile
 // up after crashes. Nothing else in those folders changes.
 //
-// A snapshot with an owner file is removed exactly when its owner is gone,
-// whatever the batch around it does. One without, from an earlier release, is
-// removed only when its batch has no live socket and every Run it served is
-// terminal by events.RunState.IsTerminal; anything less counts as live.
+// A snapshot goes when its owner process is gone, as sandbox.ProbeSnapshotOwner
+// proves it, also when that process crashed before it could log a terminal
+// event. Where that proof is missing, as for a snapshot from an earlier release
+// or another host, its batch must have no live socket and every Run it served
+// must be terminal by events.RunState.IsTerminal. Where a live batch socket
+// contradicts the proof, those Runs must be terminal as well. Anything less
+// counts as live.
 //
 // It returns the number of snapshots removed, and an error that joins one line
 // for each snapshot that it left behind without proof that it is in use. The
@@ -259,14 +262,19 @@ func (s *snapshotSweep) sweepSnapshot(folder *os.Root, folderPath string, mayBeL
 	if owner == sandbox.SnapshotInUse {
 		return
 	}
-	if owner == sandbox.SnapshotOwnerUnknown {
-		// A batch listens before it creates a snapshot, so a snapshot that was
-		// there before this probe belongs to a batch that already listened.
-		if IsRunActive(batchDir) {
-			return
-		}
+	// A batch listens before it creates a snapshot, so the batch of a snapshot
+	// that was there before this probe already listened.
+	batchIsLive := IsRunActive(batchDir)
+	switch {
+	case owner == sandbox.SnapshotAbandoned && !batchIsLive:
+		// Nobody is left who could use it.
+	case owner == sandbox.SnapshotOwnerUnknown && batchIsLive:
+		return
+	default:
 		if reason := mayBeLive(); reason != "" {
-			s.report("kept %s: %s; if no Sandman process uses it, run `sandman clean --stale` or delete it", path, reason)
+			if !batchIsLive {
+				s.report("kept %s: %s; if no Sandman process uses it, run `sandman clean --stale` or delete it", path, reason)
+			}
 			return
 		}
 	}
