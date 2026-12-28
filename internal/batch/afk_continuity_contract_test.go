@@ -3030,6 +3030,12 @@ func lifecycleDynamicReasonAssignments(source string) map[string]bool {
 				if literal, ok := right.(*ast.BasicLit); ok && literal.Kind == token.STRING {
 					continue
 				}
+				// A typed reason is converted where it enters a payload.
+				if conversion, ok := right.(*ast.CallExpr); ok && len(conversion.Args) == 1 {
+					if name, ok := conversion.Fun.(*ast.Ident); ok && name.Name == "string" {
+						right = conversion.Args[0]
+					}
+				}
 				var expression bytes.Buffer
 				if err := format.Node(&expression, fset, right); err != nil {
 					seen["<unprintable-expression>"] = true
@@ -3108,6 +3114,21 @@ func expiredReviewTerminal(evidence map[string]any, candidate struct{ reason str
 	if !unclassifiedDynamic.dynamic["expiredReviewTerminal:candidate.reason"] ||
 		lifecycleReasonAssignmentClassified("expiredReviewTerminal:candidate.reason") {
 		t.Fatalf("unclassified dynamic reason assignment was not rejected: %v", unclassifiedDynamic.dynamic)
+	}
+	converted := lifecycleFailureReasonReferences(`package batch
+func expiredReviewTerminal(evidence map[string]any, row, candidate continuityRow) {
+	evidence["reason"] = string(row.reason)
+	evidence["reason"] = string(candidate.reason)
+	evidence["reason"] = string("UNCLASSIFIED_LIFECYCLE_PROBE")
+}`)
+	for expression, classified := range map[string]bool{
+		"expiredReviewTerminal:row.reason":                     true,
+		"expiredReviewTerminal:candidate.reason":               false,
+		`expiredReviewTerminal:"UNCLASSIFIED_LIFECYCLE_PROBE"`: false,
+	} {
+		if !converted.dynamic[expression] || lifecycleReasonAssignmentClassified(expression) != classified {
+			t.Errorf("converted reason assignment %q: scanned %v, want it scanned and classified = %t", expression, converted.dynamic, classified)
+		}
 	}
 	localAlias := lifecycleFailureReasonReferences(`package batch
 func expiredReviewTerminal(evidence map[string]any) {
