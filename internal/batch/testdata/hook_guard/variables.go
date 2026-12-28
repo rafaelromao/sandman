@@ -12,6 +12,7 @@ type clock func() time.Time
 type settings struct {
 	enabled bool
 	limits  [2]int
+	Flags   [2]atomic.Bool
 }
 
 var neverReplaced = func() error { return nil } // hook
@@ -39,10 +40,14 @@ var (
 	sliced      = []int{1, 2}                      // hook
 	replacedMap = map[string]int{}                 // hook
 	overwritten = map[string]func(){"one": nil}    // hook
+	twice       = map[string]func(){}              // hook
+	fromClosure = map[string]func(){}              // hook
 	byPackage   = "written by the package itself"  // hook
 	Exported    = "written by another package"     // hook
 	Shared      = settings{}                       // hook
 	Taken       = "its address leaves the package" // hook
+	Stored      atomic.Bool                        // hook
+	Flagged     settings                           // hook
 )
 
 var (
@@ -54,10 +59,15 @@ var (
 	locked     atomic.Bool
 	pattern    = regexp.MustCompile("a")
 	OnlyRead   = "read by another package"
+	Loaded     = reading{}
+	Pattern    = regexp.MustCompile("b")
 	OtherOwner = "another package writes its own variable of this name"
 )
 
-func init() { registry["builtin"] = func() {} }
+func init() {
+	registry["builtin"] = func() {}
+	twice["one"] = func() {}
+}
 
 func use() {
 	byPackage = "changed"
@@ -69,3 +79,7 @@ func use() {
 }
 
 func parameter(hidden int) { hidden = 3; _ = hidden }
+
+type reading struct{}
+
+func (reading) String() string { return "read" }

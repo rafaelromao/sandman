@@ -34,7 +34,7 @@ func TestNoPackageLevelHooks(t *testing.T) {
 		packagePath string
 		source      checkedSource
 	}{{batchPackagePath, batchFiles}, {sandboxPackagePath, sandboxFiles}} {
-		if !slices.ContainsFunc(importers, func(file *ast.File) bool { return importName(file, checked.packagePath) != "" }) {
+		if !slices.ContainsFunc(importers.files, func(file *ast.File) bool { return importName(file, checked.packagePath) != "" }) {
 			t.Errorf("no file imports %s; the guard would miss writes from other packages", checked.packagePath)
 		}
 		if found := packageHooks(checked.packagePath, checked.source, importers); len(found) > 0 {
@@ -45,7 +45,8 @@ func TestNoPackageLevelHooks(t *testing.T) {
 }
 
 // Every variable of the planted package that the guard must report carries the
-// mark on the line that declares it. Reporting any other line fails too.
+// mark on the line that declares it, and so does the file with a dot import.
+// Reporting any other line fails too.
 func TestPackageHookGuard_ReportsThePlantedVariables(t *testing.T) {
 	t.Parallel()
 	const plantedPath = "example.com/planted/hooks"
@@ -58,8 +59,12 @@ func TestPackageHookGuard_ReportsThePlantedVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	importers, err := filepath.Glob(filepath.Join(dir, "importer", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var want, got []string
-	for _, path := range paths {
+	for _, path := range slices.Concat(paths, importers) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -126,20 +131,29 @@ func TestNoProductionCodeSkipsTheBranchCheck(t *testing.T) {
 // packageHooks returns the package variables, declared outside the tests, that
 // have a function type or are written after their declaration: by the package,
 // by its tests or by another package. importers are the files that may belong
-// to such a package.
+// to such a package. A call of a method with a pointer receiver is a write when
+// a test or another package makes it: that turns shared state into a hook.
 //
 // A write through a copy of a pointer, map or slice is not seen, and neither is
 // a method called on a variable that is itself a pointer.
 //
 // Adding a key to a map in an init function is not reported. It registers a
-// value, and it is over before the first test starts. Replacing a key that the
-// declaration has is reported.
-func packageHooks(packagePath string, source checkedSource, importers []*ast.File) (found []string) {
+// value, and it is over before the first test starts. Replacing a key is
+// reported, and so is a closure that adds one.
+//
+// A dot import of the package is reported too, because it hides what that file
+// writes.
+func packageHooks(packagePath string, source checkedSource, importers parsedFiles) (found []string) {
 	inTest := func(pos token.Pos) bool {
 		return strings.HasSuffix(source.fset.Position(pos).Filename, "_test.go")
 	}
-	written := map[types.Object]bool{}
-	declared := declaredKeys(source)
+	written := map[types.Object]token.Position{}
+	write := func(object types.Object, position token.Position) {
+		if _, known := written[object]; !known {
+			written[object] = position
+		}
+	}
+	keys := declaredKeys(source)
 	for _, file := range source.files {
 		test := inTest(file.Package)
 		variable := func(expr ast.Expr) types.Object {
@@ -148,39 +162,49 @@ func packageHooks(packagePath string, source checkedSource, importers []*ast.Fil
 			}
 			return nil
 		}
+		registers := func(target ast.Expr) bool {
+			index, ok := target.(*ast.IndexExpr)
+			if !ok {
+				return false
+			}
+			_, isMap := source.info.TypeOf(index.X).Underlying().(*types.Map)
+			key := source.info.Types[index.Index].Value
+			object := rootVariable(target, variable)
+			if !isMap || key == nil || slices.Contains(keys[object], key.ExactString()) {
+				return false
+			}
+			keys[object] = append(keys[object], key.ExactString())
+			return true
+		}
 		for _, declaration := range file.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
-			registers := ok && function.Recv == nil && function.Name.Name == "init"
+			initializes := ok && function.Recv == nil && function.Name.Name == "init"
+			var closureEnd token.Pos
 			ast.Inspect(declaration, func(node ast.Node) bool {
-				for _, target := range writeTargets(node) {
-					object := rootVariable(target, variable)
-					if index, ok := target.(*ast.IndexExpr); ok && registers {
-						_, isMap := source.info.TypeOf(index.X).Underlying().(*types.Map)
-						key := source.info.Types[index.Index].Value
-						if isMap && key != nil && !slices.Contains(declared[object], key.ExactString()) {
-							continue
-						}
-					}
-					written[object] = true
+				if closure, ok := node.(*ast.FuncLit); ok {
+					closureEnd = max(closureEnd, closure.End())
 				}
-				// A method with a pointer receiver can write the variable. Only a
-				// test that calls one turns shared state into a hook.
-				if selector, ok := node.(*ast.SelectorExpr); ok && test {
-					if method, ok := source.info.Uses[selector.Sel].(*types.Func); ok && method.Signature().Recv() != nil {
-						_, pointerReceiver := method.Signature().Recv().Type().(*types.Pointer)
-						_, pointer := source.info.TypeOf(selector.X).Underlying().(*types.Pointer)
-						if pointerReceiver && !pointer {
-							written[rootVariable(selector.X, variable)] = true
-						}
+				for _, target := range writeTargets(node) {
+					if initializes && target.Pos() >= closureEnd && registers(target) {
+						continue
 					}
+					write(rootVariable(target, variable), source.fset.Position(node.Pos()))
+				}
+				if selector, ok := node.(*ast.SelectorExpr); ok && test && writesReceiver(source.info.TypeOf(selector.X), selector.Sel.Name) {
+					write(rootVariable(selector.X, variable), source.fset.Position(node.Pos()))
 				}
 				return true
 			})
 		}
 	}
-	for _, file := range importers {
+	for _, file := range importers.files {
 		imported := importName(file, packagePath)
 		if imported == "" {
+			continue
+		}
+		if imported == "." {
+			position := importers.fset.Position(file.Package)
+			found = append(found, fmt.Sprintf("%s:%d: imports the package with a dot", filepath.Base(position.Filename), position.Line))
 			continue
 		}
 		variable := func(expr ast.Expr) types.Object {
@@ -193,7 +217,10 @@ func packageHooks(packagePath string, source checkedSource, importers []*ast.Fil
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			for _, target := range writeTargets(node) {
-				written[rootVariable(target, variable)] = true
+				write(rootVariable(target, variable), importers.fset.Position(node.Pos()))
+			}
+			if selector, ok := node.(*ast.SelectorExpr); ok && writesReceiver(typeOfPart(selector.X, variable), selector.Sel.Name) {
+				write(rootVariable(selector.X, variable), importers.fset.Position(node.Pos()))
 			}
 			return true
 		})
@@ -203,14 +230,61 @@ func packageHooks(packagePath string, source checkedSource, importers []*ast.Fil
 		if !ok || inTest(variable.Pos()) {
 			continue
 		}
-		_, function := variable.Type().Underlying().(*types.Signature)
-		if !function && !written[variable] {
-			continue
+		reason := "has a function type"
+		if _, function := variable.Type().Underlying().(*types.Signature); !function {
+			position, ok := written[variable]
+			if !ok {
+				continue
+			}
+			reason = "is written at " + position.String()
 		}
 		position := source.fset.Position(variable.Pos())
-		found = append(found, fmt.Sprintf("%s:%d: %s", filepath.Base(position.Filename), position.Line, name))
+		found = append(found, fmt.Sprintf("%s:%d: %s %s", filepath.Base(position.Filename), position.Line, name, reason))
 	}
 	return found
+}
+
+// writesReceiver reports whether calling the method of that name on a value of
+// the type can write the value: the receiver is a pointer and the value is not.
+// A pointer to a pointer has no methods.
+func writesReceiver(value types.Type, name string) bool {
+	if value == nil {
+		return false
+	}
+	methods := types.NewMethodSet(types.NewPointer(value))
+	for index := range methods.Len() {
+		method := methods.At(index).Obj().(*types.Func)
+		if method.Name() == name {
+			_, pointerReceiver := method.Signature().Recv().Type().(*types.Pointer)
+			return pointerReceiver
+		}
+	}
+	return false
+}
+
+// typeOfPart returns the type of a variable that variable resolves, or of a
+// field, element or key of one. It returns nil for any other expression.
+func typeOfPart(expr ast.Expr, variable func(ast.Expr) types.Object) types.Type {
+	if found := variable(expr); found != nil {
+		return found.Type()
+	}
+	switch part := expr.(type) {
+	case *ast.ParenExpr:
+		return typeOfPart(part.X, variable)
+	case *ast.SelectorExpr:
+		if whole := typeOfPart(part.X, variable); whole != nil {
+			if field, _, _ := types.LookupFieldOrMethod(whole, true, nil, part.Sel.Name); field != nil {
+				return field.Type()
+			}
+		}
+	case *ast.IndexExpr:
+		if whole := typeOfPart(part.X, variable); whole != nil {
+			if list, ok := whole.Underlying().(interface{ Elem() types.Type }); ok {
+				return list.Elem()
+			}
+		}
+	}
+	return nil
 }
 
 // declaredKeys returns the constant keys of each package variable that is
@@ -309,11 +383,17 @@ func importName(file *ast.File, packagePath string) string {
 	return ""
 }
 
+// parsedFiles are files that are parsed but not type-checked.
+type parsedFiles struct {
+	fset  *token.FileSet
+	files []*ast.File
+}
+
 // parseGoFiles parses every Go file under the directories, for any platform and
 // build tag. Like the go tool, it skips testdata below them.
-func parseGoFiles(t *testing.T, dirs ...string) (files []*ast.File) {
+func parseGoFiles(t *testing.T, dirs ...string) parsedFiles {
 	t.Helper()
-	fset := token.NewFileSet()
+	parsed := parsedFiles{fset: token.NewFileSet()}
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -328,16 +408,16 @@ func parseGoFiles(t *testing.T, dirs ...string) (files []*ast.File) {
 			if filepath.Ext(path) != ".go" {
 				return nil
 			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			files = append(files, file)
+			file, err := parser.ParseFile(parsed.fset, path, nil, parser.SkipObjectResolution)
+			parsed.files = append(parsed.files, file)
 			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(files) == 0 {
+	if len(parsed.files) == 0 {
 		t.Fatalf("no Go file under %v", dirs)
 	}
-	return files
+	return parsed
 }

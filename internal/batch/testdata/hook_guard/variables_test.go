@@ -7,7 +7,12 @@ var testOnly = func() {}
 func init() {
 	registry["fake"] = func() {}
 	overwritten["one"] = func() {}
+	twice["one"] = func() {}
+	replace = func() { fromClosure["one"] = nil }
+	registry["last"] = func() {}
 }
+
+var replace func()
 
 func TestMain(m *testing.M) {
 	inTestMain = 2
