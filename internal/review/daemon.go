@@ -2154,6 +2154,12 @@ func shouldSkipDedupStatus(status string) bool {
 	return status == "success" || status == "superseded"
 }
 
+// newReviewBatchIdentity checks for collisions in the daemon's actual batch
+// directory, not the process's default relative .sandman/batches directory.
+func (d *Daemon) newReviewBatchIdentity() (ts, shortid string, err error) {
+	return runid.NewBatchIn(filepath.Join(d.BaseDir, "batches"))
+}
+
 // prepareReviewRun creates the run folder and state store for a new review
 // run. It is called by processPR before TryClaim so that the run folder,
 // run session, and state store exist before TryClaim is called. The returned
@@ -2168,7 +2174,7 @@ func shouldSkipDedupStatus(status string) bool {
 // issue #1551 makes the review run a first-class row like every other
 // run kind.
 func (d *Daemon) prepareReviewRun(ctx context.Context, prNumber int, commentID string) (string, string, *daemon.RunSession, *ReviewStateStore, error) {
-	ts, shortid, err := runid.NewBatch()
+	ts, shortid, err := d.newReviewBatchIdentity()
 	if err != nil {
 		return "", "", nil, nil, fmt.Errorf("generate batch ID: %w", err)
 	}
