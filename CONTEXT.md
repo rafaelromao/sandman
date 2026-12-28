@@ -81,7 +81,7 @@ _Avoid_: durable repair budget, cumulative remediation exhaustion.
 
 ### **Quality gate**:
 
-The stable `CI / quality-gate` status combines both independent default platform build jobs, Portal browser continuity, four-platform snapshot packaging, and semantic PR title validation. Missing, cancelled, failed, or unexpectedly skipped checks reject the gate. Only main-push title validation may skip. Checked-in protection policy is distinct from verified active GitHub enforcement.
+The stable `quality-gate` status combines the CI jobs that every pull request must pass, including the Linux build, Portal browser continuity, four-platform snapshot packaging, and semantic PR title validation. Missing, cancelled, failed, or unexpectedly skipped checks reject the gate. Only main-push title validation may skip. Checked-in protection policy is distinct from verified active GitHub enforcement.
 
 ### **CI wait generation**:
 

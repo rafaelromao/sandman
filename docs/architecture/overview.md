@@ -42,9 +42,9 @@ and [AFK exit baseline](../development/afk-exit-regression-baseline.md).
 
 ## Top-down dependency injection at the command boundary
 
-`cmd.Dependencies` is the single composition root. It owns the wiring between the concrete adapters (`gh` CLI client, file-backed config store, JSONL event store, Docker / Podman container starter,…) and the in-process interfaces they implement. The orchestrator only knows about interfaces and does not construct a concrete dependency.
+`main` in `cmd/sandman/main.go` is the composition root. It creates the concrete adapters (`gh` CLI client, file-backed config store, JSONL event log, prompt engine) and the orchestrator, and hands them to the commands in one `cmd.Dependencies` value. A command uses its own default for a field that `main` leaves empty. The orchestrator receives its GitHub client, renderer, config store and event log as interfaces. It chooses Runnables, sandboxes and container runtimes for each batch behind factory interfaces, which tests replace.
 
-In tests, fakes are injected at the interface boundary (`Runner`, `Sandbox`, `Store`, `Client`, `EventLog`, `Renderer`) instead of mocking deep concrete types. This keeps the orchestrator testable without poking holes through its invariants.
+In tests, fakes are injected at the interface boundary (`Runner`, `Sandbox`, `Store`, `Client`, `EventLog`, `IssueRenderer`) instead of mocking deep concrete types. This keeps the orchestrator testable without poking holes through its invariants.
 
 ## Two factory seams
 
@@ -79,30 +79,10 @@ Sandman does not generally migrate on-disk state across version upgrades. Runs w
 
 ## Project structure
 
-```
-cmd/sandman/main.go          # Composition root — wires interfaces to concrete adapters
-internal/
-  atomicfs/                  # Atomic-write helpers: WriteAtomic, WriteAtomicJSON, OpenAppend
-  batch/                     # Core domain: Orchestrator, AgentRun, DependencyResolver, factories
-  batchindex/                # Batch index types and persistence
-  cmd/                       # Cobra CLI commands
-  config/                    # Config model, file store, built-in agent presets
-  daemon/                    # Per-batch and per-run control sockets
-  events/                    # Event log interface + JSONL implementation + RunState projection
-  github/                    # GitHub client interface + gh CLI implementation
-  paths/                     # Layout struct for all on-disk path resolution
-  prompt/                    # Prompt template engine and renderers
-  review/                    # Daemon-side redaction layer + review daemon
-  runid/                     # Run ID generation
-  sandbox/                   # Sandbox interface + WorktreeSandbox and ContainerSandbox adapters
-  scaffold/                  # sandman init scaffolding logic
-  shellenv/                  # Environment values for sh -c commands, kept off command lines
-  skill/                     # Sync function for embedded sandman skill tree
-  testenv/                   # Test environment helpers
-```
+See [Project Structure](../development/project-structure.md#internal-packages) for what each package does.
 
 ## See also
 
 - [Disk Layout](disk-layout.md) — canonical on-disk tree and per-artifact table
 - [Concepts](../get-started/concepts.md) — the Batch / AgentRun / Sandbox model in prose
-- [CONTRIBUTING](../../CONTRIBUTING.md) — project structure and key interfaces
+- [CONTRIBUTING](../../CONTRIBUTING.md) — key interfaces and data flow

@@ -161,31 +161,7 @@ Sandman's agent-facing documentation (`AGENTS.md`, `CONTEXT.md`, `docs/agents/`,
 
 ## Project Structure
 
-Sandman follows a ports-and-adapters (hexagonal) architecture. The core domain lives in `internal/`:
-
-```
-cmd/sandman/main.go          # Composition root — wires interfaces to concrete adapters
-internal/
-  adr/                       # ADR test utilities
-  atomicfs/                  # Atomic-write helpers: WriteAtomic, WriteAtomicJSON, OpenAppend
-  batch/                     # Core domain: Orchestrator, AgentRun, DependencyResolver
-  batchindex/                # Batch index types and persistence (Index, Entry, Batch, RunManifest, ReviewState)
-  cmd/                       # Cobra CLI commands (init, run, status, history, clean, config, attach, portal, review, archive, stranded)
-  config/                    # Config model, file store, built-in agent presets
-  daemon/                    # Per-batch and per-run control sockets (command_server.go, socket.go)
-  events/                    # Event log interface + JSONL implementation
-  github/                    # GitHub client interface + gh CLI implementation
-  paths/                     # Layout struct for all on-disk path resolution
-  portal/                    # The Portal server: request handling, row projection, log streaming, embedded page
-  prompt/                    # Prompt template engine and renderers
-  review/                    # Daemon-side redaction layer (RedactBody) and review daemon
-  runid/                     # NewRunID, Kind, batch/run ID generation
-  sandbox/                   # Sandbox interface + WorktreeSandbox and ContainerSandbox adapters
-  scaffold/                  # sandman init scaffolding logic
-  shellenv/                  # Environment values for `sh -c` commands, kept off command lines
-  skill/                     # Sync function for embedded sandman skill
-  testenv/                   # MkdirShort, ProcessAlive and canonical env-var helpers
-```
+Sandman follows a ports-and-adapters (hexagonal) architecture. The core domain lives in `internal/`, and `cmd/sandman/main.go` is the composition root that connects it to the concrete adapters. See [Project Structure](docs/development/project-structure.md#internal-packages) for what each package does.
 
 ### Key interfaces
 
@@ -197,7 +173,7 @@ internal/
 | `ContainerStarter` | `sandbox` | Starts Docker/Podman containers |
 | `Store` | `config` | Loads and saves `.sandman/config.yaml` |
 | `Client` | `github` | Fetches issues and dependencies from GitHub |
-| `Renderer` | `prompt` | Renders agent prompt templates |
+| `IssueRenderer` | `prompt` | Renders agent prompt templates |
 | `EventLog` | `events` | Append-only structured event log |
 
 ### Data flow
