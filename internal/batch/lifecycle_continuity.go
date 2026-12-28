@@ -26,7 +26,6 @@ import (
 //   - a lifecycle failure is terminal only when its reason is permanent.
 
 const (
-	resumeStalledReason     = "RESUME_STALLED"
 	resumeStalledNextAction = "the last implementation relaunch produced no new pull-request head or review request; waiting for a new head, a new review response or request, or a resolved gate"
 	stalledResumesKey       = "stalled_resumes"
 	// mergeConflictSignatureKey carries, on run.resumed, the resolved
@@ -38,12 +37,6 @@ const (
 	partialLedgerKey  = "stalled_resumes_partial"
 	maxStalledResumes = 16
 
-	// reviewFeedbackStalledReason ends a Run whose informal review feedback
-	// relaunch left the head, the review request and its responses unchanged
-	// (#2999): the implementor found nothing it could do, and no operation is
-	// resolving the feedback. The evidence names the feedback in the retained
-	// review request and the stalled resume signature under stalledResumeKey.
-	reviewFeedbackStalledReason     = "REVIEW_FEEDBACK_STALLED"
 	reviewFeedbackStalledNextAction = "inspect the stalled review feedback, address or answer it, then continue with `sandman run --continue`"
 	stalledResumeKey                = "stalled_resume"
 	stalledReasonKey                = "stalled_reason"
@@ -59,14 +52,14 @@ const (
 // observation without its review request is resolved to the last known
 // request by resolveMergeConflictSignature before it is compared.
 func resumeSignature(extras map[string]any, liveHead string) string {
-	gate, _ := extras["gate"].(string)
-	reason, _ := extras["reason"].(string)
+	gate := evidenceGate(extras)
+	reason := evidenceReason(extras)
 	head := strings.ToLower(strings.TrimSpace(liveHead))
 	if head == "" {
 		head, _ = extras["head_sha"].(string)
 	}
-	signature := map[string]any{"gate": gate, "reason": reason, "head": strings.ToLower(strings.TrimSpace(head))}
-	if gate == "ci-failure" && reason == "CI_FAILURE" {
+	signature := map[string]any{"gate": string(gate), "reason": string(reason), "head": strings.ToLower(strings.TrimSpace(head))}
+	if gate == gateCIFailure && reason == ciFailureReason {
 		if executionID := strings.TrimSpace(stringEvidence(extras, "ci_execution_id")); executionID != "" {
 			signature["ci_execution_id"] = executionID
 		}
@@ -121,7 +114,7 @@ func collectResponseIDs(value any, ids map[string]bool) {
 // keep the documented in-session allowance, because those may need several
 // attempts on the same head.
 func stallsOnRepeat(extras map[string]any) bool {
-	gate, _ := extras["gate"].(string)
+	gate := evidenceGate(extras)
 	// Genuine requested changes keep their full relaunch allowance before
 	// their terminal outcome.
 	return gate == gateBlindReviewRequired || (gate == gateActionableFeedback && !formalChangesRequested(extras))
@@ -135,7 +128,7 @@ func stallsOnRepeat(extras map[string]any) bool {
 // address them. The override is derived from the retained report; the
 // approval_override flag next to it is evidence only.
 func formalChangesRequested(extras map[string]any) bool {
-	reason, _ := extras["reason"].(string)
+	reason := evidenceReason(extras)
 	if reason == actionableFeedbackReason {
 		return true
 	}
@@ -159,7 +152,7 @@ func stalledAwaitExtras(extras map[string]any, signature string, prior []string)
 	wait["await"] = true
 	wait["resume_stalled"] = true
 	wait[stalledReasonKey] = wait["reason"]
-	wait["reason"] = resumeStalledReason
+	wait["reason"] = string(resumeStalledReason)
 	wait["next_action"] = resumeStalledNextAction
 	wait[stalledResumesKey] = appendStalledResume(prior, signature)
 	return wait
@@ -193,11 +186,11 @@ func stalledTerminalEvidence(row continuityRow, evidence map[string]any, signatu
 // when it stalls or uses up its relaunch allowance (#3001), what the operator
 // fixes before continuing. A gate absent from the map ends with the generic
 // remediation next action.
-var exhaustedWorkNextActions = map[string]string{
+var exhaustedWorkNextActions = map[gate]string{
 	gateOwnedWorkRequired:   "no confirmed current-head review request was delivered: deliver one or fix what blocks its delivery, then continue with `sandman run --continue`",
 	gateActionableFeedback:  "review feedback could not be addressed within the per-head relaunch allowance: inspect it, address or answer it, then continue with `sandman run --continue`",
 	gateBlindReviewRequired: "the blind review round could not publish a current-head verdict: inspect the round and its publication, fix what blocks it, then continue with `sandman run --continue`",
-	"ci-failure":            "CI repair could not make the current-head checks pass: inspect them with `gh pr checks`, fix the failure, then continue with `sandman run --continue`",
+	gateCIFailure:           "CI repair could not make the current-head checks pass: inspect them with `gh pr checks`, fix the failure, then continue with `sandman run --continue`",
 	gateReadyToMerge:        "merge work could not finish: inspect why the approved current head is not merged (required checks, mergeability, branch protection), fix it, then continue with `sandman run --continue`",
 }
 
@@ -339,7 +332,7 @@ func repairRound(evidence map[string]any, liveHead string) string {
 	if head == "" {
 		head = strings.ToLower(strings.TrimSpace(stringEvidence(evidence, "head_sha")))
 	}
-	if stringEvidence(evidence, "gate") == gateActionableFeedback {
+	if evidenceGate(evidence) == gateActionableFeedback {
 		return head
 	}
 	var trigger any
@@ -370,7 +363,7 @@ func legacyResumedRequestSignature(event events.Event) string {
 	if strings.TrimSpace(head) == "" {
 		return ""
 	}
-	signature := resumeSignature(map[string]any{"gate": "merge-conflict", "reason": "MERGE_CONFLICT", "review_request": request}, head)
+	signature := resumeSignature(map[string]any{"gate": string(gateMergeConflict), "reason": string(mergeConflictReason), "review_request": request}, head)
 	if parsed, ok := parseMergeConflictSignature(signature); !ok || parsed.Trigger == nil {
 		return ""
 	}
@@ -515,8 +508,7 @@ func continuityHoldOperation(runID string) string {
 // remembers the owned-work signature so observation does not relaunch the
 // implementor on the same evidence.
 func (s *runSession) ownedWorkHold(extras map[string]any, signature string, stalled []string) map[string]any {
-	external, _ := extras["external_gate"].(string)
-	hold := continuityHold(extras, external)
+	hold := continuityHold(extras, gate(stringEvidence(extras, "external_gate")))
 	hold[stalledResumesKey] = appendStalledResume(stalled, signature)
 	return hold
 }
@@ -554,15 +546,15 @@ func mergeConflictKey(parsed mergeConflictSignature) string {
 // observations learn inside resolveMergeConflictSignature instead, after the
 // first-request check.
 func (s *runSession) learnReviewRequest(evidence map[string]any) {
-	if stringEvidence(evidence, "gate") == "merge-conflict" {
+	if evidenceGate(evidence) == gateMergeConflict {
 		return
 	}
 	if _, ok := evidence["review_request"]; !ok {
 		return
 	}
 	asConflict := cloneLifecycleExtras(evidence)
-	asConflict["gate"] = "merge-conflict"
-	asConflict["reason"] = "MERGE_CONFLICT"
+	asConflict["gate"] = string(gateMergeConflict)
+	asConflict["reason"] = string(mergeConflictReason)
 	signature := resumeSignature(asConflict, s.decisionPRHead)
 	parsed, ok := parseMergeConflictSignature(signature)
 	if !ok || parsed.Trigger == nil {
@@ -755,8 +747,8 @@ func firstIdentityMatchesHold(stalled []string, signature string) bool {
 }
 
 type mergeConflictSignature struct {
-	Gate          string `json:"gate"`
-	Reason        string `json:"reason"`
+	Gate          gate   `json:"gate"`
+	Reason        reason `json:"reason"`
 	Head          string `json:"head"`
 	Trigger       any    `json:"trigger"`
 	BlindResponse any    `json:"blind_response"`
@@ -765,7 +757,7 @@ type mergeConflictSignature struct {
 
 func parseMergeConflictSignature(signature string) (mergeConflictSignature, bool) {
 	var parsed mergeConflictSignature
-	if json.Unmarshal([]byte(signature), &parsed) != nil || parsed.Gate != "merge-conflict" {
+	if json.Unmarshal([]byte(signature), &parsed) != nil || parsed.Gate != gateMergeConflict {
 		return mergeConflictSignature{}, false
 	}
 	return parsed, true
@@ -783,15 +775,15 @@ func resumeSignaturesEquivalent(left, right string) bool {
 		return true
 	}
 	var a, b struct {
-		Gate          string `json:"gate"`
-		Reason        string `json:"reason"`
+		Gate          gate   `json:"gate"`
+		Reason        reason `json:"reason"`
 		Head          string `json:"head"`
 		CIExecutionID string `json:"ci_execution_id"`
 	}
 	if json.Unmarshal([]byte(left), &a) != nil || json.Unmarshal([]byte(right), &b) != nil {
 		return false
 	}
-	if a.Gate != "ci-failure" || b.Gate != "ci-failure" || a.Reason != "CI_FAILURE" || b.Reason != "CI_FAILURE" {
+	if a.Gate != gateCIFailure || b.Gate != gateCIFailure || a.Reason != ciFailureReason || b.Reason != ciFailureReason {
 		return false
 	}
 	if a.Head != b.Head {
@@ -809,7 +801,7 @@ var lifecycleFailureReasons = continuityOutcomes.failureReasons()
 // holds instead of terminating a Run whose pull request is open at its
 // current head. Unknown reasons are permanent: a new terminal reason must be
 // classified in the outcome table, and the continuity contract enforces that.
-func lifecycleFailureRecoverable(reason string) bool {
+func lifecycleFailureRecoverable(reason reason) bool {
 	return continuityOutcomes.outcome(continuityRow{reason: reason, cause: causeFailure}) != outcomeTerminal
 }
 
@@ -827,16 +819,16 @@ func failureContinuity(table continuityTable, decision lifecycleDecision, failur
 	if cause == "" {
 		cause = causeFailure
 	}
-	row := continuityRow{reason: stringEvidence(failure, "reason"), cause: cause}
+	row := continuityRow{reason: evidenceReason(failure), cause: cause}
 	if cause != causeFailure {
-		row.gate = string(decision.gate)
+		row.gate = decision.gate
 	}
 	if table.outcome(row) != outcomeHold {
 		return lifecycleVerdict{}, false
 	}
 	return lifecycleVerdict{
 		Action:   lifecycleAwait,
-		Evidence: continuityHold(failure, string(decision.gate)),
+		Evidence: continuityHold(failure, decision.gate),
 	}, true
 }
 
@@ -845,27 +837,27 @@ func failureContinuity(table continuityTable, decision lifecycleDecision, failur
 // delegated review command applies and no formal CHANGES_REQUESTED review is
 // outstanding. The pull request's current head must be known.
 func idleGateAwaitsReview(extras map[string]any) bool {
-	reason, _ := extras["reason"].(string)
+	reason := evidenceReason(extras)
 	decision, _ := extras["review_decision"].(string)
 	head, _ := extras["expected_head_sha"].(string)
 	return reason == idleGateReason && strings.TrimSpace(head) != "" &&
-		!strings.EqualFold(strings.TrimSpace(decision), "CHANGES_REQUESTED")
+		!strings.EqualFold(strings.TrimSpace(decision), githubChangesRequested)
 }
 
 // continuityHold turns a recoverable lifecycle failure into a wait. The
 // extras keep the failure's evidence; the wait carries its gate.
-func continuityHold(failure map[string]any, gate string) map[string]any {
+func continuityHold(failure map[string]any, held gate) map[string]any {
 	wait := cloneLifecycleExtras(failure)
 	if wait == nil {
 		wait = map[string]any{}
 	}
-	if gate == "" {
-		gate, _ = wait["external_gate"].(string)
+	if held == "" {
+		held = gate(stringEvidence(wait, "external_gate"))
 	}
-	if gate == "" {
-		gate = string(lifecycleGatePending)
+	if held == "" {
+		held = lifecycleGatePending
 	}
-	wait["gate"] = gate
+	wait["gate"] = string(held)
 	wait["await"] = true
 	wait["continuity_hold"] = true
 	return wait

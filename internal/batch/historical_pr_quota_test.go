@@ -269,7 +269,7 @@ func TestHistoricalClosedPRObservation_ContinuationChain(t *testing.T) {
 				if verdict.Kind == lifecycleVerdictClosedPR || verdict.Action == lifecycleFailure {
 					t.Fatalf("historical closed PR stayed authoritative: %+v", verdict)
 				}
-				if verdict.Action != lifecycleResume || verdict.Evidence["reason"] != missingPRReason {
+				if verdict.Action != lifecycleResume || verdict.Evidence["reason"] != string(missingPRReason) {
 					t.Fatalf("verdict = %+v, want owned publication work", verdict)
 				}
 				return

@@ -112,7 +112,7 @@ func TestBlindReviewContradictedApprovalIsNeitherApprovalNorFeedback(t *testing.
 	}
 	pr := &github.PR{Number: 17, State: "open", HeadRefOid: "head", StatusCheckRollup: "success", MergeStateStatus: "CLEAN"}
 	decided := decideImplementationPRLifecycle(implementationPRFacts{pr: pr, headSHA: "head", blindReview: true, retainedEvidence: got})
-	if decided.action != lifecycleResume || decided.extras["reason"] != blindReviewRequiredReason {
+	if decided.action != lifecycleResume || decided.extras["reason"] != string(blindReviewRequiredReason) {
 		t.Fatalf("contradicted blind approval decision = %+v, want another blind review round", decided)
 	}
 }
@@ -127,8 +127,8 @@ func TestBlindReviewApprovalRespectsLiveGates(t *testing.T) {
 		action lifecycleAction
 		gate   string
 	}{
-		{"clean", func(*github.PR) {}, lifecycleResume, gateReadyToMerge},
-		{"review required but clean", func(pr *github.PR) { pr.ReviewDecision = "REVIEW_REQUIRED" }, lifecycleResume, gateReadyToMerge},
+		{"clean", func(*github.PR) {}, lifecycleResume, string(gateReadyToMerge)},
+		{"review required but clean", func(pr *github.PR) { pr.ReviewDecision = "REVIEW_REQUIRED" }, lifecycleResume, string(gateReadyToMerge)},
 		{"blocked", func(pr *github.PR) { pr.MergeStateStatus = "BLOCKED" }, lifecycleFailure, "pending"},
 		{"unknown", func(pr *github.PR) { pr.MergeStateStatus = "UNKNOWN" }, lifecycleFailure, "pending"},
 		{"formal changes requested", func(pr *github.PR) { pr.ReviewDecision = " CHANGES_REQUESTED " }, lifecycleFailure, "failed"},
@@ -163,7 +163,7 @@ func TestBlindReviewBlockedApprovalDoesNotRequestAnotherRound(t *testing.T) {
 		t.Fatalf("blocked blind approval must not merge or delegate: %+v", result)
 	}
 	for _, event := range result.events {
-		if event.Payload["gate"] == gateReadyToMerge || event.Payload["reason"] == blindReviewRequiredReason {
+		if event.Payload["gate"] == string(gateReadyToMerge) || event.Payload["reason"] == string(blindReviewRequiredReason) {
 			t.Fatalf("blocked approved head mislabeled as ready or needing review: %+v", event)
 		}
 	}
@@ -180,7 +180,7 @@ func TestBlindReviewHeadReadFailureRequiresReconciliation(t *testing.T) {
 		}},
 	}
 	got := newLifecycleObserver(s).observeLifecycleForAttempt(context.Background(), lifecycleObservationRequest{Branch: continuityBranch, RunID: "run", HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
-	if got.Action != lifecycleResume || got.Evidence["gate"] != gatePRHeadChanged ||
+	if got.Action != lifecycleResume || got.Evidence["gate"] != string(gatePRHeadChanged) ||
 		got.Evidence["reason"] != "PR_HEAD_RECONCILE_REQUIRED" {
 		t.Fatalf("unreadable worktree must not authorize merge work: %+v", got)
 	}
@@ -202,7 +202,7 @@ func TestBlindReviewEvidenceIsHeadBoundAndNewestWins(t *testing.T) {
 		CreatedAt: now.Add(3 * time.Second),
 	})
 	got = blindReviewEvidenceFromComments(comments, 17, "head")
-	if got.outcome != retainedReviewApproval || got.payload["gate"] != gateReadyToMerge {
+	if got.outcome != retainedReviewApproval || got.payload["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("new current-head approval must authorize merge work: %+v", got)
 	}
 }
@@ -216,20 +216,20 @@ func TestBlindReviewRequiredIsOwnedWorkNotADelegatedWait(t *testing.T) {
 		pr: pr, headSHA: "head", blindReview: true,
 	}
 	got := decideImplementationPRLifecycle(facts)
-	if got.action != lifecycleResume || got.extras["reason"] != blindReviewRequiredReason {
+	if got.action != lifecycleResume || got.extras["reason"] != string(blindReviewRequiredReason) {
 		t.Fatalf("green PR must resume blind review: %+v", got)
 	}
 	facts.retainedEvidence = blindReviewEvidenceFromComments([]github.PRComment{
 		{Body: reviewpub.BlindBody("## Decision\nAPPROVED", "head")},
 	}, 17, "head")
 	got = decideImplementationPRLifecycle(facts)
-	if got.action != lifecycleResume || string(got.gate) != gateReadyToMerge {
+	if got.action != lifecycleResume || got.gate != gateReadyToMerge {
 		t.Fatalf("approved blind review must resume merge work: %+v", got)
 	}
 }
 
 func TestAFKContinuityContract_BlindReviewStallEndsTheRunAndNewHeadResumes(t *testing.T) {
-	evidence := map[string]any{"gate": gateBlindReviewRequired, "reason": blindReviewRequiredReason}
+	evidence := map[string]any{"gate": string(gateBlindReviewRequired), "reason": string(blindReviewRequiredReason)}
 	s := &runSession{decisionPRHead: "head"}
 	s.lastResumeSignature = resumeSignature(evidence, "head")
 	s.lastResumeRound = repairRound(evidence, "head")
@@ -285,7 +285,7 @@ func TestAFKContinuityContract_BlindReviewStallEndsTheRun(t *testing.T) {
 
 	t.Run("a Run an earlier binary parked on the hold", func(t *testing.T) {
 		evidence := map[string]any{
-			"gate": gateBlindReviewRequired, "reason": blindReviewRequiredReason,
+			"gate": string(gateBlindReviewRequired), "reason": string(blindReviewRequiredReason),
 			"pull_request": continuityPR, "head_sha": "head-1", "await": true,
 		}
 		signature := resumeSignature(evidence, "head-1")
@@ -326,7 +326,7 @@ func TestAFKContinuityContract_BlindFeedbackRepairsThenWaitsForCI(t *testing.T) 
 		if event.Type == "run.await" {
 			waited = true
 		}
-		if event.Payload["gate"] == gateActionableFeedback {
+		if event.Payload["gate"] == string(gateActionableFeedback) {
 			feedback = true
 		}
 		if event.Type == "run.retry" {
@@ -352,7 +352,7 @@ func TestAFKContinuityContract_ConfiguredCommandIgnoresBlindApproval(t *testing.
 	}
 	found := false
 	for _, event := range result.events {
-		if event.Payload["reason"] == blindReviewRequiredReason {
+		if event.Payload["reason"] == string(blindReviewRequiredReason) {
 			t.Fatal("configured command entered blind-review mode")
 		}
 		if event.Payload["reason"] == "REVIEW_REQUEST_REQUIRED" {

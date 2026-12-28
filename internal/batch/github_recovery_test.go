@@ -25,7 +25,7 @@ func TestGitHubRecovery_UnreadableEventLogWaitsWithoutNewWindow(t *testing.T) {
 	verdict := newLifecycleObserver(session).Observe(t.Context(), lifecycleObservationRequest{
 		WorkDir: t.TempDir(), Branch: gateTestBranch, RunID: "row", HostPathsReady: true, AttemptStatus: "success",
 	})
-	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable {
+	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 		t.Fatalf("verdict = %s/%v, want a GitHub recovery wait", verdict.status(), verdict.Evidence)
 	}
 	if _, ok := verdict.Evidence[githubRecoveryKey]; ok {
@@ -122,7 +122,7 @@ func (f *githubRecoveryFixture) observe(ctx context.Context) lifecycleVerdict {
 
 func githubRecoveryOf(t *testing.T, verdict lifecycleVerdict) githubRecovery {
 	t.Helper()
-	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable || verdict.Evidence["reason"] != githubUnavailableReason {
+	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) || verdict.Evidence["reason"] != string(githubUnavailableReason) {
 		t.Fatalf("verdict = %s/%v, want a github-unavailable wait", verdict.status(), verdict.Evidence)
 	}
 	recovery, ok := githubRecoveryFromEvidence(verdict.Evidence)
@@ -273,7 +273,7 @@ func TestGitHubRecovery_ForegroundNoopReturnsRetryableNonSuccess(t *testing.T) {
 		HostPathsReady: true, AttemptStatus: "agent-error",
 	}
 	initial := observer.Observe(t.Context(), request)
-	if initial.Action != lifecycleAwait || initial.Evidence["gate"] != gateGitHubUnavailable {
+	if initial.Action != lifecycleAwait || initial.Evidence["gate"] != string(gateGitHubUnavailable) {
 		t.Fatalf("initial observation = %s/%v, want GitHub recovery wait", initial.status(), initial.Evidence)
 	}
 	session.emitAwait(t.Context(), f.runID, AgentRunResult{Branch: gateTestBranch}, initial.Evidence)
@@ -301,8 +301,8 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationPersistsRecoveryWindow(t 
 	initial := lifecycleVerdict{
 		Action: lifecycleAwait,
 		Evidence: map[string]any{
-			"gate":   gateReviewTimeout,
-			"reason": reviewTimeoutReason,
+			"gate":   string(gateReviewTimeout),
+			"reason": string(reviewTimeoutReason),
 			"review_request": map[string]any{
 				"deadline_unix_seconds": reviewDeadline.Unix(),
 			},
@@ -310,7 +310,7 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationPersistsRecoveryWindow(t 
 	}
 
 	verdict := newLifecycleObserver(session).waitForTransition(t.Context(), request, AgentRunResult{Branch: gateTestBranch}, initial)
-	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable {
+	if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 		t.Fatalf("foreground observation = %s/%v, want a GitHub recovery wait", verdict.status(), verdict.Evidence)
 	}
 	if !windowOpenAtSleep {
@@ -385,7 +385,7 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationRetainsOperation(t *testi
 
 			verdict := newLifecycleObserver(session).waitForTransition(t.Context(), request, AgentRunResult{Branch: gateTestBranch},
 				lifecycleVerdict{Action: lifecycleAwait, Evidence: cloneLifecycleExtras(operation)})
-			if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != gateGitHubUnavailable {
+			if verdict.Action != lifecycleAwait || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("foreground observation = %s/%v, want a GitHub recovery wait", verdict.status(), verdict.Evidence)
 			}
 			if _, ok := verdict.Evidence[tc.key]; !ok {
@@ -405,7 +405,7 @@ func TestGitHubRecovery_ForegroundDeadlineReobservationRetainsOperation(t *testi
 				t.Fatalf("persisted %d run.await events before the hourly sleep, want exactly the recovery wait", len(awaits))
 			}
 			payload := awaits[0].Payload
-			if payload["gate"] != gateGitHubUnavailable {
+			if payload["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("persisted wait gate = %v, want %s", payload["gate"], gateGitHubUnavailable)
 			}
 			if _, ok := payload[tc.key]; !ok {
@@ -507,7 +507,7 @@ func TestGitHubRecovery_LastWaitStopsAtOriginalBound(t *testing.T) {
 			f.session().emitAwait(t.Context(), f.runID, AgentRunResult{Branch: gateTestBranch}, wait.Evidence)
 			checks := f.status.calls
 			f.now = bound
-			if v := f.observe(t.Context()); v.Action != lifecycleFailure || v.Evidence["reason"] != lookupGateReason || f.status.calls != checks+1 {
+			if v := f.observe(t.Context()); v.Action != lifecycleFailure || v.Evidence["reason"] != string(lookupGateReason) || f.status.calls != checks+1 {
 				t.Fatalf("at bound: %s/%v, want final gated failure", v.status(), v.Evidence)
 			}
 		})
@@ -527,7 +527,7 @@ func TestGitHubRecovery_TwentyFourHoursFail(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	f.status.report.Outage = false
 	verdict := f.observe(t.Context())
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != lookupGateReason || verdict.Evidence["lookup_error"] != "lookup-failed" {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(lookupGateReason) || verdict.Evidence["lookup_error"] != "lookup-failed" {
 		t.Fatalf("after 24 hours = %s/%v, want GATE_LOOKUP_FAILED", verdict.status(), verdict.Evidence)
 	}
 	if _, ok := verdict.Evidence["gate"]; ok {
@@ -547,7 +547,7 @@ func TestGitHubRecovery_ContinueStartsFreshWindow(t *testing.T) {
 	if verdict := f.observe(t.Context()); verdict.Action != lifecycleFailure {
 		t.Fatalf("expired window = %s, want failure", verdict.status())
 	}
-	_ = f.log.Log(events.Event{Type: "run.finished", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"status": "failure", "reason": lookupGateReason}})
+	_ = f.log.Log(events.Event{Type: "run.finished", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"status": "failure", "reason": string(lookupGateReason)}})
 	previous := f.runID
 	f.runID = "261031020000-gh-42"
 	_ = f.log.Log(events.Event{Type: "run.continued", RunID: f.runID, Issue: 42, Timestamp: f.now, Payload: map[string]any{"branch": gateTestBranch, "previous_run_id": previous}})
@@ -569,7 +569,7 @@ func TestGitHubRecovery_RecoveredWindowIsNotReused(t *testing.T) {
 	githubRecoveryOf(t, f.observe(t.Context()))
 	f.client.FindPRErr = nil
 	f.now = f.now.Add(20 * time.Hour)
-	if verdict := f.observe(t.Context()); verdict.Evidence["gate"] == gateGitHubUnavailable || verdict.Action == lifecycleFailure {
+	if verdict := f.observe(t.Context()); verdict.Evidence["gate"] == string(gateGitHubUnavailable) || verdict.Action == lifecycleFailure {
 		t.Fatalf("recovered observation = %s/%v", verdict.status(), verdict.Evidence)
 	}
 	f.client.FindPRErr = errors.New("gh pr list: exit status 1")
@@ -670,7 +670,7 @@ func TestGitHubRecovery_PersistenceAndRestart(t *testing.T) {
 	if !restarted.WindowStarted.Equal(first.WindowStarted) || awaits() != 2 {
 		t.Fatalf("restart recovery = %+v (awaits %d), want the preserved window and a recorded check", restarted, awaits())
 	}
-	if next, ok := githubRecoveryNextAttempt(map[string]any{"gate": gateGitHubUnavailable, githubRecoveryKey: restarted.payload()}); !ok || !next.Equal(restarted.NextAttempt) {
+	if next, ok := githubRecoveryNextAttempt(map[string]any{"gate": string(gateGitHubUnavailable), githubRecoveryKey: restarted.payload()}); !ok || !next.Equal(restarted.NextAttempt) {
 		t.Fatalf("next attempt = %v, want %v for the row driver's poll", next, restarted.NextAttempt)
 	}
 }

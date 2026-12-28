@@ -91,7 +91,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 			t.Fatalf("retained request trigger = %v, want trigger-1001", request["trigger_id"])
 		}
 	}
-	if verdict := observe(deadline); verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict := observe(deadline); verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("at adjusted deadline: got %s (%s), want REVIEW_REQUEST_EXPIRED", verdict.status(), verdict.Evidence["reason"])
 	}
 }
@@ -339,7 +339,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 				}
 				observer := newLifecycleObserver(newRunSession(executor, row))
 				verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: row.RunID, HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
-				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 					t.Fatalf("request did not expire after the live resolver stopped: %s (%s)", verdict.status(), verdict.Evidence["reason"])
 				}
 			}
@@ -440,7 +440,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	// adjusted deadline passes with no matching retry, the request expires.
 	now = adjustedDeadline.Add(time.Second)
 	verdict = observe()
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("cleared pause past the adjusted deadline with no retry: got %s (%s), want REVIEW_REQUEST_EXPIRED",
 			verdict.status(), verdict.Evidence["reason"])
 	}
@@ -471,7 +471,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	}
 	now = now.Add(2 * time.Second)
 	verdict = observe()
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("finished retry: got %s (%s), want REVIEW_REQUEST_EXPIRED", verdict.status(), verdict.Evidence["reason"])
 	}
 }

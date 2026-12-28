@@ -22,14 +22,12 @@ import (
 // #3009); this file binds them to GitHub and owns GitHub's wait and failure
 // verdicts.
 const (
-	gateGitHubUnavailable   = "github-unavailable"
-	githubUnavailableReason = "GITHUB_UNAVAILABLE"
-	githubRecoveryKey       = "github_recovery"
-	githubRecoveryProtocol  = "github-recovery/v1"
-	ordinaryRetryKey        = "ordinary_retry"
-	ordinaryRetryProtocol   = "ordinary-retry/v1"
-	githubRecoveryInterval  = 10 * time.Minute
-	githubRecoveryBound     = 24 * time.Hour
+	githubRecoveryKey      = "github_recovery"
+	githubRecoveryProtocol = "github-recovery/v1"
+	ordinaryRetryKey       = "ordinary_retry"
+	ordinaryRetryProtocol  = "ordinary-retry/v1"
+	githubRecoveryInterval = 10 * time.Minute
+	githubRecoveryBound    = 24 * time.Hour
 )
 
 // ordinaryRetryState preserves the failed attempt and its configured bound
@@ -157,9 +155,9 @@ func (o *lifecycleObserver) githubRecoveryWindow(runID string) (recovery githubR
 // operation evidence; its review and CI deadlines are kept, not enforced.
 func githubRecoveryAwait(base map[string]any, branch string, recovery githubRecovery) lifecycleVerdict {
 	evidence := cloneLifecycleExtras(base)
-	evidence["gate"] = gateGitHubUnavailable
-	evidence["await_reason"] = gateGitHubUnavailable
-	evidence["reason"] = githubUnavailableReason
+	evidence["gate"] = string(gateGitHubUnavailable)
+	evidence["await_reason"] = string(gateGitHubUnavailable)
+	evidence["reason"] = string(githubUnavailableReason)
 	evidence["next_action"] = fmt.Sprintf("wait for GitHub to recover; the next githubstatus.com-gated lookup is at %s and the Run fails with %s after %s without recovery",
 		recovery.NextAttempt.UTC().Format(time.RFC3339), lookupGateReason, recovery.bound().UTC().Format(time.RFC3339))
 	evidence["branch"] = branch
@@ -170,7 +168,7 @@ func githubRecoveryAwait(base map[string]any, branch string, recovery githubReco
 
 func githubRecoveryFailure(branch string, recovery githubRecovery) lifecycleVerdict {
 	return lifecycleVerdict{Action: lifecycleFailure, Evidence: map[string]any{
-		"reason":          lookupGateReason,
+		"reason":          string(lookupGateReason),
 		"next_action":     lookupGateNextAction,
 		"branch":          branch,
 		"lookup_error":    recovery.LookupError,
@@ -235,9 +233,9 @@ func (o *lifecycleObserver) recordGitHubLookupFailure(request lifecycleObservati
 		// extended. Fail closed into a wait without opening a new window,
 		// which would restart the 24-hour bound on every poll.
 		evidence := cloneLifecycleExtras(verdict.Evidence)
-		evidence["gate"] = gateGitHubUnavailable
-		evidence["await_reason"] = gateGitHubUnavailable
-		evidence["reason"] = githubUnavailableReason
+		evidence["gate"] = string(gateGitHubUnavailable)
+		evidence["await_reason"] = string(gateGitHubUnavailable)
+		evidence["reason"] = string(githubUnavailableReason)
 		evidence["branch"] = request.Branch
 		evidence["observation_error"] = "event log unreadable; GitHub recovery window unknown"
 		wait := lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence, Kind: lifecycleVerdictGitHubUnavailable}

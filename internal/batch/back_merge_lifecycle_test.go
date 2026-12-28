@@ -81,7 +81,7 @@ func TestBackMergeLifecycle_OtherWorkKeepsPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		mutate func(*implementationPRFacts)
-		gate   lifecycleGate
+		gate   gate
 	}{
 		{"running CI", func(in *implementationPRFacts) { in.pr.StatusCheckRollup = "pending" }, lifecycleGatePending},
 		{"unanswered review request", func(in *implementationPRFacts) { in.reviewRequested = true }, lifecycleGatePending},

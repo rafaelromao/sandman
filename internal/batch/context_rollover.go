@@ -9,7 +9,6 @@ import (
 )
 
 const contextRolloverWindow = 30 * time.Second
-const contextExhaustedRetryReason = "context-exhausted"
 
 type contextRolloverLiteralRule []string
 
