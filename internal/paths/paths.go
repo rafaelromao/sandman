@@ -1,6 +1,7 @@
 // Package paths resolves every canonical on-disk location for a Sandman repo
-// from a single Layout struct. See docs/architecture/disk-layout.md for the
-// full on-disk layout (tree, per-artifact table, out-of-layout exceptions).
+// from a single Layout struct, and the Task of a worktree, which has a .sandman
+// directory of its own. See docs/architecture/disk-layout.md for the full
+// on-disk layout (tree, per-artifact table, out-of-layout exceptions).
 package paths
 
 import (
@@ -219,11 +220,30 @@ func (l Layout) PRAddressedCommentsPath(prNumber int) string {
 	return filepath.Join(l.StateDir, strconv.Itoa(prNumber)+".addressed_comments")
 }
 
+// WorktreeTaskPath returns the Task of a worktree:
+// <worktreePath>/.sandman/task.md. The copy of a Task in a Run folder is
+// another file.
+func WorktreeTaskPath(worktreePath string) string {
+	return filepath.Join(worktreePath, ".sandman", "task.md")
+}
+
+// RelativeTaskPath returns the Task relative to its worktree. Agents get this
+// form, because a container mounts the worktree under another path.
+func RelativeTaskPath() string {
+	return WorktreeTaskPath(".")
+}
+
+// DefaultWorktreeDir returns where a repo keeps its worktrees when worktree_dir
+// is not set: <repoRoot>/.sandman/worktrees
+func DefaultWorktreeDir(repoRoot string) string {
+	return filepath.Join(repoRoot, config.DefaultWorktreeDir)
+}
+
 // NewLayout resolves a Layout for the given repo root, honoring cfg.WorktreeDir
-// when set and falling back to ".sandman/worktrees" otherwise. All other
+// when set and falling back to DefaultWorktreeDir otherwise. All other
 // fields are joined under RepoRoot using the canonical .sandman prefix.
 func NewLayout(cfg *config.Config, repoRoot string) Layout {
-	worktreeDir := filepath.Join(repoRoot, ".sandman", "worktrees")
+	worktreeDir := DefaultWorktreeDir(repoRoot)
 	if cfg != nil {
 		if raw := strings.TrimSpace(cfg.WorktreeDir); raw != "" {
 			if filepath.IsAbs(raw) {

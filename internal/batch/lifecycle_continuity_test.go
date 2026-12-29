@@ -25,14 +25,14 @@ func (unreadableEventLog) Read() ([]events.Event, error) {
 // waits too, and a wait carries the signatures the decision already holds.
 func TestContinuityDecision_UnreadableEventLogKeepsWaiting(t *testing.T) {
 	s := &runSession{deps: runDeps{eventLog: unreadableEventLog{}}, decisionPRHead: "head-1"}
-	owned := map[string]any{"gate": gateReviewRequestRequired, "reason": "REVIEW_REQUEST_REQUIRED"}
+	owned := map[string]any{"gate": string(gateReviewRequestRequired), "reason": "REVIEW_REQUEST_REQUIRED"}
 	ownedVerdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: owned, ImplementorWork: true})
 	if ownedVerdict.Action != lifecycleAwait || ownedVerdict.Evidence["continuity_hold"] != true {
 		t.Fatalf("owned work with an unreadable log = %v/%v, want a continuity hold", ownedVerdict.Action, ownedVerdict.Evidence)
 	}
-	feedback := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, stalledResumesKey: []any{"earlier"}}
+	feedback := map[string]any{"gate": string(gateActionableFeedback), "reason": string(informalFeedbackReason), stalledResumesKey: []any{"earlier"}}
 	feedbackVerdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: feedback})
-	if feedbackVerdict.Action != lifecycleAwait || feedbackVerdict.Evidence["reason"] != resumeStalledReason {
+	if feedbackVerdict.Action != lifecycleAwait || feedbackVerdict.Evidence["reason"] != string(resumeStalledReason) {
 		t.Fatalf("feedback with an unreadable log = %v/%v, want a stalled wait", feedbackVerdict.Action, feedbackVerdict.Evidence)
 	}
 	if list := stalledResumes(feedbackVerdict.Evidence); len(list) != 2 || list[0] != "earlier" {
@@ -51,7 +51,7 @@ func TestContinuityDecision_CIWaitStateErrorStaysTerminal(t *testing.T) {
 	} {
 		s := &runSession{decisionPRHead: "head-1"}
 		s.resumeCount = s.resumeCapFor()
-		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{"gate": gateCIWaitTimeout, "reason": tc.reason}})
+		verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: map[string]any{"gate": string(gateCIWaitTimeout), "reason": tc.reason}})
 		if verdict.status() != tc.want {
 			t.Fatalf("%s after the allowance = %v/%v, want %s", tc.reason, verdict.Action, verdict.Evidence, tc.want)
 		}
@@ -63,10 +63,10 @@ func TestRepairRound_SameHeadRerequest(t *testing.T) {
 		gate      string
 		sameRound bool
 	}{
-		{gate: gateActionableFeedback, sameRound: true},
+		{gate: string(gateActionableFeedback), sameRound: true},
 		{gate: "ci-failure"},
-		{gate: gateReadyToMerge},
-		{gate: gateBlindReviewRequired},
+		{gate: string(gateReadyToMerge)},
+		{gate: string(gateBlindReviewRequired)},
 	} {
 		t.Run(tc.gate, func(t *testing.T) {
 			round := func(trigger string) string {
@@ -86,7 +86,7 @@ func TestRepairRound_SameHeadRerequest(t *testing.T) {
 // A new head starts a fresh review-feedback allowance; an unchanged head
 // keeps it.
 func TestContinuityDecision_AllowanceIsPerRepairRound(t *testing.T) {
-	extras := map[string]any{"gate": gateActionableFeedback, "reason": actionableFeedbackReason}
+	extras := map[string]any{"gate": string(gateActionableFeedback), "reason": string(actionableFeedbackReason)}
 	s := &runSession{decisionPRHead: "head-1"}
 	s.lastResumeSignature = resumeSignature(extras, "head-1")
 	s.feedbackAllowance = &reviewFeedbackAllowance{usedByHead: map[string]int{"head-1": s.resumeCapFor()}}
@@ -109,7 +109,7 @@ func continuityFeedbackExtras(t *testing.T, body string, override bool) map[stri
 	if override {
 		request[approvalOverrideKey] = approvalOverrideStatement
 	}
-	extras := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1", "review_request": request}
+	extras := map[string]any{"gate": string(gateActionableFeedback), "reason": string(informalFeedbackReason), "head_sha": "head-1", "review_request": request}
 	data, err := json.Marshal(extras)
 	if err != nil {
 		t.Fatal(err)
@@ -171,14 +171,14 @@ func TestContinuityDecision_ContradictedApprovalIsGenuineRequestedChanges(t *tes
 	t.Run("ordinary informal feedback still stalls", func(t *testing.T) {
 		extras := feedback(t, plain, false)
 		verdict := applyContinuityForTest(session(extras, 1), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: extras})
-		if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewFeedbackStalledReason {
+		if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 			t.Fatalf("informal feedback after an unchanged relaunch = %v/%v, want the terminal %s failure", verdict.Action, verdict.Evidence, reviewFeedbackStalledReason)
 		}
 	})
 	t.Run("a flag without a contradicted report is not requested changes", func(t *testing.T) {
 		extras := feedback(t, plain, true)
 		verdict := applyContinuityForTest(session(extras, 1), "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: extras})
-		if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewFeedbackStalledReason {
+		if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 			t.Fatalf("flag-only evidence = %v/%v, want evidence derived from the report to decide: plain feedback stalls", verdict.Action, verdict.Evidence)
 		}
 	})
@@ -229,7 +229,7 @@ func TestContinuityDecision_ApprovalOverrideSurvivesLaterWaits(t *testing.T) {
 
 func TestContinuityRepeatedFormalChangesUsesFailureReasonNotExhaustion(t *testing.T) {
 	evidence := map[string]any{
-		"gate": gateBlindReviewRequired, "reason": actionableFeedbackReason,
+		"gate": string(gateBlindReviewRequired), "reason": string(actionableFeedbackReason),
 		"next_action":  actionableFeedbackNextAction,
 		"pull_request": continuityPR, "head_sha": continuityProbeHead,
 	}
@@ -243,7 +243,7 @@ func TestContinuityRepeatedFormalChangesUsesFailureReasonNotExhaustion(t *testin
 	if verdict.Action != lifecycleFailure {
 		t.Fatalf("repeated formal changes = %s, want terminal failure", verdict.status())
 	}
-	if got := stringEvidence(verdict.Evidence, "reason"); got != actionableFeedbackReason {
+	if got := stringEvidence(verdict.Evidence, "reason"); got != string(actionableFeedbackReason) {
 		t.Fatalf("terminal reason = %q, want %q", got, actionableFeedbackReason)
 	}
 	if got := stringEvidence(verdict.Evidence, "next_action"); got != actionableFeedbackNextAction {
@@ -259,7 +259,7 @@ func TestFinalOwnedWorkOutcomeTableIncludesIdleReviewEligibility(t *testing.T) {
 		name          string
 		head          string
 		reviewCommand string
-		wantRowReason string
+		wantRowReason reason
 		wantAction    lifecycleAction
 	}{
 		{
@@ -278,7 +278,7 @@ func TestFinalOwnedWorkOutcomeTableIncludesIdleReviewEligibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			evidence := map[string]any{
-				"gate": gateReviewRequestRequired, "reason": idleGateReason,
+				"gate": string(gateReviewRequestRequired), "reason": string(idleGateReason),
 				"expected_head_sha": tc.head, "pull_request": continuityPR,
 			}
 			row := finalOwnedWorkContinuityRow(evidence, tc.reviewCommand)
@@ -299,7 +299,7 @@ func TestFinalOwnedWorkOutcomeTableIncludesIdleReviewEligibility(t *testing.T) {
 				t.Fatalf("final owned-work disposition = %s, want action %v", verdict.status(), tc.wantAction)
 			}
 			if tc.wantAction == lifecycleFailure &&
-				(verdict.Evidence["reason"] != idleGateReason || verdict.Evidence["gate"] != nil) {
+				(verdict.Evidence["reason"] != string(idleGateReason) || verdict.Evidence["gate"] != nil) {
 				t.Fatalf("terminal owned-work evidence = %v, want original failure reason without gate", verdict.Evidence)
 			}
 		})
@@ -309,14 +309,14 @@ func TestFinalOwnedWorkOutcomeTableIncludesIdleReviewEligibility(t *testing.T) {
 func TestContinuityDecision_AllowanceDoesNotResetAcrossGatesForSameRequest(t *testing.T) {
 	request := map[string]any{"trigger_id": "request-1"}
 	ci := map[string]any{"gate": "ci-failure", "reason": "CI_FAILURE", "review_request": request}
-	merge := map[string]any{"gate": gateReadyToMerge, "reason": "READY_TO_MERGE", "review_request": request}
+	merge := map[string]any{"gate": string(gateReadyToMerge), "reason": "READY_TO_MERGE", "review_request": request}
 	for _, tc := range []struct {
 		name, priorGate string
 		prior, current  map[string]any
 		want            lifecycleAction
 	}{
 		{name: "CI to merge", priorGate: "ci-failure", prior: ci, current: merge, want: lifecycleFailure},
-		{name: "merge to CI", priorGate: gateReadyToMerge, prior: merge, current: ci, want: lifecycleFailure},
+		{name: "merge to CI", priorGate: string(gateReadyToMerge), prior: merge, current: ci, want: lifecycleFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session := &runSession{
@@ -402,8 +402,8 @@ func TestContinuityDecision_StalledCIFailureTracksExecutionNotReviewResponse(t *
 // ordinary ownerless grace instead of dropping it for a missing deadline.
 func TestContinuityHold_RecoversThroughReadyContinuations(t *testing.T) {
 	for _, payload := range []map[string]any{
-		{"gate": gateActionableFeedback, "reason": resumeStalledReason, "resume_stalled": true, stalledResumesKey: []any{"sig"}},
-		{"gate": string(lifecycleGatePending), "reason": idleGateReason, "continuity_hold": true},
+		{"gate": string(gateActionableFeedback), "reason": string(resumeStalledReason), "resume_stalled": true, stalledResumesKey: []any{"sig"}},
+		{"gate": string(lifecycleGatePending), "reason": string(idleGateReason), "continuity_hold": true},
 	} {
 		root := t.TempDir()
 		layout := paths.NewLayout(nil, root)

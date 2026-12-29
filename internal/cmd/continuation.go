@@ -11,7 +11,9 @@ import (
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/spf13/cobra"
 )
 
@@ -23,7 +25,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 
 	worktreeBase := cfg.WorktreeDir
 	if strings.TrimSpace(worktreeBase) == "" {
-		worktreeBase = ".sandman/worktrees"
+		worktreeBase = config.DefaultWorktreeDir
 	}
 	reviewTimeout, reviewTimeoutSet, err := continuationReviewTimeout(cmd, cfg)
 	if err != nil {
@@ -86,7 +88,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 				return batch.Request{}, fmt.Errorf("worktree %q is missing; use \"sandman run\" instead", worktreePath)
 			}
 
-			taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(worktreePath)
 			content, err := readTaskPrompt(cmd, taskPath)
 			if err != nil {
 				return batch.Request{}, fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)
@@ -120,7 +122,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 			return batch.Request{}, fmt.Errorf("worktree %q is missing for prompt-only run; use \"sandman run\" instead", worktreePath)
 		}
 
-		taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(worktreePath)
 		content, err := readTaskPrompt(cmd, taskPath)
 		if err != nil {
 			return batch.Request{}, fmt.Errorf("read task %q: %w", taskPath, err)
@@ -309,7 +311,7 @@ func previousRunBatchID(event events.Event) string {
 	if batchID, ok := events.PayloadString(event.Payload, "batch_id"); ok && strings.TrimSpace(batchID) != "" {
 		return strings.TrimSpace(batchID)
 	}
-	return batchIDFromRunID(event.RunID)
+	return runid.BatchPrefix(event.RunID)
 }
 
 func lastRunPerIssue(eventsList []events.Event, issues []int) map[int]events.Event {

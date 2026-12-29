@@ -31,37 +31,19 @@ type ContainerSandbox struct {
 	// pgidDir is where agent execs record their process groups inside the
 	// container; empty means /tmp. Tests point it at a host directory.
 	pgidDir string
+	// execCommand builds the runtime CLI command that runs an agent; nil means
+	// exec.Command. Tests return a command of their own.
+	execCommand func(name string, arg ...string) *exec.Cmd
+	// killAgent ends the agent of an aborted exec inside the container; nil
+	// means killInContainer. Tests record the call.
+	killAgent func(containerID, binary, pgidFile string) error
 }
 
-// ExecCommandFn is the function-variable seam for the *exec.Cmd factory used
-// by ContainerSandbox.Exec and ContainerSandbox.ExecInteractive. The default
-// delegates to exec.Command; tests may substitute a stub that returns a real
-// long-running *exec.Cmd (e.g. `sleep 60`) so the production waitCmd path can
-// be exercised end-to-end without a real container runtime. The pattern
-// mirrors the unexported reconcileStrandedFn seam in worktree.go (ADR-0027),
-// but is exported so cross-package tests (e.g. the orchestrator abort tests
-// in package batch) can drive the waitCmd path. Save and restore around the
-// test:
-//
-//	prev := sandbox.ExecCommandFn
-//	defer func() { sandbox.ExecCommandFn = prev }()
-//	sandbox.ExecCommandFn = func(name string, arg ...string) *exec.Cmd { ... }
-var ExecCommandFn = exec.Command
-
-// KillAgentFn is the function-variable seam for the container-side kill signal
-// sent when an exec is aborted via context cancellation. The default runs
-// killAgentScript inside the container via `<binary> exec <id> sh -c`, which
-// SIGKILLs the process group the aborted exec recorded in pgidFile. The binary
-// parameter is the container runtime (docker or podman). Tests may substitute
-// a stub to verify the call is made with the expected container ID. Save and
-// restore around the test:
-//
-//	prev := sandbox.KillAgentFn
-//	defer func() { sandbox.KillAgentFn = prev }()
-//	sandbox.KillAgentFn = func(containerID, binary, pgidFile string) error { ... }
-var KillAgentFn = func(containerID, binary, pgidFile string) error {
-	cmd := exec.Command(binary, "exec", containerID, "sh", "-c", killAgentScript(pgidFile))
-	return cmd.Run()
+// killInContainer runs killAgentScript in the container through the runtime
+// CLI, binary. That SIGKILLs the process group the aborted exec recorded in
+// pgidFile.
+func killInContainer(containerID, binary, pgidFile string) error {
+	return exec.Command(binary, "exec", containerID, "sh", "-c", killAgentScript(pgidFile)).Run()
 }
 
 // killAgentScript SIGKILLs the process group recorded in pgidFile and removes
@@ -216,6 +198,23 @@ func (s *ContainerSandbox) agentExecArgs(pgidFile, guardDir, command string, env
 	return append(args, "-w", s.containerWorkDir(), s.container.ID(), "sh", "-c", script, "_", command)
 }
 
+// command builds a runtime CLI command.
+func (s *ContainerSandbox) command(args ...string) *exec.Cmd {
+	if s.execCommand != nil {
+		return s.execCommand(s.binary, args...)
+	}
+	return exec.Command(s.binary, args...)
+}
+
+// kill ends the agent that recorded its process group in pgidFile.
+func (s *ContainerSandbox) kill(pgidFile string) error {
+	kill := s.killAgent
+	if kill == nil {
+		kill = killInContainer
+	}
+	return kill(s.container.ID(), s.binary, pgidFile)
+}
+
 // Exec runs a command inside the container, writing stdout and stderr to the given writers.
 func (s *ContainerSandbox) Exec(ctx context.Context, command string, stdout, stderr io.Writer) error {
 	return s.ExecWithEnv(ctx, command, nil, stdout, stderr, nil)
@@ -238,7 +237,7 @@ func (s *ContainerSandbox) ExecWithEnv(ctx context.Context, command string, env 
 		return fmt.Errorf("%w: %w", ErrExecNotStarted, err)
 	}
 	pgidFile := s.newAgentPGIDFile()
-	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command, environ)...)
+	cmd := s.command(s.agentExecArgs(pgidFile, guardDir, command, environ)...)
 	cmd.Env = append(cmd.Environ(), environ...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout = stdout
@@ -256,13 +255,7 @@ func (s *ContainerSandbox) ExecWithEnv(ctx context.Context, command string, env 
 		started()
 	}
 
-	// Capture KillAgentFn by value to avoid a race with test teardown that
-	// restores the global after the test function returns but while the
-	// Exec goroutine is still running onAbort.
-	killAgent := KillAgentFn
-	onAbort := func() error {
-		return killAgent(s.container.ID(), s.binary, pgidFile)
-	}
+	onAbort := func() error { return s.kill(pgidFile) }
 
 	if contextErr, cleanupErr := waitCmd(ctx, cmd, s.processWrapper, onAbort); contextErr != nil {
 		if cleanupErr != nil {
@@ -283,7 +276,7 @@ func (s *ContainerSandbox) ExecInteractive(ctx context.Context, command string) 
 		return fmt.Errorf("prepare agent Git guard: %w", err)
 	}
 	pgidFile := s.newAgentPGIDFile()
-	cmd := ExecCommandFn(s.binary, s.agentExecArgs(pgidFile, guardDir, command, nil)...)
+	cmd := s.command(s.agentExecArgs(pgidFile, guardDir, command, nil)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -294,13 +287,7 @@ func (s *ContainerSandbox) ExecInteractive(ctx context.Context, command string) 
 	s.cmd = cmd
 	s.processWrapper = newProcessWrapper(cmd)
 
-	// Capture KillAgentFn by value to avoid a race with test teardown that
-	// restores the global after the test function returns but while the
-	// Exec goroutine is still running onAbort.
-	killAgent := KillAgentFn
-	onAbort := func() error {
-		return killAgent(s.container.ID(), s.binary, pgidFile)
-	}
+	onAbort := func() error { return s.kill(pgidFile) }
 
 	if contextErr, cleanupErr := waitCmd(ctx, cmd, s.processWrapper, onAbort); contextErr != nil {
 		if cleanupErr != nil {

@@ -5049,20 +5049,19 @@ func TestRun_IssueBatch_EndToEnd_TimestampFirstIdentity(t *testing.T) {
 			t.Errorf("batch.json.runShortId = %q, want %q", manifest.RunShortID, spy.req.RunShortID)
 		}
 
-		// Portal layer derives the per-row RunID from the same
-		// (RunTS, RunShortID) the orchestrator will use, so the
-		// event-log-less portal can render the same id the
-		// orchestrator will emit in run.started. For a single
-		// issue the per-row RunID equals the public BatchId
-		// (ADR-0032 §Identity table: "no +N suffix on
-		// single-issue").
-		derived := perRowRunIDForManifest(spy.req.RunTS, spy.req.RunShortID, 0, 42, nil)
-		if derived != wantPerRowRunID {
-			t.Errorf("portal-derived per-row RunID = %q, want %q", derived, wantPerRowRunID)
+		// The Portal derives the per-row RunID from the same
+		// (RunTS, RunShortID) the orchestrator will use, so without
+		// any event it already shows the id the orchestrator will
+		// emit in run.started. For a single issue the per-row RunID
+		// equals the public BatchId (ADR-0032 §Identity table: "no
+		// +N suffix on single-issue").
+		row := portalRunByID(t, fetchPortalRuns(t, startPortal(t, dir).url), wantPerRowRunID)
+		if row.IssueNumber != 42 || len(row.Events) != 0 {
+			t.Errorf("Portal row = %+v, want issue 42 without events", row)
 		}
-		if derived != wantPublicBatchID {
+		if row.RunID != wantPublicBatchID {
 			t.Errorf("single-issue per-row RunID %q must equal the public BatchId %q (no +N suffix per ADR-0032)",
-				derived, wantPublicBatchID)
+				row.RunID, wantPublicBatchID)
 		}
 
 		// On-disk layout under <batchesDir>/<publicBatchID>/ must
@@ -5121,21 +5120,18 @@ func TestRun_IssueBatch_EndToEnd_TimestampFirstIdentity(t *testing.T) {
 
 		// Per-row RunIDs: the multi-issue public BatchId carries the
 		// +<n-1> suffix, but the per-row RunIDs are plain
-		// <ts>-<sid>-<num> (no +N). Cross-check that the portal
-		// layer derives the same string for both rows.
-		derived42 := perRowRunIDForManifest(spy.req.RunTS, spy.req.RunShortID, 0, 42, nil)
-		derived43 := perRowRunIDForManifest(spy.req.RunTS, spy.req.RunShortID, 0, 43, nil)
-		if derived42 != wantPerRow42 {
-			t.Errorf("portal-derived per-row RunID for #42 = %q, want %q", derived42, wantPerRow42)
+		// <ts>-<sid>-<num> (no +N). Cross-check that the Portal
+		// shows the same string for both rows.
+		rows := fetchPortalRuns(t, startPortal(t, dir).url)
+		row42 := portalRunByID(t, rows, wantPerRow42)
+		if row43 := portalRunByID(t, rows, wantPerRow43); row42.IssueNumber != 42 || row43.IssueNumber != 43 {
+			t.Errorf("Portal rows = %+v and %+v, want issues 42 and 43", row42, row43)
 		}
-		if derived43 != wantPerRow43 {
-			t.Errorf("portal-derived per-row RunID for #43 = %q, want %q", derived43, wantPerRow43)
+		if row42.RunID == wantPublicBatchID {
+			t.Errorf("multi-issue per-row RunID for #42 (%q) must NOT equal the public BatchId %q (the latter carries the +<n-1> suffix)", row42.RunID, wantPublicBatchID)
 		}
-		if derived42 == wantPublicBatchID {
-			t.Errorf("multi-issue per-row RunID for #42 (%q) must NOT equal the public BatchId %q (the latter carries the +<n-1> suffix)", derived42, wantPublicBatchID)
-		}
-		if strings.Contains(derived42, "+1") {
-			t.Errorf("per-row RunID for #42 %q must not carry the +N suffix", derived42)
+		if strings.Contains(row42.RunID, "+1") {
+			t.Errorf("per-row RunID for #42 %q must not carry the +N suffix", row42.RunID)
 		}
 
 		// Sanity: per-row RunIDs differ from the public BatchId by
@@ -5143,8 +5139,8 @@ func TestRun_IssueBatch_EndToEnd_TimestampFirstIdentity(t *testing.T) {
 		if !strings.HasSuffix(wantPublicBatchID, "+1") {
 			t.Errorf("multi-issue public BatchId %q must carry the +<n-1> suffix", wantPublicBatchID)
 		}
-		if !strings.HasPrefix(derived42, spy.req.RunTS) {
-			t.Errorf("per-row RunID %q must start with RunTS %q (timestamp-first)", derived42, spy.req.RunTS)
+		if !strings.HasPrefix(row42.RunID, spy.req.RunTS) {
+			t.Errorf("per-row RunID %q must start with RunTS %q (timestamp-first)", row42.RunID, spy.req.RunTS)
 		}
 	})
 }

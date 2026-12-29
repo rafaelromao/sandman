@@ -61,7 +61,7 @@ func TestInformalApprovalExecutor_ReadyContinuationSurvivesGitHubTimeout(t *test
 	if err := atomicfs.WriteAtomic(filepath.Join(workDir, ".sandman", "task.md"), []byte("# Task\nContinue approved merge work.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client.issues = map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}
+	client.Issues = map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}
 	log := &events.JSONLLogger{Path: filepath.Join(workDir, "events.jsonl")}
 	row := RowSpec{IssueNumber: 42, Mode: ModeContinue, RunID: "same-run", BatchID: "batch", BaseBranch: "main",
 		Branches: map[int]string{42: gateTestBranch}, PreviousRunIDs: map[int]string{42: "same-run"},
@@ -80,7 +80,7 @@ func TestInformalApprovalExecutor_ReadyContinuationSurvivesGitHubTimeout(t *test
 	sbFactory := &retrySandboxFactory{sandbox: &retrySandbox{workDir: workDir}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return *now }
-	o := NewOrchestrator(recovering, &retryRenderer{result: "task"}, nil, log,
+	o := newTestOrchestrator(recovering, &retryRenderer{result: "task"}, nil, log,
 		WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithErrorLog(io.Discard), WithRunSessionOpts(opts))
 	bc := BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
 		AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver(), Retries: 3}
@@ -101,8 +101,8 @@ func TestInformalApprovalExecutor_ReadyContinuationSurvivesGitHubTimeout(t *test
 func (f *informalApprovalMergeFactory) NewRunnable(issue *github.Issue, branch string, sb sandbox.Sandbox) Runnable {
 	run := f.fakeRunnableFactory.NewRunnable(issue, branch, sb)
 	if len(f.created) == 2 {
-		f.pr.State, f.pr.Merged, f.pr.Body = "merged", true, "Closes #42"
-		f.client.issues[42].State = "closed"
+		f.pr.State, f.pr.Merged, f.pr.BaseRefName, f.pr.Body = "merged", true, "main", "Closes #42"
+		f.client.Issues[42].State = "closed"
 	}
 	return run
 }
@@ -143,7 +143,7 @@ func TestInformalApprovalExecutor_WaitsResumesMergesAndReleasesDependent(t *test
 			if err := atomicfs.WriteAtomic(filepath.Join(workDir, ".sandman", "task.md"), []byte("# Task\n\n## Next Step\nWait for formal GitHub approval.\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			client.issues = map[int]*github.Issue{
+			client.Issues = map[int]*github.Issue{
 				42: {Number: 42, State: "open", Title: "Fix bug"},
 				43: {Number: 43, State: "open", Title: "Dependent", BlockedBy: []int{42}},
 			}
@@ -180,7 +180,7 @@ func TestInformalApprovalExecutor_WaitsResumesMergesAndReleasesDependent(t *test
 			}
 			sb := &retrySandbox{workDir: workDir}
 			sbFactory := &retrySandboxFactory{sandbox: sb}
-			o := NewOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
+			o := newTestOrchestrator(client, &retryRenderer{result: "rendered task"}, nil, log,
 				WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithErrorLog(io.Discard), WithRunSessionOpts(opts))
 			bc := BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
 				AgentName: "test-agent", AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver(), Retries: 3}

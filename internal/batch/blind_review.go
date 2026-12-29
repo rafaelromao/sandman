@@ -16,7 +16,6 @@ import (
 // newest current-head blind publication whose author has write access is the
 // Run's review evidence.
 const (
-	blindReviewRequiredReason     = "BLIND_REVIEW_REQUIRED"
 	blindReviewRequiredNextAction = "run one blind review round for the current head (spawn the blind reviewer with the daemon review prompt), publish it, then act on its verdict"
 	blindReviewLookupError        = "blind-review-lookup-failed"
 	blindReviewKey                = "blind_review"
@@ -52,11 +51,11 @@ func (s *runSession) blindReviewMode() bool {
 // including a failed permission lookup, is returned to the caller, which
 // waits for GitHub instead of deciding.
 func (s *runSession) blindReviewEvidence(ctx context.Context, pr *github.PR, currentHead string) (retainedReviewEvidence, error) {
-	if pr == nil || pr.Number <= 0 || s.deps.githubClient == nil || strings.TrimSpace(currentHead) == "" ||
+	if pr == nil || pr.Number <= 0 || s.deps.github.client == nil || strings.TrimSpace(currentHead) == "" ||
 		!strings.EqualFold(strings.TrimSpace(pr.HeadRefOid), strings.TrimSpace(currentHead)) {
 		return retainedReviewEvidence{}, nil
 	}
-	comments, err := s.deps.githubClient.ListPRComments(ctx, pr.Number)
+	comments, err := s.deps.github.client.ListPRComments(ctx, pr.Number)
 	if err != nil {
 		return retainedReviewEvidence{}, fmt.Errorf("list blind review publications: %w", err)
 	}
@@ -157,9 +156,9 @@ func blindReviewEvidenceFromComments(comments []github.PRComment, pullRequest in
 			present: true,
 			outcome: retainedReviewApproval,
 			payload: map[string]any{
-				"gate":         gateReadyToMerge,
+				"gate":         string(gateReadyToMerge),
 				"await":        true,
-				"reason":       "REVIEW_APPROVED",
+				"reason":       string(reviewApprovedReason),
 				"next_action":  "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate",
 				"pull_request": pullRequest,
 				"head_sha":     head,
@@ -172,9 +171,9 @@ func blindReviewEvidenceFromComments(comments []github.PRComment, pullRequest in
 			present:    true,
 			actionable: true,
 			payload: map[string]any{
-				"gate":         gateActionableFeedback,
+				"gate":         string(gateActionableFeedback),
 				"await":        true,
-				"reason":       actionableFeedbackReason,
+				"reason":       string(actionableFeedbackReason),
 				"next_action":  actionableFeedbackNextAction,
 				"pull_request": pullRequest,
 				"head_sha":     head,

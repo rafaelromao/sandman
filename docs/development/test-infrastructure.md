@@ -73,6 +73,10 @@ Then use `fast_test_wait 600` instead of `sleep 600`.
 
 The test owns `WAKEUP_DIR`, sets `SANDMAN_TEST_FAST=1`, and creates `$WAKEUP_DIR/wakeup` when the shim should return. For container-based shims, mount the wakeup directory into the container at the same path and pass `WAKEUP_DIR` into the container environment.
 
+## Fake GitHub client
+
+Go tests that need a `github.Client` in process use `githubtest.Client` and its capability adapters; see [Preserve dependency-injection seams](architecture-guidelines.md#preserve-dependency-injection-seams).
+
 ## Hermetic `gh` shims
 
 E2E tests use a fake `gh` command to avoid calling the real GitHub API. The shim should respond to the subcommands the code path under test needs, with JSON shaped like the real command output.

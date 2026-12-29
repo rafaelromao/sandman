@@ -48,7 +48,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 	const issueNumber = 42
 	branch := BranchName(issueNumber, "Claude usage limit e2e", "main")
 	client := &claudeQuotaGitHubClient{contextRolloverGitHubClient: &contextRolloverGitHubClient{
-		fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{issueNumber: {
+		fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{issueNumber: {
 			Number: issueNumber,
 			Title:  "Claude usage limit e2e",
 			Body:   "Resume the same conversation after the limit resets.",
@@ -71,7 +71,7 @@ func TestRunBatch_ClaudePresetWorktreeEndToEnd(t *testing.T) {
 	eventLog := &events.JSONLLogger{Path: filepath.Join(dir, ".sandman", "events.jsonl")}
 	var waits []time.Duration
 	var errorLog bytes.Buffer
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nReply with SMOKE_OK.\nKeep it short."}, store, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nReply with SMOKE_OK.\nKeep it short."}, store, eventLog,
 		WithErrorLog(&errorLog),
 		WithRunSessionOpts(runSessionOptions{
 			releaseAwaitCapacity: true,

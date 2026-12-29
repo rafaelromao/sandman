@@ -34,7 +34,7 @@ func TestObserveCurrentReviewEvidence_IgnoresMismatchedDaemonPublication(t *test
 	}
 	client := &registrationGitHubClient{comments: []github.PRComment{trigger, stale, current}}
 	session := &runSession{
-		deps: runDeps{githubClient: client},
+		deps: runDeps{github: resolveGitHubRoles(client)},
 		opts: runSessionOptions{reviewRegistrationNow: func() time.Time { return triggeredAt.Add(3 * time.Minute) }},
 	}
 	request := reviewRequestEnvelope{
@@ -78,7 +78,7 @@ func TestObserveCurrentReviewEvidence_RetainsLateActionableFeedback(t *testing.T
 	acknowledgement := github.PRComment{ID: "1003", Body: "Thanks.", CreatedAt: feedback.CreatedAt}
 	client := &registrationGitHubClient{comments: []github.PRComment{trigger, feedback, acknowledgement}}
 	session := &runSession{
-		deps: runDeps{githubClient: client},
+		deps: runDeps{github: resolveGitHubRoles(client)},
 		opts: runSessionOptions{reviewRegistrationNow: func() time.Time { return deadline.Add(2 * time.Minute) }},
 	}
 	request := reviewRequestEnvelope{

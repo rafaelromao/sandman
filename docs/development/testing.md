@@ -91,7 +91,7 @@ serves the pinned base image digest as `bookworm-slim` for both architectures. S
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash
-go test ./internal/events ./internal/daemon ./internal/cmd -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
+go test ./internal/events ./internal/daemon ./internal/cmd ./internal/portal -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
 ```
 
 The CLI/Portal/archive/restart tracer bullet uses a real JSONL log and persisted
@@ -156,7 +156,7 @@ workflow-level failed-jobs request without live Actions mutations.
 For OpenCode context rollover changes, the hermetic production-path coverage is:
 
 ```bash
-go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd
+go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd ./internal/portal
 ```
 
 For continuation checkpoint and current review-setting changes, run:
@@ -175,7 +175,7 @@ runtime-owned review settings.
 For OpenCode session reuse, the focused production-path coverage is:
 
 ```bash
-go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd
+go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd ./internal/portal
 ```
 
 These tests cover structured output capture, atomic per-Run identity metadata,
@@ -186,7 +186,7 @@ For agent strategy or `claude` preset changes, the focused coverage is:
 
 ```bash
 go test -run 'Strategy|AgentSelection|Claude|UsageLimit|RenderCommand' ./internal/batch
-go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd
+go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd ./internal/portal
 ```
 
 For quota phrase, provider reset, or probe-first changes:
@@ -236,7 +236,7 @@ Release Please branch updates add two release-validation workflows:
 - `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. Only the review smoke uses provider credentials on trusted release refs.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
-The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
+The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in the expanded matrix jobs taken together), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
 
@@ -305,8 +305,9 @@ the `opencode` AgentPreset and `@opencode/cli@2.5.1`; the manifest uses the
 same provider key. The fixture supplies v2 provider and permission
 configuration and verifies the real CLI's tool calls and results.
 
-Every Linux tier provisions Node 22, Chromium and validated rootless Podman
-with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
+Every Linux tier provisions the same Chrome version and Node major version as pull
+request CI ([Chrome and Node versions](#chrome-and-node-versions)), and validated
+rootless Podman with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
 manifest. Missing tools, required tests, unexpected skips and duplicate
 executions fail validation. The only GitHub Actions job that calls a live
 provider is the release review smoke, described under Code-review evaluations.
@@ -320,6 +321,13 @@ even after setup failure, and the final release regression gate requires every
 tier. GNU timeout kills the tier process group after a bounded grace period;
 runner containers are removed during final cleanup. Native jobs similarly
 publish `native-<platform>-<sha>` reports for all four published platforms.
+
+`Native Compatibility gate` requires a successful native matrix and those four
+reports, each passing for the tested SHA. The release reads one result for the
+whole workflow, and after a partial rerun GitHub may compute a matrix result from
+the rerun platforms alone. One case stays open: a platform passes, fails before its
+upload in a rerun of all jobs, and is then left out of a partial rerun, so that its
+first report still counts. Rerun all failed jobs together instead of a single platform.
 
 To reproduce one tier after provisioning prerequisites, use:
 
@@ -409,15 +417,15 @@ pause and expiry after recovery.
 E2E tests exercise multi-session behavior such as continuing a previous run, batch orchestration, and subagent permission boundaries. They require the `e2e` build tag and are slower than smoke tests.
 
 Implementation pull-request lifecycle changes must keep the production-path
-regression slice green with `go test ./internal/batch ./internal/cmd`. This
-slice covers merged completion precedence, recoverable awaits, continuation
-re-evaluation, retained review evidence, and portal projection. Wait admission
-is restricted to current-head CI queued/running, a confirmed in-deadline
-delegated-review request (which counts as active from delivery, before the
-reviewer starts), or a recognised provider usage limit with quota-reset polling.
-The suite also pins failure for absent PRs, idle/generic
-gates, stale heads, lookup/state errors, and the historical exhausted in-session
-relaunch allowance. The AFK continuity contract replays same-head review
+regression slice green with
+`go test ./internal/batch ./internal/cmd ./internal/portal`. This slice covers
+merged completion precedence, recoverable awaits, continuation re-evaluation,
+retained review evidence, and portal projection. Wait admission is restricted to
+current-head CI queued/running, a confirmed in-deadline delegated-review request
+(which counts as active from delivery, before the reviewer starts), or a
+recognised provider usage limit with quota-reset polling. The suite also pins
+failure for absent PRs, idle/generic gates, stale heads, lookup/state errors, and
+the historical exhausted in-session relaunch allowance. The AFK continuity contract replays same-head review
 re-requests through scheduler waits: three feedback relaunches exhaust the
 allowance, but a current-head approval still resumes merge work. It also replays
 the approval override: a contradicted daemon approval is relaunched and ended
@@ -486,7 +494,7 @@ Expensive scenarios are selected with `SANDMAN_E2E_GATES`. The value can be a si
 | `continue_multi` | `internal/cmd` | none: no gated test currently references this scenario |
 | `badge` | `internal/cmd` | badge scenario tests |
 | `pathlen` | `internal/cmd` | path-length scenario tests |
-| `batch_id_rules` | `internal/cmd` | `TestBatchIDRules_*` |
+| `batch_id_rules` | `internal/cmd`, `internal/portal` | `TestBatchIDRules_*` |
 | `preset_matrix` | `internal/cmd` | none gated by this constant; the e2e-tagged preset-matrix harness (`preset_matrix_harness_e2e_test.go`) runs through `scripts/run-preset-matrix.sh` |
 | `base_branch_feature` | `internal/batch` | `TestRunBatch_BaseBranchFeature_CutsWorktreeFromFeatureBranch` |
 | `review_daemon` | `internal/cmd` | `TestReviewDaemonE2E_CannedReviewerTriggerToPost` |
@@ -857,8 +865,16 @@ opt-ins remain disabled on PRs. No additional API-quota tests are introduced.
 and Markdown under `reports/`, preserving command failure status. Job summaries
 identify category, failing package/test, artifact name, and elapsed seconds;
 compiler/setup failures refer to the raw log. Artifacts upload with `always()`.
+The `publish-reports` action uploads them and adds a note when the validation ended before it reported.
 Packaging retains `dist/` and points to GoReleaser diagnostics. Snapshot and release
 both use Go from `go.mod` and GoReleaser `v2.10.1` for four-platform archives.
+
+Steps that several jobs share are composite actions in `.github/actions/`. Actionlint
+checks how a workflow calls such an action, but not the steps inside it. The shell
+steps of an action therefore only run `scripts/*.sh` files, which `make workflow-check`
+passes to ShellCheck, and `go test ./scripts` rejects any other shell command. A
+contract test that reads workflows must also see the steps inside the actions they
+call: use `automationFiles` or `withLocalActions` in `scripts/composite_actions_test.go`.
 
 Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser have
 15-minute limits, packaging 20, and aggregate 2. Measure the first PR's elapsed
@@ -866,8 +882,8 @@ critical path including setup and artifact upload against the managed 30-minute
 CI-wait budget; local timing alone cannot verify hosted Linux/macOS duration.
 
 Security and workflow validation are mandatory dependencies of `quality-gate`.
-Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
-v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
+Run `make security-check workflow-check` with the pinned tools on PATH
+([Pinned scanners and validators](#pinned-scanners-and-validators)). The reusable security
 workflow also runs every Monday and manually; inspect Scheduled Security in
 Actions for failures. Scanner errors fail closed. Public output lists only each
 finding's commit, path, rule and line, validated against a strict whitelist, and
@@ -882,8 +898,13 @@ owner, rationale and ISO expiry date; the gate warns 30 days before an exception
 expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
+Dependabot opens weekly Go module and Actions updates, also for the actions that
+`.github/actions/` pins; review those updates and
+retain full action commit pins with readable version comments. The retired
+upstream OpenCode GitHub comment action is not used by Sandman; `/oc` and
+`/opencode` no longer trigger a workflow in this repository. OpenCode v2
+regression and Review Smoke validation remain independent of that integration.
+Release automation
 retains write permissions; validation defaults to contents read and semantic title
 validation gets pull-request read. Existing protection contexts remain in place.
 
@@ -895,6 +916,88 @@ toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
 for export-data compatibility; it does not build release binaries. The
 [main ruleset](#verify-the-main-ruleset) also requires `workflow-validation`
 explicitly.
+
+### Pinned scanners and validators
+
+`scripts/pinned_tools.txt` is the only file that holds the govulncheck, Gitleaks,
+Actionlint and ShellCheck versions. The workflows install from it, and
+`make contracts` rejects a second copy of a version in a workflow or a
+development page. To install the Go tools locally, run:
+
+```bash
+bash scripts/pinned_tools.sh install govulncheck gitleaks actionlint
+```
+
+The script installs ShellCheck only on a Linux x86_64 GitHub runner. Elsewhere,
+install the pinned version from the
+[ShellCheck releases](https://github.com/koalaman/shellcheck/releases).
+
+Dependabot does not read the file. Instead, the Tool Drift workflow compares each
+pin with the latest version every Monday: the Go tools with the module proxy,
+ShellCheck with its GitHub releases. It only reports. No pull request runs it, no
+required check depends on it, and it opens no issue or pull request. Run it by hand
+in Actions, or locally with `bash scripts/pinned_tools.sh drift`, which needs an
+authenticated `gh`. A failed run has one of two results:
+
+- **Newer version** (status 1) names each tool that has a newer version. The run
+  fails every week until the pin is bumped.
+- **Check incomplete** (status 2) means that at least one tool could not be
+  compared, for example because the network failed. This is not drift: run the
+  workflow again, or correct the file if the log says that a pin has no valid
+  version. The run still lists the newer versions that it found.
+
+GitHub notifies the person who last changed the schedule in the workflow file or
+last enabled the workflow, if that person's notification settings include failed
+workflows. Otherwise, inspect Tool Drift in Actions. GitHub disables schedules in a
+public repository after 60 days without repository activity; enable the workflow
+again in Actions.
+
+The check does not see a new major version of a Go tool, because that version has
+another module path.
+
+To bump a tool, change its line in the file and run `make workflow-check`,
+`make contracts` and `make security-check` with the new version on PATH. The
+ShellCheck line also holds the SHA-256 of the `linux.x86_64.tar.xz` archive: take
+it from the release page, and compare it with the file you download. The CI
+install fails unless both match. Bump Gitleaks or govulncheck in its own pull
+request, because a new scanner can change the findings.
+
+### Chrome and Node versions
+
+`.github/actions/setup-chrome/action.yml` is the only file that holds the Chrome
+version. The browser job and the release tiers use that action, which installs the
+version from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
+A new Chrome release therefore cannot break an unrelated pull request. To change
+the version:
+
+1. Take all four parts of the Stable version from the Chrome for Testing page.
+2. Optionally test it on your machine: download it for your platform and run
+   `SANDMAN_PORTAL_CHROMIUM="/path/to/chrome" make test-browser`.
+3. Change `chrome-version` in the action and open a pull request. Its
+   `portal-continuity-browser` job runs the browser tests with the new version.
+
+No check reports a newer Chrome. Dependabot updates the action, not the browser,
+and Tool Drift leaves Chrome out: Chrome gets stable updates so often that the
+check would almost always fail. Update the version from time to time, for example
+before a release, or when a Portal change needs a newer browser.
+
+Every job that installs Node uses the same major version, and `go test ./scripts`
+rejects a mix. The minor and patch versions are not pinned. The repository has no
+`.node-version`, `.nvmrc` or `package.json` at its root, because `sandman init`
+would read any of them as a sign of a Node project. To change the version, or to go
+back to an earlier one:
+
+1. Change `node-version` in every `setup-node` step of `go.yml`,
+   `native-compatibility.yml` and `release-regression-tier.yml`.
+2. Open a pull request. Its Linux jobs run the Portal tests, install the OpenCode
+   CLI and run the canary with the new version.
+3. Run Native Compatibility by hand on the branch, because its macOS build job
+   also runs the Portal tests. The release tiers use the new version for the first
+   time on the release branch.
+
+The OpenCode CLI package runs an npm install script, and the CLI does not work
+without it. npm 12 blocks install scripts by default. Before CI uses a Node release
+with npm 12, change `scripts/install_opencode.sh` to allow that script.
 
 ### Secret scan fixtures and diagnostics
 
@@ -912,7 +1015,7 @@ through the security response process, not an exception.
 write it as one literal.
 
 - When the run ID grammar matters, compose it from its semantic parts:
-  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/cmd` delegate to
+  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/portal` delegate to
   `runid.NewRunID` and `runid.NewBatchID` with a pinned instant and short ID, so
   the value is deterministic and realistic.
 - When only distinctness matters, use a plainly synthetic label such as
@@ -926,14 +1029,15 @@ write it as one literal.
 
 `TestFixtureIDs_JSPreludeMatchesGoHelpers` keeps the script helper and the Go
 helpers identical, and `TestFixtureIDs_ReproduceTheIdentitiesTheMigratedFixturesUsed`
-pins that migrating a fixture changed no value. Two migrated files run only
-under special conditions: `portal_subject_switch_repro_test.go` needs Chromium
-and `batch_id_rules_e2e_test.go` needs `-tags e2e`. For those, these two tests,
-`go vet -tags e2e ./internal/cmd` and the CI browser and e2e jobs are the
-evidence.
+pins that migrating a fixture changed no value. Some migrated files run only
+under special conditions: `portal_subject_switch_repro_test.go` needs Chromium,
+and the batch ID rules (`batch_id_rules_e2e_test.go` in `internal/cmd` and
+`portal_batch_id_rules_e2e_test.go` in `internal/portal`) need `-tags e2e`. For
+those, these two tests, `go vet -tags e2e ./internal/cmd ./internal/portal` and
+the CI browser and e2e jobs are the evidence.
 
-**Diagnose a finding.** Install the pinned scanner with `go install
-github.com/zricethezav/gitleaks/v8@v8.24.3`, then run:
+**Diagnose a finding.** Install the pinned scanner with
+`bash scripts/pinned_tools.sh install gitleaks`, then run:
 
 ```bash
 make security-secrets                                   # full history, exceptions applied (same scan as the gate)
@@ -1148,10 +1252,12 @@ availability or version acceptance. Diagnose a canary failure as a fixture,
 installation, or CLI compatibility failure; it is not evidence of a hosted
 provider outage.
 
-The regular Linux build also runs two credential-free Podman fixtures:
+The regular Linux build also runs three credential-free Podman fixtures:
 `TestPermissionFakeAgentHomeIsolatedFromHostState` (the real container startup
-path must not snapshot host agent state) and `TestPythonBuildSecretIsTransient`
-(the build secret never persists in the image). Neither makes a provider
+path must not snapshot host agent state), `TestPythonBuildSecretIsTransient`
+(the build secret never persists in the image) and
+`TestContainerReadsOwnerOnlyRunFiles` (a run's container still reads the
+owner-only event log, run log and archived run log). None makes a provider
 request. Diagnostics are included as `container-permissions` in the existing
 Linux build reports; the broader provider suites remain release-only.
 

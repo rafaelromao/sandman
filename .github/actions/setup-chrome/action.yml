@@ -1,0 +1,18 @@
+name: Set up Chrome
+description: >-
+  Install the pinned Chrome for Testing and the system packages that it needs.
+  This is the only file that holds the Chrome version.
+outputs:
+  chrome-path:
+    description: Path of the installed browser.
+    value: ${{ steps.install.outputs.chrome-path }}
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Chrome
+      id: install
+      uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+      with:
+        # To change it, read "Chrome and Node versions" in docs/development/testing.md.
+        chrome-version: 159.0.8154.112
+        install-dependencies: true

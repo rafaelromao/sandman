@@ -98,7 +98,7 @@ func testReviewSnapshotCheckout(t *testing.T, scenario string) {
 	}
 	factory := &snapshotRunnableFactory{t: t, head: head, retry: scenario == "retry"}
 	cfg := &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithRunnableFactory(factory))
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{}, WithRunnableFactory(factory))
 	_, err := o.RunBatch(context.Background(), Request{Review: true, PRNumber: 36, ReviewHeadSHA: requested, BaseBranch: "release", Retries: 1, PromptConfig: prompt.RenderConfig{PromptFlag: "review", Branch: "review-36-test"}, RunID: "review-snapshot"})
 	if scenario == "fresh" || scenario == "retry" {
 		want := 1
@@ -122,7 +122,7 @@ func TestReviewSnapshotFetchUsesInjectedRunDependency(t *testing.T) {
 	called := false
 	wantErr := errors.New("injected fetch failure")
 	cfg := &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: &fakeSandbox{}}),
 		WithRunSessionOpts(runSessionOptions{reviewHeadFetch: func(_ context.Context, repo string, pr int, head string) error {
 			called = true

@@ -22,7 +22,7 @@ import (
 // could not be resolved: the exhausted-budget reason, the gate it names, the
 // gate's last reason and signature, and an operator next action, with no wait
 // marker left behind.
-func requireOwnedWorkExhausted(t *testing.T, verdict lifecycleVerdict, gate, lastReason, signature string) {
+func requireOwnedWorkExhausted(t *testing.T, verdict lifecycleVerdict, gate gate, lastReason reason, signature string) {
 	t.Helper()
 	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != "REMEDIATION_BUDGET_EXHAUSTED" {
 		t.Fatalf("%s relaunch = %v/%v, want a terminal REMEDIATION_BUDGET_EXHAUSTED failure", gate, verdict.Action, verdict.Evidence)
@@ -35,10 +35,10 @@ func requireOwnedWorkExhausted(t *testing.T, verdict lifecycleVerdict, gate, las
 	if verdict.ImplementorWork {
 		t.Errorf("terminal %s verdict still asks for an implementor relaunch", gate)
 	}
-	if verdict.Evidence["external_gate"] != gate {
+	if verdict.Evidence["external_gate"] != string(gate) {
 		t.Errorf("external_gate = %v, want %s", verdict.Evidence["external_gate"], gate)
 	}
-	if verdict.Evidence["stalled_reason"] != lastReason {
+	if verdict.Evidence["stalled_reason"] != string(lastReason) {
 		t.Errorf("stalled_reason = %v, want the gate's last reason %s", verdict.Evidence["stalled_reason"], lastReason)
 	}
 	if verdict.Evidence["stalled_resume"] != signature {
@@ -55,7 +55,7 @@ func requireOwnedWorkExhausted(t *testing.T, verdict lifecycleVerdict, gate, las
 // evidence.
 func TestOwnedWorkExhausted_MergeWorkUsedUpAllowanceEndsTheRun(t *testing.T) {
 	extras := map[string]any{
-		"gate": gateReadyToMerge, "reason": "REVIEW_APPROVED",
+		"gate": string(gateReadyToMerge), "reason": "REVIEW_APPROVED",
 		"pull_request": 17, "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": "request"},
 		"blind_review":   map[string]any{"comment_id": "blind-1", "verdict": "approved"},
@@ -82,10 +82,10 @@ func TestOwnedWorkExhausted_MergeWorkUsedUpAllowanceEndsTheRun(t *testing.T) {
 // requireExhaustedFinish asserts that a Run's event log ends in a terminal
 // REMEDIATION_BUDGET_EXHAUSTED finish naming the gate, with no wait recorded
 // and none left behind on the finish.
-func requireExhaustedFinish(t *testing.T, logs []events.Event, gate string) {
+func requireExhaustedFinish(t *testing.T, logs []events.Event, gate gate) {
 	t.Helper()
 	finished := lastEvent(logs, "run.finished")
-	if finished == nil || finished.Payload["reason"] != "REMEDIATION_BUDGET_EXHAUSTED" || finished.Payload["external_gate"] != gate {
+	if finished == nil || finished.Payload["reason"] != "REMEDIATION_BUDGET_EXHAUSTED" || finished.Payload["external_gate"] != string(gate) {
 		t.Fatalf("run.finished = %+v, want a REMEDIATION_BUDGET_EXHAUSTED failure naming gate %s", finished, gate)
 	}
 	for _, marker := range []string{"await", "gate", "continuity_hold", "resume_stalled"} {
@@ -175,7 +175,7 @@ func observeParkedHold(t *testing.T, verdict lifecycleVerdict, signature string)
 	return parkedHoldObservation{verdict: executor.observed, executeCalls: executor.executeCalls, status: outcome.Result.Status, eventsSeen: seen}
 }
 
-func requireParkedHoldEnded(t *testing.T, observed parkedHoldObservation, gate, lastReason, signature string) {
+func requireParkedHoldEnded(t *testing.T, observed parkedHoldObservation, gate gate, lastReason reason, signature string) {
 	t.Helper()
 	requireOwnedWorkExhausted(t, observed.verdict, gate, lastReason, signature)
 	if observed.executeCalls != 0 || observed.status != "failure" || !reflect.DeepEqual(observed.eventsSeen, []string{"finish"}) {
@@ -243,7 +243,7 @@ func TestOwnedWorkExhausted_ParkedCIHoldEndsOnNextObservation(t *testing.T) {
 // so the evidence retains the pull request, head and CI state instead.
 func TestOwnedWorkExhausted_BlindReviewRoundEndsTheRun(t *testing.T) {
 	extras := map[string]any{
-		"gate": gateBlindReviewRequired, "reason": blindReviewRequiredReason,
+		"gate": string(gateBlindReviewRequired), "reason": string(blindReviewRequiredReason),
 		"pull_request": 17, "head_sha": "head-1",
 		"next_action": blindReviewRequiredNextAction,
 	}
@@ -303,7 +303,7 @@ func TestOwnedWorkExhausted_InformalFeedbackUsedUpAllowanceEndsTheRun(t *testing
 		s := session("head-1", 1)
 		s.lastResumeSignature = signature
 		got := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: cloneLifecycleExtras(extras)})
-		if got.Evidence["reason"] != reviewFeedbackStalledReason {
+		if got.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 			t.Fatalf("unchanged informal-feedback relaunch = %v/%v, want %s", got.Action, got.Evidence, reviewFeedbackStalledReason)
 		}
 	})
@@ -325,12 +325,12 @@ func TestOwnedWorkExhausted_InformalFeedbackUsedUpAllowanceEndsTheRun(t *testing
 // with its own reason and is unchanged.
 func TestOwnedWorkExhausted_StalledReviewRequestDeliveryEndsTheRun(t *testing.T) {
 	evidence := map[string]any{
-		"gate": gateReviewRequestRequired, "reason": "REVIEW_REQUEST_REQUIRED",
+		"gate": string(gateReviewRequestRequired), "reason": "REVIEW_REQUEST_REQUIRED",
 		"pull_request": 17, "head_sha": "head-1", "expected_head_sha": "head-1",
 		"next_action": "deliver a confirmed current-head delegated-review request before yielding or attempting merge work",
 	}
 	signatureEvidence := cloneLifecycleExtras(evidence)
-	signatureEvidence["gate"] = gateOwnedWorkRequired
+	signatureEvidence["gate"] = string(gateOwnedWorkRequired)
 	signature := resumeSignature(signatureEvidence, "head-1")
 
 	observed := observeParkedHold(t, lifecycleVerdict{Action: lifecycleResume, Evidence: evidence, ImplementorWork: true}, signature)
@@ -350,7 +350,7 @@ func TestOwnedWorkExhausted_StalledReviewRequestDeliveryEndsTheRun(t *testing.T)
 // implementor is not relaunched.
 func TestOwnedWorkExhausted_ParkedMergeHoldEndsOnNextObservation(t *testing.T) {
 	extras := map[string]any{
-		"gate": gateReadyToMerge, "reason": "REVIEW_APPROVED", "await": true,
+		"gate": string(gateReadyToMerge), "reason": "REVIEW_APPROVED", "await": true,
 		"pull_request": 17, "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": "request"},
 	}
@@ -365,7 +365,7 @@ func TestOwnedWorkExhausted_ParkedMergeHoldEndsOnNextObservation(t *testing.T) {
 // next observation ends the Run instead of relaunching on it.
 func TestOwnedWorkExhausted_UnreadableLedgerHoldEndsOnceReadable(t *testing.T) {
 	extras := map[string]any{
-		"gate": gateReadyToMerge, "reason": "REVIEW_APPROVED", "await": true,
+		"gate": string(gateReadyToMerge), "reason": "REVIEW_APPROVED", "await": true,
 		"pull_request": 17, "head_sha": "head-1",
 	}
 	signature := resumeSignature(extras, "head-1")
@@ -394,13 +394,13 @@ func TestOwnedWorkExhausted_EarlierTerminalRowsKeepGenericEvidence(t *testing.T)
 		setup  func(*runSession, map[string]any)
 	}{
 		"formal requested changes": {
-			extras: map[string]any{"gate": gateActionableFeedback, "reason": actionableFeedbackReason, "pull_request": 17, "head_sha": "head-1"},
+			extras: map[string]any{"gate": string(gateActionableFeedback), "reason": string(actionableFeedbackReason), "pull_request": 17, "head_sha": "head-1"},
 			setup: func(s *runSession, extras map[string]any) {
 				s.feedbackAllowance = &reviewFeedbackAllowance{usedByHead: map[string]int{repairRound(extras, "head-1"): s.resumeCapFor()}}
 			},
 		},
 		"unusable CI wait state": {
-			extras: map[string]any{"gate": gateCIWaitTimeout, "reason": "CI_WAIT_STATE_ERROR", "pull_request": 17, "head_sha": "head-1"},
+			extras: map[string]any{"gate": string(gateCIWaitTimeout), "reason": "CI_WAIT_STATE_ERROR", "pull_request": 17, "head_sha": "head-1"},
 			setup:  func(s *runSession, _ map[string]any) { s.resumeCount = s.resumeCapFor() },
 		},
 	}

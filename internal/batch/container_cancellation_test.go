@@ -30,7 +30,7 @@ func TestRunBatch_CancelPendingContainerStartup(t *testing.T) {
 	starter := &fakeContainerStarter{startStarted: started, startRelease: release}
 	log := &spyEventLog{}
 	runnables := &fakeRunnableFactory{}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{
 		1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"}, 3: {Number: 3, Title: "Three"},
 	}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
@@ -628,7 +628,7 @@ func TestRunBatch_CancelImageBuildReleasesConfig(t *testing.T) {
 	}}
 	log := &spyEventLog{}
 	runDir := filepath.Join(dir, ".sandman", "build-run")
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true", ConfigFiles: []string{configPath}}},
 	}}, log, WithErrorLog(io.Discard), WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}), WithSandboxFactory(&trackingSandboxFactory{}))
@@ -703,12 +703,12 @@ func TestRunBatch_CancelWaitingRowAllowsSiblingSuccess(t *testing.T) {
 		}
 	}}
 	log := &spyEventLog{}
-	client := &startupOrderedContentClient{startup: started, contentStarted: make(chan struct{}), fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &startupOrderedContentClient{startup: started, contentStarted: make(chan struct{}), fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{
 		1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
-	}, prs: map[string]*github.PR{
-		"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one"},
+	}, PRs: map[string]*github.PR{
+		"1-one": {Number: 1, State: "closed", Merged: true, HeadRefName: "1-one", BaseRefName: "main", Body: "Closes #1"},
 	}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}}, log, WithErrorLog(io.Discard), WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}),

@@ -326,13 +326,13 @@ func TestProductionReadyTakeoverPublishesOwnerBeforeAdmission(t *testing.T) {
 	if err := ApplyReadyContinuations(&request, FindReadyContinuations(log.snapshot(), layout), layout, 1800); err != nil {
 		t.Fatal(err)
 	}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, prs: map[string]*github.PR{
-		"42-fix": {Number: 17, State: "open", HeadRefName: "42-fix", HeadRefOid: "head", StatusCheckRollup: "failure"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43"},
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
+		"42-fix": {Number: 17, State: "open", HeadRefName: "42-fix", HeadRefOid: "head", StatusCheckRollup: "failure"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43", BaseRefName: "main"},
 	}}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}
 	queued := make(chan struct{})
 	var once sync.Once
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{currentHead: func(workDir string) (string, error) {
 			if strings.HasSuffix(workDir, "42-fix") {
 				select {
@@ -628,11 +628,11 @@ func TestReturnedWaitingIntentRenewsUntilBatchReleasesClaims(t *testing.T) {
 	var pulseMu sync.Mutex
 	pulses := map[string]chan time.Time{}
 	log := &spyEventLog{}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{41: {Number: 41, State: "open"}, 42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, prs: map[string]*github.PR{
-		"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43"},
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{41: {Number: 41, State: "open"}, 42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
+		"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}, "43-busy": {Number: 18, State: "closed", Merged: true, HeadRefName: "43-busy", Body: "Closes #43", BaseRefName: "main"},
 	}}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }, now: func() time.Time { return time.Unix(0, clock.Load()).UTC() }, waitOwnerPulse: func(id string) <-chan time.Time {
 			pulseMu.Lock()
 			defer pulseMu.Unlock()
@@ -733,7 +733,7 @@ func TestExternalWaitTakeoverRejectsOwnershipAppendFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{}}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
 	result, _ := o.RunBatch(context.Background(), request)
 	if result == nil || len(result.Runs) != 1 || result.Runs[0].Status != "aborted" || len(factory.created) != 0 || len(FindReadyContinuations(log.snapshot(), layout)) != 0 {
 		t.Fatalf("failed ownership publication admitted execution: result=%+v launches=%v events=%v", result, factory.created, log.snapshot())
@@ -837,11 +837,11 @@ func TestRunBatchRehydratesExternalAwaitAfterRestart(t *testing.T) {
 		t.Fatalf("rehydrate external await: %v", err)
 	}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
-		prs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch}},
+		Issues: map[int]*github.Issue{issue: {Number: issue, State: "open", Title: "Waiting issue"}},
+		PRs:    map[string]*github.PR{branch: {Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch, BaseRefName: "main"}},
 	}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{
 			baseBranchSync: func(string, string) error { return nil },
 			currentHead:    func(string) (string, error) { return "current-sha", nil },
@@ -934,13 +934,13 @@ func TestRunBatchRehydratesReadyContinuationAfterRestart(t *testing.T) {
 	}
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			issueReady: {Number: issueReady, State: "open", Title: "Ready issue"},
 			issueBusy:  {Number: issueBusy, State: "open", Title: "Busy issue"},
 		},
-		prs: map[string]*github.PR{
-			readyBranch: {Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: readyBranch},
-			busyBranch:  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: busyBranch},
+		PRs: map[string]*github.PR{
+			readyBranch: {Number: 42, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: readyBranch, BaseRefName: "main"},
+			busyBranch:  {Number: 43, State: "merged", Merged: true, Body: "Closes #43", HeadRefName: busyBranch, BaseRefName: "main"},
 		},
 	}
 	factory := &readyRecoveryRunnableFactory{busyStarted: make(chan struct{}), allowBusyFinish: make(chan struct{})}
@@ -958,7 +958,7 @@ func TestRunBatchRehydratesReadyContinuationAfterRestart(t *testing.T) {
 	if err := ApplyReadyContinuations(&request, ready, layout, 1800); err != nil {
 		t.Fatalf("rehydrate ready continuation: %v", err)
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees",
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
@@ -1100,7 +1100,7 @@ func TestRecoveryRevalidatesTerminalityAndGraceUnderClaim(t *testing.T) {
 			if tc.legacy {
 				opts.now = func() time.Time { return now.Add(10 * time.Minute) }
 			}
-			o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(opts))
+			o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test", Sandbox: "worktree", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(opts))
 			result, err := o.RunBatch(context.Background(), req)
 			if result == nil || len(result.Runs) != 1 || result.Runs[0].Status != "aborted" || len(factory.created) != 0 {
 				t.Fatalf("recovery resurrected: result=%+v err=%v launches=%v", result, err, factory.created)

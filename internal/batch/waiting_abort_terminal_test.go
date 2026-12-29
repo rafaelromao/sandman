@@ -26,9 +26,9 @@ func TestWaitingContract_ExplicitAbortOfAWaitingRunAppliesTheSharedTerminal(t *t
 	defer cancel()
 	log := &cancelOnAwaitLog{cancel: cancel}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-parent"}}}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 
 	result, _ := o.RunBatch(ctx, Request{Issues: []int{42}, RunTS: "261004120000", RunShortID: "late", Branches: map[int]string{42: "42-parent"}})
@@ -81,13 +81,13 @@ func TestWaitingContract_ExplicitAbortOfAnUnstartedAdmissionRecordsOnlyTheAbort(
 	defer cancel()
 	log := &spyEventLog{}
 	cfg := &config.Config{Agent: "test", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", AgentProviders: map[string]config.Agent{"test": {Command: "true"}}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "open"}}}
 	busyStarted := make(chan struct{})
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
 		42: &controlledRunnable{started: busyStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 42, Status: "failure", Branch: "42-busy"}},
 		43: &controlledRunnable{result: AgentRunResult{IssueNumber: 43, Status: "success", Branch: "43-queued"}},
 	}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory))
 	go func() {
 		<-busyStarted
@@ -135,7 +135,7 @@ func TestApplyAbort_StartedRunWithoutCancellationRecordsTheSelectedAbort(t *test
 	initGitRepo(t, root)
 	const runID = "261004120000-live-42"
 	log := &spyEventLog{events: []events.Event{{Type: "run.started", RunID: runID, Issue: 42, IssueRef: issueRef(42), Payload: map[string]any{"branch": "42-parent", "batch_id": "261004120000-live-42"}}}}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}))
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}))
 	bc := BatchConfig{Cfg: &config.Config{WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}}, IdentityResolver: noopIdentityResolver()}
 	row := RowSpec{IssueNumber: 42, RunID: runID, BatchID: "261004120000-live-42", Branches: map[int]string{42: "42-parent"}, BaseBranch: "main"}
 	executor := o.newRunExecutor(context.Background(), bc, reviewWaitSchedulerSandboxFactory{}, nil)

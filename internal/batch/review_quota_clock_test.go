@@ -26,7 +26,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 	recoveredAt := pausedAt.Add(3 * time.Hour)
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: started.Add(-time.Minute),
 		}},
@@ -36,7 +36,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 	newSession := func(now time.Time) *runSession {
 		return &runSession{
 			issueNumber: 42,
-			deps:        runDeps{githubClient: client, layout: layout},
+			deps:        runDeps{github: resolveGitHubRoles(client), layout: layout},
 			renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 			opts: runSessionOptions{
 				now:         func() time.Time { return now },
@@ -91,7 +91,7 @@ func TestManagedReviewQuotaRecoveryKeepsRemainingBudget(t *testing.T) {
 			t.Fatalf("retained request trigger = %v, want trigger-1001", request["trigger_id"])
 		}
 	}
-	if verdict := observe(deadline); verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict := observe(deadline); verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("at adjusted deadline: got %s (%s), want REVIEW_REQUEST_EXPIRED", verdict.status(), verdict.Evidence["reason"])
 	}
 }
@@ -102,7 +102,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	deadline := start.Add(30 * time.Minute)
 	pr := continuityProbePR()
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments: []github.PRComment{{
 			ID: "trigger-1001", Body: "/sandman review", CreatedAt: start.Add(-time.Minute),
 		}},
@@ -115,7 +115,7 @@ func TestManagedReviewObservationUsesOneQuotaSnapshot(t *testing.T) {
 	pauseCommitted := false
 	session := &runSession{
 		issueNumber: 42,
-		deps:        runDeps{githubClient: client, layout: layout},
+		deps:        runDeps{github: resolveGitHubRoles(client), layout: layout},
 		renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		opts: runSessionOptions{
 			currentHead: func(string) (string, error) { return pr.HeadRefOid, nil },
@@ -228,7 +228,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 			pr := continuityProbePR()
 			pr.StatusCheckRollup, pr.CIHasActiveChecks, pr.CIExecutionID = "pending", true, "check-execution"
 			client := &registrationGitHubClient{
-				fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+				fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 				comments: []github.PRComment{{
 					ID: "trigger-1001", Body: "/sandman review", CreatedAt: start.Add(-time.Minute),
 				}},
@@ -244,7 +244,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 				Type: "run.started", RunID: row.RunID, Issue: row.IssueNumber, Timestamp: start,
 				Payload: map[string]any{"branch": continuityBranch, "batch_id": row.BatchID},
 			}}}
-			executor := &runExecutor{deps: runDeps{githubClient: client, layout: layout, eventLog: log, runSessionOpts: runSessionOptions{
+			executor := &runExecutor{deps: runDeps{github: resolveGitHubRoles(client), layout: layout, eventLog: log, runSessionOpts: runSessionOptions{
 				now: func() time.Time { return now }, currentHead: func(string) (string, error) { return pr.HeadRefOid, nil },
 			}}}
 			session := newRunSession(executor, row)
@@ -339,7 +339,7 @@ func testReviewQuotaWaitRecoversAfterCICompletes(t *testing.T, expired bool) {
 				}
 				observer := newLifecycleObserver(newRunSession(executor, row))
 				verdict := observer.observeLifecycleForAttempt(t.Context(), lifecycleObservationRequest{WorkDir: root, Branch: continuityBranch, RunID: row.RunID, HostPathsReady: true, AttemptStatus: "success", AfterAgentAttempt: true})
-				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+				if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 					t.Fatalf("request did not expire after the live resolver stopped: %s (%s)", verdict.status(), verdict.Evidence["reason"])
 				}
 			}
@@ -383,7 +383,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	pr := continuityProbePR()
 	trigger := github.PRComment{ID: "trigger-1001", Body: "/sandman review", CreatedAt: started.Add(-time.Minute)}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		comments:         []github.PRComment{trigger},
 	}
 	workDir := testenv.MkdirShort(t, "sm-review-")
@@ -401,7 +401,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	newSession := func() *runSession {
 		return &runSession{
 			issueNumber: 42,
-			deps:        runDeps{githubClient: client, layout: layout, eventLog: log},
+			deps:        runDeps{github: resolveGitHubRoles(client), layout: layout, eventLog: log},
 			renderCfg:   prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 			opts: runSessionOptions{
 				now:         func() time.Time { return now },
@@ -440,7 +440,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	// adjusted deadline passes with no matching retry, the request expires.
 	now = adjustedDeadline.Add(time.Second)
 	verdict = observe()
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("cleared pause past the adjusted deadline with no retry: got %s (%s), want REVIEW_REQUEST_EXPIRED",
 			verdict.status(), verdict.Evidence["reason"])
 	}
@@ -471,7 +471,7 @@ func TestManagedReviewQuotaRecoveryHandoffKeepsMatchingRetryResolving(t *testing
 	}
 	now = now.Add(2 * time.Second)
 	verdict = observe()
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewRequestExpiredReason {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("finished retry: got %s (%s), want REVIEW_REQUEST_EXPIRED", verdict.status(), verdict.Evidence["reason"])
 	}
 }

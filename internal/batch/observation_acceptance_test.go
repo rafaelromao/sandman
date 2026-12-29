@@ -116,8 +116,8 @@ func startQuotaPauseFixture(t *testing.T, onPaused, onPausedAwait func(*quotaPau
 		t.Fatal(err)
 	}
 	f.client = &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}, 43: {Number: 43, State: "open", Title: "Busy"}},
-		prs: map[string]*github.PR{acceptanceBranch: {
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}, 43: {Number: 43, State: "open", Title: "Busy"}},
+		PRs: map[string]*github.PR{acceptanceBranch: {
 			Number: 17, State: "open", HeadRefName: acceptanceBranch, HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "ci-a",
 		}},
 	}}
@@ -181,7 +181,7 @@ func startQuotaPauseFixture(t *testing.T, onPaused, onPausedAwait func(*quotaPau
 	if err := ApplyReadyContinuations(&request, ready, layout, 1800); err != nil {
 		t.Fatal(err)
 	}
-	o := NewOrchestrator(f.client, &noopRenderer{}, &fakeConfigStore{config: cfg}, f.log,
+	o := newTestOrchestrator(f.client, &noopRenderer{}, &fakeConfigStore{config: cfg}, f.log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}),
 		WithRunnableFactory(factory),
@@ -326,7 +326,7 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, prs: map[string]*github.PR{
+	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "closed"}}, PRs: map[string]*github.PR{
 		"42-work": {Number: 17, State: "open", HeadRefName: "42-work", HeadRefOid: "head", Body: "Closes #42", StatusCheckRollup: "pending", CIExecutionID: "checks"},
 	}}}
 	factory := &promptOnlyRunnableFactory{hook: func(issue *github.Issue, branch string) AgentRunResult {
@@ -338,7 +338,7 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 	var firstWait *daemon.RunWait
 	var runID string
 	var waitErr error
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(&retrySandboxFactory{sandbox: &retrySandbox{workDir: worktree}}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, now: func() time.Time { return now }, currentHead: func(string) (string, error) { return "head", nil },
 		awaitWait: func(context.Context, time.Duration) error {
 			if firstWait == nil {
@@ -350,7 +350,9 @@ func TestObservationAcceptance_ExecuteAwaitCheckpointsContinuation(t *testing.T)
 				wait, err := readRowWait(t, layout, log, runID)
 				firstWait, waitErr = &wait, err
 			}
-			client.setPR("42-work", func(pr *github.PR) { pr.StatusCheckRollup, pr.State, pr.Merged = "success", "merged", true })
+			client.setPR("42-work", func(pr *github.PR) {
+				pr.StatusCheckRollup, pr.State, pr.Merged, pr.BaseRefName = "success", "merged", true, "main"
+			})
 			return nil
 		},
 	}))

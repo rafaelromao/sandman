@@ -49,7 +49,7 @@ func TestGitignoreDoesNotMatchTrackedTestdata(t *testing.T) {
 }
 
 func TestGitignoreMatchesPortalPerfBaselines(t *testing.T) {
-	// The portal perf tests in internal/cmd write their baselines here.
+	// The portal perf tests in internal/portal write their baselines here.
 	const baseline = "testdata/portal_perf_baseline/portal_perf_open_cold_baseline.json"
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), readRootGitignore(t), 0o644); err != nil {

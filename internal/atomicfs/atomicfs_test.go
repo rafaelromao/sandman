@@ -219,3 +219,47 @@ func TestWriteAtomicIn_ReplacesOnlyInsideItsRoot(t *testing.T) {
 		t.Fatalf("wrote outside: %v", entries)
 	}
 }
+
+func TestOpenDirIn_OpensOnlyRealDirectories(t *testing.T) {
+	outside := t.TempDir()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "real", "marker"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"inside-link": "real", "outside-link": outside, "broken-link": "missing"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	opened, err := OpenDirIn(root, "real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := opened.Stat("marker"); err != nil {
+		t.Errorf("the opened directory is not the one named: %v", err)
+	}
+	for name, want := range map[string]error{
+		"file":         ErrNotDir,
+		"inside-link":  ErrNotDir,
+		"outside-link": ErrNotDir,
+		"broken-link":  ErrNotDir,
+		"missing":      os.ErrNotExist,
+	} {
+		if dir, err := OpenDirIn(root, name); !errors.Is(err, want) {
+			t.Errorf("OpenDirIn(%s) = %v, %v, want %v", name, dir, err, want)
+		}
+	}
+}

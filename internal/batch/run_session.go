@@ -49,6 +49,8 @@ type runSessionOptions struct {
 	retryReset                 func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error
 	killTimeout                time.Duration
 	currentHead                func(workDir string) (string, error)
+	lookupOpenPR               func(branch string) (exists bool, number int, mergeable string, err error)
+	logRetryMarker             func(logPath string, attempt, maxRetries int) error
 	// lifecyclePollPlan and lifecycleWait keep foreground lifecycle observation
 	// deterministic in tests. Production uses the implementation review plan
 	// and a context-aware timer when these hooks are unset.
@@ -376,7 +378,7 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 	if strings.TrimSpace(worktreeDir) == "" || strings.TrimSpace(runFolder) == "" {
 		return fmt.Errorf("worktree dir or run folder is empty")
 	}
-	src := filepath.Join(worktreeDir, ".sandman", "task.md")
+	src := paths.WorktreeTaskPath(worktreeDir)
 	content, err := os.ReadFile(src)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -384,7 +386,7 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 		}
 		return fmt.Errorf("read source task.md: %w", err)
 	}
-	if err := os.MkdirAll(runFolder, 0o755); err != nil {
+	if err := os.MkdirAll(runFolder, 0o700); err != nil {
 		return fmt.Errorf("create run folder: %w", err)
 	}
 	dst := filepath.Join(runFolder, "task.md")
@@ -469,7 +471,7 @@ func (s *runSession) withHeartbeat(ctx context.Context, runID string, attempt in
 					"idle_seconds":         idle.Seconds(),
 					"idle_timeout_seconds": s.runIdleTimeout,
 					"attempt":              attempt + 1,
-					"reason":               "run_idle_timeout",
+					"reason":               string(runIdleTimeoutReason),
 					"last_log_lines":       readTailLines(logPath, 3),
 				},
 			})
@@ -499,7 +501,7 @@ func (s *runSession) withHeartbeat(ctx context.Context, runID string, attempt in
 // a non-closing reference such as "Refs #42". A merged PR is never edited:
 // its closing reference is verified at completion, not repaired after the fact.
 func (s *runSession) withClosingReferenceGuard(ctx context.Context, branch string, fn func() AgentRunResult) AgentRunResult {
-	if s.issueNumber <= 0 || s.deps.githubClient == nil || strings.TrimSpace(branch) == "" {
+	if s.issueNumber <= 0 || s.deps.github.client == nil || strings.TrimSpace(branch) == "" {
 		return fn()
 	}
 
@@ -514,7 +516,7 @@ func (s *runSession) withClosingReferenceGuard(ctx context.Context, branch strin
 		defer close(done)
 		wait := interval
 		for {
-			outcome, observedPR := repairOpenPRClosingReferenceWithSnapshot(guardCtx, s.deps.githubClient, branch, s.issueNumber, s.deps.errorLog)
+			outcome, observedPR := repairOpenPRClosingReferenceWithSnapshot(guardCtx, s.deps.github.client, branch, s.issueNumber, s.deps.errorLog)
 			if observedPR != nil {
 				s.lifecyclePRSnapshot = observedPR
 			}
@@ -872,7 +874,7 @@ func (s *runSession) detectConflictingPR(branch string) (map[string]any, bool) {
 	if strings.TrimSpace(branch) == "" {
 		return nil, false
 	}
-	exists, prNumber, mergeable, err := LookupOpenPR(branch)
+	exists, prNumber, mergeable, err := s.opts.openPR(branch)
 	if err != nil {
 		fmt.Fprintf(s.deps.errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
 		return nil, false
@@ -955,7 +957,7 @@ func mergeCompletionFailureExtras(existing map[string]any, issueNumber int) map[
 		existing = make(map[string]any)
 	}
 	existing["completion"] = map[string]any{
-		"reason":         "merged-pr-missing-closing-reference",
+		"reason":         string(mergedWithoutClosingReferenceReason),
 		"expected_issue": issueNumber,
 	}
 	return existing
@@ -1001,19 +1003,19 @@ func oracleChecksToAny(checks []OracleCheck) []any {
 //
 // Errors from `gh pr list` are logged but treated as a soft pass: a
 // transient failure should not flip a real success into a fake failure.
-func hasBlockingOpenPR(errorLog io.Writer, branch string) (map[string]any, bool) {
+func (s *runSession) hasBlockingOpenPR(branch string) (map[string]any, bool) {
 	if strings.TrimSpace(branch) == "" {
 		return nil, false
 	}
-	exists, prNumber, _, err := LookupOpenPR(branch)
+	exists, prNumber, _, err := s.opts.openPR(branch)
 	if err != nil {
-		fmt.Fprintf(errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
+		fmt.Fprintf(s.deps.errorLog, "warning: lookup open PR for branch %q: %v\n", branch, err)
 		return nil, false
 	}
 	if !exists {
 		return nil, false
 	}
-	fmt.Fprintf(errorLog, "error: branch %q has open PR #%d blocking alreadyResolved short-circuit; overriding run status to failure\n", branch, prNumber)
+	fmt.Fprintf(s.deps.errorLog, "error: branch %q has open PR #%d blocking alreadyResolved short-circuit; overriding run status to failure\n", branch, prNumber)
 	return map[string]any{"blocker": "open-pr-blocks-already-resolved", "pr_number": prNumber}, true
 }
 
@@ -1056,7 +1058,7 @@ func (s *runSession) runOnce(
 		s.renderCfg.PromptFile = filepath.Join(s.repoRoot(), ".sandman", "prompt.md")
 	}
 	if s.renderCfg.RenderedPromptFile == "" {
-		s.renderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		s.renderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 
 	attempts := s.retries + 1
@@ -1238,7 +1240,7 @@ loop:
 			}
 			result.RetriesTotal = attempt + 1
 
-			taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 			taskContent, _, _ := ReadTaskContent(taskPath)
 			alreadyResolved = hasExactTaskStatus(taskContent, "## Status: already resolved")
 			s.lifecycleAlreadyResolved = alreadyResolved
@@ -1345,7 +1347,7 @@ loop:
 			break loop
 		}
 		if mergeRequired {
-			mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+			mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 			if events.RunStatusFromPayload(result.Status).IsAborted() {
 				continue
 			}
@@ -1355,7 +1357,7 @@ loop:
 				result.Status = "failure"
 				break
 			}
-			if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+			if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.github.client, branch, s.issueNumber) {
 				terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 				s.lifecycleTerminal = true
 				result.Status = "failure"
@@ -1366,7 +1368,7 @@ loop:
 					break
 				}
 				if alreadyResolved {
-					pr := lookupPRForVerify(ctx, s.deps.githubClient, s.deps.errorLog, branch)
+					pr := lookupPRForVerify(ctx, s.deps.github.client, s.deps.errorLog, branch)
 					outcome, checks := runVerifyPath(s.deps.verifyPath, VerifyInput{Context: ctx, Issue: issue, Branch: branch, BaseBranch: s.baseBranch, WorkDir: wt.WorkDir(), Sandbox: wt, PR: pr})
 					if outcome != VerifyNoSignal {
 						terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
@@ -1389,7 +1391,7 @@ loop:
 					if len(checks) > 0 {
 						terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
 					}
-					if extras, blocked := hasBlockingOpenPR(s.deps.errorLog, branch); blocked {
+					if extras, blocked := s.hasBlockingOpenPR(branch); blocked {
 						terminalExtras = mergeBlockerExtras(terminalExtras, extras)
 						result.Status = "failure"
 						break
@@ -1406,15 +1408,15 @@ loop:
 			result.Status = "failure"
 		} else {
 			if events.RunStatusFromPayload(result.Status).IsSuccess() || alreadyResolved {
-				if issue != nil && s.deps.githubClient != nil {
-					mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+				if issue != nil && s.deps.github.client != nil {
+					mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 					if mergeCheck.decision.action == lifecycleFailure {
 						terminalExtras = mergeLifecycleDiagnostics(terminalExtras, lifecycleFailureExtras(mergeCheck.decision, s.issueNumber))
 						s.lifecycleTerminal = true
 						result.Status = "failure"
 						break
 					}
-					if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.githubClient, branch, s.issueNumber) {
+					if events.RunStatusFromPayload(result.Status).IsSuccess() && mergedPRMissingClosingReference(ctx, s.deps.github.client, branch, s.issueNumber) {
 						terminalExtras = mergeCompletionFailureExtras(terminalExtras, s.issueNumber)
 						s.lifecycleTerminal = true
 						result.Status = "failure"
@@ -1422,7 +1424,7 @@ loop:
 					}
 					if mergeCheck.decision.action == lifecycleSuccess || alreadyResolved {
 						if alreadyResolved {
-							pr := lookupPRForVerify(ctx, s.deps.githubClient, s.deps.errorLog, branch)
+							pr := lookupPRForVerify(ctx, s.deps.github.client, s.deps.errorLog, branch)
 							outcome, checks := runVerifyPath(s.deps.verifyPath, VerifyInput{Context: ctx, Issue: issue, Branch: branch, BaseBranch: s.baseBranch, WorkDir: wt.WorkDir(), Sandbox: wt, PR: pr})
 							if outcome != VerifyNoSignal {
 								terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
@@ -1436,7 +1438,7 @@ loop:
 							if len(checks) > 0 {
 								terminalExtras = mergeVerificationExtras(terminalExtras, outcome, checks)
 							}
-							if extras, blocked := hasBlockingOpenPR(s.deps.errorLog, branch); blocked {
+							if extras, blocked := s.hasBlockingOpenPR(branch); blocked {
 								terminalExtras = mergeBlockerExtras(terminalExtras, extras)
 								result.Status = "failure"
 								break
@@ -1456,7 +1458,7 @@ loop:
 							// resume point. The observer owns the resume-to-failure
 							// override, and preserves its structured next action.
 							verdict = newLifecycleObserver(s).failUnperformedResume(verdict,
-								"IMPLEMENTOR_ACTION_REQUIRED",
+								implementorActionRequiredReason,
 								"resume the implementation to complete current pull-request feedback or merge work")
 							s.lifecycleTerminal = verdict.terminal()
 							result.Status = verdict.status()
@@ -1479,7 +1481,7 @@ loop:
 	if result.UsageLimitReached && !result.ContextExhausted &&
 		!events.RunStatusFromPayload(result.Status).IsSuccess() {
 		terminalExtras = mergeLifecycleDiagnostics(terminalExtras, map[string]any{
-			"reason":      "AGENT_USAGE_LIMIT",
+			"reason":      string(agentUsageLimitReason),
 			"next_action": "retry with an agent provider that has available capacity or resume after its usage limit resets",
 		})
 	}
@@ -1496,7 +1498,7 @@ loop:
 // operatorStop is the terminal diagnostic of a launch that no resume, await
 // re-entry or retry can fix until the operator acts.
 type operatorStop struct {
-	reason     string
+	reason     reason
 	nextAction string
 }
 
@@ -1507,12 +1509,12 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 	switch {
 	case errors.Is(result.OperationalError, ErrUnattendedPermissionMode):
 		return &operatorStop{
-			reason:     "AGENT_PERMISSION_MODE",
+			reason:     agentPermissionModeReason,
 			nextAction: "set the agent's permission_mode to a mode the administrator allows, or change the agent settings that start sessions in a read-only mode, then rerun",
 		}
 	case errors.Is(result.OperationalError, ErrAgentQuotaVocabulary):
 		return &operatorStop{
-			reason:     "AGENT_QUOTA_PHRASES",
+			reason:     agentQuotaPhrasesReason,
 			nextAction: "fix .sandman/agent-quota.md as the error describes, or delete it to restore the shipped phrases, then resume with sandman run --continue",
 		}
 	case errors.Is(result.OperationalError, ErrAgentAuthentication):
@@ -1521,7 +1523,7 @@ func (s *runSession) operatorStopFor(result AgentRunResult) *operatorStop {
 			action = preset.SignInRemedy
 		}
 		return &operatorStop{
-			reason:     "AGENT_AUTHENTICATION",
+			reason:     agentAuthenticationReason,
 			nextAction: action + ", then resume with sandman run --continue",
 		}
 	}
@@ -1536,7 +1538,7 @@ func (s *runSession) finishOperatorStop(result *AgentRunResult, extras map[strin
 	s.lifecycleTerminal = true
 	fmt.Fprintf(s.deps.errorLog, "error: run %s stopped: %v\n", s.runID, result.OperationalError)
 	return mergeLifecycleDiagnostics(extras, map[string]any{
-		"reason":      stop.reason,
+		"reason":      string(stop.reason),
 		"error":       result.OperationalError.Error(),
 		"next_action": stop.nextAction,
 	})
@@ -1582,7 +1584,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		// A runtime-owned re-entry starts this executor at attempt zero, but
 		// the worktree Task remains agent-owned durable progress. Refresh it
 		// instead of replaying the immutable batch-start rendering configuration.
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 		taskContent, err := ReadContinuationTaskContent(taskPath)
 		if err != nil {
 			result := s.lifecycleEarlyFailure("read continuation Task", branch, s.issueRunID(), err)
@@ -1591,7 +1593,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		attemptRenderCfg.TaskPrompt = prompt.ContinuationTaskPromptWithReviewSettings(
 			taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 		)
-		attemptRenderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		attemptRenderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 	if attempt > 0 {
 		// Pre-retry guard: if the PR was merged between attempts (e.g. the
@@ -1601,7 +1603,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		// prompt. The merged PR is the sole success signal for
 		// issue-driven runs (see #860). Prompt-only runs use a separate
 		// retry preparation helper without this guard.
-		mergeCheck := checkMergedPRForIssue(ctx, s.deps.githubClient, branch, s.issueNumber, s.baseBranch)
+		mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
 		if mergeCheck.decision.action == lifecycleFailure {
 			result := AgentRunResult{
 				IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber),
@@ -1614,7 +1616,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		if mergeCheck.decision.action == lifecycleSuccess {
 			// Preserve the historical empty-task artifact when a managed PR
 			// resolves the retry before the replacement session launches.
-			taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 			if _, err := os.Stat(taskPath); os.IsNotExist(err) {
 				if err := atomicfs.WriteAtomic(taskPath, []byte(EmptyTaskTemplate), 0o644); err != nil {
 					fmt.Fprintf(s.deps.errorLog, "warning: write empty task for resolved issue %d: %v\n", s.issueNumber, err)
@@ -1622,8 +1624,8 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 			}
 			return attemptRenderCfg, &AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "success", Branch: branch, RetriesTotal: attempt}
 		}
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
-		openPR, prLookupErr := findOpenPRByBranch(ctx, s.deps.githubClient, branch)
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
+		openPR, prLookupErr := findOpenPRByBranch(ctx, s.deps.github.client, branch)
 		// Preserve the task content (or use the empty template if missing)
 		// and place the continuation freshness guard after persisted state. The agent
 		// revalidates the task document's ## Next Step against live state. The openPR value is only
@@ -1652,7 +1654,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 				taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 			)
 		}
-		attemptRenderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		attemptRenderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 		if !taskExists && openPR == nil && !previous.ContextExhausted {
 			if prLookupErr != nil {
 				fmt.Fprintf(s.deps.errorLog, "error: lookup PR for issue %d: %v\n", s.issueNumber, prLookupErr)
@@ -1664,7 +1666,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 				return attemptRenderCfg, &AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "failure", Branch: branch, RetriesTotal: attempt}
 			}
 		}
-		if err := logRetryMarkerFn(logPath, attempt, s.retries); err != nil {
+		if err := s.opts.markRetry(logPath, attempt, s.retries); err != nil {
 			if s.deps.errorLog != nil {
 				fmt.Fprintf(s.deps.errorLog, "warning: write retry marker for issue %d: %v\n", s.issueNumber, err)
 			}
@@ -1743,7 +1745,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 				return prompt.RenderConfig{}, &AgentRunResult{Status: "failure", Branch: branch, RetriesTotal: attempt, Review: s.review, RunID: s.runID}
 			}
 		}
-		if err := logRetryMarkerFn(logPath, attempt, s.retries); err != nil {
+		if err := s.opts.markRetry(logPath, attempt, s.retries); err != nil {
 			if s.deps.errorLog != nil {
 				fmt.Fprintf(s.deps.errorLog, "warning: write retry marker for prompt-only run: %v\n", err)
 			}
@@ -1756,7 +1758,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 		}
 	}
 	if s.mode == ModeContinue || attempt > 0 {
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 		var taskContent string
 		var taskExists bool
 		var err error
@@ -1787,7 +1789,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 					taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 				)
 			}
-			attemptCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+			attemptCfg.RenderedPromptFile = paths.RelativeTaskPath()
 		}
 	}
 	return attemptCfg, nil

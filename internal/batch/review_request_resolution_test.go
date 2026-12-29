@@ -38,7 +38,7 @@ func TestExpiredReviewRequestResolutionUsesConfirmedTriggerWithoutClassification
 	session := &runSession{
 		deps: runDeps{
 			eventLog: log, layout: layout,
-			githubClient: &registrationGitHubClient{comments: []github.PRComment{trigger}},
+			github: resolveGitHubRoles(&registrationGitHubClient{comments: []github.PRComment{trigger}}),
 		},
 		opts: runSessionOptions{now: func() time.Time { return time.Unix(3000, 0) }},
 	}
@@ -80,7 +80,7 @@ func TestExpiredReviewRequestResolutionIgnoresAnotherTriggersReview(t *testing.T
 	session := &runSession{
 		deps: runDeps{
 			eventLog: log, layout: layout,
-			githubClient: &registrationGitHubClient{comments: []github.PRComment{trigger}},
+			github: resolveGitHubRoles(&registrationGitHubClient{comments: []github.PRComment{trigger}}),
 		},
 		opts: runSessionOptions{now: func() time.Time { return time.Unix(3000, 0) }},
 	}
@@ -136,7 +136,7 @@ func TestExpiredReviewRequestResolutionScopesResolverToRequest(t *testing.T) {
 			session := &runSession{
 				deps: runDeps{
 					eventLog: log, layout: layout,
-					githubClient: &registrationGitHubClient{comments: []github.PRComment{trigger}},
+					github: resolveGitHubRoles(&registrationGitHubClient{comments: []github.PRComment{trigger}}),
 				},
 				opts: runSessionOptions{now: func() time.Time { return time.Unix(3000, 0) }},
 			}

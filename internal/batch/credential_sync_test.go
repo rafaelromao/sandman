@@ -83,6 +83,55 @@ func TestCredentialSync_HostRefreshReachesSnapshot(t *testing.T) {
 	f.want(t, "host-refreshed", "host-refreshed")
 }
 
+// The two sides keep their own modes: a readable host file must not open the
+// snapshot copy, and the private copy must not change the host file.
+func TestCredentialSync_RefreshKeepsTheSnapshotPrivate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	host := filepath.Join(home, ".claude", ".credentials.json")
+	if err := os.MkdirAll(filepath.Dir(host), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeCredential(t, host, "batch-start")
+	if err := os.Chmod(host, 0644); err != nil {
+		t.Fatal(err)
+	}
+	runDir := t.TempDir()
+	opts := sandbox.StartOptions{AgentConfigDirs: []string{filepath.Dir(host)}}
+	cleanup, err := PrepareContainerConfigMounts(t.Context(), t.TempDir(), runDir, &opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	f := credentialFixture{
+		host:     host,
+		snapshot: filepath.Join(runDir, "config", ".claude", ".credentials.json"),
+		sync:     newCredentialSync(opts.ConfigMounts, []string{host}),
+	}
+	wantModes := func() {
+		t.Helper()
+		for path, want := range map[string]os.FileMode{f.host: 0644, f.snapshot: 0600} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != want {
+				t.Errorf("mode of %s = %04o, want %04o", path, got, want)
+			}
+		}
+	}
+
+	writeCredential(t, f.host, "host-refreshed")
+	f.reconcile(t)
+	f.want(t, "host-refreshed", "host-refreshed")
+	wantModes()
+
+	writeCredential(t, f.snapshot, "container-refreshed")
+	f.reconcile(t)
+	f.want(t, "container-refreshed", "container-refreshed")
+	wantModes()
+}
+
 func TestCredentialSync_ContainerRefreshReachesHost(t *testing.T) {
 	f := newCredentialFixture(t, "batch-start")
 	writeCredential(t, f.snapshot, "container-refreshed")

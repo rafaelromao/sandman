@@ -44,7 +44,7 @@ func newPassEnvHarness(t *testing.T, agent config.Agent, hostEnv map[string]stri
 		Git:    config.GitConfig{BaseBranch: "main"},
 		Agents: map[string]config.Agent{"claude": agent},
 	}
-	h.o = NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	h.o = newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: h.sb}),
@@ -164,7 +164,7 @@ func TestRunRepair_PassEnv(t *testing.T) {
 		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		factory := &repairRunnableFactory{}
 		cfg := &config.Config{DefaultAgent: "opencode", Agents: map[string]config.Agent{"opencode": {PassEnv: []string{"REPAIR_API_KEY"}}}}
-		o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
+		o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, &spyEventLog{},
 			WithErrorLog(io.Discard), WithRunnableFactory(factory))
 		o.lookupEnv = lookupEnvFrom(hostEnv)
 		return o, factory, cfg, dir

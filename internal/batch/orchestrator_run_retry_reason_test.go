@@ -84,16 +84,13 @@ func TestRunSingle_EmitsRunRetryWithAgentFailedReason(t *testing.T) {
 	rtSandbox := &retrySandbox{
 		workDir: filepath.Join(workDir, "worktree"),
 	}
-	oldHeadFn := currentBranchHeadFn
-	currentBranchHeadFn = func(string) (string, error) { return "current-sha", nil }
-	t.Cleanup(func() { currentBranchHeadFn = oldHeadFn })
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	eventLog := &events.JSONLLogger{Path: eventsPath}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		&fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
-			prs:    map[string]*github.PR{branch: nil},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}},
+			PRs:    map[string]*github.PR{branch: nil},
 		},
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -105,7 +102,7 @@ func TestRunSingle_EmitsRunRetryWithAgentFailedReason(t *testing.T) {
 			{IssueNumber: 42, Status: "failure", Branch: branch},
 			{IssueNumber: 42, Status: "success", Branch: branch},
 		}}),
-		WithRunSessionOpts(runSessionOptions{retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
+		WithRunSessionOpts(runSessionOptions{currentHead: fixedHead("current-sha"), retryReset: func(ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {
 			return nil
 		}}),
 	)
@@ -171,10 +168,10 @@ func TestRunSingle_EmitsRunRetryWithAgentStalledReason(t *testing.T) {
 	runFactory := &heartbeatDualRunnableFactory{first: stall, second: success}
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			heartbeatTestIssueNum: {Number: heartbeatTestIssueNum, Title: "Fix bug"},
 		},
-		prs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
+		PRs: map[string]*github.PR{heartbeatTestBranch: {Number: 17, State: "open", Merged: false, HeadRefName: heartbeatTestBranch}},
 	}
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
@@ -186,7 +183,7 @@ func TestRunSingle_EmitsRunRetryWithAgentStalledReason(t *testing.T) {
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&noopRenderer{},
 		&fakeConfigStore{config: cfg},
@@ -276,7 +273,7 @@ func TestRunSingle_EmitsRunRetryWithKillTimeoutReasonOnParentCtxCancel(t *testin
 	// Override the process so the first runnable can be killed.
 	first := &ctxCancelRunnable{proc: proc}
 	second := &fakeRunnable{result: AgentRunResult{Status: "success", Branch: branch}}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		nil,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -410,7 +407,7 @@ func TestMapRetryReason_MapsKnownArms(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := mapRetryReason(tc.status, tc.abortedByHeart, tc.ctx)
-			if got != tc.want {
+			if string(got) != tc.want {
 				t.Errorf("mapRetryReason(%q, %v, _) = %q, want %q", tc.status, tc.abortedByHeart, got, tc.want)
 			}
 		})

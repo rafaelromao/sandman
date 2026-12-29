@@ -58,7 +58,7 @@ func TestRunRepairConfiguredAgentAndArtifacts(t *testing.T) {
 	factory := &repairRunnableFactory{}
 	cfg := &config.Config{DefaultAgent: "configured", Sandbox: "podman", Retries: 9,
 		AgentProviders: map[string]config.Agent{"configured": {Preset: "opencode", Model: "provider/repair-model"}}}
-	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(forbiddenRepairSandboxFactory{t}),
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: func(string, string) error { t.Fatal("repair synced base"); return nil }}))
 	req := Request{RunID: "261009123456-abcd-prompt-health-repair", Retries: 8, PortalHidden: true,
@@ -113,7 +113,7 @@ func TestRunRepairConfiguredAgentAndArtifacts(t *testing.T) {
 }
 
 func TestRunRepairRejectsIssueAndReviewInput(t *testing.T) {
-	o := NewOrchestrator(nil, nil, nil, nil)
+	o := newTestOrchestrator(nil, nil, nil, nil)
 	for _, req := range []Request{{Issues: []int{42}}, {Review: true}, {IssueNumber: 42}, {PRNumber: 73}} {
 		if _, err := o.RunRepair(t.Context(), req, nil); err == nil {
 			t.Fatalf("accepted %+v", req)
@@ -124,7 +124,7 @@ func TestRunRepairRejectsIssueAndReviewInput(t *testing.T) {
 func TestRunRepairCancelledBeforeAdmissionDoesNotPrepare(t *testing.T) {
 	dir := testenv.MkdirShort(t, "repair-aborted-")
 	t.Chdir(dir)
-	o := NewOrchestrator(nil, nil, nil, nil)
+	o := newTestOrchestrator(nil, nil, nil, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := o.RunRepair(ctx, Request{RunID: "repair-aborted", PromptConfig: prompt.RenderConfig{PromptFlag: "repair"}}, &config.Config{}); !errors.Is(err, context.Canceled) {
@@ -140,7 +140,7 @@ func TestPromptOnlyOperationalStartupDiagnostic(t *testing.T) {
 	t.Chdir(dir)
 	cause := errors.New("stranded worktree: original actionable diagnostic")
 	cfg := &config.Config{}
-	o := NewOrchestrator(nil, &noopRenderer{}, nil, nil, WithErrorLog(io.Discard),
+	o := newTestOrchestrator(nil, &noopRenderer{}, nil, nil, WithErrorLog(io.Discard),
 		WithRunSessionOpts(runSessionOptions{baseBranchSync: func(string, string) error { return nil }}))
 	row := RowSpec{RunID: "startup-failure", BatchID: "startup-failure", Branches: map[int]string{0: "repair"}, RenderCfg: prompt.RenderConfig{TaskPrompt: "repair"}}
 	bc := BatchConfig{Cfg: cfg, IdentityResolver: noopIdentityResolver(), AgentCfg: config.Agent{Command: "true"}}
@@ -181,7 +181,7 @@ func TestRunRepairCancellationWaitsForProcess(t *testing.T) {
 	// child handling cannot keep output pipes open after cancellation. Ignore
 	// TERM to exercise bounded escalation as well as the sole process waiter.
 	cfg := &config.Config{Agent: "configured", Sandbox: "docker", AgentProviders: map[string]config.Agent{"configured": {Command: "trap '' TERM; printf 'started\\n'; exec sleep 60"}}}
-	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(forbiddenRepairSandboxFactory{t}),
 		WithRunSessionOpts(runSessionOptions{killTimeout: 50 * time.Millisecond}))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -239,7 +239,7 @@ func TestRunRepairForcesOneFailedAttempt(t *testing.T) {
 	log := &spyEventLog{}
 	factory := &fakeRunnableFactory{results: []AgentRunResult{{Status: "failure"}, {Status: "success"}}}
 	cfg := &config.Config{Agent: "configured", Retries: 9, AgentProviders: map[string]config.Agent{"configured": {Command: "true"}}}
-	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
+	o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
 	result, err := o.RunRepair(t.Context(), Request{RunID: "repair-one-attempt", Retries: 9, PromptConfig: prompt.RenderConfig{TaskPrompt: "repair"}}, cfg)
 	if err == nil || len(factory.created) != 1 || result.Runs[0].Status != "failure" || result.Runs[0].RetriesTotal != 1 {
 		t.Fatalf("result: %+v err=%v launches=%d", result, err, len(factory.created))
@@ -264,7 +264,7 @@ func TestRunRepairTaskPromptKeepsTemplateBracesLiteral(t *testing.T) {
 	factory := &repairRunnableFactory{}
 	cfg := &config.Config{DefaultAgent: "configured", Sandbox: "podman",
 		AgentProviders: map[string]config.Agent{"configured": {Preset: "opencode", Model: "provider/repair-model"}}}
-	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(forbiddenRepairSandboxFactory{t}))
 	literal := "diagnose missing substitution keys: {{UNKNOWN_KEY}} and verify"
 	req := Request{RunID: "261009123456-abcd-prompt-literal", PromptConfig: prompt.RenderConfig{TaskPrompt: literal}}
@@ -294,7 +294,7 @@ func TestRunRepairRenderedPromptUsesReservedArtifacts(t *testing.T) {
 	factory := &repairRunnableFactory{}
 	cfg := &config.Config{Agent: "configured", AgentProviders: map[string]config.Agent{"configured": {Command: "test -f {{.PromptFile}}"}}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, renderer, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
+	o := newTestOrchestrator(nil, renderer, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory))
 	runID := "repair-rendered"
 	runDir := o.layout.RunFolder(runID, runID)
 	_, err := o.RunRepair(t.Context(), Request{RunID: runID, RunDir: o.layout.BatchDir(runID),

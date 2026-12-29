@@ -39,7 +39,7 @@ import (
 func TestRunBatch_StartSandboxFailurePreservesUnderlyingError(t *testing.T) {
 	underlying := errors.New("git worktree add: fatal: a branch named '2316-...' already exists")
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{2316: {Number: 2316, Title: "stale issue"}},
+		Issues: map[int]*github.Issue{2316: {Number: 2316, Title: "stale issue"}},
 	}
 	var errBuf bytes.Buffer
 	cfg := &config.Config{
@@ -54,7 +54,7 @@ func TestRunBatch_StartSandboxFailurePreservesUnderlyingError(t *testing.T) {
 	spyLog := &spyEventLog{}
 
 	failingSandbox := &fakeSandbox{startErr: underlying}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, spyLog,
 		WithErrorLog(&errBuf),
 		WithSandboxFactory(&fakeSandboxFactory{sandbox: failingSandbox}),
 	)

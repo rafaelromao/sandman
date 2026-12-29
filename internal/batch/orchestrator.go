@@ -135,9 +135,6 @@ func issueRef(num int) *int {
 	return &n
 }
 
-var branchExists = sandbox.BranchExists
-var branchValidationEnabled = true
-
 func resolveRetries(req Request, cfg *config.Config) int {
 	if req.Retries >= 0 {
 		return req.Retries
@@ -363,7 +360,7 @@ func (o *Orchestrator) validateBatchBranches(ctx context.Context, req Request, b
 }
 
 func (o *Orchestrator) validateBatchBranchesWithIndex(ctx context.Context, req Request, baseBranch string, index eventLogIndex) error {
-	if !branchValidationEnabled || len(req.Issues) == 0 {
+	if o.skipBranchValidation || len(req.Issues) == 0 {
 		return nil
 	}
 
@@ -393,7 +390,7 @@ func (o *Orchestrator) validateBatchBranchesWithIndex(ctx context.Context, req R
 		}
 
 		for _, branch := range collectIssueBranchesFromIndex(num, title, req.Branches[num], baseBranch, index) {
-			if !branchExists(repoRoot, branch) {
+			if !sandbox.BranchExists(repoRoot, branch) {
 				continue
 			}
 			key := fmt.Sprintf("#%d (%s)", num, branch)
@@ -489,6 +486,11 @@ type Orchestrator struct {
 	// Tests in this package set fields on this struct directly to drive
 	// injected behaviour.
 	runSessionOpts runSessionOptions
+
+	// skipBranchValidation starts a batch without the check for leftover
+	// branches. Only tests set it, because the check reads the branches of the
+	// repository they run in.
+	skipBranchValidation bool
 
 	// verifyPath is the verify chain invoked by the alreadyResolved
 	// short-circuit in runOnce. Production code leaves it nil; the
@@ -987,7 +989,7 @@ func (o *Orchestrator) RunBatch(ctx context.Context, req Request) (*Result, erro
 		req.PromptConfig.PromptFile = filepath.Join(layout.RepoRoot, ".sandman", "prompt.md")
 	}
 	if req.PromptConfig.RenderedPromptFile == "" {
-		req.PromptConfig.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		req.PromptConfig.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 	if !allContinue {
 		if err := prompt.MaterializePromptFile(req.PromptConfig); err != nil {
@@ -1913,16 +1915,16 @@ func (o *Orchestrator) applyAbort(ctx context.Context, executor *runExecutor, ro
 // panics so the new condition is added to the ADR and the mapping
 // explicitly, rather than collapsing to an empty string that violates
 // the slice-3 contract "never null, never empty" (#1501 acceptance #3).
-func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx context.Context) string {
+func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx context.Context) reason {
 	switch previousStatus {
 	case "failure":
-		return "agent-failed"
+		return agentFailedRetryReason
 	case "aborted":
 		if abortedByHeartbeat {
-			return "agent-stalled"
+			return agentStalledRetryReason
 		}
 		if parentCtx != nil && parentCtx.Err() != nil {
-			return "kill-timeout"
+			return killTimeoutRetryReason
 		}
 	}
 	panic(fmt.Sprintf("mapRetryReason: unmapped previous_status=%q abortedByHeartbeat=%v; add a vocabulary arm via ADR-0035", previousStatus, abortedByHeartbeat))
@@ -1936,7 +1938,7 @@ func mapRetryReason(previousStatus string, abortedByHeartbeat bool, parentCtx co
 // event both tail. issueNumber == 0 denotes a prompt-only run, matching the
 // existing prompt-only convention (issue: 0 in the JSON payload). No-op when
 // the orchestrator has no event log.
-func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttempts int, previousStatus, reason, logPath string, issueNumber int) {
+func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttempts int, previousStatus string, reason reason, logPath string, issueNumber int) {
 	if eventLog == nil {
 		return
 	}
@@ -1949,7 +1951,7 @@ func logRetry(eventLog events.EventLog, runID, branch string, attempt, maxAttemp
 			"attempt":         attempt,
 			"max_attempts":    maxAttempts,
 			"previous_status": previousStatus,
-			"reason":          reason,
+			"reason":          string(reason),
 			"branch":          branch,
 			"last_log_lines":  readRetryLogLines(logPath, 3),
 		},
@@ -1989,7 +1991,7 @@ func (o *Orchestrator) runSingleRow(ctx context.Context, parentCtx context.Conte
 // the row's own Base branch: a Run cut from another Base is not released by a
 // blocker Implemented elsewhere. A failed read fails the launch rather than
 // guessing a verdict.
-func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers []int, baseBranch string) ([]int, error) {
+func recheckBlockedBy(ctx context.Context, roles githubRoles, blockers []int, baseBranch string) ([]int, error) {
 	blockers = uniqueIssues(blockers)
 	if len(blockers) == 0 {
 		return nil, nil
@@ -2001,14 +2003,14 @@ func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers 
 			return nil, err
 		}
 
-		state, err := fetchIssueState(ctx, githubClient, blocker)
+		state, err := roles.issueState.FetchIssueState(ctx, blocker)
 		if err != nil {
 			return nil, fmt.Errorf("fetch blocker issue %d: %w", blocker, err)
 		}
 		states[blocker] = state
 	}
 
-	satisfied, err := newBlockerSatisfaction(githubClient, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
+	satisfied, err := newBlockerSatisfaction(roles.implementedPRs, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
 	if err != nil {
 		return nil, err
 	}
@@ -2019,27 +2021,6 @@ func recheckBlockedBy(ctx context.Context, githubClient github.Client, blockers 
 		}
 	}
 	return blockedBy, nil
-}
-
-func fetchIssueContent(ctx context.Context, client github.Client, number int) (*github.Issue, error) {
-	if contentClient, ok := client.(github.IssueContentFetcher); ok {
-		return contentClient.FetchIssueContent(ctx, number)
-	}
-	return client.FetchIssue(ctx, number)
-}
-
-func fetchIssueState(ctx context.Context, client github.Client, number int) (string, error) {
-	if stateClient, ok := client.(github.IssueStateFetcher); ok {
-		return stateClient.FetchIssueState(ctx, number)
-	}
-	issue, err := client.FetchIssue(ctx, number)
-	if err != nil {
-		return "", err
-	}
-	if issue == nil {
-		return "", nil
-	}
-	return issue.State, nil
 }
 
 func resetRetryBranch(opts runSessionOptions, ctx context.Context, sb sandbox.Sandbox, branch, baseBranch string) error {

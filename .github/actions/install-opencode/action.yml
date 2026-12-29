@@ -1,0 +1,15 @@
+name: Install OpenCode
+description: >-
+  Install the OpenCode CLI at the version that scripts/release_scenarios.json
+  pins. It needs Node.js.
+outputs:
+  version:
+    description: The pinned version that npm was asked to install.
+    value: ${{ steps.install.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned OpenCode CLI
+      id: install
+      shell: bash
+      run: bash scripts/install_opencode.sh

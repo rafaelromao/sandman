@@ -97,10 +97,10 @@ func heartbeatTestSetup(t *testing.T) (client *fakeGitHubClient, proc *fakeProce
 	t.Chdir(workDir)
 	initGitRepo(t, workDir)
 	client = &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			heartbeatTestIssueNum: {Number: heartbeatTestIssueNum, Title: "Fix bug"},
 		},
-		prs: map[string]*github.PR{heartbeatTestBranch: mergedPR(heartbeatTestBranch, "")},
+		PRs: map[string]*github.PR{heartbeatTestBranch: mergedPR(heartbeatTestBranch, "")},
 	}
 	proc = &fakeProcess{killed: make(chan struct{})}
 	worktreePath := filepath.Join(workDir, heartbeatTestWorktreeDir, "42-fix-bug")
@@ -118,7 +118,7 @@ func newHeartbeatOrchestrator(client *fakeGitHubClient, sbFactory *fakeSandboxFa
 		RunIdleTimeout: cfgRunIdleTimeout,
 		AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}},
 	}
-	return NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
+	return newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, eventLog,
 		append([]OrchestratorOpt{
 			WithSandboxFactory(sbFactory),
 			WithRunnableFactory(runFactory),

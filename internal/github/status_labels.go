@@ -40,11 +40,10 @@ func StatusLabels() []StatusLabel {
 	return []StatusLabel{ImplementedLabel, NeedsAttentionLabel}
 }
 
-// IssueLabeler is the optional capability the runtime type-asserts to write
-// status labels (like IssueCommentPoster, it keeps every other Client fake
-// compiling; a client without it yields no labels). It can only add, remove
-// and create labels: it has no way to change a work item's open or closed
-// state, and labels are never read back as evidence.
+// IssueLabeler is the optional capability the runtime uses to write status
+// labels; a client without it yields no labels. It can only add, remove and
+// create labels: it has no way to change a work item's open or closed state,
+// and labels are never read back as evidence.
 type IssueLabeler interface {
 	// AddIssueLabel adds an existing label to an issue. Adding a label the
 	// issue already carries is a no-op.
@@ -96,7 +95,7 @@ func (c *CLIClient) RemoveIssueLabel(ctx context.Context, issueNumber int, name 
 	cmd := c.command(callCtx, "gh", "api", "-X", "DELETE",
 		fmt.Sprintf("repos/%s/%s/issues/%d/labels/%s", owner, repo, issueNumber, url.PathEscape(name)))
 	if _, err := c.runCmd(callCtx, cmd, "gh api remove issue label"); err != nil {
-		if isLabelNotFound(err) {
+		if isHTTPNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("gh api remove issue label: %w", err)
@@ -115,7 +114,7 @@ func (c *CLIClient) EnsureLabel(ctx context.Context, label StatusLabel) error {
 	cmd := c.command(callCtx, "gh", "label", "create", label.Name,
 		"--color", label.Color, "--description", label.Description)
 	if _, err := c.runCmd(callCtx, cmd, "gh label create"); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "already exists") {
+		if isAlreadyExists(err) {
 			return nil
 		}
 		return fmt.Errorf("gh label create: %w", err)
@@ -133,13 +132,5 @@ func validateLabelCall(issueNumber int, name string) error {
 	return nil
 }
 
-// isLabelNotFound reports GitHub's own 404, the only answer that means the
-// label is already absent. A bare "not found" is not enough: a missing gh
-// binary says that too.
-func isLabelNotFound(err error) bool {
-	return strings.Contains(strings.ToLower(err.Error()), "http 404")
-}
-
-// Ensure CLIClient keeps the optional status-label capability the runtime
-// type-asserts against.
+// Ensure CLIClient keeps the optional status-label capability the runtime uses.
 var _ IssueLabeler = (*CLIClient)(nil)

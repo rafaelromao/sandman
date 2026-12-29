@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -353,10 +355,14 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
 
     def test_ci_never_reaches_the_diagnostic(self):
         workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
         self.assertTrue(workflows)
-        for workflow in workflows:
-            with self.subTest(workflow=workflow.name):
-                text = workflow.read_text()
+        self.assertTrue(actions)
+        for definition in workflows + actions:
+            with self.subTest(definition=str(definition.relative_to(ROOT))):
+                text = definition.read_text()
+                for script in re.findall(r"bash (scripts/[\w-]+\.sh)", text):
+                    text += (ROOT / script).read_text()
                 for diagnostic in ("security-secrets", "SECRET_SCOPE", "SECRET_NO_EXCEPTIONS", "--no-exceptions", "security_check.sh secrets"):
                     self.assertNotIn(diagnostic, text)
         security = (ROOT / ".github/workflows/security-check.yml").read_text()
@@ -372,6 +378,22 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
         contracts = subprocess.run(["make", "-n", "contracts"], cwd=ROOT, capture_output=True, text=True).stdout
         for script in ("security_report_test.py", "security_check_test.py", "security_scan_live_test.py"):
             self.assertIn(f"python3 scripts/{script}", contracts)
+
+    def test_the_live_scanner_tests_require_the_pinned_version(self):
+        pinned = re.search(r"^gitleaks\s+v(\S+)$", (ROOT / "scripts/pinned_tools.txt").read_text(), re.M).group(1)
+        for version, passes in ((pinned, True), ("0.0.1", False)):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as stubs:
+                scanner = Path(stubs, "gitleaks")
+                scanner.write_text(f"#!/bin/sh\necho {version}\n")
+                scanner.chmod(0o755)
+                result = subprocess.run(
+                    [sys.executable, "scripts/security_scan_live_test.py", "PinnedScannerTest.test_scanner_matches_the_version_the_workflow_installs"],
+                    cwd=ROOT, capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "SANDMAN_REQUIRE_GITLEAKS": "1"},
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+                if not passes:
+                    self.assertIn(f"gitleaks on PATH is not the pinned v{pinned}", result.stderr)
 
 
 def normalized(call):

@@ -50,7 +50,7 @@ func informalApprovalLifecycleFixture(t *testing.T, body string) (*runSession, *
 	now := time.Date(2026, 10, 13, 2, 0, 0, 0, time.UTC)
 	pr := &github.PR{Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "CLEAN"}
 	client := &registrationGitHubClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{gateTestBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{gateTestBranch: pr}},
 		comments: []github.PRComment{
 			{ID: "request", Body: "/sandman review", CreatedAt: now.Add(-time.Minute)},
 			{ID: "approval", Body: answeringPublication(body, "request", time.Time{}, pr.HeadRefOid), CreatedAt: now.Add(time.Minute)},
@@ -59,7 +59,7 @@ func informalApprovalLifecycleFixture(t *testing.T, body string) (*runSession, *
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
 	s := &runSession{
-		deps:                   runDeps{githubClient: client, layout: paths.NewLayout(nil, workDir), errorLog: io.Discard},
+		deps:                   runDeps{github: resolveGitHubRoles(client), layout: paths.NewLayout(nil, workDir), errorLog: io.Discard},
 		renderCfg:              prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 1800},
 		reviewAttemptStartedAt: now.Add(-2 * time.Minute), opts: opts,
 	}
@@ -109,7 +109,7 @@ func TestInformalApprovalLifecycle_MetricsReviewAwaitsCIThenResumesMerge(t *test
 	pr.StatusCheckRollup = "success"
 	observedLifecycle88 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := observedLifecycle88.status(), observedLifecycle88.Evidence, observedLifecycle88.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("green CI = (%s, %v, %t), want approval merge resume", status, extras, handled)
 	}
 	request := extras["review_request"].(map[string]any)
@@ -133,7 +133,7 @@ func TestInformalApprovalLifecycle_LateCurrentHeadApprovalResumesWithoutNewReque
 	restarted := &runSession{deps: s.deps, renderCfg: s.renderCfg, opts: s.opts}
 	verdict := restarted.observeLifecycleAttemptForTest(t.Context(), workDir, gateTestBranch, "", "same-run", true, "failure")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("late approval = (%s, %v, %t), want current-head approval to resume normal merge work", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -156,7 +156,7 @@ func TestInformalApprovalLifecycle_ExpiredDeliveredRequestTerminatesWithoutAppro
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "failure" || extras["reason"] != reviewRequestExpiredReason {
+	if !handled || status != "failure" || extras["reason"] != string(reviewRequestExpiredReason) {
 		t.Fatalf("expired delivered request = (%s, %v, %t), want terminal request-expiry evidence", status, extras, handled)
 	}
 	if extras["reason"] == "REVIEW_REQUEST_REQUIRED" {
@@ -243,7 +243,7 @@ func TestInformalApprovalLifecycle_LateApprovalRequiresCurrentUnsupersededEviden
 			}
 			verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-			if !handled || (status == "resume" && extras["gate"] == gateReadyToMerge) {
+			if !handled || (status == "resume" && extras["gate"] == string(gateReadyToMerge)) {
 				t.Fatalf("ineligible late evidence authorized merge work: (%s, %v, %t)", status, extras, handled)
 			}
 		})
@@ -288,7 +288,7 @@ func TestInformalApprovalLifecycle_LateRequestedChangesRemainBlocking(t *testing
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "resume" || extras["gate"] != gateActionableFeedback || extras["reason"] != actionableFeedbackReason {
+	if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != string(actionableFeedbackReason) {
 		t.Fatalf("late formal requested changes lifecycle = (%s, %v, %t), want actionable repair after canonical import", status, extras, handled)
 	}
 	registration, err = readFileReviewRegistration(paths.NewLayout(nil, workDir).PRReviewRegistrationPath(pr.Number))
@@ -338,7 +338,7 @@ func TestInformalApprovalLifecycle_LateFormalCurrentHeadApprovalResumes(t *testi
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("late formal approval = (%s, %v, %t), want normal merge work", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -362,7 +362,7 @@ func TestInformalApprovalLifecycle_LateCommentedReviewApprovalResumes(t *testing
 
 	verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := verdict.status(), verdict.Evidence, verdict.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 		t.Fatalf("late COMMENTED review approval = (%s, %v, %t), want normal merge work", status, extras, handled)
 	}
 	request, ok := extras["review_request"].(map[string]any)
@@ -418,7 +418,7 @@ func TestInformalApprovalLifecycle_RealReviewExplanationsAndCIAdvice(t *testing.
 			pr.StatusCheckRollup = "success"
 			observedLifecycle122 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras, handled := observedLifecycle122.status(), observedLifecycle122.Evidence, observedLifecycle122.handled()
-			if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+			if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 				t.Fatalf("approved review with green CI = %s/%v, want merge resume", status, extras["gate"])
 			}
 		})
@@ -477,7 +477,7 @@ func TestInformalApprovalLifecycle_CapturedReports(t *testing.T) {
 			pr.StatusCheckRollup = "success"
 			observedLifecycle174 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras, handled := observedLifecycle174.status(), observedLifecycle174.Evidence, observedLifecycle174.handled()
-			if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+			if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 				t.Fatalf("green CI = %s/%v, want approved merge work", status, extras)
 			}
 			if request, _ := extras["review_request"].(map[string]any); request[approvalOverrideKey] != nil {
@@ -516,7 +516,7 @@ func TestInformalApprovalLifecycle_FailedCriteriaRemainActionable(t *testing.T) 
 				pr.StatusCheckRollup = "success"
 				observedLifecycle209 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 				status, extras, handled := observedLifecycle209.status(), observedLifecycle209.Evidence, observedLifecycle209.handled()
-				if !handled || status != "resume" || extras["gate"] != gateActionableFeedback || extras["reason"] != informalFeedbackReason {
+				if !handled || status != "resume" || extras["gate"] != string(gateActionableFeedback) || extras["reason"] != string(informalFeedbackReason) {
 					t.Fatalf("failed assessment = %s/%v, want actionable feedback", status, extras)
 				}
 			})
@@ -578,7 +578,7 @@ func TestInformalApprovalLifecycle_ApprovalPrecedesFeedbackFacts(t *testing.T) {
 					informalFeedback: []informalFeedbackEvidence{{Body: "Fix `worker`."}},
 				},
 			})
-			if checks == "pending" && d.action != lifecycleAwait || checks == "success" && (d.action != lifecycleResume || d.gate != lifecycleGateReady) {
+			if checks == "pending" && d.action != lifecycleAwait || checks == "success" && (d.action != lifecycleResume || d.gate != gateReadyToMerge) {
 				t.Fatalf("approval lost to feedback: %+v", d)
 			}
 		})
@@ -609,7 +609,7 @@ func TestInformalApprovalLifecycle_ApprovalPrecedesSeparateFeedback(t *testing.T
 	pr.StatusCheckRollup = "success"
 	observedLifecycle289 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled = observedLifecycle289.status(), observedLifecycle289.Evidence, observedLifecycle289.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("approved request with green CI = (%s, %v, %t), want merge work", status, extras, handled)
 	}
 }
@@ -644,7 +644,7 @@ func TestInformalApprovalLifecycle_OrdinaryAndCommentedApprovalsSuffice(t *testi
 			pr.StatusCheckRollup = "success"
 			observedLifecycle322 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras, handled = observedLifecycle322.status(), observedLifecycle322.Evidence, observedLifecycle322.handled()
-			if !handled || status != "resume" || extras["gate"] != gateReadyToMerge || extras["reason"] != "REVIEW_APPROVED" {
+			if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) || extras["reason"] != "REVIEW_APPROVED" {
 				t.Fatalf("informal approval with green CI = (%s, %v, %t), want approved merge resume without formal approval", status, extras, handled)
 			}
 		})
@@ -682,7 +682,7 @@ func TestInformalApprovalLifecycle_RequestBoundariesAndFormalPrecedence(t *testi
 			pr.StatusCheckRollup = "success"
 			verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras := verdict.status(), verdict.Evidence
-			if status == "resume" && extras["gate"] == gateReadyToMerge {
+			if status == "resume" && extras["gate"] == string(gateReadyToMerge) {
 				t.Fatal("ineligible or contradicted approval authorized merge")
 			}
 		})
@@ -698,7 +698,7 @@ func TestInformalApprovalLifecycle_OnTimeResponseSurvivesDelayedReentry(t *testi
 	pr.StatusCheckRollup = "success"
 	observedLifecycle374 := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 	status, extras, handled := observedLifecycle374.status(), observedLifecycle374.Evidence, observedLifecycle374.handled()
-	if !handled || status != "resume" || extras["gate"] != gateReadyToMerge {
+	if !handled || status != "resume" || extras["gate"] != string(gateReadyToMerge) {
 		t.Fatalf("late observation of an on-time approval = (%s, %v, %t), want merge resume", status, extras, handled)
 	}
 	registration, err := readFileReviewRegistration(paths.NewLayout(nil, workDir).PRReviewRegistrationPath(pr.Number))
@@ -804,7 +804,7 @@ func TestInformalApprovalLifecycle_AmbiguousDecisionsCannotAuthorizeMerge(t *tes
 			pr.StatusCheckRollup = "success"
 			verdict := s.observeLifecycleForTest(t.Context(), workDir, gateTestBranch, "", "same-run")
 			status, extras := verdict.status(), verdict.Evidence
-			if status == "resume" && extras["gate"] == gateReadyToMerge {
+			if status == "resume" && extras["gate"] == string(gateReadyToMerge) {
 				t.Fatal("ambiguous/conditional/quoted decision authorized merge")
 			}
 		})

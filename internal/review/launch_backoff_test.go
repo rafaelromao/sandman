@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type backoffHarness struct {
 	dir    string
 	gh     *fakeGH
 	runner *failureRunner
+	log    *lockedBuffer
 	now    time.Time
 	d      *Daemon
 }
@@ -44,7 +46,8 @@ func newBackoffHarness(t *testing.T) *backoffHarness {
 }
 
 func (h *backoffHarness) restart() {
-	d := New(h.dir, h.gh, &prompt.Engine{}, h.runner, &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "m"}, &lockedBuffer{}, 1, true, nil)
+	h.log = &lockedBuffer{}
+	d := New(h.dir, h.gh, &prompt.Engine{}, h.runner, &config.Config{DefaultReviewAgent: "opencode", DefaultReviewModel: "m"}, h.log, 1, true, nil)
 	d.PollInterval = 0
 	d.Clock = func() time.Time { return h.now }
 	h.d = d
@@ -91,7 +94,7 @@ func (h *backoffHarness) failOnce() time.Duration {
 		h.now = next
 	}
 	if got := h.tick(); got != before+1 {
-		h.t.Fatalf("launches = %d, want %d", got, before+1)
+		h.t.Fatalf("launches = %d, want %d; daemon log:\n%s", got, before+1, h.log.String())
 	}
 	return h.d.NextAttemptAt(backoffPR, h.key()).Sub(h.now)
 }
@@ -120,6 +123,50 @@ func TestDaemon_LaunchBackoffGrowsAcrossRunFoldersAndRestarts(t *testing.T) {
 		if counts[attempt] != 1 {
 			t.Fatalf("recorded attempts = %v, want one Run for each of 1..%d", counts, len(want))
 		}
+	}
+}
+
+// Exercise the allocator without a control socket, and prove that a path
+// error in the daemon's own directory is not ignored.
+func TestDaemon_NewReviewBatchIdentityUsesBaseDir(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	base := t.TempDir()
+	d := &Daemon{BaseDir: base}
+	if err := os.MkdirAll(".sandman", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".sandman", "batches"), []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ts, sid, err := d.newReviewBatchIdentity()
+	if err != nil || ts == "" || sid == "" {
+		t.Fatalf("allocate identity in daemon base: ts=%q sid=%q err=%v", ts, sid, err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "batches"), []byte("invalid daemon batches path"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.newReviewBatchIdentity(); err == nil {
+		t.Fatal("invalid daemon batches path was ignored")
+	}
+}
+
+// The daemon owns its batch directory even when the process working directory
+// does not contain the usual .sandman layout. The unrelated path must not
+// affect ID allocation or prevent a launch.
+func TestDaemon_LaunchBackoffUsesDaemonBaseDir(t *testing.T) {
+	h := newBackoffHarness(t)
+	if err := os.MkdirAll(".sandman", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".sandman", "batches"), []byte("not the daemon's batch directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.failOnce(); got != 10*time.Second {
+		t.Fatalf("first launch delay = %v, want 10s", got)
+	}
+	if got := h.failOnce(); got != 20*time.Second {
+		t.Fatalf("second launch delay = %v, want 20s", got)
 	}
 }
 
@@ -189,7 +236,7 @@ func TestDaemon_RetryStateDoesNotDependOnRecordOrder(t *testing.T) {
 			if reversed {
 				records[0], records[1] = records[1], records[0]
 			}
-			d := &Daemon{nextAttempt: map[int]map[string]time.Time{}, launchAttempts: map[int]map[string]int{}}
+			d := &reviewRetries{nextAttempt: map[int]map[string]time.Time{}, launchAttempts: map[int]map[string]int{}}
 			for _, record := range records {
 				record.CommentID = "c1"
 				d.hydrateRetryLocked(backoffPR, record)

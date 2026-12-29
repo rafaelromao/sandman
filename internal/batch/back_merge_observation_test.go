@@ -93,7 +93,7 @@ func TestBackMergeObservation_ExpiredRequestDoesNotOutrankCIRepairOfBehindPR(t *
 // replaced by the back-merge.
 func TestBackMergeObservation_BehindPRIsNotRerunForRunnerShortage(t *testing.T) {
 	h := newShortageHarness(t, shortageObservation(1), github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
-	h.client.prs[gateTestBranch].MergeStateStatus = "BEHIND"
+	h.client.PRs[gateTestBranch].MergeStateStatus = "BEHIND"
 
 	verdict := h.observe(t, lifecycleObservationRequest{AfterAgentAttempt: true})
 

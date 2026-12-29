@@ -26,7 +26,7 @@ func quotaPollingEvidence(state events.RunState) map[string]any {
 	if state.IsCapacityQueued() && state.CapacityQueuedEvent != nil && events.PayloadFlag(state.CapacityQueuedEvent.Payload, "usage_limit_probe") {
 		return state.CapacityQueuedEvent.Payload
 	}
-	if state.IsAwaiting() && state.AwaitEvent != nil && state.AwaitReason() == "usage-limit" {
+	if state.IsAwaiting() && state.AwaitEvent != nil && gate(state.AwaitReason()) == continuityGateQuota {
 		return state.AwaitEvent.Payload
 	}
 	return nil
@@ -147,7 +147,7 @@ func (s *lifecycleObserver) retainedCIRerunEvidence(ctx context.Context, runID, 
 		return nil
 	}
 	if strings.TrimSpace(repository) == "" {
-		repository, err = s.deps.githubClient.RepoName(ctx)
+		repository, err = s.deps.github.client.RepoName(ctx)
 		if err != nil {
 			return nil
 		}

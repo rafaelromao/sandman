@@ -449,7 +449,7 @@ func ApplyReadyContinuations(req *Request, ready []ReadyContinuation, layout pat
 		}
 
 		worktreePath := filepath.Join(layout.WorktreeDir, continuation.Branch)
-		taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(worktreePath)
 		taskContent, taskExists, err := ReadTaskContent(taskPath)
 		if err != nil {
 			return fmt.Errorf("read ready continuation Task for issue %d: %w", continuation.IssueNumber, err)

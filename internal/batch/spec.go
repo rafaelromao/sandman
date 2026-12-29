@@ -23,7 +23,7 @@ const discoveredChildrenMarker = "<!-- sandman-discovered-children -->"
 
 // SpecificationResolver resolves Specification issues to their child issues during batch preparation.
 type SpecificationResolver struct {
-	client               github.Client
+	github               githubRoles
 	warningWriter        io.Writer
 	maxConcurrentFetches int
 }
@@ -91,7 +91,7 @@ func NewSpecificationResolver(client github.Client, warningWriter io.Writer) *Sp
 	if warningWriter == nil {
 		warningWriter = os.Stderr
 	}
-	return &SpecificationResolver{client: client, warningWriter: warningWriter, maxConcurrentFetches: 8}
+	return &SpecificationResolver{github: resolveGitHubRoles(client), warningWriter: warningWriter, maxConcurrentFetches: 8}
 }
 
 // specSectionPattern matches an H2 heading whose name equals the
@@ -166,7 +166,7 @@ func (r *SpecificationResolver) IsSpecification(body string) bool {
 // cached GitHub client memoises ListIssueComments per (run, number), so a re-entry
 // on the same number within one run pays zero additional REST requests.
 func (r *SpecificationResolver) HasChildren(ctx context.Context, number int) (bool, error) {
-	comments, err := r.client.ListIssueComments(ctx, number)
+	comments, err := r.github.client.ListIssueComments(ctx, number)
 	if err != nil {
 		return false, fmt.Errorf("list comments for #%d: %w", number, err)
 	}
@@ -294,7 +294,7 @@ func (r *SpecificationResolver) expandOne(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	issue, err := fetches.fetch(ctx, r.client, num)
+	issue, err := fetches.fetch(ctx, r.github.client, num)
 	if err != nil {
 		return fmt.Errorf("fetch issue #%d: %w", num, err)
 	}
@@ -316,7 +316,7 @@ func (r *SpecificationResolver) expandOne(
 	// surface has already been filtered upstream — the fallback
 	// would otherwise overwrite the operator-visible search query
 	// and re-discover the same surface for no benefit.
-	nums, subErr := r.client.ListSubIssues(ctx, num)
+	nums, subErr := r.github.client.ListSubIssues(ctx, num)
 	if subErr != nil {
 		fmt.Fprintf(r.warningWriter, "warning: could not list sub-issues for specification #%d: %v\n", num, subErr)
 	}
@@ -375,7 +375,7 @@ func (r *SpecificationResolver) expandOne(
 		// must not recurse, otherwise the carve-out in
 		// collectAcceptedChildren would echo the parent input
 		// back into the output.
-		childIssue, err := fetches.fetch(ctx, r.client, child)
+		childIssue, err := fetches.fetch(ctx, r.github.client, child)
 		if err != nil {
 			return fmt.Errorf("fetch child #%d: %w", child, err)
 		}
@@ -480,7 +480,7 @@ func (r *SpecificationResolver) collectAcceptedChildren(ctx context.Context, par
 						return
 					}
 					child := candidates[idx]
-					childIssues[idx], fetchErrors[idx] = fetches.fetch(ctx, r.client, child)
+					childIssues[idx], fetchErrors[idx] = fetches.fetch(ctx, r.github.client, child)
 				}
 			}
 		}()
@@ -568,7 +568,7 @@ func (r *SpecificationResolver) collectCandidates(ctx context.Context, parent in
 	// Per-section body harvest; skips blocker-style headings
 	// (vocabulary owned by github.IsBlockedByHeading, see ADR-0042).
 	add(bodyReferencesOutsideBlockerSections(body))
-	if comments, err := r.client.ListIssueComments(ctx, parent); err == nil {
+	if comments, err := r.github.client.ListIssueComments(ctx, parent); err == nil {
 		for _, c := range comments {
 			add(github.ParseChildrenFromBody(c.Body))
 		}
@@ -582,7 +582,7 @@ func (r *SpecificationResolver) collectCandidates(ctx context.Context, parent in
 	// cheap source: when GitHub already gave us the children,
 	// there is no need to re-discover them through search.
 	if len(order) == 0 {
-		if results, err := r.client.SearchIssues(ctx, specSearchToken(parent)); err == nil {
+		if results, err := r.github.client.SearchIssues(ctx, specSearchToken(parent)); err == nil {
 			for _, issue := range results {
 				add([]int{issue.Number})
 			}
@@ -599,10 +599,9 @@ func (r *SpecificationResolver) collectCandidates(ctx context.Context, parent in
 	// those candidates pass the verifier by construction. Discovered
 	// candidates are persisted as a marker comment on the spec so
 	// future runs see them via the existing comment harvest and
-	// operators can review the auto-discovery. The two new
-	// operations are exposed as optional interfaces; clients that
-	// do not implement them silently skip the new step, which is
-	// what keeps existing test fakes unchanged. See ADR-0044.
+	// operators can review the auto-discovery. Both operations are
+	// optional capabilities: a client without them silently skips
+	// the step. See ADR-0044.
 	if len(order) == 0 {
 		discovered := r.discoverChildrenViaOpenIssueScan(ctx, parent)
 		if len(discovered) > 0 {
@@ -617,18 +616,13 @@ func (r *SpecificationResolver) collectCandidates(ctx context.Context, parent in
 // every open issue in the repo whose body has at least one parent
 // H2 section (heading text contains the word "parent",
 // case-insensitive) that cites `parent`. Returns nil when the
-// client does not implement OpenIssueLister (existing test fakes)
-// or when the scan fails; a scan failure logs a warning via
-// r.warningWriter so the operator can diagnose. The spec issue
-// itself is excluded. The filter reuses HasParentSectionBacklinkTo
-// from spec_parse.go so every candidate the scan returns passes
-// the resolver's verifier.
+// client cannot list open issues or when the scan fails; a scan
+// failure logs a warning via r.warningWriter so the operator can
+// diagnose. The spec issue itself is excluded. The filter reuses
+// HasParentSectionBacklinkTo from spec_parse.go so every candidate
+// the scan returns passes the resolver's verifier.
 func (r *SpecificationResolver) discoverChildrenViaOpenIssueScan(ctx context.Context, parent int) []int {
-	lister, ok := r.client.(github.OpenIssueLister)
-	if !ok {
-		return nil
-	}
-	issues, err := lister.ListOpenIssues(ctx)
+	issues, err := r.github.openIssues.ListOpenIssues(ctx)
 	if err != nil {
 		fmt.Fprintf(r.warningWriter, "warning: open-issue scan for specification #%d failed: %v\n", parent, err)
 		return nil
@@ -652,10 +646,10 @@ func (r *SpecificationResolver) discoverChildrenViaOpenIssueScan(ctx context.Con
 // exists on the spec, posting is skipped (operators force a
 // re-scan by deleting the marker). A post failure logs a warning
 // and does not abort the resolver — the candidates harvested in
-// memory are still accepted this run. No-op when the client does
-// not implement IssueCommentPoster.
+// memory are still accepted this run. No-op when the client
+// cannot post comments.
 func (r *SpecificationResolver) postDiscoveredChildrenComment(ctx context.Context, parent int, discovered []int) {
-	poster, ok := r.client.(github.IssueCommentPoster)
+	poster, ok := r.github.issueComments.get()
 	if !ok {
 		return
 	}
@@ -673,7 +667,7 @@ func (r *SpecificationResolver) postDiscoveredChildrenComment(ctx context.Contex
 // comment-list failure is treated as "no marker" so the post
 // proceeds; the marker absence is the conservative default.
 func (r *SpecificationResolver) markerCommentExists(ctx context.Context, parent int) bool {
-	comments, err := r.client.ListIssueComments(ctx, parent)
+	comments, err := r.github.client.ListIssueComments(ctx, parent)
 	if err != nil {
 		return false
 	}

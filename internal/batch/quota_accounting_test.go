@@ -41,7 +41,7 @@ func TestQuotaAccountingRestoresPollingWithoutChargingDowntime(t *testing.T) {
 			"usage_limit_deadline_unix_seconds": now.Add(-time.Hour).Unix(),
 		}},
 	}}
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}}}
 	launches := 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 		launches++
@@ -50,7 +50,7 @@ func TestQuotaAccountingRestoresPollingWithoutChargingDowntime(t *testing.T) {
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees"}, AgentCfg: config.BuiltInAgentPresets["opencode"].Agent("opencode"), IdentityResolver: noopIdentityResolver(), Retries: 1}, sbFactory, nil).Execute(context.Background(), RowSpec{
 		IssueNumber: 42, Mode: ModeContinue, RunID: "row", quotaAllowance: usageLimitAllowance{probe: true}, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main",
 	})
@@ -84,8 +84,8 @@ func TestQuotaReentryDeliversLatestWorktreeTaskOnRepeatedProbes(t *testing.T) {
 		}},
 	}}
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-		prs:    map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}},
+		Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+		PRs:    map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha"}},
 	}
 	var delivered []string
 	probe := 0
@@ -101,7 +101,7 @@ func TestQuotaReentryDeliversLatestWorktreeTaskOnRepeatedProbes(t *testing.T) {
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	opts := gateTestRunOptions()
 	opts.now = func() time.Time { return now }
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(opts))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees"},
 		AgentCfg:         config.BuiltInAgentPresets["opencode"].Agent("opencode"),
@@ -181,18 +181,18 @@ func TestQuotaAccountingUnavailableStillPermitsOrdinaryRecovery(t *testing.T) {
 			if kind == "unreadable" {
 				eventLog = unreadableQuotaAccountingLog{log}
 			}
-			client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
+			client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
 			launches := 0
 			factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 				launches++
 				if launches == 1 {
 					return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "failure", UsageLimitReached: true}
 				}
-				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+				client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 				return AgentRunResult{IssueNumber: 42, Branch: gateTestBranch, Status: "success"}
 			})}}
 			sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}
-			o := NewOrchestrator(client, &noopRenderer{}, nil, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
+			o := newTestOrchestrator(client, &noopRenderer{}, nil, eventLog, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
 			result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{WorktreeDir: "worktrees"}, AgentCfg: config.BuiltInAgentPresets["opencode"].Agent("opencode"), IdentityResolver: noopIdentityResolver(), Retries: 1}, sbFactory, nil).Execute(context.Background(), RowSpec{IssueNumber: 42, Mode: ModeContinue, RunID: "row", quotaAllowance: usageLimitAllowance{probe: true}, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main"})
 			wantAwaits := 0
 			if kind != "missing-operation" {
@@ -225,8 +225,8 @@ func TestQuotaFailureDoesNotAssignSiblingOutcome(t *testing.T) {
 	root := testenv.MkdirShort(t, "sm-quota-sibling-")
 	t.Chdir(root)
 	initGitRepo(t, root)
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, prs: map[string]*github.PR{
-		"42-limit": {Number: 17, State: "open", HeadRefName: "42-limit"}, "43-own": {Number: 18, State: "merged", Merged: true, Body: "Closes #43"},
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}, 43: {Number: 43, State: "closed"}}, PRs: map[string]*github.PR{
+		"42-limit": {Number: 17, State: "open", HeadRefName: "42-limit"}, "43-own": {Number: 18, State: "merged", Merged: true, Body: "Closes #43", BaseRefName: "main"},
 	}}
 	limited, sibling := 0, 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{
@@ -243,7 +243,7 @@ func TestQuotaFailureDoesNotAssignSiblingOutcome(t *testing.T) {
 	now := time.Now().UTC()
 	var clockMu sync.Mutex
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, now: func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }, awaitWait: func(_ context.Context, interval time.Duration) error {
 			clockMu.Lock()
 			now = now.Add(interval)
@@ -293,11 +293,13 @@ func TestQuotaAccountingSurvivesSchedulerReconstruction(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(worktree, ".sandman", "task.md"), []byte("# Task\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
-	sb := &usageLimitRetrySandbox{workDir: worktree, failures: 2, onSuccess: func() { client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true }) }}
+	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42"}}}}
+	sb := &usageLimitRetrySandbox{workDir: worktree, failures: 2, onSuccess: func() {
+		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
+	}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"opencode": config.BuiltInAgentPresets["opencode"].Agent("opencode")}}
 	waits := 0
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n"}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}), WithRunnableFactory(usageLimitRetryRunnableFactory{}), WithRunSessionOpts(runSessionOptions{
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n"}, &fakeConfigStore{config: cfg}, log, WithErrorLog(io.Discard), WithSandboxFactory(&usageLimitRetrySandboxFactory{sandbox: sb}), WithRunnableFactory(usageLimitRetryRunnableFactory{}), WithRunSessionOpts(runSessionOptions{
 		releaseAwaitCapacity: true, currentHead: func(string) (string, error) { return "current-sha", nil }, now: func() time.Time { return now },
 		awaitWait: func(_ context.Context, interval time.Duration) error { waits++; now = now.Add(interval); return nil },
 	}))
@@ -370,16 +372,16 @@ func TestHistoricalRepairCountCannotInvalidateCurrentHeadCIWait(t *testing.T) {
 	if err := atomicfs.WriteAtomicJSON(filepath.Join(stateDir, "17.ci_wait.json"), registration, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, prs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}}}}
+	client := &reviewWaitSchedulerGitHubClient{comments: []github.PRComment{}, fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}}, PRs: map[string]*github.PR{gateTestBranch: {Number: 17, State: "open", HeadRefName: gateTestBranch, HeadRefOid: "current-sha", Body: "Closes #42", StatusCheckRollup: "pending"}}}}
 	launches := 0
 	factory := &controlledRunnableFactory{runnables: map[int]Runnable{42: waitingRunnableFunction(func(context.Context) AgentRunResult {
 		launches++
-		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged = "merged", true })
+		client.setPR(gateTestBranch, func(pr *github.PR) { pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main" })
 		return AgentRunResult{IssueNumber: 42, Status: "success", Branch: gateTestBranch}
 	})}}
 	sbFactory := &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: worktree}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, log, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithSandboxFactory(sbFactory), WithRunSessionOpts(gateTestRunOptions()))
 	result, _ := o.newRunExecutor(context.Background(), BatchConfig{Cfg: &config.Config{}, AgentCfg: config.Agent{Command: "true"}, IdentityResolver: noopIdentityResolver()}, sbFactory, nil).Execute(context.Background(), RowSpec{IssueNumber: 42, RunID: "row", Mode: ModeContinue, Branches: map[int]string{42: gateTestBranch}, BaseBranch: "main"})
 	if result.Status != "await" || launches != 0 {
 		t.Fatalf("ignored repair count invalidated authorized CI waiting: result=%+v launches=%d events=%+v", result, launches, log.snapshot())

@@ -62,8 +62,8 @@ def installed_version(scanner):
 
 
 def pinned_version():
-    workflow = (ROOT / ".github/workflows/security-check.yml").read_text()
-    return re.search(r"gitleaks/v8@(v\d+\.\d+\.\d+)", workflow).group(1)
+    pins = (ROOT / "scripts/pinned_tools.txt").read_text()
+    return re.search(r"^gitleaks\s+(v\d+\.\d+\.\d+)$", pins, re.M).group(1)
 
 
 def line_of(content, needle):

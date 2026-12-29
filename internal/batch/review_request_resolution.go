@@ -135,7 +135,7 @@ func (s *runSession) expiredReviewTriggerKey(ctx context.Context, prNumber int, 
 	if key := strings.TrimSpace(stringEvidence(classification, "trigger_key")); key != "" {
 		return key, nil
 	}
-	comments, err := s.deps.githubClient.ListPRComments(ctx, prNumber)
+	comments, err := s.deps.github.client.ListPRComments(ctx, prNumber)
 	if err != nil {
 		return "", err
 	}

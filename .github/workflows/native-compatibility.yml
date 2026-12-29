@@ -9,14 +9,45 @@ on:
 permissions:
   contents: read
 
+# workflow_call inherits the caller's event and workflow ref, even on a push.
+# Group only direct pushes by ref. Give calls and manual runs their own run ID.
 concurrency:
-  group: native-compatibility-${{ github.run_id }}
-  cancel-in-progress: false
+  group: >-
+    native-compatibility-${{ github.event_name == 'push' &&
+    github.workflow_ref == format('{0}/.github/workflows/native-compatibility.yml@{1}', github.repository, github.ref) &&
+    github.ref || github.run_id }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'push' &&
+    github.workflow_ref == format('{0}/.github/workflows/native-compatibility.yml@{1}', github.repository, github.ref) }}
 
 jobs:
-  darwin-amd64:
-    name: Native Compatibility (darwin/amd64)
-    runs-on: macos-15-intel
+  compatibility:
+    name: Native Compatibility (${{ matrix.goos }}/${{ matrix.goarch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Intel
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            machine: x86_64
+          - label: Apple Silicon
+            runner: macos-15
+            goos: darwin
+            goarch: arm64
+            machine: arm64
+          - label: Linux arm64
+            runner: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+            machine: aarch64
+          - label: Linux amd64
+            runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            machine: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       CI: "true"
@@ -39,11 +70,11 @@ jobs:
           go-version-file: .go-version
           cache: true
 
-      - name: Build native Sandman (Intel)
+      - name: Build native Sandman (${{ matrix.label }})
         run: |
-          test "$(uname -m)" = "x86_64"
-          test "$(go env GOOS)" = "darwin"
-          test "$(go env GOARCH)" = "amd64"
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          test "$(go env GOOS)" = "${{ matrix.goos }}"
+          test "$(go env GOARCH)" = "${{ matrix.goarch }}"
           go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman
           go version > regression-artifacts/versions.txt
           go env GOOS GOARCH >> regression-artifacts/versions.txt
@@ -53,7 +84,7 @@ jobs:
       - name: Test native socket compatibility
         run: |
           go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
+            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd ./internal/portal \
             -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
 
       - name: Test native portal process
@@ -85,234 +116,34 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-darwin-amd64-${{ github.sha }}
+          name: native-${{ matrix.goos }}-${{ matrix.goarch }}-${{ github.sha }}
           path: regression-artifacts/
           if-no-files-found: error
 
-  darwin-arm64:
-    name: Native Compatibility (darwin/arm64)
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      CI: "true"
-      SANDMAN_TEST_PROVIDERS: all
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Prepare native evidence
-        run: |
-          mkdir -p regression-artifacts
-          touch regression-artifacts/events.jsonl
-          echo "$GITHUB_SHA" > regression-artifacts/source-sha.txt
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: .go-version
-          cache: true
-
-      - name: Build native Sandman (Apple Silicon)
-        run: |
-          test "$(uname -m)" = "arm64"
-          test "$(go env GOOS)" = "darwin"
-          test "$(go env GOARCH)" = "arm64"
-          go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman
-          go version > regression-artifacts/versions.txt
-          go env GOOS GOARCH >> regression-artifacts/versions.txt
-          file "$RUNNER_TEMP/sandman"
-          "$RUNNER_TEMP/sandman" version
-
-      - name: Test native socket compatibility
-        run: |
-          go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
-            -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal process
-        env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_TwoLiveRuns$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal abort endpoint
-        env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_AbortReturns404ForUnknownRun$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Evaluate native coverage
-        if: ${{ always() }}
-        env:
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          rc=1
-          if [ "$JOB_STATUS" = success ]; then rc=0; fi
-          RELEASE_PLATFORM="$(go env GOOS)/$(go env GOARCH)"
-          export RELEASE_PLATFORM
-          python3 scripts/release_report.py native regression-artifacts/events.jsonl "$rc" regression-artifacts/report.json
-
-      - name: Upload native evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-darwin-arm64-${{ github.sha }}
-          path: regression-artifacts/
-          if-no-files-found: error
-
-  linux-arm64:
-    name: Native Compatibility (linux/arm64)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    env:
-      CI: "true"
-      SANDMAN_TEST_PROVIDERS: all
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Prepare native evidence
-        run: |
-          mkdir -p regression-artifacts
-          touch regression-artifacts/events.jsonl
-          echo "$GITHUB_SHA" > regression-artifacts/source-sha.txt
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: .go-version
-          cache: true
-
-      - name: Build native Sandman (Linux arm64)
-        run: |
-          test "$(uname -m)" = "aarch64"
-          test "$(go env GOOS)" = "linux"
-          test "$(go env GOARCH)" = "arm64"
-          go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman
-          go version > regression-artifacts/versions.txt
-          go env GOOS GOARCH >> regression-artifacts/versions.txt
-          file "$RUNNER_TEMP/sandman"
-          "$RUNNER_TEMP/sandman" version
-
-      - name: Test native socket compatibility
-        run: |
-          go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
-            -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal process
-        env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_TwoLiveRuns$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal abort endpoint
-        env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_AbortReturns404ForUnknownRun$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Evaluate native coverage
-        if: ${{ always() }}
-        env:
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          rc=1
-          if [ "$JOB_STATUS" = success ]; then rc=0; fi
-          RELEASE_PLATFORM="$(go env GOOS)/$(go env GOARCH)"
-          export RELEASE_PLATFORM
-          python3 scripts/release_report.py native regression-artifacts/events.jsonl "$rc" regression-artifacts/report.json
-
-      - name: Upload native evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-linux-arm64-${{ github.sha }}
-          path: regression-artifacts/
-          if-no-files-found: error
-
-  linux-amd64:
-    name: Native Compatibility (linux/amd64)
+  # The release reads one result for this whole workflow. After a partial rerun,
+  # that result may leave out a platform that is still failed.
+  native-gate:
+    name: Native Compatibility gate
+    if: ${{ always() }}
+    needs: compatibility
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      CI: "true"
-      SANDMAN_TEST_PROVIDERS: all
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Prepare native evidence
-        run: |
-          mkdir -p regression-artifacts
-          touch regression-artifacts/events.jsonl
-          echo "$GITHUB_SHA" > regression-artifacts/source-sha.txt
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Download native evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          go-version-file: .go-version
-          cache: true
+          pattern: native-*-${{ github.sha }}
+          path: native-evidence
 
-      - name: Build native Sandman (Linux amd64)
-        run: |
-          test "$(uname -m)" = "x86_64"
-          test "$(go env GOOS)" = "linux"
-          test "$(go env GOARCH)" = "amd64"
-          go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman
-          go version > regression-artifacts/versions.txt
-          go env GOOS GOARCH >> regression-artifacts/versions.txt
-          file "$RUNNER_TEMP/sandman"
-          "$RUNNER_TEMP/sandman" version
-
-      - name: Test native socket compatibility
-        run: |
-          go test -race -json -count=1 -timeout 10m \
-            ./internal/socketpath ./internal/review ./internal/daemon ./internal/cmd \
-            -run '^(TestPath_(LongLogicalPathIsShortenedOnEveryOS|LongLogicalPathIsDeterministic)|TestDaemon_SocketPathAndSocketAddrAgreeForLongPath|TestControlSocket_StartForLongPathCreatesShortFilesystemSocket|TestCommandServer_StartUsesShortFilesystemSocketForLongPath|TestResolvePortalPeerPIDReturnsCallerPID|TestDiscoverPortalInstances_LongPathBindsAndDials|TestPortal_RunStream_BridgesControlSocketToSSE|TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock))$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal process
+      - name: Require every native platform
         env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_TwoLiveRuns$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Test native portal abort endpoint
-        env:
-          SANDMAN_E2E_GATES: portal
-        run: |
-          go test -json -count=1 -tags e2e -timeout 10m ./internal/cmd \
-            -run '^TestPortal_E2E_AbortReturns404ForUnknownRun$' 2>&1 | tee -a regression-artifacts/events.jsonl
-
-      - name: Evaluate native coverage
-        if: ${{ always() }}
-        env:
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          rc=1
-          if [ "$JOB_STATUS" = success ]; then rc=0; fi
-          RELEASE_PLATFORM="$(go env GOOS)/$(go env GOARCH)"
-          export RELEASE_PLATFORM
-          python3 scripts/release_report.py native regression-artifacts/events.jsonl "$rc" regression-artifacts/report.json
-
-      - name: Upload native evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-linux-amd64-${{ github.sha }}
-          path: regression-artifacts/
-          if-no-files-found: error
+          MATRIX_RESULT: ${{ needs.compatibility.result }}
+        run: python3 scripts/native_gate.py "$MATRIX_RESULT" native-evidence
 
   build-macos:
     permissions:
@@ -335,7 +166,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Test
         id: race
@@ -365,22 +196,9 @@ jobs:
             reports/coverage.out
           if-no-files-found: warn
 
-      - name: Summarize interrupted race-macos validation
-        if: ${{ always() }}
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          mkdir -p reports
-          if [ ! -f reports/race-macos.json ]; then
-            echo "## race-macos: $RESULT; validation did not complete" > reports/race-macos-setup.md
-            echo 'See setup/validation step logs; artifact: race-macos-${{ runner.os }}.' >> reports/race-macos-setup.md
-            cat reports/race-macos-setup.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Publish race-macos reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/publish-reports
         with:
-          name: race-macos-${{ runner.os }}
-          path: reports/
-          if-no-files-found: warn
+          check: race-macos
+          result: ${{ job.status }}

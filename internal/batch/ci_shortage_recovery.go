@@ -22,9 +22,6 @@ import (
 const (
 	ciShortageRecoveryKey      = "ci_shortage_recovery"
 	ciShortageRecoveryProtocol = "ci-shortage-recovery/v1"
-	ciShortageRecoveryGate     = "ci-shortage-recovery"
-	ciShortageRecoveryReason   = "CI_RUNNER_SHORTAGE"
-	ciRerunRefusedReason       = "CI_RERUN_REFUSED"
 )
 
 var ciShortageRecoverySpec = recoverySpec{
@@ -350,10 +347,6 @@ type managedCIShortageCandidate struct {
 	Inconclusive bool
 }
 
-type managedCIReplacementLookup interface {
-	FindManagedCIReplacement(context.Context, github.ManagedCIExecution) (*github.ManagedCIExecution, error)
-}
-
 func managedCIShortageCandidateFor(
 	failure managedCIFailureObservation,
 	pr *github.PR,
@@ -397,14 +390,6 @@ func shortageRecoveryEligible(verdict lifecycleVerdict, candidate *managedCIShor
 		managedCIWaitIncludesExecution(verdict.Evidence, &candidate.Source))
 }
 
-func (o *lifecycleObserver) shortageRerunner() (github.ManagedCIRerunner, bool) {
-	if o.deps.githubClient == nil {
-		return nil, false
-	}
-	rerunner, ok := o.deps.githubClient.(github.ManagedCIRerunner)
-	return rerunner, ok
-}
-
 // observeShortageRecovery owns one observation of a verified shortage: it
 // opens or continues the window and sends at most one rerun request.
 func (o *lifecycleObserver) observeShortageRecovery(
@@ -416,7 +401,7 @@ func (o *lifecycleObserver) observeShortageRecovery(
 	if ctx.Err() != nil {
 		return lifecycleVerdict{Action: lifecycleAborted}
 	}
-	rerunner, ok := o.shortageRerunner()
+	rerunner, ok := o.deps.github.managedCIReruns.get()
 	if !ok {
 		return decided
 	}
@@ -598,7 +583,7 @@ func (o *lifecycleObserver) revalidateShortageSource(
 		return "pre-mutation-confirmed-code-or-test-failure"
 	}
 	current := managedCIShortageCandidateFor(failure, pr, candidate.Source.HeadSHA)
-	if lookup, ok := o.deps.githubClient.(managedCIReplacementLookup); ok {
+	if lookup, ok := o.deps.github.replacements.get(); ok {
 		replacement, err := lookup.FindManagedCIReplacement(ctx, candidate.Source)
 		if replacement != nil {
 			return "pre-mutation-shortage-changed"
@@ -636,8 +621,8 @@ func (o *lifecycleObserver) ciShortageAwait(decided lifecycleVerdict, state ciSh
 	}
 	state.Window.NextAttempt = next
 	evidence := map[string]any{
-		"gate": ciShortageRecoveryGate, "await_reason": ciShortageRecoveryGate,
-		"reason": ciShortageRecoveryReason, "branch": state.Branch,
+		"gate": string(ciShortageRecoveryGate), "await_reason": string(ciShortageRecoveryGate),
+		"reason": string(ciShortageRecoveryReason), "branch": state.Branch,
 		"pull_request": state.PullRequest, "head_sha": state.HeadSHA,
 		ciShortageRecoveryKey: state.payload(),
 		"next_action":         "wait for the runtime to rerun the failed jobs of the runner-shortage workflow attempt",
@@ -655,8 +640,8 @@ func (o *lifecycleObserver) ciShortageAwait(decided lifecycleVerdict, state ciSh
 
 func (o *lifecycleObserver) ciShortageExhausted(state ciShortageRecoveryState) lifecycleVerdict {
 	evidence := map[string]any{
-		"reason":              ciRecoveryExhaustedReason,
-		"external_gate":       ciShortageRecoveryGate,
+		"reason":              string(ciRecoveryExhaustedReason),
+		"external_gate":       string(ciShortageRecoveryGate),
 		"next_action":         "inspect the GitHub-hosted runner shortage on the current-head workflow, rerun its failed jobs, and continue with `sandman run --continue`",
 		"pull_request":        state.PullRequest,
 		"head_sha":            state.HeadSHA,
@@ -664,15 +649,15 @@ func (o *lifecycleObserver) ciShortageExhausted(state ciShortageRecoveryState) l
 	}
 	return o.applyContinuityDisposition(
 		continuityRow{gate: ciShortageRecoveryGate, reason: ciRecoveryExhaustedReason, cause: causeFailure},
-		lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{"gate": ciShortageRecoveryGate}},
+		lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{"gate": string(ciShortageRecoveryGate)}},
 		lifecycleVerdict{Action: lifecycleFailure, Evidence: evidence},
 	)
 }
 
 func (o *lifecycleObserver) ciShortageRefused(state ciShortageRecoveryState, result github.ManagedCIRerunResult) lifecycleVerdict {
 	evidence := map[string]any{
-		"reason":        ciRerunRefusedReason,
-		"external_gate": ciShortageRecoveryGate,
+		"reason":        string(ciRerunRefusedReason),
+		"external_gate": string(ciShortageRecoveryGate),
 		"workflow_id":   state.Source.WorkflowID,
 		"workflow_run":  state.Source.RunID,
 		"run_attempt":   state.Source.Attempt,
@@ -685,7 +670,7 @@ func (o *lifecycleObserver) ciShortageRefused(state ciShortageRecoveryState, res
 	}
 	return o.applyContinuityDisposition(
 		continuityRow{gate: ciShortageRecoveryGate, reason: ciRerunRefusedReason, cause: causeFailure},
-		lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{"gate": ciShortageRecoveryGate}},
+		lifecycleVerdict{Action: lifecycleAwait, Evidence: map[string]any{"gate": string(ciShortageRecoveryGate)}},
 		lifecycleVerdict{Action: lifecycleFailure, Evidence: evidence},
 	)
 }
@@ -694,8 +679,8 @@ func (o *lifecycleObserver) ciShortageRefused(state ciShortageRecoveryState, res
 // history that could not be safely read or appended.
 func ciShortageUnavailable(table continuityTable, branch string, err error) lifecycleVerdict {
 	evidence := map[string]any{
-		"gate": ciShortageRecoveryGate, "await_reason": ciShortageRecoveryGate, "branch": branch,
-		"reason":            ciRecoveryStateUnavailableReason,
+		"gate": string(ciShortageRecoveryGate), "await_reason": string(ciShortageRecoveryGate), "branch": branch,
+		"reason":            string(ciRecoveryStateUnavailableReason),
 		"observation_error": "runner-shortage recovery history could not be safely read: " + err.Error(),
 	}
 	return continuityDisposition(table,
