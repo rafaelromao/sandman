@@ -2,28 +2,16 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/signal"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 	"unicode"
 
 	"github.com/rafaelromao/sandman/internal/batch"
-	"github.com/rafaelromao/sandman/internal/batchindex"
 	"github.com/rafaelromao/sandman/internal/config"
-	"github.com/rafaelromao/sandman/internal/daemon"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/paths"
-	"github.com/rafaelromao/sandman/internal/prompt"
-	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/rafaelromao/sandman/internal/sandbox"
 	"github.com/rafaelromao/sandman/internal/scaffold"
 	"github.com/spf13/cobra"
@@ -193,786 +181,7 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
   sandman run --prompt "Return only OK."
   sandman run --template ./prompt.md`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig(cmd, deps.ConfigStore)
-			if err != nil {
-				return fmt.Errorf("load config: %w", err)
-			}
-
-			repoRoot := deps.RepoRoot
-			if repoRoot == "" {
-				var err error
-				repoRoot, err = resolveRepoRoot()
-				if err != nil {
-					return fmt.Errorf("resolve repo root: %w", err)
-				}
-			}
-			layout := paths.NewLayout(cfg, repoRoot)
-			sandmanDir := layout.SandmanDir
-			// Every launch reads the phrase file again; failing here reports
-			// an invalid file before any Run starts.
-			if _, err := batch.QuotaVocabularyLoader(layout)(); err != nil {
-				return err
-			}
-
-			overrideFlag, _ := cmd.Flags().GetBool("override")
-			continueFlag, _ := cmd.Flags().GetBool("continue")
-			reuseSessionFlag, _ := cmd.Flags().GetBool("reuse-session")
-			compactFlag, _ := cmd.Flags().GetBool("compact")
-			runIDFlag := cmd.Flags().Lookup("run-id")
-			runID, _ := cmd.Flags().GetString("run-id")
-			if runIDFlag.Changed {
-				if err := runid.IsValidUserRunID(runID); err != nil {
-					return MarkUsage(fmt.Errorf("--run-id %v", err))
-				}
-			}
-			if overrideFlag && continueFlag {
-				return MarkUsage(fmt.Errorf("--override cannot be combined with --continue"))
-			}
-			if reuseSessionFlag && !continueFlag {
-				return MarkUsage(fmt.Errorf("--reuse-session requires --continue"))
-			}
-			if compactFlag && !continueFlag {
-				return MarkUsage(fmt.Errorf("--compact requires --continue"))
-			}
-			if compactFlag && runIDFlag.Changed {
-				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations (--run-id)"))
-			}
-			var eventLogSnapshot []events.Event
-			var readyContinuations []batch.ReadyContinuation
-			if runID == "" && !overrideFlag && deps.EventLog != nil {
-				eventLogSnapshot, err = deps.EventLog.Read()
-				if err != nil {
-					return fmt.Errorf("read event log for ready continuations: %w", err)
-				}
-				readyContinuations = batch.FindReadyContinuations(eventLogSnapshot, layout)
-			}
-			if err := requireReviewDaemon(cfg.EffectiveReviewCommand(), sandmanDir); err != nil {
-				return err
-			}
-			liveGitHubClient := deps.GitHubClient
-			githubClient := newCachedGitHubClient(liveGitHubClient)
-
-			promptFlag, _ := cmd.Flags().GetString("prompt")
-			templateFlag, _ := cmd.Flags().GetString("template")
-			branchFlag, _ := cmd.Flags().GetString("branch")
-			modelFlag, _ := cmd.Flags().GetString("model")
-			variantFlag, _ := cmd.Flags().GetString("variant")
-			variantSet := cmd.Flags().Lookup("variant").Changed
-			variant := strings.TrimSpace(variantFlag)
-			if !variantSet {
-				variant = strings.TrimSpace(cfg.Variant)
-			}
-			agentFlag, _ := cmd.Flags().GetString("agent")
-			agentFlag = canonicalAgentFlag(cmd, agentFlag)
-			promptArgsRaw, _ := cmd.Flags().GetStringArray("prompt-arg")
-			promptArgs := make(map[string]string)
-			for _, arg := range promptArgsRaw {
-				parts := strings.SplitN(arg, "=", 2)
-				if len(parts) != 2 {
-					return MarkUsage(fmt.Errorf("invalid --prompt-arg format %q: expected KEY=VALUE", arg))
-				}
-				promptArgs[parts[0]] = parts[1]
-			}
-
-			reviewCommand := cfg.EffectiveReviewCommand()
-
-			selectedPrompt := ""
-			overridePrompt := false
-			switch {
-			case strings.TrimSpace(promptFlag) != "":
-				selectedPrompt = promptFlag
-				overridePrompt = true
-			case strings.TrimSpace(templateFlag) != "":
-				content, err := os.ReadFile(templateFlag)
-				if err != nil {
-					return fmt.Errorf("read template file: %w", err)
-				}
-				selectedPrompt = string(content)
-				overridePrompt = true
-			}
-			promptNeedsIssueSelection := overridePrompt && promptRequiresIssueSelection(prompt.ApplySubstitutions(selectedPrompt, prompt.RenderConfig{ReviewCommand: reviewCommand, PromptArgs: promptArgs}))
-
-			label, _ := cmd.Flags().GetString("label")
-			query, _ := cmd.Flags().GetString("query")
-
-			includeDependencies, _ := cmd.Flags().GetBool("include-dependencies")
-			issueSelectionProvided := len(args) > 0 || label != "" || query != ""
-			if compactFlag && overridePrompt && !issueSelectionProvided && !promptNeedsIssueSelection {
-				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations"))
-			}
-			if overridePrompt && !issueSelectionProvided {
-				readyContinuations = nil
-			}
-			readySet := make(map[int]struct{}, len(readyContinuations))
-			for _, continuation := range readyContinuations {
-				readySet[continuation.IssueNumber] = struct{}{}
-			}
-
-			if runID != "" && issueSelectionProvided {
-				return MarkUsage(fmt.Errorf("--run-id cannot be combined with issue selection, --label, or --query"))
-			}
-
-			agentName := strings.TrimSpace(agentFlag)
-			if agentName == "" {
-				agentName = strings.TrimSpace(cfg.DefaultAgent)
-			}
-			if agentName == "" {
-				agentName = strings.TrimSpace(cfg.Agent)
-			}
-			agentCfg, err := cfg.ResolveAgentProvider(agentName)
-			if err != nil {
-				return err
-			}
-			sandboxFlag, _ := cmd.Flags().GetString("sandbox")
-			installed := scaffold.InstalledAgentsFor(repoRoot, effectiveSandboxMode(sandboxFlag, cfg))
-			if err := validateRunAgentModel(cfg, agentName, agentFlag, modelFlag, agentCfg, installed); err != nil {
-				return err
-			}
-
-			baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
-			// One admission answers, for selection, Batch preparation and launch
-			// alike, how each candidate would run, which Base it executes on, and
-			// whether it is already satisfied there. The Implemented lookup goes to
-			// the live client: the cached one wraps it without exposing the lookup.
-			admission := newRunAdmission(liveGitHubClient, cmd.ErrOrStderr(), baseBranchFlag, cfg.Git.BaseBranch, continueFlag, eventLogSnapshot, readyContinuations, repoRoot, cfg.WorktreeDir)
-
-			var issues []int
-			resultStates := make(map[int]string)
-			// Explicit --continue issues whose preserved Run already merged: the
-			// lifecycle verifies that merge even after GitHub closed the issue.
-			var mergedContinuations []int
-			if overridePrompt && !issueSelectionProvided {
-				if promptNeedsIssueSelection {
-					return MarkUsage(fmt.Errorf("prompt requires issue selection but no issue selection was provided"))
-				}
-			} else {
-				if len(args) > 0 {
-					selection, orderedIssues, _, hasUnboundedEnd, err := parseIssueSelection(args)
-					if err != nil {
-						return MarkUsage(err)
-					}
-
-					if label == "" && query == "" {
-						numbersForFilter := orderedIssues
-						if hasUnboundedEnd {
-							numbersForFilter = explicitIssueNumbers(selection)
-						}
-						var selectedReady []int
-						for _, n := range numbersForFilter {
-							if _, ok := readySet[n]; ok {
-								selectedReady = append(selectedReady, n)
-							}
-						}
-						numbersForFilter = withoutReadyIssues(numbersForFilter, readySet)
-						if continueFlag {
-							mergedContinuations, numbersForFilter, err = admission.splitMerged(cmd.Context(), numbersForFilter)
-							if err != nil {
-								return err
-							}
-						}
-						// A fully satisfied remainder is not an error while an unbounded
-						// range, a merged continuation or a selected ready continuation
-						// still carries the selection.
-						carried := hasUnboundedEnd || len(mergedContinuations) > 0 || len(selectedReady) > 0
-						open, err := admission.filterClosed(cmd.Context(), numbersForFilter, githubClient.SearchIssues, liveGitHubClient.FetchIssue)
-						if err != nil && !(carried && errors.Is(err, errAllExplicitClosed)) {
-							return err
-						}
-						var extension []int
-						if hasUnboundedEnd {
-							searchResults, err := searchIssues(cmd.Context(), githubClient, "is:open")
-							if err != nil {
-								return err
-							}
-							if len(searchResults) >= 1000 {
-								return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
-							}
-							// The explicit numbers were judged above, and the merged
-							// continuations are ready ones: neither joins twice.
-							seen := make(map[int]struct{}, len(numbersForFilter)+len(mergedContinuations)+len(selectedReady))
-							for _, number := range slices.Concat(numbersForFilter, mergedContinuations, selectedReady) {
-								seen[number] = struct{}{}
-							}
-							for _, issue := range searchResults {
-								if !selection.matches(issue.Number) {
-									continue
-								}
-								if _, ok := seen[issue.Number]; ok {
-									continue
-								}
-								seen[issue.Number] = struct{}{}
-								extension = append(extension, issue.Number)
-							}
-						}
-						// The request Base is decided from the candidates closure left,
-						// before any is judged against it.
-						admission.pin(slices.Concat(open, mergedContinuations, selectedReady, extension))
-						kept, skipped, err := admission.admit(cmd.Context(), slices.Concat(open, extension))
-						if err != nil {
-							return err
-						}
-						if len(kept) == 0 && skipped > 0 && !carried {
-							return errAllExplicitClosed
-						}
-						explicit := make(map[int]struct{}, len(open))
-						for _, number := range open {
-							explicit[number] = struct{}{}
-						}
-						var keptExtension []int
-						for _, number := range kept {
-							if _, ok := explicit[number]; ok {
-								issues = append(issues, number)
-							} else {
-								keptExtension = append(keptExtension, number)
-							}
-						}
-						issues = append(issues, selectedReady...)
-						issues = append(issues, keptExtension...)
-					} else if querySupportsLocalFiltering(query) {
-						resolved, err := resolveIssuesLocally(cmd.Context(), githubClient, orderedIssues, label, query)
-						if err != nil {
-							return err
-						}
-						issues = append(issues, resolved...)
-						if hasUnboundedEnd {
-							searchResults, err := searchIssues(cmd.Context(), githubClient, buildIssueQuery(label, query))
-							if err != nil {
-								return err
-							}
-							if len(searchResults) >= 1000 {
-								return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
-							}
-							recordIssueStates(resultStates, searchResults)
-							for _, issue := range searchResults {
-								if !selection.matches(issue.Number) || !issueMatchesFilters(&issue, label, query) {
-									continue
-								}
-								if !containsIssue(issues, issue.Number) {
-									issues = append(issues, issue.Number)
-								}
-							}
-						}
-					} else {
-						searchQuery := buildIssueQuery(label, query)
-						if label == "" && query == "" {
-							searchQuery = "is:open"
-						}
-						searchResults, err := searchIssues(cmd.Context(), githubClient, searchQuery)
-						if err != nil {
-							return err
-						}
-						if len(searchResults) >= 1000 {
-							return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
-						}
-						recordIssueStates(resultStates, searchResults)
-						issues = filterIssuesBySelection(searchResults, selection, orderedIssues, hasUnboundedEnd)
-					}
-				} else if label != "" || query != "" {
-					searchQuery := buildIssueQuery(label, query)
-					searchResults, err := searchIssues(cmd.Context(), githubClient, searchQuery)
-					if err != nil {
-						return err
-					}
-					recordIssueStates(resultStates, searchResults)
-					issues = extractIssueNumbers(searchResults)
-				} else {
-					if !(runID != "" && continueFlag) {
-						if runID != "" {
-							return MarkUsage(fmt.Errorf("--run-id requires --prompt or --template for prompt-only mode"))
-						}
-						if deps.IsTTY != nil && deps.IsTTY() {
-							issues, err = pickIssues(cmd.Context(), githubClient, admission, deps.IssuePicker)
-							if err != nil {
-								return err
-							}
-						} else if len(readyContinuations) == 0 {
-							return MarkUsage(fmt.Errorf("no issues provided"))
-						}
-					}
-				}
-			}
-
-			// A continued row whose own pull request already merged goes to the
-			// Run lifecycle as a ready row, whichever selection reached it.
-			if continueFlag {
-				var merged []int
-				merged, issues, err = admission.splitMerged(cmd.Context(), issues)
-				if err != nil {
-					return err
-				}
-				for _, n := range merged {
-					if !containsIssue(mergedContinuations, n) {
-						mergedContinuations = append(mergedContinuations, n)
-					}
-				}
-			}
-
-			// Closed results of an explicit state query remain selectable, but
-			// quoted query text can contain a misleading is:closed token.
-			if label != "" || query != "" {
-				var eligible, judged []int
-				for _, n := range issues {
-					if _, ready := readySet[n]; ready {
-						eligible = append(eligible, n)
-						continue
-					}
-					state, ok := resultStates[n]
-					if queryAsksForClosed(query) && (!ok || strings.TrimSpace(state) == "") {
-						issue, fetchErr := githubClient.FetchIssue(cmd.Context(), n)
-						if fetchErr != nil {
-							return fmt.Errorf("fetch issue #%d: %w", n, fetchErr)
-						}
-						if issue == nil || strings.TrimSpace(issue.State) == "" {
-							return fmt.Errorf("fetch issue #%d: missing issue state", n)
-						}
-						state = issue.State
-					}
-					if strings.EqualFold(strings.TrimSpace(state), "closed") {
-						if queryAsksForClosed(query) {
-							eligible = append(eligible, n)
-						}
-						continue
-					}
-					eligible = append(eligible, n)
-					judged = append(judged, n)
-				}
-				admission.pin(slices.Concat(eligible, mergedContinuations))
-				kept, _, err := admission.admit(cmd.Context(), judged)
-				if err != nil {
-					return err
-				}
-				admitted := make(map[int]struct{}, len(kept))
-				for _, n := range kept {
-					admitted[n] = struct{}{}
-				}
-				issues = issues[:0]
-				for _, n := range eligible {
-					_, ok := admitted[n]
-					if ok || !containsIssue(judged, n) {
-						issues = append(issues, n)
-					}
-				}
-			}
-			// Selection without its own candidates (prompt-only, --run-id) still
-			// settles the request Base before preparation reads it.
-			admission.pin(slices.Concat(issues, mergedContinuations))
-
-			// A selection that found nothing still resumes ready continuations;
-			// the final batch is checked once it is resolved.
-			if compactFlag && overridePrompt && len(issues) == 0 && len(mergedContinuations) == 0 && !(runID == "" && issueSelectionProvided && len(readyContinuations) > 0) {
-				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations"))
-			}
-			if len(issues) == 0 && (issueSelectionProvided || !overridePrompt || promptNeedsIssueSelection) && !(continueFlag && runID != "") && len(readyContinuations) == 0 && len(mergedContinuations) == 0 {
-				return MarkUsage(fmt.Errorf("no issues selected"))
-			}
-
-			var readyIssues []int
-			if runID == "" && (!overridePrompt || issueSelectionProvided) {
-				for _, continuation := range readyContinuations {
-					readyIssues = append(readyIssues, continuation.IssueNumber)
-				}
-			}
-			readyIssues = append(readyIssues, mergedContinuations...)
-			selectedBeforeReady := slices.Clone(issues)
-
-			resolvedBatch, err := batch.NewPreparer(githubClient, liveGitHubClient, cmd.ErrOrStderr()).Prepare(cmd.Context(), batch.Preparation{
-				Issues: issues, ReadyIssues: readyIssues, IncludeDependencies: includeDependencies,
-				Evidence: admission.evidence, Candidates: admission, ExcludedIssues: admission.excluded,
-			})
-			if err != nil {
-				return err
-			}
-			if issueSelectionProvided && len(resolvedBatch.Issues) == 0 {
-				return MarkUsage(fmt.Errorf("no issues selected"))
-			}
-
-			parallelFlag := cmd.Flags().Lookup("parallel")
-			parallelSet := parallelFlag != nil && parallelFlag.Changed
-			parallel, _ := cmd.Flags().GetInt("parallel")
-			if !parallelSet && cfg != nil {
-				parallel = cfg.DefaultParallel
-			}
-			if parallelSet && parallel < 0 {
-				return MarkUsage(fmt.Errorf("parallel must be 0 or greater"))
-			}
-
-			startDelayFlag := cmd.Flags().Lookup("start-delay")
-			startDelaySet := startDelayFlag != nil && startDelayFlag.Changed
-			startDelay, _ := cmd.Flags().GetInt("start-delay")
-			if startDelaySet && startDelay < 0 {
-				return MarkUsage(fmt.Errorf("start_delay must be 0 or greater"))
-			}
-
-			runIdleTimeoutFlag := cmd.Flags().Lookup("run-idle-timeout")
-			runIdleTimeoutSet := runIdleTimeoutFlag != nil && runIdleTimeoutFlag.Changed
-			runIdleTimeout, _ := cmd.Flags().GetInt("run-idle-timeout")
-			if runIdleTimeoutSet && runIdleTimeout < 0 {
-				return MarkUsage(fmt.Errorf("run_idle_timeout must be 0 or greater"))
-			}
-
-			reviewTimeoutFlag := cmd.Flags().Lookup("review-timeout")
-			reviewTimeoutSet := reviewTimeoutFlag != nil && reviewTimeoutFlag.Changed
-			reviewTimeout, _ := cmd.Flags().GetInt("review-timeout")
-			if reviewTimeoutSet {
-				if err := config.ValidateReviewTimeout(reviewTimeout); err != nil {
-					return MarkUsage(err)
-				}
-			}
-
-			sandboxMode, _ := cmd.Flags().GetString("sandbox")
-			containerCapacityFlag := cmd.Flags().Lookup("container-capacity")
-			containerCapacitySet := containerCapacityFlag != nil && containerCapacityFlag.Changed
-			containerCapacity, _ := cmd.Flags().GetInt("container-capacity")
-			maxContainersFlag := cmd.Flags().Lookup("max-containers")
-			maxContainersSet := maxContainersFlag != nil && maxContainersFlag.Changed
-			maxContainers, _ := cmd.Flags().GetInt("max-containers")
-			if containerCapacitySet && containerCapacity < 0 {
-				return MarkUsage(fmt.Errorf("container_capacity must be 0 or greater"))
-			}
-			if maxContainersSet && maxContainers < 0 {
-				return MarkUsage(fmt.Errorf("max_containers must be 0 or greater"))
-			}
-
-			retriesFlag := cmd.Flags().Lookup("retries")
-			retriesSet := retriesFlag != nil && retriesFlag.Changed
-			retries, _ := cmd.Flags().GetInt("retries")
-			if retriesSet && retries < 0 {
-				return MarkUsage(fmt.Errorf("retries must be 0 or greater"))
-			}
-			if !retriesSet {
-				retries = -1
-			}
-
-			dangerouslySkipPermFlag := cmd.Flags().Lookup("dangerously-skip-permissions")
-			dangerouslySkipPermSet := dangerouslySkipPermFlag != nil && dangerouslySkipPermFlag.Changed
-			var dangerouslySkipPerm *bool
-			if dangerouslySkipPermSet {
-				val, _ := cmd.Flags().GetBool("dangerously-skip-permissions")
-				dangerouslySkipPerm = &val
-			}
-
-			reconcileStrandedFlag := cmd.Flags().Lookup("reconcile-stranded")
-			noReconcileStrandedFlag := cmd.Flags().Lookup("no-reconcile-stranded")
-			reconcileStrandedSet := reconcileStrandedFlag != nil && reconcileStrandedFlag.Changed
-			noReconcileStrandedSet := noReconcileStrandedFlag != nil && noReconcileStrandedFlag.Changed
-			var reconcileStranded *bool
-			if reconcileStrandedSet {
-				val, _ := cmd.Flags().GetBool("reconcile-stranded")
-				reconcileStranded = &val
-			} else if noReconcileStrandedSet {
-				val, _ := cmd.Flags().GetBool("no-reconcile-stranded")
-				val = !val
-				reconcileStranded = &val
-			}
-			verbose, _ := cmd.Flags().GetBool("verbose")
-			var phaseWriter io.Writer
-			if verbose {
-				phaseWriter = cmd.ErrOrStderr()
-			}
-			modes := make(map[int]batch.IssueMode)
-			previousRunIDs := make(map[int]string)
-			previousRunBatchIDs := make(map[int]string)
-			reuseSessions := make(map[int]bool)
-			branches := make(map[int]string)
-			baseBranches := make(map[int]string)
-			taskPrompts := make(map[int]string)
-			continueIssues := make([]int, 0, len(resolvedBatch.Issues))
-			continuationTimeout := cfg.EffectiveReviewTimeout()
-			if reviewTimeoutSet {
-				continuationTimeout = reviewTimeout
-			}
-			composeContinuation := func(content string) string {
-				return prompt.ContinuationTaskPromptWithReviewSettings(content, reviewCommand, true, continuationTimeout)
-			}
-			// Rows --continue promotes to --override with an earlier Run: they
-			// execute on the request Base, like every row without a Base of its own.
-			var promotedWithRun []int
-			if continueFlag {
-				for _, num := range resolvedBatch.Issues {
-					route, err := admission.routeContinuation(num)
-					if err != nil {
-						return err
-					}
-					if !route.continued {
-						modes[num] = batch.ModeOverride
-						fmt.Fprintf(cmd.ErrOrStderr(), "[--continue] promoting #%d to --override (%s)\n", num, route.promotion)
-						if route.priorRun {
-							branches[num] = route.branch
-							promotedWithRun = append(promotedWithRun, num)
-						}
-						continue
-					}
-					branches[num] = route.branch
-					baseBranches[num] = route.savedBase
-					continueIssues = append(continueIssues, num)
-					taskPath := paths.WorktreeTaskPath(route.worktreePath)
-					content, err := readTaskPrompt(cmd, taskPath)
-					if err != nil {
-						return fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)
-					}
-					modes[num] = batch.ModeContinue
-					previousRunIDs[num] = route.lastRun.RunID
-					previousRunBatchIDs[num] = previousRunBatchID(route.lastRun)
-					reuseSessions[num] = reuseSessionFlag
-					taskPrompts[num] = composeContinuation(content)
-				}
-			}
-			var continuationReq batch.Request
-			var hasContinuationReq bool
-			if continueFlag && (len(continueIssues) > 0 || runID != "") {
-				continuationReq, err = buildContinuationRequest(cmd.Context(), cmd, deps, cfg, continueIssues, runID)
-				if err != nil {
-					return err
-				}
-				hasContinuationReq = true
-			}
-			if overrideFlag {
-				modes = make(map[int]batch.IssueMode, len(resolvedBatch.Issues))
-				for _, num := range resolvedBatch.Issues {
-					modes[num] = batch.ModeOverride
-				}
-			}
-
-			req := batch.Request{
-				Issues:                     resolvedBatch.Issues,
-				IssueTitles:                resolvedBatch.IssueTitles,
-				Dependencies:               resolvedBatch.Deps,
-				Blocked:                    resolvedBatch.ExternalBlockers(),
-				Agent:                      agentName,
-				Model:                      resolveModel(modelFlag, cfg, agentCfg),
-				Variant:                    variant,
-				VariantSet:                 variantSet,
-				Mode:                       modes,
-				PreviousRunIDs:             previousRunIDs,
-				PreviousRunBatchIDs:        previousRunBatchIDs,
-				ReuseSession:               reuseSessions,
-				Branches:                   branches,
-				BaseBranches:               baseBranches,
-				TaskPrompts:                taskPrompts,
-				Retries:                    retries,
-				Parallel:                   parallel,
-				StartDelay:                 time.Duration(startDelay) * time.Second,
-				StartDelaySet:              startDelaySet,
-				RunIdleTimeout:             runIdleTimeout,
-				RunIdleTimeoutSet:          runIdleTimeoutSet,
-				ReviewTimeout:              reviewTimeout,
-				ReviewTimeoutSet:           reviewTimeoutSet,
-				Sandbox:                    sandboxMode,
-				RequireDockerfile:          true,
-				ContainerCapacity:          containerCapacity,
-				ContainerCapacitySet:       containerCapacitySet,
-				MaxContainers:              maxContainers,
-				MaxContainersSet:           maxContainersSet,
-				DangerouslySkipPermissions: dangerouslySkipPerm,
-				StrandedReconcile:          reconcileStranded,
-				PhaseWriter:                phaseWriter,
-				PromptConfig: prompt.RenderConfig{
-					Branch:           strings.TrimSpace(branchFlag),
-					PromptFlag:       promptFlag,
-					TemplateFlag:     templateFlag,
-					ReviewCommand:    reviewCommand,
-					ReviewCommandSet: true,
-					PromptArgs:       promptArgs,
-				},
-			}
-			if hasContinuationReq {
-				// A prompt-only continuation keeps the Base its Run was cut
-				// from. Continued rows keep theirs through BaseBranches; the
-				// request Base serves the other rows.
-				if runID != "" && len(resolvedBatch.Issues) == 0 {
-					req = continuationReq
-				}
-				for k, v := range continuationReq.PreviousRunIDs {
-					req.PreviousRunIDs[k] = v
-				}
-				for k, v := range continuationReq.PreviousRunBatchIDs {
-					req.PreviousRunBatchIDs[k] = v
-				}
-				for k, v := range continuationReq.ReuseSession {
-					req.ReuseSession[k] = v
-				}
-				for k, v := range continuationReq.Branches {
-					req.Branches[k] = v
-				}
-				for k, v := range continuationReq.BaseBranches {
-					req.BaseBranches[k] = v
-				}
-				for k, v := range continuationReq.TaskPrompts {
-					req.TaskPrompts[k] = v
-				}
-				if continuationReq.PromptConfig.TaskPrompt != "" {
-					req.PromptConfig.TaskPrompt = continuationReq.PromptConfig.TaskPrompt
-				}
-				if continuationReq.PromptConfig.PromptFlag != "" {
-					req.PromptConfig.PromptFlag = continuationReq.PromptConfig.PromptFlag
-				}
-			}
-			if runID == "" && (!overridePrompt || issueSelectionProvided) && len(readyContinuations) > 0 {
-				continuationTimeout := cfg.EffectiveReviewTimeout()
-				if reviewTimeoutSet {
-					continuationTimeout = reviewTimeout
-				}
-				if err := batch.ApplyReadyContinuations(&req, readyContinuations, layout, continuationTimeout); err != nil {
-					return err
-				}
-			}
-			// The request Base selection pinned is the one every row without a
-			// Base of its own was admitted for, so execution uses it unchanged.
-			if strings.TrimSpace(req.BaseBranch) == "" {
-				if req.BaseBranch, err = admission.requestBase(cmd.Context()); err != nil {
-					return err
-				}
-			}
-			for _, num := range promotedWithRun {
-				req.BaseBranches[num] = req.BaseBranch
-			}
-			// Specification expansion and closed-issue filtering can leave no
-			// issue, which the batch runner would launch as prompt-only.
-			if compactFlag && len(req.Issues) == 0 &&
-				(req.PromptConfig.PromptFlag != "" || req.PromptConfig.TemplateFlag != "" || req.PromptConfig.TaskPrompt != "") {
-				return MarkUsage(fmt.Errorf("--compact applies to issue Runs, not prompt-only continuations"))
-			}
-			req.PhaseWriter = phaseWriter
-			ctx, cancel := context.WithCancel(cmd.Context())
-			defer cancel()
-
-			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-			go func() {
-				select {
-				case <-sigCh:
-					cancel()
-				case <-ctx.Done():
-				}
-			}()
-
-			staleRemoved, err := daemon.CleanupStaleRunSnapshots(sandmanDir, deps.EventLog)
-			if err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: cleanup stale run snapshots: %v\n", err)
-			}
-			if staleRemoved > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Cleaned %d stale run-owned config snapshots from previous runs\n", staleRemoved)
-			}
-
-			sessionRunID := runID
-			if len(req.Issues) > 0 {
-				ts, shortid, err := runid.NewBatch()
-				if err != nil {
-					return fmt.Errorf("generate batch id: %w", err)
-				}
-				req.RunTS = ts
-				req.RunShortID = shortid
-				firstIssueNum := req.Issues[0]
-				// sessionRunID is the public BatchId (== batch folder basename):
-				// single issue omits +N; multi uses +<additionalCount> (issue #1917).
-				// For single-issue this equals the per-row RunID for the first
-				// issue; for multi-issue it carries the +<n-1> suffix.
-				sessionRunID = batch.BatchIDForIssue(firstIssueNum, len(req.Issues), ts, shortid)
-			} else if overridePrompt {
-				ts, shortid, err := runid.NewBatch()
-				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: failed to generate unique batch ID: %v; falling back to timestamp-based name\n", err)
-				} else {
-					req.RunID = runID
-					req.BatchTS = ts
-					req.BatchShortID = shortid
-					// Prompt-only batches: per issue #1920 (#1916),
-					// the public BatchId, the batch folder basename, and the
-					// per-row RunID all carry the same `prompt` segment so the
-					// on-disk folder name, batch.json.batchId, run.json.BatchID,
-					// event payload batch_id, and the batches index entry id
-					// agree. runid.NewBatchID(KindPromptOnly, …) hard-codes the
-					// `prompt` literal internally — passing the user-supplied
-					// runID as firstSubject (or "" for the no-userid case) is
-					// sufficient to mint the canonical public BatchId.
-					sessionRunID = runid.NewBatchID(runid.KindPromptOnly, 1, runID, ts, shortid)
-				}
-			}
-
-			// Boot the run session: MkdirAll → WriteManifest →
-			// ControlSocket.Start → CommandServer.Start, in that fixed
-			// order. The daemon.RunSession helper collapses the four
-			// steps into a single call so the ordering is structural
-			// (issue #1024). A run.started event is only emitted after
-			// Prepare returns nil, so the orchestrator can never see a
-			// half-bootstrapped run. Close is deferred first so it runs
-			// last: the listener stops before the run dir is removed.
-			rs := daemon.NewRunSession(sandmanDir, sessionRunID)
-			// The comma-ok form matters: a typed-nil interface
-			// (`var c IssueCommander = (*concrete)(nil)`) is
-			// non-nil but unusable. The `--continue` flag
-			// already suppresses the cmd.sock server; per-run
-			// CommandServer creation is handled by the orchestrator.
-			//
-			// Per issue #1917 and #1920 (#1916):
-			// manifest.BatchId holds the PUBLIC BatchId (== batch folder
-			// basename), so the on-disk batch.json.batchId agrees with
-			// run.json.BatchID, the event payload batch_id, and the
-			// portal Batch label. For prompt-only batches the public
-			// BatchId carries the `prompt` segment so it can never be
-			// confused with an issue batch. The per-row RunID is no
-			// longer stamped into batch.json; it lives in run.json.RunID
-			// and the per-run folder name.
-			batchIDForManifest := sessionRunID
-			manifestRunKind := string(batchindex.KindIssue)
-			if len(req.Issues) == 0 {
-				manifestRunKind = string(batchindex.KindPromptOnly)
-			}
-			manifest := daemon.BatchManifest{Issues: append([]int(nil), req.Issues...), CreatedAt: time.Now(), BatchId: batchIDForManifest, RunKind: manifestRunKind, RunTS: req.RunTS, RunShortID: req.RunShortID}
-			if err := rs.Prepare(manifest); err != nil {
-				_ = rs.Close()
-				// A daemon without a control socket is invisible
-				// to the portal and cannot be aborted by the user,
-				// so it must not run (issue #1024 acceptance
-				// criterion: "logs a fatal error and aborts before
-				// emitting any event"). Surface the failure
-				// loudly on stderr so operators see it in their
-				// CI logs and shell history.
-				fmt.Fprintf(cmd.ErrOrStderr(), "fatal: cannot bootstrap run session: %v\n", err)
-				return err
-			}
-			defer rs.Close()
-
-			//lint:ignore SA1019 RunDir remains the compatibility accessor for this caller.
-			relRunDir, err := filepath.Rel(repoRoot, rs.RunDir())
-			if err != nil {
-				return fmt.Errorf("rel run dir: %w", err)
-			}
-			absRepoRoot, err := filepath.Abs(repoRoot)
-			if err != nil {
-				return fmt.Errorf("resolve repo root: %w", err)
-			}
-			req.OutputWriter = rs.Broadcaster()
-			req.RunDir = relRunDir
-			req.RepoRoot = absRepoRoot
-
-			warnOpencodeVersionMismatch(cmd, agentName, sandboxMode, repoRoot, cfg)
-
-			if compactFlag {
-				// The first launch of each row compacts its Task, after the
-				// batch has admitted it, so a refused start changes no Task.
-				// Only continued issues the operator selected; never rows
-				// added as ready continuations or dependencies.
-				req.CompactTasks = requestTaskCompaction(cmd, selectedIssues(continueIssues, selectedBeforeReady, resolvedBatch.ParentChildren))
-			}
-
-			result, err := deps.BatchRunner.RunBatch(ctx, req)
-			if result != nil {
-				printSummary(cmd, result)
-				for _, run := range result.Runs {
-					if strings.TrimSpace(run.WorktreePath) != "" {
-						fmt.Fprintf(cmd.OutOrStdout(), "worktree: %s\n", run.WorktreePath)
-					}
-				}
-			}
-			if err != nil {
-				if errors.Is(err, batch.ErrAborted) {
-					return &ExitCodedError{Code: 130, Msg: "batch aborted by operator", Err: err}
-				}
-				return fmt.Errorf("run batch: %w", err)
-			}
-
-			return nil
+			return executeRun(cmd, args, deps)
 		},
 	}
 	cmd.Flags().Int("parallel", 0, "Limit parallel execution")
@@ -1007,6 +216,78 @@ func NewRunCmd(deps Dependencies) *cobra.Command {
 	cmd.Flags().BoolP("verbose", "v", false, "Print diagnostic phase timing to stderr")
 
 	return cmd
+}
+
+func executeRun(cmd *cobra.Command, args []string, deps Dependencies) error {
+	cfg, err := loadConfig(cmd, deps.ConfigStore)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	repoRoot := deps.RepoRoot
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = resolveRepoRoot()
+		if err != nil {
+			return fmt.Errorf("resolve repo root: %w", err)
+		}
+	}
+	layout := paths.NewLayout(cfg, repoRoot)
+	sandmanDir := layout.SandmanDir
+	// Every launch reads the phrase file again; failing here reports
+	// an invalid file before any Run starts.
+	if _, err := batch.QuotaVocabularyLoader(layout)(); err != nil {
+		return err
+	}
+
+	r := &runInvocation{cmd: cmd, deps: deps, cfg: cfg, repoRoot: repoRoot, layout: layout}
+	if err := r.readRunMode(); err != nil {
+		return err
+	}
+	var eventLogSnapshot []events.Event
+
+	if r.runID == "" && !r.overrideFlag && deps.EventLog != nil {
+		eventLogSnapshot, err = deps.EventLog.Read()
+		if err != nil {
+			return fmt.Errorf("read event log for ready continuations: %w", err)
+		}
+		r.readyContinuations = batch.FindReadyContinuations(eventLogSnapshot, layout)
+	}
+	if err := requireReviewDaemon(cfg.EffectiveReviewCommand(), sandmanDir); err != nil {
+		return err
+	}
+	liveGitHubClient := deps.GitHubClient
+	r.githubClient = newCachedGitHubClient(liveGitHubClient)
+	if err := r.readRunInputs(args); err != nil {
+		return err
+	}
+	baseBranchFlag, _ := cmd.Flags().GetString("base-branch")
+	// One admission answers, for selection, Batch preparation and launch
+	// alike, how each candidate would run, which Base it executes on, and
+	// whether it is already satisfied there. The Implemented lookup goes to
+	// the live client: the cached one wraps it without exposing the lookup.
+	r.admission = newRunAdmission(liveGitHubClient, cmd.ErrOrStderr(), baseBranchFlag, cfg.Git.BaseBranch, r.continueFlag, eventLogSnapshot, r.readyContinuations, repoRoot, cfg.WorktreeDir)
+
+	selection := &runCandidates{resultStates: make(map[int]string), readySet: make(map[int]struct{}, len(r.readyContinuations))}
+	for _, continuation := range r.readyContinuations {
+		selection.readySet[continuation.IssueNumber] = struct{}{}
+	}
+	if err := r.selectIssues(args, selection); err != nil {
+		return err
+	}
+	prepared, err := r.prepareBatch(selection)
+	if err != nil {
+		return err
+	}
+	req, err := runRequestOptions(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	r.sandboxMode = req.Sandbox
+	if err := r.configureRequest(prepared, &req); err != nil {
+		return err
+	}
+	return r.launchBatch(prepared, req)
 }
 
 func continuationPromotionReason(state sandbox.ContinuationWorktreeState, actualRef, branch string) string {
