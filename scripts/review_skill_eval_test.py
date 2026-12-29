@@ -8,7 +8,8 @@ import sys
 import tempfile
 import time
 import unittest
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -157,6 +158,10 @@ class CredentialCheckTest(unittest.TestCase):
             for key in ("", "public"):
                 with self.assertRaisesRegex(opencode_auth.CredentialCheckError, "non-anonymous"):
                     opencode_auth.inspect_api_key(key)
+            for key in (" synthetic-key", "synthetic-key\n"):
+                with self.assertRaisesRegex(opencode_auth.CredentialCheckError, "whitespace") as exc:
+                    opencode_auth.inspect_api_key(key)
+                self.assertNotIn("synthetic-key", str(exc.exception))
             self.assertEqual(build.call_count, 1)
 
 
@@ -435,8 +440,12 @@ class HarnessContractTest(unittest.TestCase):
         self.assertTrue(all("providers" not in json.loads(call["config"]) for call in calls))
         self.inspect_key.assert_not_called()
         self.log.unlink()
-        code, _ = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        messages = StringIO()
+        with redirect_stdout(messages):
+            code, _ = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
         self.assertEqual(0, code)
+        self.assertIn("OpenCode Console credential verified: personal_key", messages.getvalue())
+        self.assertNotIn("sentinel-fake-opencode-key", messages.getvalue())
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual({False, True}, {call["grading"] for call in calls})
         self.assertTrue(all(call["opencode_key_present"] for call in calls))

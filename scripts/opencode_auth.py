@@ -24,9 +24,14 @@ class NoRedirect(request.HTTPRedirectHandler):
 
 
 def inspect_api_key(api_key):
-    """Validate the key against Console without consuming model quota."""
+    """Verify Console recognizes an API key, without consuming model quota.
+
+    This does not establish how the inference gateway attributes later requests.
+    """
     if not api_key or api_key == "public":
         raise CredentialCheckError("a non-anonymous API key is required")
+    if api_key != api_key.strip():
+        raise CredentialCheckError("API key has leading or trailing whitespace")
     try:
         req = request.Request(CONSOLE_ME, headers={
             "Authorization": "Bearer " + api_key,

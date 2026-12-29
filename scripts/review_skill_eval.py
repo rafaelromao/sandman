@@ -288,6 +288,7 @@ class Runner:
         env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
         providers = claude_agent_models(self.args.model, self.args.grader_model)
         if self.opencode_api_key:
+            # The authenticated CI smoke uses TEXT_ONLY_CONFIG, with no provider overrides.
             providers["opencode"] = provider_key_binding("OPENCODE_API_KEY")
         if providers:
             config = {**config, "providers": {**config.get("providers", {}), **providers}}
@@ -607,7 +608,11 @@ def main(argv=None):
             kind = inspect_api_key(os.environ["OPENCODE_API_KEY"])
         except CredentialCheckError as exc:
             parser.error(str(exc))
-        print(f"OpenCode Console credential verified: {kind}", flush=True)
+        # Log fixed messages, never a value derived from a credential response.
+        if kind == "service_key":
+            print("OpenCode Console credential verified: service_key", flush=True)
+        else:
+            print("OpenCode Console credential verified: personal_key", flush=True)
     args.output = results_directory(args.output)
     print(f"results: {args.output}", flush=True)
     cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))
