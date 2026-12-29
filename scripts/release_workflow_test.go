@@ -447,14 +447,14 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	if strings.Contains(workflow, "SANDMAN_FULL_REGRESSION") {
 		t.Fatal("regular CI must not set SANDMAN_FULL_REGRESSION; only the full-regression workflow disables CI skips")
 	}
-	// The one credential-free fixture uses the real container startup path.
-	// Keep its selection exact; broad smoke/provider E2Es must remain disabled.
+	// The credential-free fixtures use the real container startup path.
+	// Keep their selection exact; broad smoke/provider E2Es must remain disabled.
 	fakePermissionsStep := `      - name: Container home isolation and build secret
-        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
+        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd ./internal/batch -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient|ContainerReadsOwnerOnlyRunFiles)$'
 
 `
 	if strings.Count(workflow, fakePermissionsStep) != 1 {
-		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation and build secret fixtures")
+		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation, build secret and file mode fixtures")
 	}
 	workflow = strings.Replace(workflow, fakePermissionsStep, "", 1)
 	blindReviewContainerStep := `      - name: Blind-review default container compatibility

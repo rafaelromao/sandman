@@ -78,6 +78,11 @@
       "tier": "integration"
     },
     {
+      "package": "github.com/rafaelromao/sandman/internal/batch",
+      "test": "TestContainerReadsOwnerOnlyRunFiles",
+      "tier": "integration"
+    },
+    {
       "package": "github.com/rafaelromao/sandman/internal/cmd",
       "test": "TestBadge_E2E_HappyPath",
       "tier": "integration"

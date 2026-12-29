@@ -24,9 +24,12 @@ type CleanupRemover interface {
 
 // Dependencies holds the domain adapters injected into CLI commands.
 type Dependencies struct {
-	BatchRunner      batch.Runner
-	ConfigStore      config.Store
-	EventLog         events.EventLog
+	BatchRunner batch.Runner
+	ConfigStore config.Store
+	EventLog    events.EventLog
+	// EventLogForRoot binds the default runtime log when a command resolves
+	// a different repository root from the invocation directory.
+	EventLogForRoot  func(string) events.EventLog
 	GitHubClient     github.Client
 	CommentPoster    review.CommentPoster
 	Renderer         prompt.IssueRenderer

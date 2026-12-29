@@ -1,6 +1,7 @@
 // Package testenv provides shared helpers for parsing the env vars that
 // gate sandman test suites, plus filesystem helpers that keep Unix-socket
-// tests portable across Linux and macOS. It is consumed by smoke tests,
+// tests portable across Linux and macOS and that assert the modes of the
+// files Sandman creates. It is consumed by smoke tests,
 // prflow e2e tests, and the batch orchestrator end-to-end test to decide
 // which providers and scenarios should run, to parameterize the model
 // each agent-driven test targets, and to bind Unix sockets at short

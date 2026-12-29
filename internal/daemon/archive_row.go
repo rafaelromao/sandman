@@ -101,7 +101,7 @@ func ArchiveRow(repoRoot string, batch *batchindex.Batch, runID string, log even
 		return batchindex.RunRecord{}, fmt.Errorf("stat archive target %q: %w", archiveRunDir, statErr)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(archiveRunDir), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(archiveRunDir), 0o700); err != nil {
 		return batchindex.RunRecord{}, fmt.Errorf("create archive parent: %w", err)
 	}
 

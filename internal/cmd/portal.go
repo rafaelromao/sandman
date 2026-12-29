@@ -11,6 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/portal"
 )
 
@@ -46,7 +48,15 @@ func NewPortalCmd(deps Dependencies) *cobra.Command {
 			ctx, stop := signalContext(cmd.Context())
 			defer stop()
 
-			return portal.Serve(ctx, repoRoot, port, host, cmd.OutOrStdout())
+			// The runtime log is rooted at the invocation directory. Portal
+			// can also be launched from a subdirectory (ADR-0019).
+			eventLog := deps.EventLog
+			if deps.EventLogForRoot != nil && deps.RepoRoot != repoRoot {
+				eventLog = deps.EventLogForRoot(repoRoot)
+			} else if eventLog == nil {
+				eventLog = events.NewIncrementalLog(&events.JSONLLogger{Path: paths.NewLayout(nil, repoRoot).EventsLogPath})
+			}
+			return portal.Serve(ctx, repoRoot, port, host, cmd.OutOrStdout(), eventLog)
 		},
 	}
 
