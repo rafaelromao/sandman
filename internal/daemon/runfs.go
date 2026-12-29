@@ -248,7 +248,7 @@ func RunSocketPath(batchDir, runID string) string {
 // It creates the run folder if it does not exist.
 func WriteRunManifest(batchDir, runID string, manifest batchindex.RunManifest) error {
 	runDir := RunFolder(batchDir, runID)
-	if err := os.MkdirAll(runDir, 0755); err != nil {
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return fmt.Errorf("create run dir: %w", err)
 	}
 	return batchindex.WriteManifest(runDir, manifest)
