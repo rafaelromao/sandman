@@ -239,7 +239,7 @@ func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) 
 		"issues: write",
 		"pull-requests: write",
 		"name: Verify release credential",
-		"RELEASE_PLEASE_TOKEN repository secret is required",
+		"RELEASE_PLEASE_TOKEN secret in the release environment is required",
 		"RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}",
 		"token: ${{ secrets.RELEASE_PLEASE_TOKEN }}",
 	} {

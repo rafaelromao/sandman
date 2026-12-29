@@ -1,14 +1,11 @@
 name: Claude Code
 
-# Responds when someone mentions @claude in a PR/issue comment
-# or in a PR review. Only users with write access can trigger it.
+# Responds when someone mentions @claude in a PR/issue comment. Only users with
+# write access can trigger it. Review events are not listed: they run on
+# refs/pull/N/merge, which the agents environment (main only) rejects.
 on:
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
-  pull_request_review:
-    types: [submitted]
 
 # Each job grants only what it needs.
 permissions: {}
@@ -18,18 +15,17 @@ jobs:
     # Only the repo owner, org members and collaborators can trigger Claude.
     # Comment events run with access to secrets even on PRs from forks.
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association))
+      contains(github.event.comment.body, '@claude') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     # Keep comments that skip this job from replacing a pending mention.
     concurrency:
       group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment:
+      name: agents
+      deployment: false
     permissions:
       contents: write
       pull-requests: write

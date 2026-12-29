@@ -48,7 +48,7 @@ this guide.
 
 ### Release automation
 
-The release workflow requires a repository secret named `RELEASE_PLEASE_TOKEN`. Configure it under **Settings > Secrets and variables > Actions**. Use a fine-grained personal access token limited to this repository with write access to **Contents**, **Issues**, and **Pull requests**. The token must belong to a maintainer who owns its rotation; set an expiration date and replace the repository secret before it expires.
+The release workflow requires a secret named `RELEASE_PLEASE_TOKEN` in the `release` environment, which only `main` can use. Configure it under **Settings > Environments > release**. Use a fine-grained personal access token limited to this repository with write access to **Contents**, **Issues**, and **Pull requests**. The token must belong to a maintainer who owns its rotation; set an expiration date and replace the environment secret before it expires.
 
 Release automation uses this token instead of `GITHUB_TOKEN` because pull requests created with `GITHUB_TOKEN` do not start `pull_request` workflows. The maintainer token lets Release Please create or update the release pull request and receive the checks in the [main ruleset](.github/rulesets/main.json). The exhaustive Linux regression and four-platform Native Compatibility workflows run separately on pushes to `release-please--branches--main` and on `workflow_dispatch`. Their results must be reviewed before merging; they are not static ruleset checks. Never print the token or commit it to the repository. A missing `RELEASE_PLEASE_TOKEN` intentionally fails the release workflow rather than falling back to an unverified credential.
 
