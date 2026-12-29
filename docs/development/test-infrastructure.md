@@ -135,7 +135,7 @@ Call `chdirTempRepo(t)` first in any `internal/batch` test that starts a Run. It
 
 `TestMain` in `internal/batch` guards this rule for the whole package:
 
-- Git commands started in the package directory find no repository (`GIT_CEILING_DIRECTORIES`), so a test cannot create a worktree or branch in the real one.
+- Before any test runs, the guard clears the repository-specific variables listed by `git rev-parse --local-env-vars`, including `GIT_DIR` inherited from Git aliases or hooks. It sets `GIT_CEILING_DIRECTORIES` so Git commands started in the package directory cannot discover the source repository.
 - At the end of the package run, the guard compares `internal/batch/.sandman` with its initial snapshot. New entries and files whose size or modification time changed fail the run. The report lists paths. Run suspected tests individually with `-run` to identify the source, then remove the leaked files.
 
 `TestNoLeakToRealBatchesDir` is a narrower check for `internal/cmd`: it only detects new entries in `internal/cmd/.sandman/batches`, and it does not hide the real repository from Git.

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +25,19 @@ func runOutsideRepository(m *testing.M) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "leak guard: %v\n", err)
 		return 1
+	}
+	// The ceiling only limits discovery. Git aliases and hooks can also
+	// export explicit paths into the source repository, even after Chdir.
+	local, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "leak guard: list repository variables: %v\n", err)
+		return 1
+	}
+	for _, key := range strings.Fields(string(local)) {
+		if err := os.Unsetenv(key); err != nil {
+			fmt.Fprintf(os.Stderr, "leak guard: unset %s: %v\n", key, err)
+			return 1
+		}
 	}
 	if err := os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(pkgDir)); err != nil {
 		fmt.Fprintf(os.Stderr, "leak guard: %v\n", err)
@@ -146,7 +161,29 @@ func TestLeakGuard_ReportsOnlyWhatTestsWrote(t *testing.T) {
 }
 
 func TestLeakGuard_HidesTheRepositoryFromGit(t *testing.T) {
+	for _, key := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		if _, ok := os.LookupEnv(key); ok {
+			t.Errorf("inherited %s", key)
+		}
+	}
 	if root, err := gitTopLevel("."); err == nil {
 		t.Fatalf("git in the package directory found the repository %s", root)
+	}
+}
+
+// A Git alias in a linked worktree can pass an absolute GIT_DIR to go test.
+// Exercise TestMain in a child process with only a disposable repository in scope.
+func TestLeakGuard_IgnoresInheritedRepository(t *testing.T) {
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLeakGuard_HidesTheRepositoryFromGit$")
+	cmd.Env = append(os.Environ(),
+		"GIT_DIR="+filepath.Join(dir, ".git"),
+		"GIT_COMMON_DIR="+filepath.Join(dir, ".git"),
+		"GIT_WORK_TREE="+dir,
+		"GIT_INDEX_FILE="+filepath.Join(dir, ".git", "index"),
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package guard with inherited repository: %v\n%s", err, out)
 	}
 }
