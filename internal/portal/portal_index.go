@@ -1,14 +1,11 @@
 package portal
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,7 +24,7 @@ const portalRunsIndexMaxSocketReaders = 4
 
 type portalRunsIndex struct {
 	repoRoot          string
-	eventLogPath      string
+	eventLog          events.EventLog
 	view              *portalRunsView
 	mu                sync.Mutex
 	snapshotAt        time.Time
@@ -35,10 +32,7 @@ type portalRunsIndex struct {
 	snapshotCache     []portalRun
 	snapshotSourceKey string
 	snapshotETag      string
-	eventsCache       []events.Event
-	eventsOffset      int64
-	eventsModTime     time.Time
-	eventsSize        int64
+	snapshotVersion   string
 }
 
 type portalSummaryState struct {
@@ -63,62 +57,38 @@ type portalReviewEvidenceFingerprint struct {
 	ModTime time.Time `json:"modTime,omitempty"`
 }
 
-func newPortalRunsIndex(repoRoot string, view *portalRunsView) *portalRunsIndex {
+func newPortalRunsIndex(repoRoot string, eventLog events.EventLog, view *portalRunsView) *portalRunsIndex {
 	return &portalRunsIndex{
-		repoRoot:     repoRoot,
-		eventLogPath: paths.NewLayout(nil, repoRoot).EventsLogPath,
-		view:         view,
+		repoRoot: repoRoot,
+		eventLog: eventLog,
+		view:     view,
 	}
 }
 
 func (idx *portalRunsIndex) Snapshot(ctx context.Context) ([]portalRun, error) {
-	if idx.snapshotCacheUsable() {
-		idx.mu.Lock()
-		runs := clonePortalRuns(idx.snapshotCache)
-		idx.mu.Unlock()
-		return runs, nil
-	}
-
-	state, err := idx.loadSummaryState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	runs, err := idx.view.computeWithActiveRunsAndIndex(idx.repoRoot, state.eventsList, state.eventsByRun, state.activeInstances, state.batchesIndex)
-	if err != nil {
-		return nil, err
-	}
-	etag, err := portalSummaryETag(idx.repoRoot, runs)
-	if err != nil {
-		return nil, err
-	}
-
-	idx.mu.Lock()
-	idx.snapshotAt = time.Now()
-	idx.snapshotReady = true
-	idx.snapshotCache = clonePortalRuns(runs)
-	idx.snapshotSourceKey = state.sourceKey
-	idx.snapshotETag = etag
-	idx.mu.Unlock()
-	return clonePortalRuns(runs), nil
+	response, err := idx.snapshot(ctx, "", false)
+	return response.Runs, err
 }
 
 func (idx *portalRunsIndex) SummarySnapshot(ctx context.Context, ifNoneMatch string) (portalSummaryResponse, error) {
-	if idx.snapshotCacheUsable() {
-		idx.mu.Lock()
-		eTag := idx.snapshotETag
-		idx.mu.Unlock()
-		if eTag != "" && etagMatches(ifNoneMatch, eTag) {
-			return portalSummaryResponse{ETag: eTag, NotModified: true}, nil
-		}
-	}
+	return idx.snapshot(ctx, ifNoneMatch, true)
+}
 
-	state, err := idx.loadSummaryProbe(ctx)
+func (idx *portalRunsIndex) snapshot(ctx context.Context, ifNoneMatch string, summary bool) (portalSummaryResponse, error) {
+	list, version, cached, err := idx.readSnapshot(ifNoneMatch, summary)
+	if err != nil {
+		return portalSummaryResponse{}, err
+	}
+	if cached != nil {
+		return *cached, nil
+	}
+	state, err := idx.loadSummaryProbe(list)
 	if err != nil {
 		return portalSummaryResponse{}, err
 	}
 
 	idx.mu.Lock()
-	if (idx.snapshotReady || len(idx.snapshotCache) > 0) && state.sourceKey == idx.snapshotSourceKey {
+	if summary && idx.snapshotReady && version != "" && version == idx.snapshotVersion && state.sourceKey == idx.snapshotSourceKey {
 		runs := portalSummaryRuns(idx.snapshotCache)
 		etag := idx.snapshotETag
 		idx.mu.Unlock()
@@ -138,53 +108,58 @@ func (idx *portalRunsIndex) SummarySnapshot(ctx context.Context, ifNoneMatch str
 	if err != nil {
 		return portalSummaryResponse{}, err
 	}
-	if etag != "" && etagMatches(ifNoneMatch, etag) {
-		idx.mu.Lock()
-		idx.snapshotAt = time.Now()
-		idx.snapshotReady = true
-		idx.snapshotCache = clonePortalRuns(runs)
-		idx.snapshotSourceKey = state.sourceKey
-		idx.snapshotETag = etag
-		idx.mu.Unlock()
-		return portalSummaryResponse{ETag: etag, NotModified: true}, nil
-	}
 
 	idx.mu.Lock()
 	idx.snapshotAt = time.Now()
 	idx.snapshotReady = true
 	idx.snapshotCache = clonePortalRuns(runs)
 	idx.snapshotSourceKey = state.sourceKey
+	idx.snapshotVersion = version
 	idx.snapshotETag = etag
 	idx.mu.Unlock()
+	if !summary {
+		return portalSummaryResponse{Runs: clonePortalRuns(runs)}, nil
+	}
+	if etag != "" && etagMatches(ifNoneMatch, etag) {
+		return portalSummaryResponse{ETag: etag, NotModified: true}, nil
+	}
 	return portalSummaryResponse{Runs: portalSummaryRuns(runs), ETag: etag}, nil
 }
 
-// snapshotCacheUsable keeps the short-lived view cache from hiding an event
-// appended after the cache was populated. The event log is the authoritative
-// lifecycle source, so its filesystem fingerprint is sufficient to detect a
-// terminal transition without rebuilding the full view on every request.
-func (idx *portalRunsIndex) snapshotCacheUsable() bool {
-	idx.mu.Lock()
-	ready := (idx.snapshotReady || len(idx.snapshotCache) > 0) && time.Since(idx.snapshotAt) < portalRunsSnapshotTTL
-	cachedSize := idx.eventsSize
-	cachedModTime := idx.eventsModTime
-	idx.mu.Unlock()
-	if !ready {
-		return false
+// Both views and streams may reuse a projection only after the injected
+// log confirms its version. An unversioned log always needs a fresh fold.
+func readPortalEvents(log events.EventLog, previous string) ([]events.Event, string, error) {
+	if versioned, ok := log.(interface {
+		ReadSince(string) ([]events.Event, string, error)
+	}); ok {
+		return versioned.ReadSince(previous)
 	}
-
-	info, err := os.Stat(idx.eventLogPath)
-	if err != nil {
-		return os.IsNotExist(err) && cachedSize == 0 && cachedModTime.IsZero()
-	}
-	return info.Size() == cachedSize && info.ModTime().Equal(cachedModTime)
+	list, err := log.Read()
+	return list, "", err
 }
 
-func (idx *portalRunsIndex) loadSummaryProbe(ctx context.Context) (portalSummaryState, error) {
-	eventsList, err := idx.readEvents()
-	if err != nil {
-		return portalSummaryState{}, err
+func (idx *portalRunsIndex) readSnapshot(ifNoneMatch string, summary bool) ([]events.Event, string, *portalSummaryResponse, error) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	var previous string
+	if (idx.snapshotReady || len(idx.snapshotCache) > 0) && time.Since(idx.snapshotAt) < portalRunsSnapshotTTL &&
+		(!summary || (idx.snapshotETag != "" && etagMatches(ifNoneMatch, idx.snapshotETag))) {
+		previous = idx.snapshotVersion
 	}
+	list, version, err := readPortalEvents(idx.eventLog, previous)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("read event log: %w", err)
+	}
+	if previous == "" || previous != version {
+		return list, version, nil, nil
+	}
+	if summary {
+		return nil, version, &portalSummaryResponse{ETag: idx.snapshotETag, NotModified: true}, nil
+	}
+	return nil, version, &portalSummaryResponse{Runs: clonePortalRuns(idx.snapshotCache)}, nil
+}
+
+func (idx *portalRunsIndex) loadSummaryProbe(eventsList []events.Event) (portalSummaryState, error) {
 	eventsByRun := idx.view.groupEventsByRun(eventsList)
 	runStates := events.ProjectRunStates(eventsList)
 	activeInstances, err := idx.view.discoverActiveRuns(idx.repoRoot, eventsByRun)
@@ -204,15 +179,6 @@ func (idx *portalRunsIndex) loadSummaryProbe(ctx context.Context) (portalSummary
 		batchesIndex:    batchesIndex,
 		sourceKey:       sourceKey,
 	}, nil
-}
-
-func (idx *portalRunsIndex) loadSummaryState(ctx context.Context) (portalSummaryState, error) {
-	state, err := idx.loadSummaryProbe(ctx)
-	if err != nil {
-		return portalSummaryState{}, err
-	}
-	state.activeInstances = idx.hydrateActiveRunOutputs(ctx, state.activeInstances)
-	return state, nil
 }
 
 func (idx *portalRunsIndex) hydrateActiveRunOutputs(ctx context.Context, instances []portalActiveRun) []portalActiveRun {
@@ -440,107 +406,6 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	return false
 }
 
-func (idx *portalRunsIndex) readEvents() ([]events.Event, error) {
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-
-	info, err := os.Stat(idx.eventLogPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			idx.eventsCache = nil
-			idx.eventsOffset = 0
-			idx.eventsSize = 0
-			idx.eventsModTime = time.Time{}
-			return nil, nil
-		}
-		return nil, fmt.Errorf("stat event log: %w", err)
-	}
-
-	if len(idx.eventsCache) > 0 && info.Size() == idx.eventsSize && info.ModTime().Equal(idx.eventsModTime) {
-		return cloneEvents(idx.eventsCache), nil
-	}
-
-	if len(idx.eventsCache) > 0 && info.Size() >= idx.eventsOffset {
-		if appended, ok, err := idx.readAppendedEventsLocked(info.Size()); err != nil {
-			return nil, err
-		} else if ok {
-			idx.eventsCache = append(idx.eventsCache, appended...)
-			idx.eventsOffset = info.Size()
-			idx.eventsSize = info.Size()
-			idx.eventsModTime = info.ModTime()
-			return cloneEvents(idx.eventsCache), nil
-		}
-	}
-
-	log := &events.JSONLLogger{Path: idx.eventLogPath}
-	eventsList, err := log.Read()
-	if err != nil {
-		return nil, fmt.Errorf("read event log: %w", err)
-	}
-	idx.eventsCache = cloneEvents(eventsList)
-	idx.eventsOffset = info.Size()
-	idx.eventsSize = info.Size()
-	idx.eventsModTime = info.ModTime()
-	return cloneEvents(eventsList), nil
-}
-
-func (idx *portalRunsIndex) readAppendedEventsLocked(size int64) ([]events.Event, bool, error) {
-	if idx.eventsOffset == 0 || size == idx.eventsOffset {
-		return nil, false, nil
-	}
-	f, err := os.Open(idx.eventLogPath)
-	if err != nil {
-		return nil, false, fmt.Errorf("open event log: %w", err)
-	}
-	defer f.Close()
-	if _, err := f.Seek(idx.eventsOffset, 0); err != nil {
-		return nil, false, fmt.Errorf("seek event log: %w", err)
-	}
-	appendBytes, err := io.ReadAll(f)
-	if err != nil {
-		return nil, false, fmt.Errorf("read appended event log: %w", err)
-	}
-	decoded, ok, err := decodeAppendedPortalEvents(appendBytes)
-	if err != nil {
-		return nil, false, err
-	}
-	if !ok {
-		return nil, false, nil
-	}
-	return decoded, true, nil
-}
-
-func decodeAppendedPortalEvents(data []byte) ([]events.Event, bool, error) {
-	if len(data) == 0 {
-		return nil, true, nil
-	}
-	if data[len(data)-1] != '\n' {
-		return nil, false, nil
-	}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	out := make([]events.Event, 0, 8)
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		var ev events.Event
-		if err := json.Unmarshal(line, &ev); err != nil {
-			return nil, false, nil
-		}
-		out = append(out, ev)
-	}
-	if err := sc.Err(); err != nil {
-		return nil, false, err
-	}
-	return out, true, nil
-}
-
 func clonePortalRuns(in []portalRun) []portalRun {
 	return append([]portalRun(nil), in...)
-}
-
-func cloneEvents(in []events.Event) []events.Event {
-	return append([]events.Event(nil), in...)
 }

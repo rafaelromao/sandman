@@ -211,7 +211,7 @@ func TestPortalLogProtocol_FreshEventLifecycleSurvivesWaitRetryContinuation(t *t
 	if err := logger.Log(events.Event{Type: "run.started", RunID: "row", Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	fresh := portalSavedLogTerminal(root, "row")
+	fresh := portalSavedLogTerminal(logger, "row")
 	observed := make(chan bool, 2)
 	tick := &portalManualLogTicker{ch: make(chan time.Time), stopped: make(chan struct{})}
 	var resolutions int

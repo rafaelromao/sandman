@@ -1019,7 +1019,7 @@ func TestAbortPortalRun_QueuedRunEmitsRunAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eventsPath := filepath.Join(repoRoot, ".sandman", "events.jsonl")
+	eventsPath := filepath.Join(t.TempDir(), "injected.jsonl")
 	writePortalLog(t, eventsPath, []events.Event{
 		{Type: "run.queued", Timestamp: startedAt, RunID: "run-42-1", Issue: 42, Payload: map[string]any{"branch": "42-fix", "blocked_by": []any{41}}},
 	})
@@ -1035,7 +1035,7 @@ func TestAbortPortalRun_QueuedRunEmitsRunAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = newPortalServer(repoRoot, DefaultHost).abortPortalRun(context.Background(), batchKey, 42)
+	err = newPortalServerWithLog(repoRoot, DefaultHost, events.NewIncrementalLog(&events.JSONLLogger{Path: eventsPath})).abortPortalRun(context.Background(), batchKey, 42)
 	if err != nil {
 		t.Fatalf("abort queued run: %v", err)
 	}
@@ -1982,8 +1982,9 @@ func TestPortal_BindsToLocalhostAndFailsWhenPortBusy(t *testing.T) {
 	defer cancel()
 
 	errCh := make(chan error, 1)
+	root := t.TempDir()
 	go func() {
-		errCh <- Serve(ctx, t.TempDir(), port, DefaultHost, out)
+		errCh <- Serve(ctx, root, port, DefaultHost, out, testPortalEventLog(root))
 	}()
 
 	select {
@@ -2072,7 +2073,7 @@ func TestPortal_OptInWildcardBind(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, repoRoot, 0, "0.0.0.0", out)
+		done <- Serve(ctx, repoRoot, 0, "0.0.0.0", out, testPortalEventLog(repoRoot))
 	}()
 
 	select {
@@ -2123,7 +2124,7 @@ func TestPortal_PrintListeningURL(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, repoRoot, 0, DefaultHost, out)
+		done <- Serve(ctx, repoRoot, 0, DefaultHost, out, testPortalEventLog(repoRoot))
 	}()
 
 	select {
@@ -3854,7 +3855,7 @@ func TestPortal_RunsRunKey(t *testing.T) {
 func TestPortal_RunsRunKey_ReportsSnapshotFailuresAsInternalServerError(t *testing.T) {
 	repoRoot := t.TempDir()
 	handler := newPortalServer(repoRoot, DefaultHost)
-	handler.runsIndex.eventLogPath = repoRoot
+	handler.runsIndex.eventLog = &events.JSONLLogger{Path: repoRoot}
 
 	req, err := http.NewRequest(http.MethodGet, "/api/runs?runKey=run-missing", nil)
 	if err != nil {

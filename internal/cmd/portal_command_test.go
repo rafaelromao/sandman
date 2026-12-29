@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/rafaelromao/sandman/internal/events"
 )
 
 func TestPortal_DefaultPortFlag(t *testing.T) {
@@ -74,5 +77,30 @@ func TestPortalCommand_ServesTheRepositoryUntilCanceled(t *testing.T) {
 	}
 	if !os.SameFile(served, want) {
 		t.Fatalf("served %s, want the repository that contains the working directory", payload.RepoRoot)
+	}
+}
+
+func TestPortalCommandUsesInjectedEventLog(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	log := events.NewIncrementalLog(&events.JSONLLogger{Path: filepath.Join(t.TempDir(), "external.jsonl")})
+	const runID = "260618113825-abcd-42"
+	for _, kind := range []string{events.TypeRunStarted, events.TypeRunFinished} {
+		if err := log.Log(events.Event{RunID: runID, Type: kind, Issue: 42, Timestamp: time.Now(), Payload: map[string]any{"status": "success", "branch": "42-test"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := startPortalWith(t, func(ctx context.Context, out io.Writer) error {
+		cmd := NewPortalCmd(Dependencies{EventLog: log, RepoRoot: "."})
+		cmd.SetOut(out)
+		cmd.SetArgs([]string{"--port", "0"})
+		return cmd.ExecuteContext(ctx)
+	})
+	got := portalRunByID(t, fetchPortalRuns(t, server.url), runID)
+	if got.Status != "success" {
+		t.Fatalf("got %+v, want success", got)
 	}
 }
