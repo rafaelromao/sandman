@@ -264,17 +264,16 @@ func (r *AgentRun) execute(ctx context.Context, command string, env map[string]s
 // Run executes the full lifecycle of the AgentRun and returns the result.
 //
 // The rendered prompt file path is worktree-relative. When the caller does
-// not supply a RenderedPromptFile, the default is `./.sandman/task.md` —
+// not supply a RenderedPromptFile, the default is paths.RelativeTaskPath:
 // the agent reads this file from inside the worktree, not from the host
-// repo's `.sandman/`. The path is intentionally literal because the
-// worktree has its own `.sandman/` directory that the layout does not own.
+// repo's `.sandman/`.
 func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, command string, renderCfg prompt.RenderConfig) AgentRunResult {
 	r.launcherStarted = false
 	r.ciRerunAction = nil
 	r.usageLimitResetAt = time.Time{}
 	renderedPromptFile := renderCfg.RenderedPromptFile
 	if renderedPromptFile == "" {
-		renderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		renderedPromptFile = paths.RelativeTaskPath()
 	}
 
 	if renderCfg.TaskPrompt == "" {

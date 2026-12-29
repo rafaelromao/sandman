@@ -2,10 +2,10 @@ package batch
 
 import (
 	"context"
-	"path/filepath"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/sandbox"
 )
@@ -164,7 +164,7 @@ func (s *runSession) prepareEntryResume(ctx context.Context, wt sandbox.Sandbox,
 		return result, true, true
 	}
 	evidence := s.resumeEvidenceFor(ctx, branch, verdict.Evidence)
-	taskContent, err := ReadContinuationTaskContent(filepath.Join(wt.WorkDir(), ".sandman", "task.md"))
+	taskContent, err := ReadContinuationTaskContent(paths.WorktreeTaskPath(wt.WorkDir()))
 	if err != nil {
 		result := s.lifecycleEarlyFailure("read continuation Task", branch, runID, err)
 		return result, true, true
@@ -200,7 +200,7 @@ func (s *runSession) resumePromptFromGate(ctx context.Context, wt sandbox.Sandbo
 		return "", false, nil
 	}
 	gate := evidenceGate(evidence)
-	taskContent, err := ReadContinuationTaskContent(filepath.Join(wt.WorkDir(), ".sandman", "task.md"))
+	taskContent, err := ReadContinuationTaskContent(paths.WorktreeTaskPath(wt.WorkDir()))
 	if err != nil {
 		return "", false, err
 	}

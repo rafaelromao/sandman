@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 	"github.com/rafaelromao/sandman/internal/sandbox"
@@ -86,7 +87,7 @@ type admissionRow struct {
 func newRunAdmission(live github.Client, warnings io.Writer, flagBase, configBase string, continuing bool, log []events.Event, ready []batch.ReadyContinuation, repoRoot, worktreeDir string) *runAdmission {
 	worktreeBase := strings.TrimSpace(worktreeDir)
 	if worktreeBase == "" {
-		worktreeBase = ".sandman/worktrees"
+		worktreeBase = config.DefaultWorktreeDir
 	}
 	a := &runAdmission{
 		live: live, warnings: warnings,

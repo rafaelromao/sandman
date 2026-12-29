@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"github.com/rafaelromao/sandman/internal/atomicfs"
-	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/hostgit"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/shellenv"
@@ -634,7 +633,7 @@ func gitStatusLostWorktree(output []byte, checkout string) bool {
 		if ok && strings.HasSuffix(path, "/.git/worktrees") {
 			return true
 		}
-		root := filepath.Join(checkout, ".sandman", "worktrees")
+		root := paths.DefaultWorktreeDir(checkout)
 		if ok && filepath.IsAbs(path) && filepath.Dir(filepath.Clean(path)) == root {
 			return true
 		}
@@ -919,7 +918,7 @@ func (s *WorktreeSandbox) Stop() error {
 
 // WritePrompt writes the prompt content to .sandman/task.md in the worktree.
 func (s *WorktreeSandbox) WritePrompt(content string) error {
-	promptPath := filepath.Join(paths.NewLayout(&config.Config{}, s.workDir).SandmanDir, "task.md")
+	promptPath := paths.WorktreeTaskPath(s.workDir)
 	if err := os.MkdirAll(filepath.Dir(promptPath), 0755); err != nil {
 		return fmt.Errorf("create prompt dir: %w", err)
 	}

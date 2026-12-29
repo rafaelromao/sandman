@@ -2,10 +2,10 @@ package cmd
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 )
 
@@ -51,7 +51,7 @@ func (r *runInvocation) configureRequest(prepared *preparedRun, req *batch.Reque
 			branches[num] = route.branch
 			baseBranches[num] = route.savedBase
 			continueIssues = append(continueIssues, num)
-			taskPath := filepath.Join(route.worktreePath, ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(route.worktreePath)
 			content, err := readTaskPrompt(cmd, taskPath)
 			if err != nil {
 				return fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)

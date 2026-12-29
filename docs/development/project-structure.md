@@ -36,7 +36,7 @@ packages.
 | `internal/hostgit/` | The hardened constructor for every Git command Sandman runs on the host |
 | `internal/hostprobe/` | Short, bounded version probes of host tools |
 | `internal/opencode/` | The `opencode --version` probe that commands and scaffolding share |
-| `internal/paths/` | Every on-disk location, resolved from one `Layout` |
+| `internal/paths/` | Every on-disk location: those of a repository, resolved from one `Layout`, and the Task of a worktree |
 | `internal/portal/` | The Portal server: request handling, row projection, saved-log streaming, and the embedded page |
 | `internal/prompt/` | Prompt template loading and rendering, and Task composition and compaction |
 | `internal/review/` | The review daemon: trigger selection, reviewer launches, redaction, publication, and health recovery |

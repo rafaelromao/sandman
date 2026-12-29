@@ -176,7 +176,7 @@ func NewCleanCmd(deps Dependencies) *cobra.Command {
 				cfg = &config.Config{}
 			}
 			if cfg.WorktreeDir == "" {
-				cfg.WorktreeDir = ".sandman/worktrees"
+				cfg.WorktreeDir = config.DefaultWorktreeDir
 			}
 
 			repoRoot := deps.RepoRoot

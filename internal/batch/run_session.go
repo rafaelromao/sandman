@@ -378,7 +378,7 @@ func snapshotOriginalTask(worktreeDir, runFolder string) error {
 	if strings.TrimSpace(worktreeDir) == "" || strings.TrimSpace(runFolder) == "" {
 		return fmt.Errorf("worktree dir or run folder is empty")
 	}
-	src := filepath.Join(worktreeDir, ".sandman", "task.md")
+	src := paths.WorktreeTaskPath(worktreeDir)
 	content, err := os.ReadFile(src)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1058,7 +1058,7 @@ func (s *runSession) runOnce(
 		s.renderCfg.PromptFile = filepath.Join(s.repoRoot(), ".sandman", "prompt.md")
 	}
 	if s.renderCfg.RenderedPromptFile == "" {
-		s.renderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		s.renderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 
 	attempts := s.retries + 1
@@ -1240,7 +1240,7 @@ loop:
 			}
 			result.RetriesTotal = attempt + 1
 
-			taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 			taskContent, _, _ := ReadTaskContent(taskPath)
 			alreadyResolved = hasExactTaskStatus(taskContent, "## Status: already resolved")
 			s.lifecycleAlreadyResolved = alreadyResolved
@@ -1584,7 +1584,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		// A runtime-owned re-entry starts this executor at attempt zero, but
 		// the worktree Task remains agent-owned durable progress. Refresh it
 		// instead of replaying the immutable batch-start rendering configuration.
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 		taskContent, err := ReadContinuationTaskContent(taskPath)
 		if err != nil {
 			result := s.lifecycleEarlyFailure("read continuation Task", branch, s.issueRunID(), err)
@@ -1593,7 +1593,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		attemptRenderCfg.TaskPrompt = prompt.ContinuationTaskPromptWithReviewSettings(
 			taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 		)
-		attemptRenderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		attemptRenderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 	}
 	if attempt > 0 {
 		// Pre-retry guard: if the PR was merged between attempts (e.g. the
@@ -1616,7 +1616,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		if mergeCheck.decision.action == lifecycleSuccess {
 			// Preserve the historical empty-task artifact when a managed PR
 			// resolves the retry before the replacement session launches.
-			taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 			if _, err := os.Stat(taskPath); os.IsNotExist(err) {
 				if err := atomicfs.WriteAtomic(taskPath, []byte(EmptyTaskTemplate), 0o644); err != nil {
 					fmt.Fprintf(s.deps.errorLog, "warning: write empty task for resolved issue %d: %v\n", s.issueNumber, err)
@@ -1624,7 +1624,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 			}
 			return attemptRenderCfg, &AgentRunResult{IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber), Status: "success", Branch: branch, RetriesTotal: attempt}
 		}
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 		openPR, prLookupErr := findOpenPRByBranch(ctx, s.deps.github.client, branch)
 		// Preserve the task content (or use the empty template if missing)
 		// and place the continuation freshness guard after persisted state. The agent
@@ -1654,7 +1654,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 				taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 			)
 		}
-		attemptRenderCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		attemptRenderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 		if !taskExists && openPR == nil && !previous.ContextExhausted {
 			if prLookupErr != nil {
 				fmt.Fprintf(s.deps.errorLog, "error: lookup PR for issue %d: %v\n", s.issueNumber, prLookupErr)
@@ -1758,7 +1758,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 		}
 	}
 	if s.mode == ModeContinue || attempt > 0 {
-		taskPath := filepath.Join(wt.WorkDir(), ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(wt.WorkDir())
 		var taskContent string
 		var taskExists bool
 		var err error
@@ -1789,7 +1789,7 @@ func (s *runSession) preparePromptAttempt(ctx context.Context, branch string, wt
 					taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
 				)
 			}
-			attemptCfg.RenderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+			attemptCfg.RenderedPromptFile = paths.RelativeTaskPath()
 		}
 	}
 	return attemptCfg, nil
