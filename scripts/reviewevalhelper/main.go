@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -108,6 +109,16 @@ func run(args []string, stdout io.Writer) error {
 	return fmt.Errorf("unknown command %q", args[0])
 }
 
+// caseMaintainer is the author of every history entry in an evaluation case. It
+// has write access, so the whole case history reaches the reviewer.
+type caseMaintainer struct{}
+
+const caseMaintainerLogin = "maintainer"
+
+func (caseMaintainer) CollaboratorPermission(context.Context, string) (string, error) {
+	return "write", nil
+}
+
 // render builds the reviewer prompt through the daemon's own history,
 // prompt-data and template code, then prepends the review snapshot header.
 func render(caseDir, template, runDir string) (string, error) {
@@ -137,9 +148,12 @@ func render(caseDir, template, runDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		comments = append(comments, github.PRComment{Body: body, CreatedAt: entry.CreatedAt})
+		comments = append(comments, github.PRComment{Body: body, AuthorLogin: caseMaintainerLogin, CreatedAt: entry.CreatedAt})
 	}
-	exists, history := review.PriorReviewContext(comments, nil, nil)
+	exists, history, err := review.PriorReviewContext(context.Background(), comments, nil, nil, caseMaintainer{})
+	if err != nil {
+		return "", err
+	}
 	rendered, err := (&prompt.Engine{}).RenderReview(prompt.RenderConfig{ReviewPromptFile: template},
 		review.ReviewPromptData(pr, issue, c.Focus, runDir, exists, history))
 	if err != nil {

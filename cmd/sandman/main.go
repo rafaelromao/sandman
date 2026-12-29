@@ -13,6 +13,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/spf13/cobra"
 )
@@ -97,19 +98,23 @@ func main() {
 	ghClient := github.NewCLIClient()
 	commentPoster := github.NewGHCommentPoster(ghClient)
 	renderer := &prompt.Engine{}
-	eventLog := &events.JSONLLogger{Path: ".sandman/events.jsonl"}
+	eventLogForRoot := func(root string) events.EventLog {
+		return events.NewIncrementalLog(&events.JSONLLogger{Path: paths.NewLayout(nil, root).EventsLogPath})
+	}
+	eventLog := eventLogForRoot(repoRoot)
 
 	deps := cmd.Dependencies{
-		BatchRunner:   batch.NewOrchestrator(ghClient, renderer, cfgStore, eventLog, batch.WithBadgeHooker(batch.NewBadgeHooker()), batch.WithGitHubStatus(github.NewStatusPageClient())),
-		ConfigStore:   cfgStore,
-		EventLog:      eventLog,
-		GitHubClient:  ghClient,
-		CommentPoster: commentPoster,
-		Renderer:      renderer,
-		IssuePicker:   &cmd.SimpleIssuePicker{},
-		IsTTY:         isStdoutTTY,
-		Version:       Version,
-		RepoRoot:      repoRoot,
+		BatchRunner:     batch.NewOrchestrator(ghClient, renderer, cfgStore, eventLog, batch.WithBadgeHooker(batch.NewBadgeHooker()), batch.WithGitHubStatus(github.NewStatusPageClient())),
+		ConfigStore:     cfgStore,
+		EventLog:        eventLog,
+		EventLogForRoot: eventLogForRoot,
+		GitHubClient:    ghClient,
+		CommentPoster:   commentPoster,
+		Renderer:        renderer,
+		IssuePicker:     &cmd.SimpleIssuePicker{},
+		IsTTY:           isStdoutTTY,
+		Version:         Version,
+		RepoRoot:        repoRoot,
 	}
 
 	rootCmd := cmd.NewRootCmd(deps)

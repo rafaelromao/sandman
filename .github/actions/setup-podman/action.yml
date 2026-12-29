@@ -1,0 +1,41 @@
+name: Set up Podman
+description: >-
+  Install Podman on a Linux runner if it is missing, select runc and prove that a
+  container starts. An action cannot limit its steps, so set timeout-minutes on
+  the calling step.
+inputs:
+  library-mirror:
+    description: Set to "true" to pull Docker library images from a public cache first.
+    default: "false"
+outputs:
+  install:
+    description: Outcome of the installation.
+    value: ${{ steps.install.outcome }}
+  runtime:
+    description: Outcome of the runtime selection.
+    value: ${{ steps.runtime.outcome }}
+  container:
+    description: Outcome of the first container.
+    value: ${{ steps.container.outcome }}
+runs:
+  using: composite
+  steps:
+    - name: Install Podman
+      id: install
+      shell: bash
+      run: bash scripts/setup_podman.sh install
+
+    - name: Configure Podman runtime
+      id: runtime
+      shell: bash
+      run: bash scripts/setup_podman.sh configure
+
+    - name: Configure the library mirror
+      if: ${{ inputs.library-mirror == 'true' }}
+      shell: bash
+      run: bash scripts/setup_podman.sh mirror
+
+    - name: Validate Podman
+      id: container
+      shell: bash
+      run: bash scripts/setup_podman.sh validate

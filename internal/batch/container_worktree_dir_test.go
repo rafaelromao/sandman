@@ -16,7 +16,7 @@ func TestRunBatch_PassesConfiguredWorktreeDirToContainers(t *testing.T) {
 
 	fakeRuntimePath(t, "podman")
 	starter := &fakeContainerStarter{container: &fakeContainerForOrchestrator{id: "shared123"}}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}},
 		&noopRenderer{}, &fakeConfigStore{config: &config.Config{
 			Agent: "test-agent", Sandbox: "podman",
 			WorktreeDir: ".sandman/custom-worktrees", Git: config.GitConfig{BaseBranch: "main"},

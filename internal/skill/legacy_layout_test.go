@@ -32,9 +32,19 @@ func TestSyncUpgradesHistoricalSkillLayouts(t *testing.T) {
 			name: "before code-review evaluations",
 			seed: func(t *testing.T, home, root string) {
 				seedUnmanifestedSkillTree(t, home, root)
+				// Installs from that era also carried the session-export
+				// helpers that the recorded inventory still lists.
+				seedSessionExportHelpers(t, root)
 				if err := os.RemoveAll(filepath.Join(root, "code-review", "evals")); err != nil {
 					t.Fatal(err)
 				}
+			},
+		},
+		{
+			name: "before the session-export helpers were retired",
+			seed: func(t *testing.T, home, root string) {
+				seedUnmanifestedSkillTree(t, home, root)
+				seedSessionExportHelpers(t, root)
 			},
 		},
 		{
@@ -64,6 +74,11 @@ func TestSyncUpgradesHistoricalSkillLayouts(t *testing.T) {
 			m, err := readManifest(root)
 			if err != nil || m == nil {
 				t.Fatalf("read generated skill manifest: manifest = %v, err = %v", m, err)
+			}
+			for _, rel := range sessionExportHelpers {
+				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+					t.Errorf("retired helper %q survived the upgrade: %v", rel, err)
+				}
 			}
 			for _, rel := range []string{"code-review/SKILL.md", "code-review/evals/localized-defect/case.yaml"} {
 				path := filepath.FromSlash(rel)
@@ -157,5 +172,18 @@ func seedUnmanifestedSkillTree(t *testing.T, home, root string) {
 	}
 	if err := os.Remove(filepath.Join(root, manifestFileName)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func seedSessionExportHelpers(t *testing.T, root string) {
+	t.Helper()
+	for _, rel := range sessionExportHelpers {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("Historical file: "+rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

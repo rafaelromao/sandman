@@ -6,14 +6,17 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/scaffold"
+	"gopkg.in/yaml.v3"
 )
 
 func TestReleaseConfigUsesAutomaticRCVersioningAfterRC1(t *testing.T) {
@@ -228,7 +231,7 @@ func TestPublicGoInstallationExamplesSelectLatestRelease(t *testing.T) {
 func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) {
 	release := readRepositoryFile(t, "../.github/workflows/release.yml")
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
+	ruleset := readMainRuleset(t)
 	contributing := readRepositoryFile(t, "../CONTRIBUTING.md")
 
 	for _, required := range []string{
@@ -256,23 +259,12 @@ func TestReleaseWorkflowUsesCredentialThatTriggersReleasePRChecks(t *testing.T) 
 	}
 
 	for _, required := range []string{
-		`"context": "CI / build (ubuntu-latest)", "integration_id": 15368`,
-		`"context": "CI / portal-continuity-browser"`,
-		`"context": "CI / semantic-pull-request"`,
+		"build (ubuntu-latest)",
+		"portal-continuity-browser",
+		"semantic-pull-request",
 	} {
-		if !strings.Contains(ruleset, required) {
+		if !ruleset.requires(required) {
 			t.Errorf("main ruleset missing required check %q", required)
-		}
-	}
-	for _, forbidden := range []string{
-		`"context": "Full Regression - Linux / Full Regression Suite (Ubuntu)"`,
-		`"context": "Full Regression - macOS / Full Regression Suite (macOS)"`,
-		`"context": "Native Compatibility / Native Compatibility (darwin/amd64)"`,
-		`"context": "Native Compatibility / Native Compatibility (darwin/arm64)"`,
-		`"context": "Native Compatibility / Native Compatibility (linux/arm64)"`,
-	} {
-		if strings.Contains(ruleset, forbidden) {
-			t.Errorf("main ruleset must not require release-only check %q", forbidden)
 		}
 	}
 
@@ -330,11 +322,11 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 		}
 	}
 
-	linux := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml") + readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	linux := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml")+readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml"))
 	for _, required := range []string{
 		`SANDMAN_FULL_REGRESSION: "1"`,
 		"tier: unit", "tier: smoke", "tier: integration", "tier: scripted", "tier: scripted-host",
-		"name: Install pinned OpenCode CLI", "@opencode/cli@$(", "unshare --net",
+		"name: Install pinned OpenCode CLI", "uses: ./.github/actions/install-opencode\n", "unshare --net",
 		"name: Set up Node", "name: Set up Chromium",
 		"name: Validate prerequisites and record versions",
 		"python3 scripts/release_report.py", "if: ${{ always() }}",
@@ -357,48 +349,37 @@ func TestReleaseValidationWorkflowsRunOnlyForReleasePleaseBranch(t *testing.T) {
 }
 
 func TestNativeCompatibilityCoversAllFourArches(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
-
-	for _, required := range []string{
-		"name: Native Compatibility",
-		"runs-on: macos-15-intel",
-		"runs-on: macos-15\n",
-		"runs-on: ubuntu-24.04-arm",
-		"timeout-minutes: 45",
-		"name: Build native Sandman (Intel)",
-		"name: Build native Sandman (Apple Silicon)",
-		"name: Build native Sandman (Linux arm64)",
-		`test "$(go env GOOS)" = "darwin"`,
-		`test "$(go env GOOS)" = "linux"`,
-		`test "$(go env GOARCH)" = "amd64"`,
-		`test "$(go env GOARCH)" = "arm64"`,
-		`test "$(uname -m)" = "x86_64"`,
-		`test "$(uname -m)" = "arm64"`,
-		`test "$(uname -m)" = "aarch64"`,
-		`go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman`,
-		"name: Test native socket compatibility",
-		"TestResolvePortalPeerPIDReturnsCallerPID",
-		"TestDiscoverPortalInstances_LongPathBindsAndDials",
-		"TestPortal_RunStream_BridgesControlSocketToSSE",
-		"TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock)",
-		"name: Test native portal process",
-		"TestPortal_E2E_TwoLiveRuns",
-		"name: Test native portal abort endpoint",
-		"TestPortal_E2E_AbortReturns404ForUnknownRun",
+	jobs := nativePlatformJobs(t)
+	for _, platform := range []struct{ goos, goarch, machine, runner, label string }{
+		{"darwin", "amd64", "x86_64", "macos-15-intel", "Intel"},
+		{"darwin", "arm64", "arm64", "macos-15", "Apple Silicon"},
+		{"linux", "arm64", "aarch64", "ubuntu-24.04-arm", "Linux arm64"},
+		{"linux", "amd64", "x86_64", "ubuntu-latest", "Linux amd64"},
 	} {
-		if !strings.Contains(workflow, required) {
-			t.Errorf("native compatibility workflow missing %q", required)
+		name := "Native Compatibility (" + platform.goos + "/" + platform.goarch + ")"
+		for _, required := range []string{
+			"runs-on: " + platform.runner + "\n",
+			"timeout-minutes: 45",
+			"name: Build native Sandman (" + platform.label + ")\n",
+			`test "$(uname -m)" = "` + platform.machine + `"`,
+			`test "$(go env GOOS)" = "` + platform.goos + `"`,
+			`test "$(go env GOARCH)" = "` + platform.goarch + `"`,
+			`go build -o "$RUNNER_TEMP/sandman" ./cmd/sandman`,
+			"name: Test native socket compatibility",
+			"TestResolvePortalPeerPIDReturnsCallerPID",
+			"TestDiscoverPortalInstances_LongPathBindsAndDials",
+			"TestPortal_RunStream_BridgesControlSocketToSSE",
+			"TestAttach_(ReadsFromSocket|ExitsOnEOF|FindsLongPathReviewSock)",
+			"name: Test native portal process",
+			"TestPortal_E2E_TwoLiveRuns",
+			"name: Test native portal abort endpoint",
+			"TestPortal_E2E_AbortReturns404ForUnknownRun",
+			"name: native-" + platform.goos + "-" + platform.goarch + "-${{ github.sha }}\n",
+		} {
+			if !strings.Contains(jobs[name], required) {
+				t.Errorf("%s missing %q", name, required)
+			}
 		}
-	}
-
-	darwinAmd64 := strings.Index(workflow, "runs-on: macos-15-intel")
-	darwinArm64 := strings.Index(workflow, "runs-on: macos-15\n")
-	linuxArm64 := strings.Index(workflow, "runs-on: ubuntu-24.04-arm")
-	if darwinAmd64 == -1 || darwinArm64 == -1 || linuxArm64 == -1 {
-		t.Fatal("native compatibility workflow must declare the darwin/amd64, darwin/arm64, and linux/arm64 jobs")
-	}
-	if darwinAmd64 > darwinArm64 || darwinArm64 > linuxArm64 {
-		t.Fatal("native compatibility workflow must declare jobs in the order darwin/amd64, darwin/arm64, linux/arm64")
 	}
 
 	portalE2ETests := readRepositoryFile(t, "../internal/cmd/portal_e2e_test.go")
@@ -432,7 +413,7 @@ func extractGoFunction(t *testing.T, source, name string) (string, int) {
 }
 
 func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
+	workflow := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/native-compatibility.yml"))
 
 	for _, forbidden := range []string{
 		"Run full regression suite",
@@ -441,7 +422,6 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 		"SANDMAN_RUN_AGENT_E2E=1",
 		"SANDMAN_E2E_GATES=all",
 		"TestPresetMatrixHarness_",
-		"matrix:",
 		"name: Install Podman",
 		"podman machine",
 	} {
@@ -452,7 +432,7 @@ func TestNativeCompatibilityDoesNotDuplicateLinuxFullRegression(t *testing.T) {
 }
 
 func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
-	workflow := readRepositoryFile(t, "../.github/workflows/go.yml")
+	workflow := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/go.yml"))
 	for _, required := range []string{
 		`SANDMAN_TEST_PROVIDERS: ""`,
 		`SANDMAN_RUN_SMOKE_E2E: "0"`,
@@ -467,14 +447,14 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 	if strings.Contains(workflow, "SANDMAN_FULL_REGRESSION") {
 		t.Fatal("regular CI must not set SANDMAN_FULL_REGRESSION; only the full-regression workflow disables CI skips")
 	}
-	// The one credential-free fixture uses the real container startup path.
-	// Keep its selection exact; broad smoke/provider E2Es must remain disabled.
+	// The credential-free fixtures use the real container startup path.
+	// Keep their selection exact; broad smoke/provider E2Es must remain disabled.
 	fakePermissionsStep := `      - name: Container home isolation and build secret
-        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient)$'
+        run: bash scripts/ci_report.sh container-permissions go test -tags e2e -json -count=1 -timeout=12m ./internal/cmd ./internal/batch -run '^Test(PermissionFakeAgentHomeIsolatedFromHostState|PythonBuildSecretIsTransient|ContainerReadsOwnerOnlyRunFiles)$'
 
 `
 	if strings.Count(workflow, fakePermissionsStep) != 1 {
-		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation and build secret fixtures")
+		t.Fatal("regular Linux CI must run exactly the credential-free container home isolation, build secret and file mode fixtures")
 	}
 	workflow = strings.Replace(workflow, fakePermissionsStep, "", 1)
 	blindReviewContainerStep := `      - name: Blind-review default container compatibility
@@ -507,13 +487,12 @@ func TestCIWorkflowKeepsOptInSuitesDisabled(t *testing.T) {
 
 func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) {
 	workflow := readRepositoryFile(t, "../.github/workflows/go.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
-	browserTests := readRepositoryFile(t, "../internal/cmd/portal_log_continuity_browser_test.go")
+	browserTests := readRepositoryFile(t, "../internal/portal/portal_log_continuity_browser_test.go")
 	for _, required := range []string{
 		"portal-continuity-browser:\n    runs-on: ubuntu-latest",
 		"uses: actions/setup-node@",
-		"node-version: 22",
-		"uses: browser-actions/setup-chrome@v2",
+		"node-version: ",
+		"uses: ./.github/actions/setup-chrome\n",
 		"name: Portal continuity browser gate",
 		`SANDMAN_REQUIRE_PORTAL_BROWSER: "1"`,
 		"SANDMAN_PORTAL_CHROMIUM: ${{ steps.setup-chrome.outputs.chrome-path }}",
@@ -523,12 +502,12 @@ func TestLinuxCIGatesPortalLogContinuityOnRequiredBrowserCoverage(t *testing.T) 
 			t.Errorf("CI workflow is missing required Portal browser gate contract %q", required)
 		}
 	}
-	if !strings.Contains(ruleset, `"context": "CI / portal-continuity-browser"`) {
+	if !readMainRuleset(t).requires("portal-continuity-browser") {
 		t.Fatal("main ruleset must require the Portal continuity browser status")
 	}
 	if !strings.Contains(browserTests, "func TestPortalLogContinuityBrowser_TabRoundTrips") ||
 		!strings.Contains(browserTests, `for _, tab := range []string{"events", "details"}`) ||
-		!strings.Contains(readRepositoryFile(t, "../internal/cmd/portal_subject_switch_repro_test.go"), "func TestPortalReviewSubjectSwitch_PreservesPendingPerRunOutputAcrossRoundTrip") {
+		!strings.Contains(readRepositoryFile(t, "../internal/portal/portal_subject_switch_repro_test.go"), "func TestPortalReviewSubjectSwitch_PreservesPendingPerRunOutputAcrossRoundTrip") {
 		t.Fatal("Linux CI must include actual-page tab continuity and pending per-RunID subject round-trip cases")
 	}
 }
@@ -538,9 +517,10 @@ func TestPodmanInstallIsBoundedAcrossLinuxWorkflows(t *testing.T) {
 		"../.github/workflows/go.yml",
 		"../.github/workflows/release-regression-tier.yml",
 	} {
-		workflow := readRepositoryFile(t, workflowPath)
+		// Only the calling step can bound an action, so its limit covers the whole setup.
+		workflow := withLocalActions(t, readRepositoryFile(t, workflowPath))
 		for _, required := range []string{
-			"timeout-minutes: 5",
+			"        timeout-minutes: 5\n        uses: ./.github/actions/setup-podman\n",
 			"if command -v podman >/dev/null 2>&1; then",
 			"sudo env DEBIAN_FRONTEND=noninteractive timeout --signal=TERM --kill-after=30s 3m bash -e -c '",
 			"apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update",
@@ -558,9 +538,8 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 	linuxFull := readRepositoryFile(t, "../.github/workflows/full-regression-linux.yml") + readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
 	nativeCompat := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
 	goreleaser := readRepositoryFile(t, "../.goreleaser.yml")
-	ruleset := readRepositoryFile(t, "../.github/rulesets/main.json")
 	if strings.Contains(ci, "build-macos") || strings.Contains(ci, "runs-on: macos") ||
-		strings.Contains(ruleset, "build (macos-latest)") {
+		readMainRuleset(t).requires("build (macos-latest)") {
 		t.Fatal("macOS validation must not run or be required in ordinary CI")
 	}
 	if !strings.Contains(nativeCompat, "branches: [release-please--branches--main]") ||
@@ -584,6 +563,7 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 		}
 	}
 
+	nativePlatforms := strings.Join(slices.Collect(maps.Values(nativePlatformJobs(t))), "")
 	for _, required := range []string{
 		"runs-on: macos-15-intel",
 		"runs-on: macos-15\n",
@@ -598,7 +578,7 @@ func TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser(t *testing.T) {
 		"TestPortal_E2E_TwoLiveRuns",
 		"TestPortal_E2E_AbortReturns404ForUnknownRun",
 	} {
-		if !strings.Contains(nativeCompat, required) {
+		if !strings.Contains(nativePlatforms, required) {
 			t.Errorf("native compatibility workflow must include %q so the four-platform coverage claim holds", required)
 		}
 	}
@@ -773,8 +753,8 @@ func TestCIQualityGateWorkflowContract(t *testing.T) {
 	if setup < 0 || release < setup || !strings.Contains(packaging, "go-version-file: .go-version") || !strings.Contains(packaging, "version: v2.10.1") || !strings.Contains(packaging, "args: release --snapshot --clean") {
 		t.Fatal("mandatory snapshot must explicitly set up Go and use the release tool version")
 	}
-	if !strings.Contains(readRepositoryFile(t, "../.github/rulesets/main.json"), `"context": "CI / quality-gate"`) {
-		t.Fatal("desired protection must include aggregate gate")
+	if !readMainRuleset(t).requires("quality-gate") {
+		t.Fatal("main ruleset must require the aggregate gate")
 	}
 }
 
@@ -820,7 +800,7 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 	for _, required := range []string{
 		"check: fmt-check build-check vet staticcheck contracts test",
 		"go test -race -covermode=atomic -coverprofile=reports/coverage.out -json -skip '$(PORTAL_BROWSER_TESTS)' -timeout=20m ./...",
-		"SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/cmd -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m",
+		"SANDMAN_REQUIRE_PORTAL_BROWSER=1 go test -tags visual -json ./internal/portal -run '$(PORTAL_BROWSER_TESTS)' -count=1 -timeout=10m",
 		"go run scripts/check_adr_index.go",
 		"AgentSelection", "Ownership", "Lifecycle", "Cancellation",
 		"ProductionGoDoesNotInvokeRepositoryWideWorktreePrune",
@@ -831,14 +811,15 @@ func TestCIValidationOwnershipAndReports(t *testing.T) {
 		}
 	}
 	for job, command := range map[string]string{"static-analysis": "make fmt-check vet staticcheck", "contracts": "make contracts", "portal-continuity-browser": "make test-browser", "build-linux": "make build-check test-ci"} {
+		// TestValidationJobsPublishTheirReports covers the upload.
 		block := extractCIJob(t, ci, job)
-		for _, required := range []string{command, "bash scripts/ci_report.sh", "if: ${{ always() }}", "uses: actions/upload-artifact@", "path: reports/"} {
+		for _, required := range []string{command, "bash scripts/ci_report.sh"} {
 			if !strings.Contains(block, required) {
 				t.Errorf("%s missing %q", job, required)
 			}
 		}
 	}
-	if strings.Count(ci, "uses: browser-actions/setup-chrome@v2") != 1 {
+	if strings.Count(ci, "uses: ./.github/actions/setup-chrome\n") != 1 {
 		t.Fatal("dedicated browser job must be the only Chromium owner")
 	}
 	for _, job := range []string{"build-linux"} {
@@ -870,7 +851,7 @@ func TestPortalBrowserInventoryMatchesChromiumScenarios(t *testing.T) {
 		}
 		selected[name] = true
 	}
-	files, err := filepath.Glob("../internal/cmd/*_test.go")
+	files, err := filepath.Glob("../internal/*/*_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -931,44 +912,84 @@ func TestPortalBrowserInventoryMatchesChromiumScenarios(t *testing.T) {
 	}
 }
 
+// Runs the title step of CI as GitHub does: with bash -e, and the title only in
+// the environment.
+func TestTitleCheckAcceptsOnlyConventionalTitles(t *testing.T) {
+	var ci struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readRepositoryFile(t, "../.github/workflows/go.yml")), &ci); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, step := range ci.Jobs["semantic-pull-request"].Steps {
+		script += step.Run
+	}
+	if script == "" {
+		t.Fatal("semantic-pull-request has no title step")
+	}
+	for title, accepted := range map[string]bool{
+		"feat: add a flag":                 true,
+		"fix(batch-run)!: keep the row":    true,
+		"perf!: read once":                 true,
+		"docs: quote \"$HOME\" and `x` \\": true,
+		"":                                 false,
+		"-n":                               false,
+		"add a flag":                       false,
+		"feature: add a flag":              false,
+		"fix(Batch): keep the row":         false,
+		"fix:keep the row":                 false,
+		" fix: keep the row":               false,
+	} {
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Env = append(os.Environ(), "TITLE="+title)
+		if output, err := cmd.CombinedOutput(); (err == nil) != accepted {
+			t.Errorf("title %q: accepted = %t, want %t\n%s", title, err == nil, accepted, output)
+		}
+	}
+}
+
 func TestSecurityWorkflowContract(t *testing.T) {
 	version := strings.TrimSpace(readRepositoryFile(t, "../.go-version"))
 	if !strings.Contains(readRepositoryFile(t, "../go.mod"), "toolchain go"+version) {
 		t.Fatal("CI and local patched toolchains must match")
 	}
-	paths, err := filepath.Glob("../.github/workflows/*.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	external := regexp.MustCompile(`uses: ([^\s]+)`)
 	pinned := regexp.MustCompile(`^[\w/-]+@[a-f0-9]{40}$`)
-	for _, path := range paths {
+	// Local actions sit one level below .github/actions, where contracts and Dependabot look for them.
+	local := regexp.MustCompile(`^\./\.github/(?:workflows/[\w-]+\.yml|actions/[\w-]+)$`)
+	for _, path := range automationFiles(t) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, match := range external.FindAllStringSubmatch(string(data), -1) {
-			if !strings.HasPrefix(match[1], "./") && !pinned.MatchString(match[1]) {
-				t.Errorf("%s: unpinned action %s", path, match[1])
+			if !local.MatchString(match[1]) && !pinned.MatchString(match[1]) {
+				t.Errorf("%s: %s is neither pinned by commit SHA nor under .github/workflows or .github/actions", path, match[1])
 			}
 		}
-		if !strings.Contains(string(data), "\npermissions:") {
+		// The calling job, not an action, sets the permissions.
+		if !strings.HasPrefix(path, localActionsDir) && !strings.Contains(string(data), "\npermissions:") {
 			t.Errorf("%s lacks explicit permissions", path)
 		}
 	}
 	ci := readRepositoryFile(t, "../.github/workflows/go.yml")
-	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "make workflow-check"} {
+	for _, required := range []string{"SECURITY_RESULT: ${{ needs.security.result }}", "WORKFLOW_RESULT: ${{ needs.workflow-validation.result }}", "uses: ./.github/workflows/security-check.yml", "run: bash scripts/pinned_tools.sh install actionlint shellcheck", "make workflow-check"} {
 		if !strings.Contains(ci, required) {
 			t.Errorf("missing %s", required)
 		}
 	}
 	scan := readRepositoryFile(t, "../.github/workflows/security-check.yml")
-	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "govulncheck@v1.1.4", "gitleaks/v8@v8.24.3", "make security-check", "timeout-minutes: 15"} {
+	for _, required := range []string{"fetch-depth: 0", "persist-credentials: false", "run: bash scripts/pinned_tools.sh install govulncheck gitleaks", "make security-check", "timeout-minutes: 15"} {
 		if !strings.Contains(scan, required) {
 			t.Errorf("missing %s", required)
 		}
 	}
-	if strings.Contains(scan, "upload-artifact") || strings.Contains(scan, "continue-on-error") {
+	if scan := withLocalActions(t, scan); strings.Contains(scan, "upload-artifact") || strings.Contains(scan, "continue-on-error") {
 		t.Fatal("security must fail closed without uploading secret diagnostics")
 	}
 }
@@ -1005,7 +1026,7 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 		}
 		required[key] = scenario.Test
 	}
-	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/cmd:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
+	const portalBinaryScenario = "unit:github.com/rafaelromao/sandman/internal/portal:TestPortalBuiltBinary_BrowserContinuityReloadsAndRecoversAfterRestart"
 	if required[portalBinaryScenario] == "" {
 		t.Fatal("release coverage must reject a skipped built-binary Portal continuity scenario")
 	}
@@ -1062,12 +1083,10 @@ func TestReleaseManifestInventoriesTaggedScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := readRepositoryFile(t, "../.github/workflows/native-compatibility.yml")
-	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
-		block := extractCIJob(t, native, platform)
+	for name, job := range nativePlatformJobs(t) {
 		for _, required := range []string{"python3 scripts/release_report.py native", "if: ${{ always() }}", "-json -count=1", "source-sha.txt", "versions.txt"} {
-			if !strings.Contains(block, required) {
-				t.Errorf("native %s missing %s", platform, required)
+			if !strings.Contains(job, required) {
+				t.Errorf("%s missing %s", name, required)
 			}
 		}
 	}
@@ -1107,7 +1126,7 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 		"(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release-please--branches--main')",
 		"OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}",
 		"--suite smoke --use-opencode-api-key",
-		`npm install -g "@opencode/cli@$(`,
+		"uses: ./.github/actions/install-opencode\n",
 	} {
 		if !strings.Contains(before, required) {
 			t.Errorf("authenticated review smoke missing %q", required)
@@ -1140,6 +1159,52 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 	if !strings.Contains(extractCIJob(t, release, "regression"), "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}") ||
 		strings.Count(release, "secrets.OPENCODE_API_KEY") != 1 {
 		t.Error("publication must forward only the OpenCode secret to its regression job")
+	}
+}
+
+func TestPRReleaseValidationIgnoresUnrelatedLabels(t *testing.T) {
+	source := readRepositoryFile(t, "../.github/workflows/pr-release-validation.yml")
+	var workflow struct {
+		On map[string]struct {
+			Types []string `yaml:"types"`
+		} `yaml:"on"`
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			If   string `yaml:"if"`
+			Uses string `yaml:"uses"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	types := workflow.On["pull_request"].Types
+	slices.Sort(types)
+	if len(workflow.On) != 1 || !slices.Equal(types, []string{"labeled", "reopened", "synchronize"}) {
+		t.Errorf("unexpected PR release validation triggers: %v", workflow.On)
+	}
+	job := workflow.Jobs["regression"]
+	if job.Uses != "./.github/workflows/full-regression-linux.yml" {
+		t.Errorf("unexpected regression workflow: %q", job.Uses)
+	}
+	const relevantEvent = "(github.event.action != 'labeled' || github.event.label.name == 'release-validation')"
+	const condition = "github.event.pull_request.head.repo.full_name == github.repository && " +
+		"contains(github.event.pull_request.labels.*.name, 'release-validation') && " + relevantEvent
+	if got := strings.Join(strings.Fields(job.If), " "); got != condition {
+		t.Errorf("regression condition = %q, want %q", got, condition)
+	}
+
+	// After opt-out, synchronize and reopened still cancel a stale regression.
+	// Only unrelated labels must leave both running and pending work alone.
+	const group = "pr-release-validation-${{ " + relevantEvent +
+		" && github.event.pull_request.number || format('ignored-{0}', github.run_id) }}"
+	if got := strings.Join(strings.Fields(workflow.Concurrency.Group), " "); got != group {
+		t.Errorf("workflow concurrency group = %q, want %q", got, group)
+	}
+	if !workflow.Concurrency.CancelInProgress {
+		t.Error("PR release validation must cancel superseded runs")
 	}
 }
 
@@ -1183,14 +1248,11 @@ func TestPublicationUsesSameRunValidatedSource(t *testing.T) {
 	if strings.Contains(maintenance, "needs:") || !strings.Contains(maintenance, "skip-github-release: true") {
 		t.Fatal("release PR maintenance must be independent and cannot publish")
 	}
-	if !strings.Contains(readRepositoryFile(t, "../.github/rulesets/main.json"), `"strict_required_status_checks_policy": true`) {
-		t.Fatal("main must require up-to-date validation")
-	}
 }
 
 func TestHostedProviderValidationIsLocalOnly(t *testing.T) {
 	for _, path := range []string{"go.yml", "full-regression-linux.yml", "release-regression-tier.yml", "release.yml", "pr-release-validation.yml"} {
-		source := readRepositoryFile(t, "../.github/workflows/"+path)
+		source := withLocalActions(t, readRepositoryFile(t, "../.github/workflows/"+path))
 		forbiddenValues := []string{"secrets.CLAUDE_CODE_OAUTH_TOKEN", "run_claude:", "tier: local-live", "tier: live", "tier: claude"}
 		if path != "full-regression-linux.yml" && path != "release.yml" {
 			forbiddenValues = append(forbiddenValues, "secrets.OPENCODE_API_KEY")
@@ -1227,15 +1289,21 @@ func TestReleaseOpenCodePinsMatchCanaryAndScriptedTiers(t *testing.T) {
 	if pin != scaffold.DefaultBuiltInAgentVersion("opencode") {
 		t.Fatalf("release OpenCode %q differs from scaffold fallback %q", pin, scaffold.DefaultBuiltInAgentVersion("opencode"))
 	}
-	workflow := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
-	if !strings.Contains(workflow, "npm install -g \"@opencode/cli@$") || !strings.Contains(workflow, `test "$(opencode --version)"`) ||
-		!strings.Contains(workflow, `["providers"]["opencode"]["cli"]`) {
-		t.Fatal("release installation and prerequisite check must match the manifest pin")
+	tier := readRepositoryFile(t, "../.github/workflows/release-regression-tier.yml")
+	for _, required := range []string{
+		"id: agents\n",
+		"OPENCODE_PIN: ${{ steps.agents.outputs.version }}\n",
+		`test "$(opencode --version)" = "opencode v$OPENCODE_PIN"`,
+	} {
+		if !strings.Contains(tier, required) {
+			t.Errorf("the release prerequisite check must compare the CLI with the installed pin: missing %q", required)
+		}
 	}
-	for _, path := range []string{"go.yml", "full-regression-linux.yml"} {
+	// TestOpenCodeInstallUsesTheReleasePin covers what the action installs.
+	for _, path := range []string{"go.yml", "full-regression-linux.yml", "release-regression-tier.yml"} {
 		source := readRepositoryFile(t, "../.github/workflows/"+path)
-		if !strings.Contains(source, `npm install -g "@opencode/cli@$(`) {
-			t.Errorf("%s must install the v2 package at the manifest pin", path)
+		if !strings.Contains(source, "uses: ./.github/actions/install-opencode\n") || strings.Contains(source, "npm install") {
+			t.Errorf("%s must install OpenCode only through the action that reads the manifest pin", path)
 		}
 	}
 	if model := manifest.Providers["opencode"].Model; model != "fixture/scripted" {

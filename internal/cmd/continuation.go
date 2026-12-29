@@ -5,14 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/batch"
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
+	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
+	"github.com/rafaelromao/sandman/internal/runid"
 	"github.com/spf13/cobra"
 )
 
@@ -24,7 +25,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 
 	worktreeBase := cfg.WorktreeDir
 	if strings.TrimSpace(worktreeBase) == "" {
-		worktreeBase = ".sandman/worktrees"
+		worktreeBase = config.DefaultWorktreeDir
 	}
 	reviewTimeout, reviewTimeoutSet, err := continuationReviewTimeout(cmd, cfg)
 	if err != nil {
@@ -53,8 +54,8 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 		previousRunIDs[0] = promptOnlyEvent.RunID
 		previousRunBatchIDs[0] = previousRunBatchID(promptOnlyEvent)
 		reuseSessions[0] = continuationReuseSession(cmd)
-		promptOnlyBranch, _ = payloadString(promptOnlyEvent.Payload, "branch")
-		promptOnlyBaseBranch, _ = payloadString(promptOnlyEvent.Payload, "base_branch")
+		promptOnlyBranch, _ = events.PayloadString(promptOnlyEvent.Payload, "branch")
+		promptOnlyBaseBranch, _ = events.PayloadString(promptOnlyEvent.Payload, "base_branch")
 	}
 
 	if runID == "" {
@@ -64,11 +65,11 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 				return batch.Request{}, fmt.Errorf("no previous run found for issue #%d", num)
 			}
 
-			branch, ok := payloadString(lastRun.Payload, "branch")
+			branch, ok := events.PayloadString(lastRun.Payload, "branch")
 			if !ok || strings.TrimSpace(branch) == "" {
 				return batch.Request{}, fmt.Errorf("missing branch in previous run for issue #%d", num)
 			}
-			baseBranch, ok := payloadString(lastRun.Payload, "base_branch")
+			baseBranch, ok := events.PayloadString(lastRun.Payload, "base_branch")
 			if !ok || strings.TrimSpace(baseBranch) == "" {
 				return batch.Request{}, fmt.Errorf("missing base branch in previous run for issue #%d", num)
 			}
@@ -87,7 +88,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 				return batch.Request{}, fmt.Errorf("worktree %q is missing; use \"sandman run\" instead", worktreePath)
 			}
 
-			taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+			taskPath := paths.WorktreeTaskPath(worktreePath)
 			content, err := readTaskPrompt(cmd, taskPath)
 			if err != nil {
 				return batch.Request{}, fmt.Errorf("read task %q for issue #%d: %w", taskPath, num, err)
@@ -103,8 +104,8 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 		}
 	} else {
 		promptOnlyEvent := lastRuns[0]
-		promptOnlyBranch, _ = payloadString(promptOnlyEvent.Payload, "branch")
-		promptOnlyBaseBranch, _ = payloadString(promptOnlyEvent.Payload, "base_branch")
+		promptOnlyBranch, _ = events.PayloadString(promptOnlyEvent.Payload, "branch")
+		promptOnlyBaseBranch, _ = events.PayloadString(promptOnlyEvent.Payload, "base_branch")
 		if promptOnlyBranch == "" {
 			return batch.Request{}, fmt.Errorf("missing branch in previous prompt-only run")
 		}
@@ -121,7 +122,7 @@ func buildContinuationRequest(ctx context.Context, cmd *cobra.Command, deps Depe
 			return batch.Request{}, fmt.Errorf("worktree %q is missing for prompt-only run; use \"sandman run\" instead", worktreePath)
 		}
 
-		taskPath := filepath.Join(worktreePath, ".sandman", "task.md")
+		taskPath := paths.WorktreeTaskPath(worktreePath)
 		content, err := readTaskPrompt(cmd, taskPath)
 		if err != nil {
 			return batch.Request{}, fmt.Errorf("read task %q: %w", taskPath, err)
@@ -307,10 +308,10 @@ func continuationReuseSession(cmd *cobra.Command) bool {
 }
 
 func previousRunBatchID(event events.Event) string {
-	if batchID, ok := payloadString(event.Payload, "batch_id"); ok && strings.TrimSpace(batchID) != "" {
+	if batchID, ok := events.PayloadString(event.Payload, "batch_id"); ok && strings.TrimSpace(batchID) != "" {
 		return strings.TrimSpace(batchID)
 	}
-	return batchIDFromRunID(event.RunID)
+	return runid.BatchPrefix(event.RunID)
 }
 
 func lastRunPerIssue(eventsList []events.Event, issues []int) map[int]events.Event {
@@ -320,7 +321,7 @@ func lastRunPerIssue(eventsList []events.Event, issues []int) map[int]events.Eve
 	}
 	lastRuns := make(map[int]events.Event, len(issues))
 	for _, e := range eventsList {
-		if e.Type != "run.started" && e.Type != "run.continued" {
+		if !e.StartsExecution() {
 			continue
 		}
 		if _, ok := wanted[e.Issue]; !ok {
@@ -336,7 +337,7 @@ func lastPromptOnlyRun(eventsList []events.Event) (events.Event, bool) {
 	var match events.Event
 	var found bool
 	for _, e := range eventsList {
-		if e.Type != "run.started" && e.Type != "run.continued" {
+		if !e.StartsExecution() {
 			continue
 		}
 		if e.Issue != 0 {
@@ -345,10 +346,10 @@ func lastPromptOnlyRun(eventsList []events.Event) (events.Event, bool) {
 		if e.RunID == "" {
 			continue
 		}
-		if review, _ := payloadBool(e.Payload, "review"); review {
+		if review, _ := events.ParsePayloadBool(e.Payload, "review"); review {
 			continue
 		}
-		if branch, _ := payloadString(e.Payload, "branch"); branch == "" {
+		if branch, _ := events.PayloadString(e.Payload, "branch"); branch == "" {
 			continue
 		}
 		match = e
@@ -383,75 +384,4 @@ func continuationReviewTimeout(cmd *cobra.Command, cfg *config.Config) (int, boo
 		return 0, false, MarkUsage(err)
 	}
 	return value, true, nil
-}
-
-func payloadString(payload map[string]any, key string) (string, bool) {
-	v, ok := payload[key]
-	if !ok {
-		return "", false
-	}
-	str, ok := v.(string)
-	return str, ok
-}
-
-func payloadInt(payload map[string]any, key string) (int, bool) {
-	if payload == nil {
-		return 0, false
-	}
-	v, ok := payload[key]
-	if !ok {
-		return 0, false
-	}
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int8:
-		return int(n), true
-	case int16:
-		return int(n), true
-	case int32:
-		return int(n), true
-	case int64:
-		return int(n), true
-	case uint:
-		return int(n), true
-	case uint8:
-		return int(n), true
-	case uint16:
-		return int(n), true
-	case uint32:
-		return int(n), true
-	case uint64:
-		return int(n), true
-	case float32:
-		return int(n), true
-	case float64:
-		return int(n), true
-	case string:
-		parsed, err := strconv.Atoi(strings.TrimSpace(n))
-		if err == nil {
-			return parsed, true
-		}
-	}
-	return 0, false
-}
-
-func payloadBool(payload map[string]any, key string) (bool, bool) {
-	if payload == nil {
-		return false, false
-	}
-	v, ok := payload[key]
-	if !ok {
-		return false, false
-	}
-	switch b := v.(type) {
-	case bool:
-		return b, true
-	case string:
-		parsed, err := strconv.ParseBool(strings.TrimSpace(b))
-		if err == nil {
-			return parsed, true
-		}
-	}
-	return false, false
 }

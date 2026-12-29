@@ -11,6 +11,12 @@ import (
 	"syscall"
 )
 
+// fileMode is the mode of the files that JSONLLogger creates. The log and its
+// malformed-line sidecar hold agent output and repository content, and whoever
+// can open the lock file can hold the lock, so they are for the owner only. A
+// file that already exists keeps its mode.
+const fileMode = 0o600
+
 // JSONLLogger writes events to a JSONL file. Every public operation takes an
 // advisory flock on Path+".lock". The lock file is deliberately permanent:
 // unlinking it can split mutual exclusion between processes holding old and
@@ -86,15 +92,7 @@ func (l *JSONLLogger) Read() ([]Event, error) {
 		}
 		var bad [][]byte
 		events, bad = parseLogLines(string(raw))
-		bad = l.filterAlreadyQuarantined(bad)
-		if len(bad) == 0 {
-			return nil
-		}
-		if err := l.quarantineMalformed(bad); err != nil {
-			return fmt.Errorf("quarantine %d malformed line(s): %w", len(bad), err)
-		}
-		l.markQuarantined(bad)
-		return nil
+		return l.quarantine(bad)
 	})
 	if err != nil {
 		return events, err
@@ -106,7 +104,7 @@ func (l *JSONLLogger) withLock(operation func() error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	lock, err := os.OpenFile(l.Path+".lock", os.O_CREATE|os.O_RDWR, 0644)
+	lock, err := os.OpenFile(l.Path+".lock", os.O_CREATE|os.O_RDWR, fileMode)
 	if err != nil {
 		return fmt.Errorf("open event log lock: %w", err)
 	}
@@ -138,6 +136,18 @@ func readAll(f *os.File) ([]byte, error) {
 		return nil, fmt.Errorf("restore event log position: %w", err)
 	}
 	return data, nil
+}
+
+func (l *JSONLLogger) quarantine(bad [][]byte) error {
+	bad = l.filterAlreadyQuarantined(bad)
+	if len(bad) == 0 {
+		return nil
+	}
+	if err := l.quarantineMalformed(bad); err != nil {
+		return fmt.Errorf("quarantine %d malformed line(s): %w", len(bad), err)
+	}
+	l.markQuarantined(bad)
+	return nil
 }
 
 func (l *JSONLLogger) filterAlreadyQuarantined(bad [][]byte) [][]byte {
@@ -187,7 +197,7 @@ func (l *JSONLLogger) quarantineMalformed(bad [][]byte) error {
 	if err := l.hit("quarantine"); err != nil {
 		return err
 	}
-	side, err := os.OpenFile(l.Path+".malformed", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	side, err := os.OpenFile(l.Path+".malformed", os.O_APPEND|os.O_CREATE|os.O_WRONLY, fileMode)
 	if err != nil {
 		return fmt.Errorf("open quarantine sidecar: %w", err)
 	}
@@ -212,9 +222,25 @@ func (l *JSONLLogger) quarantineMalformed(bad [][]byte) error {
 
 func (l *JSONLLogger) ensureOpen() (*os.File, error) {
 	if l.file != nil {
-		return l.file, nil
+		// A different process can replace or remove the log between locks.
+		opened, err := l.file.Stat()
+		if err != nil {
+			return nil, fmt.Errorf("stat open event log: %w", err)
+		}
+		current, err := os.Stat(l.Path)
+		if err == nil && os.SameFile(opened, current) {
+			return l.file, nil
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("stat event log: %w", err)
+		}
+		old := l.file
+		l.file = nil
+		if err := old.Close(); err != nil {
+			return nil, fmt.Errorf("close replaced event log: %w", err)
+		}
 	}
-	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_RDWR|os.O_CREATE, 0644)
+	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_RDWR|os.O_CREATE, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("open event log: %w", err)
 	}

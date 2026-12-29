@@ -8,11 +8,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from security_testkit import ROOT, Workspace, git
+from security_testkit import NEWER_GO, PINNED_GO, ROOT, Workspace, git
 
 PRIVATE_DIAGNOSTIC = "SYNTHETIC_PRIVATE_DIAGNOSTIC"
 
@@ -26,6 +28,17 @@ class WorkspaceCase(unittest.TestCase):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
         self.workspace.commit("README.md", "fixture\n")
+
+    def unavailable_toolchains(self):
+        """Put the fixture in each state where the pinned toolchain cannot be used, with only that cause."""
+        version_file = self.workspace.repo / ".go-version"
+        self.workspace.configure_go(NEWER_GO, available=())
+        yield "not downloaded"
+        self.workspace.configure_go(NEWER_GO)
+        version_file.write_text(f"{PINNED_GO} or later\n")
+        yield "malformed version"
+        version_file.unlink()
+        yield "no version file"
 
 
 class GateTest(WorkspaceCase):
@@ -111,6 +124,37 @@ class GateTest(WorkspaceCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 self.assertNotIn(PRIVATE_DIAGNOSTIC, result.stdout + result.stderr)
 
+    def test_vulnerability_scan_uses_the_pinned_go_whichever_newer_go_is_on_path(self):
+        for on_path in (PINNED_GO, NEWER_GO, "2.0.1"):
+            with self.subTest(on_path=on_path):
+                self.workspace.configure_go(on_path)
+                result = self.workspace.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.workspace.scanned_libraries()[-1], f"go{PINNED_GO}")
+
+    def test_inherited_go_settings_cannot_change_the_scanned_library(self):
+        for on_path in (PINNED_GO, NEWER_GO):
+            self.workspace.configure_go(on_path, available=(PINNED_GO, NEWER_GO))
+            for name, settings in self.workspace.inherited_go_settings().items():
+                with self.subTest(on_path=on_path, inherited=name):
+                    result = self.workspace.run(env=settings)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(self.workspace.scanned_libraries()[-1], f"go{PINNED_GO}")
+
+    def test_an_unavailable_toolchain_is_named_instead_of_reported_as_a_vulnerability(self):
+        for cause in self.unavailable_toolchains():
+            with self.subTest(cause):
+                scans = len(self.workspace.scanner_calls())
+                result = self.workspace.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("::error::Go vulnerability scan could not run", result.stdout)
+                self.assertIn(".go-version", result.stdout)
+                self.assertNotIn("reachable vulnerabilities", result.stdout)
+                self.assertEqual(self.workspace.govulncheck_calls(), [])
+                self.assertEqual(len(self.workspace.scanner_calls()), scans + 1, "the secret scan still runs")
+
+                diagnostic = self.workspace.run("secrets")
+                self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
 
     def test_gate_accepts_no_arguments_so_it_cannot_be_narrowed(self):
         for arguments in (("HEAD~1..HEAD",), ("--no-exceptions",), ("secrets-scope", "x"), ("--all",)):
@@ -213,17 +257,48 @@ class DiagnosticTest(WorkspaceCase):
 
 
 class MakeAndWorkflowWiringTest(WorkspaceCase):
-    def make(self, *arguments):
+    def make(self, *arguments, env=None):
         environment = os.environ | {"PATH": f"{self.workspace.stubs}{os.pathsep}{os.environ['PATH']}", "STUB_DIR": str(self.workspace.stubs)}
         environment.update(self.workspace._govulncheck)
         for name in [name for name in environment if name.startswith(("GITLEAKS_", "SECRET_"))]:
             del environment[name]
+        environment.update(env or {})
         return subprocess.run(
             ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(self.workspace.repo), *arguments],
             env=environment,
             capture_output=True,
             text=True,
         )
+
+    def test_fmt_check_gives_the_verdict_of_the_pinned_gofmt(self):
+        for on_path in (PINNED_GO, NEWER_GO):
+            self.workspace.configure_go(on_path, available=(PINNED_GO, NEWER_GO))
+            for name, settings in {"nothing": {}, **self.workspace.inherited_go_settings()}.items():
+                with self.subTest(on_path=on_path, inherited=name):
+                    result = self.make("fmt-check", env=settings)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                    self.assertEqual(self.workspace.gofmt_calls()[-1], f"{PINNED_GO} -l .")
+
+        self.workspace.configure_gofmt(PINNED_GO, flagged="unformatted.go")
+        result = self.make("fmt-check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "unformatted.go\n")
+
+    def test_fmt_rewrites_with_the_pinned_gofmt(self):
+        result = self.make("fmt")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.workspace.gofmt_calls(), [f"{PINNED_GO} -w ."])
+
+    def test_formatting_fails_when_the_pinned_toolchain_is_unavailable(self):
+        for cause in self.unavailable_toolchains():
+            for target in ("fmt", "fmt-check"):
+                with self.subTest(target, cause=cause):
+                    result = self.make(target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("toolchain not available", result.stderr)
+                    # An empty GOROOT would make the shell look for a distribution's /bin/gofmt.
+                    self.assertNotIn("/bin/gofmt", result.stderr)
+                    self.assertEqual(self.workspace.gofmt_calls(), [], "no other gofmt may stand in")
 
     def test_make_variables_cannot_narrow_the_gate(self):
         self.workspace.configure_gitleaks(exit=0, report="[]")
@@ -280,10 +355,14 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
 
     def test_ci_never_reaches_the_diagnostic(self):
         workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
         self.assertTrue(workflows)
-        for workflow in workflows:
-            with self.subTest(workflow=workflow.name):
-                text = workflow.read_text()
+        self.assertTrue(actions)
+        for definition in workflows + actions:
+            with self.subTest(definition=str(definition.relative_to(ROOT))):
+                text = definition.read_text()
+                for script in re.findall(r"bash (scripts/[\w-]+\.sh)", text):
+                    text += (ROOT / script).read_text()
                 for diagnostic in ("security-secrets", "SECRET_SCOPE", "SECRET_NO_EXCEPTIONS", "--no-exceptions", "security_check.sh secrets"):
                     self.assertNotIn(diagnostic, text)
         security = (ROOT / ".github/workflows/security-check.yml").read_text()
@@ -299,6 +378,22 @@ class MakeAndWorkflowWiringTest(WorkspaceCase):
         contracts = subprocess.run(["make", "-n", "contracts"], cwd=ROOT, capture_output=True, text=True).stdout
         for script in ("security_report_test.py", "security_check_test.py", "security_scan_live_test.py"):
             self.assertIn(f"python3 scripts/{script}", contracts)
+
+    def test_the_live_scanner_tests_require_the_pinned_version(self):
+        pinned = re.search(r"^gitleaks\s+v(\S+)$", (ROOT / "scripts/pinned_tools.txt").read_text(), re.M).group(1)
+        for version, passes in ((pinned, True), ("0.0.1", False)):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as stubs:
+                scanner = Path(stubs, "gitleaks")
+                scanner.write_text(f"#!/bin/sh\necho {version}\n")
+                scanner.chmod(0o755)
+                result = subprocess.run(
+                    [sys.executable, "scripts/security_scan_live_test.py", "PinnedScannerTest.test_scanner_matches_the_version_the_workflow_installs"],
+                    cwd=ROOT, capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "SANDMAN_REQUIRE_GITLEAKS": "1"},
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+                if not passes:
+                    self.assertIn(f"gitleaks on PATH is not the pinned v{pinned}", result.stderr)
 
 
 def normalized(call):

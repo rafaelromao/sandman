@@ -63,7 +63,7 @@ func returnedAwaitClient(extra map[int]*github.Issue) *fakeGitHubClient {
 	for n, issue := range extra {
 		issues[n] = issue
 	}
-	return &fakeGitHubClient{issues: issues, prs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
+	return &fakeGitHubClient{Issues: issues, PRs: map[string]*github.PR{"42-parent": {Number: 17, State: "open", HeadRefName: "42-parent", HeadRefOid: "head", StatusCheckRollup: "pending"}}}
 }
 
 // A started Run returned to the batch while it waits keeps its wait owner.
@@ -83,7 +83,7 @@ func TestWaitingContract_LeaseFailureOfAReturnedWaitingRunAppliesTheSharedTermin
 	request := Request{Issues: []int{42, 43}, Parallel: 1, RunTS: "261006120000", RunShortID: "lease", Branches: map[int]string{42: "42-parent", 43: "43-sibling"}}
 	runID := buildRunID(42, request.RunTS, request.RunShortID)
 	pulse := make(chan time.Time, 1)
-	o := NewOrchestrator(returnedAwaitClient(map[int]*github.Issue{43: {Number: 43, State: "open"}}), &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(returnedAwaitClient(map[int]*github.Issue{43: {Number: 43, State: "open"}}), &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory),
 		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }, waitOwnerPulse: func(id string) <-chan time.Time {
 			if id == runID {
@@ -142,7 +142,7 @@ func TestWaitingContract_CancellationFenceAbortOfAReturnedWaitingRunAppliesTheSh
 		42: &controlledRunnable{result: AgentRunResult{IssueNumber: 42, Status: "success", Branch: "42-parent"}},
 		43: &controlledRunnable{started: siblingStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 43, Status: "aborted", Branch: "43-sibling"}},
 	}}
-	o := NewOrchestrator(returnedAwaitClient(map[int]*github.Issue{43: {Number: 43, State: "open"}}), &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(returnedAwaitClient(map[int]*github.Issue{43: {Number: 43, State: "open"}}), &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory),
 		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 	go func() {
@@ -175,7 +175,7 @@ func TestWaitingContract_CancellationFenceAbortOfAReturnedQueuedAdmissionRecords
 		44: &controlledRunnable{started: siblingStarted, release: ctx.Done(), result: AgentRunResult{IssueNumber: 44, Status: "aborted", Branch: "44-sibling"}},
 	}}
 	client := returnedAwaitClient(map[int]*github.Issue{43: {Number: 43, State: "open", Body: "Blocked by #42"}, 44: {Number: 44, State: "open"}})
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard), WithSandboxFactory(reviewWaitSchedulerSandboxFactory{}), WithRunnableFactory(factory),
 		WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "head", nil }}))
 	go func() {

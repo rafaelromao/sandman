@@ -164,6 +164,40 @@ func TestScaffold_IncompatibleConfigCanBeReplaced(t *testing.T) {
 	}
 }
 
+// A config that holds a credential also carries the operator's settings, so
+// init must not offer to replace it, even when it breaks the contract too.
+func TestScaffold_KeepsConfigHoldingCredential(t *testing.T) {
+	dir := t.TempDir()
+	configDir := filepath.Join(dir, ".sandman")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatalf("create config directory: %v", err)
+	}
+	configPath := filepath.Join(configDir, "config.yaml")
+	original := []byte("agents:\n  claude:\n    preset: claude\n    env:\n      CLAUDE_CODE_OAUTH_TOKEN: sentinel\n")
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	prompter := &fakePrompter{confirm: true}
+	err := (&Scaffolder{}).Scaffold(dir, Options{BuildTools: "generic"}, prompter)
+	if !errors.Is(err, config.ErrCredentialInConfig) {
+		t.Fatalf("Scaffold error = %v, want ErrCredentialInConfig", err)
+	}
+	if strings.Contains(err.Error(), "sentinel") {
+		t.Fatalf("the error repeats the value: %v", err)
+	}
+	if len(prompter.confirmMsgs) != 0 {
+		t.Fatalf("init prompted before the credential was removed: %v", prompter.confirmMsgs)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if string(got) != string(original) {
+		t.Fatalf("init changed the config:\n%s", got)
+	}
+}
+
 func TestScaffold_InvalidConfigIsNotTreatedAsMigration(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, ".sandman")

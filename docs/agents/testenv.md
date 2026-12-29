@@ -22,7 +22,7 @@ debugging session. The convention is `sm-<package>-`:
 | `internal/review`             | `sm-review-`    |
 | `internal/daemon`             | `sm-daemon-` (broadcasters, control sockets, command servers) |
 | `internal/cmd` (orchestrator) | `sm-orch-` (batch / orchestrator scenarios) |
-| `internal/cmd` (portal/abort) | `sm-portal-` / `sm-abort-` / `sm-stop-` |
+| `internal/portal` (portal/abort) | `sm-portal-` / `sm-abort-` / `sm-stop-` |
 | `internal/cmd` (auto)         | `sm-auto-`      |
 
 The `sm-` prefix keeps test directories visually distinct from
@@ -65,9 +65,10 @@ For tests that need platform-specific capabilities (peer-PID
 resolution, abstract sockets, etc.), use the existing capability
 gate rather than `runtime.GOOS != "linux"`:
 
-- `portalAbortSupported() bool` in `internal/cmd` returns true on
+- `portalAbortSupported() bool` in `internal/portal` returns true on
   linux + darwin, false elsewhere. Portal-abort tests gate on this
-  function.
+  function. The Portal e2e tests in `internal/cmd` cannot call it and use
+  `requirePortalAbort`, which skips on the same platforms.
 - `shouldFallbackToAbstractSocket` and `nonLinuxPlatformError` in
   `internal/daemon` are build-tag-gated, with the non-Linux branch
   exercised on every non-Linux platform via build tag.
@@ -113,7 +114,8 @@ parallelism with `-race`.
   environment variable or working directory changes in parallel tests.
   These modify process-global state that cannot be isolated.
 - **Global state mutations**: Tests that modify package-level variables
-  (e.g., `syncSandmanSkill`, `readFileFn`) without proper cleanup.
+  (e.g., `syncSandmanSkill`) without proper cleanup. `internal/batch` and
+  `internal/sandbox` have no such variables, and a guard test keeps it so.
 - **Hard-coded paths**: Tests that write to fixed paths outside `t.TempDir()`.
 - **Shared network ports**: Tests that bind to specific port numbers.
 - **Pre-warmed shared resources**: Tests that share a single container
@@ -148,14 +150,15 @@ func TestExtractIssueReferences(t *testing.T) {
 ### Example: unsafe parallel test (global state)
 
 ```go
-func TestReadTaskContent_ReadError(t *testing.T) {
-    // UNSAFE: modifies package-level readFileFn without isolation
-    old := readFileFn
-    t.Cleanup(func() { readFileFn = old })
-    readFileFn = func(string) ([]byte, error) { return nil, os.ErrPermission }
+func TestInit_ReportsSkillSyncFailure(t *testing.T) {
+    // UNSAFE: modifies package-level syncSandmanSkill without isolation
+    old := syncSandmanSkill
+    t.Cleanup(func() { syncSandmanSkill = old })
+    syncSandmanSkill = func(skill.SyncOptions) error { return os.ErrPermission }
     // ... test code
 }
 ```
 
 This test modifies global state and cannot be safely parallelized without
-refactoring to use dependency injection.
+refactoring to use dependency injection, as `runSessionOptions` in
+`internal/batch` and the fields of `ContainerSandbox` in `internal/sandbox` do.

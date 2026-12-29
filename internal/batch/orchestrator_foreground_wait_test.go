@@ -30,7 +30,7 @@ func TestRunExecutor_ForegroundLifecycleWaitKeepsSessionUntilMerge(t *testing.T)
 	}}}
 	client := &perRunGateSequenceClient{
 		fakeGitHubClient: fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}},
 		},
 		responses: []*github.PR{
 			{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
@@ -45,7 +45,7 @@ func TestRunExecutor_ForegroundLifecycleWaitKeepsSessionUntilMerge(t *testing.T)
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(
+	o := newTestOrchestrator(
 		client,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
@@ -114,7 +114,7 @@ func TestRunExecutor_ForegroundLifecycleWaitRepeatsFinalPollInterval(t *testing.
 		return &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	}
 	client := &perRunGateSequenceClient{
-		fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		responses: []*github.PR{
 			pending(), // closing-reference guard
 			pending(), // initial lifecycle decision
@@ -131,7 +131,7 @@ func TestRunExecutor_ForegroundLifecycleWaitRepeatsFinalPollInterval(t *testing.
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -172,11 +172,11 @@ func TestRunBatch_ExplicitAbortDuringForegroundWaitBlocksDependent(t *testing.T)
 	}
 	parentWaiting := make(chan struct{})
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, State: "open", Title: "Parent"},
 			43: {Number: 43, State: "open", Title: "Dependent"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-parent": {Number: 17, State: "open", Body: "Closes #42", HeadRefName: "42-parent", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 		},
 	}
@@ -185,7 +185,7 @@ func TestRunBatch_ExplicitAbortDuringForegroundWaitBlocksDependent(t *testing.T)
 		{IssueNumber: 43, Status: "success", Branch: "43-dependent"},
 	}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -270,12 +270,12 @@ func TestRunBatch_ForegroundWaitRetainsCapacityForIndependentSibling(t *testing.
 	}
 	parentWaiting := make(chan struct{})
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, State: "open", Title: "Parent"},
 			43: {Number: 43, State: "open", Title: "Dependent"},
 			44: {Number: 44, State: "open", Title: "Sibling"},
 		},
-		prs: map[string]*github.PR{
+		PRs: map[string]*github.PR{
 			"42-parent":  {Number: 17, State: "open", Body: "Closes #42", HeadRefName: "42-parent", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 			"44-sibling": {Number: 18, State: "merged", Merged: true, Body: "Closes #44", HeadRefName: "44-sibling", HeadRefOid: "current-sha", BaseRefName: "main"},
 		},
@@ -286,7 +286,7 @@ func TestRunBatch_ForegroundWaitRetainsCapacityForIndependentSibling(t *testing.
 		44: {IssueNumber: 44, Status: "success", Branch: "44-sibling"},
 	}}
 	log := &spyEventLog{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent:          "test-agent",
 		Sandbox:        "worktree",
 		WorktreeDir:    ".sandman/worktrees",
@@ -416,7 +416,7 @@ func TestRunExecutor_ExhaustedMergeResumeEndsInsteadOfObserving(t *testing.T) {
 		return &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "success", ReviewDecision: "APPROVED", MergeStateStatus: "CLEAN"}
 	}
 	client := &perRunGateSequenceClient{
-		fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		responses: []*github.PR{
 			ready(), // closing-reference guard
 			ready(), // first lifecycle decision
@@ -434,7 +434,7 @@ func TestRunExecutor_ExhaustedMergeResumeEndsInsteadOfObserving(t *testing.T) {
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -482,7 +482,7 @@ func TestRunExecutor_ForegroundWaitCoversPullRequestPublication(t *testing.T) {
 	pending := &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	merged := &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", BaseRefName: "main"}
 	client := &perRunGateSequenceClient{
-		fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		responses:        []*github.PR{nil, nil, pending, merged},
 	}
 	var waits []time.Duration
@@ -492,7 +492,7 @@ func TestRunExecutor_ForegroundWaitCoversPullRequestPublication(t *testing.T) {
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -543,7 +543,7 @@ func TestRunExecutor_ContinuationForegroundWaitCoversPullRequestPublication(t *t
 	pending := &github.PR{Number: 17, State: "open", Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"}
 	merged := &github.PR{Number: 17, State: "merged", Merged: true, Body: "Closes #42", HeadRefName: branch, HeadRefOid: "current-sha", BaseRefName: "main"}
 	client := &perRunGateSequenceClient{
-		fakeGitHubClient: fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
+		fakeGitHubClient: fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, State: "open", Title: "Fix bug"}}},
 		responses:        []*github.PR{nil, nil, pending, pending, merged},
 	}
 	var waits []time.Duration
@@ -553,7 +553,7 @@ func TestRunExecutor_ContinuationForegroundWaitCoversPullRequestPublication(t *t
 		waits = append(waits, interval)
 		return nil
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
+	o := newTestOrchestrator(client, &retryRenderer{result: "rendered prompt"}, nil, eventLog,
 		WithErrorLog(io.Discard), WithSandboxFactory(sbFactory), WithRunnableFactory(factory), WithRunSessionOpts(options))
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},

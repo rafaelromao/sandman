@@ -102,7 +102,7 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	// Some cases bind the review daemon socket under this layout.
 	workDir := testenv.MkdirShort(t, "sm-review-")
 	client := &sequencedReviewCommentsClient{
-		fakeGitHubClient: fakeGitHubClient{prs: map[string]*github.PR{continuityBranch: pr}},
+		fakeGitHubClient: fakeGitHubClient{PRs: map[string]*github.PR{continuityBranch: pr}},
 		commentsFor: func(call int) []github.PRComment {
 			// Initial decision reads only see the delivered trigger. The
 			// matching response becomes visible on the final diagnostics
@@ -116,8 +116,8 @@ func newLateReviewHandoffFixtureForPR(t *testing.T, publication *github.PRCommen
 	session := &runSession{
 		issueNumber: 42,
 		deps: runDeps{
-			githubClient: client,
-			layout:       paths.NewLayout(nil, workDir),
+			github: resolveGitHubRoles(client),
+			layout: paths.NewLayout(nil, workDir),
 		},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewTimeout: 600},
 		opts: runSessionOptions{
@@ -210,7 +210,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			name:        "late changes requested resumes implementation",
 			publication: lateTopLevelPublication(trigger, lateChangesRequestedBody, head),
 			wantAction:  lifecycleResume,
-			wantReason:  informalFeedbackReason,
+			wantReason:  string(informalFeedbackReason),
 			wantSavedID: "publication-1",
 			wantRefresh: true,
 		},
@@ -251,20 +251,20 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 			name:        "non-actionable acknowledgement still expires",
 			publication: lateTopLevelPublication(trigger, "Thanks for the update, I will take a look shortly.", head),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
 			name:        "no response still expires",
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
 			name:        "stale-head response does not resolve",
 			publication: lateTopLevelPublication(trigger, lateChangesRequestedBody, "stale-head"),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 		{
@@ -276,7 +276,7 @@ func TestDecideLifecycleForAttempt_UsesEligibleResponseOnFinalRefresh(t *testing
 				return comment
 			}(),
 			wantAction:  lifecycleFailure,
-			wantReason:  reviewRequestExpiredReason,
+			wantReason:  string(reviewRequestExpiredReason),
 			wantRefresh: true,
 		},
 	}
@@ -398,7 +398,7 @@ func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *test
 	t.Run("matching review run starts", func(t *testing.T) {
 		fixture := newLateReviewHandoffFixture(t, nil)
 		serveSocket(t, fixture)
-		pr := fixture.client.prs[continuityBranch]
+		pr := fixture.client.PRs[continuityBranch]
 		reviewBranch := fmt.Sprintf("review-%d-%s", pr.Number, reviewpub.TriggerKey(trigger.ID, trigger.UpdatedAt))
 		log := &delayedReviewRunLog{
 			spyEventLog: &spyEventLog{},
@@ -421,7 +421,7 @@ func TestDecideLifecycleForAttempt_RevalidatesResolverDuringFinalRefresh(t *test
 				verdict.status(), verdict.Evidence["reason"])
 		}
 		diagnostic, _ := verdict.Evidence[expiredOperationKey].(map[string]any)
-		if !payloadBoolValue(diagnostic, liveReviewResolverKey) {
+		if !events.PayloadFlag(diagnostic, liveReviewResolverKey) {
 			t.Fatalf("refreshed resolver was not revalidated: %v", diagnostic)
 		}
 	})

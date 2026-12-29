@@ -34,6 +34,22 @@ The Staticcheck gate inherits the default checks and explicitly defers `U1000`
 and runs with Go `1.26.0` so newer local toolchains do not provide incompatible
 export data.
 
+`make fmt`, `make fmt-check` and the govulncheck step of `make security-check` use
+the toolchain in `.go-version`, the one CI installs, whichever newer Go is on
+`PATH`. `gofmt` output and the standard library that govulncheck judges change
+between Go releases, so a newer Go could flag or rewrite files that CI accepts, or
+report vulnerabilities that the pinned toolchain does not have. `build-check`,
+`vet`, `contracts` and `test` use the Go on `PATH`, or the `go.mod` toolchain when
+that Go is older.
+
+Go downloads the pinned toolchain the first time one of these commands needs it.
+If the toolchain is unavailable, for example offline, they fail instead of using
+another Go. The security check hides Go's own error; to see it, run:
+
+```bash
+GO111MODULE=on GOTOOLCHAIN="go$(cat .go-version)" go version
+```
+
 For a faster targeted loop while editing one package, run the smallest relevant `go test` command first, then finish with `make check` when the change is ready.
 
 To verify the RTK OpenCode hook in a freshly generated generic sandbox image,
@@ -75,7 +91,7 @@ serves the pinned base image digest as `bookworm-slim` for both architectures. S
 For AgentRun lifecycle/artifact separation, the hermetic production-path coverage is:
 
 ```bash
-go test ./internal/events ./internal/daemon ./internal/cmd -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
+go test ./internal/events ./internal/daemon ./internal/cmd ./internal/portal -run 'AgentRunLifecycle|EventLifecycle|LifecycleIsNotInferred|EventAuthority|EventTerminality|RequiresEveryAgentRunTerminal|RecoverStaleRuns'
 ```
 
 The CLI/Portal/archive/restart tracer bullet uses a real JSONL log and persisted
@@ -140,7 +156,7 @@ workflow-level failed-jobs request without live Actions mutations.
 For OpenCode context rollover changes, the hermetic production-path coverage is:
 
 ```bash
-go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd
+go test -run 'ContextRollover|ContextRecoveryTask' ./internal/batch ./internal/prompt ./internal/events ./internal/cmd ./internal/portal
 ```
 
 For continuation checkpoint and current review-setting changes, run:
@@ -159,7 +175,7 @@ runtime-owned review settings.
 For OpenCode session reuse, the focused production-path coverage is:
 
 ```bash
-go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd
+go test -run 'OpenCode|ContinueFlag' ./internal/batch ./internal/cmd ./internal/portal
 ```
 
 These tests cover structured output capture, atomic per-Run identity metadata,
@@ -170,7 +186,7 @@ For agent strategy or `claude` preset changes, the focused coverage is:
 
 ```bash
 go test -run 'Strategy|AgentSelection|Claude|UsageLimit|RenderCommand' ./internal/batch
-go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd
+go test -run 'Claude|DefaultModel|BuiltInPresets|ReviewModel' ./internal/config ./internal/scaffold ./internal/review ./internal/skill ./internal/cmd ./internal/portal
 ```
 
 For quota phrase, provider reset, or probe-first changes:
@@ -206,21 +222,21 @@ Sandman publishes four GoReleaser targets that match the four Unix platforms Ope
 
 | Platform | Build + unit (race) | Podman-backed regression | Native Compatibility boundary |
 |----------|---------------------|--------------------------|-------------------------------|
-| Linux amd64 | `CI / build (ubuntu-latest)` + `CI / portal-continuity-browser` (PR + push to `main`) | `Full Regression - Linux` (release-please branch + dispatch) | `Native Compatibility (linux/amd64)` on `ubuntu-latest` |
+| Linux amd64 | `build (ubuntu-latest)` + `portal-continuity-browser` in the `CI` workflow (PR + push to `main`) | `Full Regression - Linux` (release-please branch + dispatch) | `Native Compatibility (linux/amd64)` on `ubuntu-latest` |
 | Linux arm64 | (no PR-time matrix entry today; covered by the released archive) | n/a | `Native Compatibility / (linux/arm64)` on `ubuntu-24.04-arm` (release-please branch + dispatch) |
 | macOS amd64 (Intel) | n/a (native release validation only) | n/a — release-please does not run Podman on macOS after #2459 | `Native Compatibility / (darwin/amd64)` on `macos-15-intel` (release-please branch + dispatch) |
 | macOS arm64 (Apple Silicon) | `Native Compatibility / build (macos-latest)` (release validation only) | n/a | `Native Compatibility / (darwin/arm64)` on `macos-15` (release-please branch + dispatch) |
 
 The ordinary `CI` workflow runs the default untagged suite on `ubuntu-latest`. The release-only Native Compatibility workflow runs the same build and race suite on `macos-latest`. It explicitly leaves `SANDMAN_TEST_PROVIDERS`, `SANDMAN_E2E_GATES`, `SANDMAN_RUN_SMOKE_E2E`, and `SANDMAN_RUN_AGENT_E2E` disabled, so pull requests do not run opt-in smoke or E2E scenarios.
 
-The required `CI / portal-continuity-browser` job provisions Node and Chromium on Linux and runs the actual-page Portal log continuity browser scenarios. Its separate required status keeps the browser gate visible in branch protection on pull requests and pushes to `main`.
+The required `portal-continuity-browser` job provisions Node and Chromium on Linux and runs the actual-page Portal log continuity browser scenarios. The [main ruleset](#verify-the-main-ruleset) requires its status separately, so a failed browser gate is visible by name and blocks the merge.
 
 Release Please branch updates add two release-validation workflows:
 
 - `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. Only the review smoke uses provider credentials on trusted release refs.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
-The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files, `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
+The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in the expanded matrix jobs taken together), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
 
 ### Full regression (`SANDMAN_FULL_REGRESSION`)
 
@@ -289,8 +305,9 @@ the `opencode` AgentPreset and `@opencode/cli@2.5.1`; the manifest uses the
 same provider key. The fixture supplies v2 provider and permission
 configuration and verifies the real CLI's tool calls and results.
 
-Every Linux tier provisions Node 22, Chromium and validated rootless Podman
-with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
+Every Linux tier provisions the same Chrome version and Node major version as pull
+request CI ([Chrome and Node versions](#chrome-and-node-versions)), and validated
+rootless Podman with runc. Smoke and the scripted tiers use the OpenCode CLI pin from the release
 manifest. Missing tools, required tests, unexpected skips and duplicate
 executions fail validation. The only GitHub Actions job that calls a live
 provider is the release review smoke, described under Code-review evaluations.
@@ -304,6 +321,13 @@ even after setup failure, and the final release regression gate requires every
 tier. GNU timeout kills the tier process group after a bounded grace period;
 runner containers are removed during final cleanup. Native jobs similarly
 publish `native-<platform>-<sha>` reports for all four published platforms.
+
+`Native Compatibility gate` requires a successful native matrix and those four
+reports, each passing for the tested SHA. The release reads one result for the
+whole workflow, and after a partial rerun GitHub may compute a matrix result from
+the rerun platforms alone. One case stays open: a platform passes, fails before its
+upload in a rerun of all jobs, and is then left out of a partial rerun, so that its
+first report still counts. Rerun all failed jobs together instead of a single platform.
 
 To reproduce one tier after provisioning prerequisites, use:
 
@@ -393,15 +417,15 @@ pause and expiry after recovery.
 E2E tests exercise multi-session behavior such as continuing a previous run, batch orchestration, and subagent permission boundaries. They require the `e2e` build tag and are slower than smoke tests.
 
 Implementation pull-request lifecycle changes must keep the production-path
-regression slice green with `go test ./internal/batch ./internal/cmd`. This
-slice covers merged completion precedence, recoverable awaits, continuation
-re-evaluation, retained review evidence, and portal projection. Wait admission
-is restricted to current-head CI queued/running, a confirmed in-deadline
-delegated-review request (which counts as active from delivery, before the
-reviewer starts), or a recognised provider usage limit with quota-reset polling.
-The suite also pins failure for absent PRs, idle/generic
-gates, stale heads, lookup/state errors, and the historical exhausted in-session
-relaunch allowance. The AFK continuity contract replays same-head review
+regression slice green with
+`go test ./internal/batch ./internal/cmd ./internal/portal`. This slice covers
+merged completion precedence, recoverable awaits, continuation re-evaluation,
+retained review evidence, and portal projection. Wait admission is restricted to
+current-head CI queued/running, a confirmed in-deadline delegated-review request
+(which counts as active from delivery, before the reviewer starts), or a
+recognised provider usage limit with quota-reset polling. The suite also pins
+failure for absent PRs, idle/generic gates, stale heads, lookup/state errors, and
+the historical exhausted in-session relaunch allowance. The AFK continuity contract replays same-head review
 re-requests through scheduler waits: three feedback relaunches exhaust the
 allowance, but a current-head approval still resumes merge work. It also replays
 the approval override: a contradicted daemon approval is relaunched and ended
@@ -470,7 +494,7 @@ Expensive scenarios are selected with `SANDMAN_E2E_GATES`. The value can be a si
 | `continue_multi` | `internal/cmd` | none: no gated test currently references this scenario |
 | `badge` | `internal/cmd` | badge scenario tests |
 | `pathlen` | `internal/cmd` | path-length scenario tests |
-| `batch_id_rules` | `internal/cmd` | `TestBatchIDRules_*` |
+| `batch_id_rules` | `internal/cmd`, `internal/portal` | `TestBatchIDRules_*` |
 | `preset_matrix` | `internal/cmd` | none gated by this constant; the e2e-tagged preset-matrix harness (`preset_matrix_harness_e2e_test.go`) runs through `scripts/run-preset-matrix.sh` |
 | `base_branch_feature` | `internal/batch` | `TestRunBatch_BaseBranchFeature_CutsWorktreeFromFeatureBranch` |
 | `review_daemon` | `internal/cmd` | `TestReviewDaemonE2E_CannedReviewerTriggerToPost` |
@@ -564,17 +588,17 @@ preflight test) use fakes.
 ### Blind and delegated review acceptance
 
 `TestBlindReviewManagedRun_DefaultUsesRealChildSession` and
-`TestBlindReviewManagedRun_ConfiguredCommandPostsTriggerWithoutChild` run the
-real OpenCode implementor through a managed command and worktree sandbox,
-against a recording local GitHub fixture and scripted model. They use an isolated
-credential-free HOME and session database. The blind case checks an actual child session and
-compares its authoritative review input byte-for-byte with the daemon prompt.
-Native delegation may deliver that input directly or through a minimal
+`TestBlindReviewManagedRun_ConfiguredCommandPostsTriggerWithoutChild` run the real
+OpenCode implementor through a managed command and worktree sandbox, against a
+recording local GitHub fixture and scripted model. They use an isolated
+credential-free HOME and session database. The blind case checks an actual child
+session and compares its authoritative review input byte-for-byte with the daemon
+prompt. Native delegation may deliver that input directly or through a minimal
 file-pointer handoff; the latter must read the rendered prompt before reviewing.
 The configured-command case checks a single trigger and no child review.
 Credential-free skill contracts cover both delivery forms, native delegation
 without an agent CLI/service, and refusal when fresh isolated delegation is
-unavailable. Legacy transport fixtures alone do not establish harness portability.
+unavailable.
 
 The `internal/reviewpub` host tests run the shipped prompt and publication helpers
 against a credential-free fake `gh` that models a managed sandbox: one that blocks
@@ -710,9 +734,9 @@ For stranded worktrees, see [`sandman stranded`](../usage/commands.md#sandman-st
 
 For hermetic `gh` shims, fast-mode blocking shims, short Unix-socket paths, canonical test env vars, parallel test rules, and portal live-run invariants, see [Test Infrastructure](test-infrastructure.md).
 
-## Quality gate and protection migration
+## Quality gate and main ruleset
 
-`CI / quality-gate` runs with `always()` after `opencode-canary`, `security`,
+`quality-gate` runs with `always()` after `opencode-canary`, `security`,
 `workflow-validation`, `static-analysis`, `contracts`, `build-linux`,
 `portal-continuity-browser`, `goreleaser`, and `semantic-pull-request`.
 Only success is accepted, except the intentional skipped title check on a main
@@ -733,39 +757,82 @@ Those tests execute the same `scripts/quality_gate.sh` used by Actions with
 failed, cancelled, skipped, absent, and unknown dependency results. Ordinary PR
 CI retains the opt-in provider/smoke/E2E exclusions and existing runtime guards.
 
-### Verify and apply active protection
+### Verify the main ruleset
 
-The JSON in `.github/rulesets/main.json` is desired policy, not evidence of
-active protection. On 2026-10-14 the connected GitHub API returned an empty
-repository ruleset list, and reading legacy main branch protection returned
-403 `Resource not accessible by integration`. Enforcement is therefore
-**unverified**, not established as absent or successfully applied.
+GitHub protects the default branch with the ruleset "Branch Protection" (id
+27134860). [`.github/rulesets/main.json`](../../.github/rulesets/main.json) is an
+export of it: the file records the live settings, and editing it changes nothing
+on GitHub.
 
-An authorized maintainer must perform the following migration:
+Last verified on 2026-12-22, with an administrator credential:
 
-1. Read both repository/organization rulesets and legacy protection for `main`
-   in GitHub Settings (Rules / Rulesets and Branches), or with an administrative
-   credential using `gh api repos/rafaelromao/sandman/rulesets`,
-   `gh api repos/rafaelromao/sandman/rules/branches/main`, and
-   `gh api repos/rafaelromao/sandman/branches/main/protection`. Record the active
-   rule IDs, enforcement, required context names and check-source integration,
-   bypass permissions, and any access limitations. A 403/404 is not verification.
-2. Observe a PR run and a main-push run of the new workflow. Confirm exact check
-   names from GitHub, the Linux build, packaging, and the aggregate result;
-   confirm title edits rerun validation and invalid titles block the gate.
-3. Add the observed `quality-gate` context to the existing active policy in the
-   UI, preserving every currently required context and restriction. Consult
-   the [checked-in ruleset](../../.github/rulesets/main.json) for required checks;
-   use the actual emitted check context (and Actions integration) shown by GitHub.
-   Do not overwrite existing protection by blindly importing this JSON. If no
-   policy exists, create an active ruleset for `refs/heads/main` using this file
-   as the baseline and preserve any applicable organization requirements.
-4. Re-read the effective rules and verify the merge UI blocks a failed aggregate
-   gate for a maintainer without bypass. Record the policy/run links and result.
-   Keep the old contexts until the aggregate gate is proven and active; removing
-   them is a separate reviewed migration. If access is unavailable, leave the
-   verification pending and document the limitation explicitly.
+- The ruleset is active and has no bypass actors, so it also applies to
+  administrators.
+- `main` cannot be deleted or force-pushed, and changes reach it only through a
+  pull request. The required approval count is 0, so no approving review is
+  required. `require_extra_approval_for_unattributed_changes` adds one only when
+  that count is above 0.
+- A pull request must be up to date with `main` and pass every check that the file
+  lists under `required_status_checks`, each reported by GitHub Actions.
+- It is the only branch ruleset in the repository, and `main` has no legacy branch
+  protection.
 
+To compare the file with the live ruleset, run this read-only command from the
+repository root. It needs `gh` and `jq`:
+
+```bash
+gh api repos/rafaelromao/sandman/rulesets/27134860 |
+  jq -S 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' |
+  diff .github/rulesets/main.json -
+```
+
+No output means that they match. The filter removes what the server adds:
+identifiers, source, timestamps, links and the reader's own bypass state. The
+fields that remain are the ones GitHub accepts to create or update a ruleset.
+GitHub returns `bypass_actors` only to a credential with write access to the
+ruleset, so a difference in that field alone can mean missing access.
+
+The command reads one ruleset. To find protection from another source, run:
+
+```bash
+gh api repos/rafaelromao/sandman/rulesets --jq '.[] | select(.target == "branch") | [.id, .name, .enforcement]'
+gh api repos/rafaelromao/sandman/rules/branches/main --jq 'map(.ruleset_id) | unique'
+gh api repos/rafaelromao/sandman/branches/main/protection
+```
+
+The first two must name only this ruleset. The last one must fail with
+`Branch not protected`. If it prints settings, `main` also has legacy protection;
+any other error means that the credential does not have enough access to check.
+
+To change the ruleset:
+
+1. For a new required check, first let a pull request report it. Its context is
+   the job's `name`, or the job's key when it has none. The pull request page
+   shows `CI / quality-gate`, but the context is `quality-gate`; a ruleset that
+   requires the longer name waits for a check that never reports. Matrix jobs and
+   jobs that call a reusable workflow report composed names, such as
+   `security / security`; the tests accept neither as a required check.
+2. A repository administrator edits the live ruleset in GitHub Settings (Rules /
+   Rulesets) and keeps every other rule. Afterwards, confirm that a pull request
+   with a failed required check cannot merge.
+3. Export the ruleset again and commit the file with a new verification date in
+   this section:
+
+   ```bash
+   gh api repos/rafaelromao/sandman/rulesets/27134860 |
+     jq -S 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' \
+     > .github/rulesets/main.json
+   ```
+
+A pull request that renames or removes a required job needs steps 2 and 3 before it
+can merge: until the ruleset changes, GitHub waits for the old check, and until the
+file changes, `go test ./scripts` fails because the `CI` workflow no longer has a
+job for that check. This test works offline, so it cannot detect a change made on
+GitHub.
+
+If the ruleset is ever deleted, an administrator can import the file under Rules /
+Rulesets to create it again. The new ruleset gets another id; update it in this
+section. Do not import the file to change a ruleset that exists.
 
 ### Separate CI validation and reports
 
@@ -798,17 +865,25 @@ opt-ins remain disabled on PRs. No additional API-quota tests are introduced.
 and Markdown under `reports/`, preserving command failure status. Job summaries
 identify category, failing package/test, artifact name, and elapsed seconds;
 compiler/setup failures refer to the raw log. Artifacts upload with `always()`.
+The `publish-reports` action uploads them and adds a note when the validation ended before it reported.
 Packaging retains `dist/` and points to GoReleaser diagnostics. Snapshot and release
 both use Go from `go.mod` and GoReleaser `v2.10.1` for four-platform archives.
+
+Steps that several jobs share are composite actions in `.github/actions/`. Actionlint
+checks how a workflow calls such an action, but not the steps inside it. The shell
+steps of an action therefore only run `scripts/*.sh` files, which `make workflow-check`
+passes to ShellCheck, and `go test ./scripts` rejects any other shell command. A
+contract test that reads workflows must also see the steps inside the actions they
+call: use `automationFiles` or `withLocalActions` in `scripts/composite_actions_test.go`.
 
 Race jobs have a 25-minute limit (tests 20 minutes); static/contracts/browser have
 15-minute limits, packaging 20, and aggregate 2. Measure the first PR's elapsed
 critical path including setup and artifact upload against the managed 30-minute
 CI-wait budget; local timing alone cannot verify hosted Linux/macOS duration.
 
-Security and workflow validation are mandatory dependencies of `CI / quality-gate`.
-Run `make security-check workflow-check` with govulncheck v1.1.4, Gitleaks
-v8.24.3, Actionlint v1.7.7 and ShellCheck v0.10.0 on PATH. The reusable security
+Security and workflow validation are mandatory dependencies of `quality-gate`.
+Run `make security-check workflow-check` with the pinned tools on PATH
+([Pinned scanners and validators](#pinned-scanners-and-validators)). The reusable security
 workflow also runs every Monday and manually; inspect Scheduled Security in
 Actions for failures. Scanner errors fail closed. Public output lists only each
 finding's commit, path, rule and line, validated against a strict whitelist, and
@@ -823,18 +898,106 @@ owner, rationale and ISO expiry date; the gate warns 30 days before an exception
 expires and fails on an expired or invalid one, naming it
 ([Secret scan exceptions](#secret-scan-exceptions)). Reachable
 vulnerabilities must be fixed, with no blanket vulnerability suppression.
-Dependabot opens weekly Go module and Actions updates; review those updates and
-retain full action commit pins with readable version comments. Release automation
+Dependabot opens weekly Go module and Actions updates, also for the actions that
+`.github/actions/` pins; review those updates and
+retain full action commit pins with readable version comments. The retired
+upstream OpenCode GitHub comment action is not used by Sandman; `/oc` and
+`/opencode` no longer trigger a workflow in this repository. OpenCode v2
+regression and Review Smoke validation remain independent of that integration.
+Release automation
 retains write permissions; validation defaults to contents read and semantic title
 validation gets pull-request read. Existing protection contexts remain in place.
 
 The Go language minimum is 1.26; `toolchain go1.26.12` selects a patched
 standard library for normal builds; `.go-version` selects the same patched
-toolchain explicitly in setup-go and security scans. Keep automatic
+toolchain explicitly in setup-go, `make fmt`, `make fmt-check` and security scans
+([Default check](#default-check)). Keep automatic
 toolchain selection enabled. Staticcheck retains its isolated Go 1.26.0 runner
-for export-data compatibility; it does not build release binaries. The checked-in
-ruleset also requires workflow-validation explicitly; apply/verify live protection
-using the existing documented procedure.
+for export-data compatibility; it does not build release binaries. The
+[main ruleset](#verify-the-main-ruleset) also requires `workflow-validation`
+explicitly.
+
+### Pinned scanners and validators
+
+`scripts/pinned_tools.txt` is the only file that holds the govulncheck, Gitleaks,
+Actionlint and ShellCheck versions. The workflows install from it, and
+`make contracts` rejects a second copy of a version in a workflow or a
+development page. To install the Go tools locally, run:
+
+```bash
+bash scripts/pinned_tools.sh install govulncheck gitleaks actionlint
+```
+
+The script installs ShellCheck only on a Linux x86_64 GitHub runner. Elsewhere,
+install the pinned version from the
+[ShellCheck releases](https://github.com/koalaman/shellcheck/releases).
+
+Dependabot does not read the file. Instead, the Tool Drift workflow compares each
+pin with the latest version every Monday: the Go tools with the module proxy,
+ShellCheck with its GitHub releases. It only reports. No pull request runs it, no
+required check depends on it, and it opens no issue or pull request. Run it by hand
+in Actions, or locally with `bash scripts/pinned_tools.sh drift`, which needs an
+authenticated `gh`. A failed run has one of two results:
+
+- **Newer version** (status 1) names each tool that has a newer version. The run
+  fails every week until the pin is bumped.
+- **Check incomplete** (status 2) means that at least one tool could not be
+  compared, for example because the network failed. This is not drift: run the
+  workflow again, or correct the file if the log says that a pin has no valid
+  version. The run still lists the newer versions that it found.
+
+GitHub notifies the person who last changed the schedule in the workflow file or
+last enabled the workflow, if that person's notification settings include failed
+workflows. Otherwise, inspect Tool Drift in Actions. GitHub disables schedules in a
+public repository after 60 days without repository activity; enable the workflow
+again in Actions.
+
+The check does not see a new major version of a Go tool, because that version has
+another module path.
+
+To bump a tool, change its line in the file and run `make workflow-check`,
+`make contracts` and `make security-check` with the new version on PATH. The
+ShellCheck line also holds the SHA-256 of the `linux.x86_64.tar.xz` archive: take
+it from the release page, and compare it with the file you download. The CI
+install fails unless both match. Bump Gitleaks or govulncheck in its own pull
+request, because a new scanner can change the findings.
+
+### Chrome and Node versions
+
+`.github/actions/setup-chrome/action.yml` is the only file that holds the Chrome
+version. The browser job and the release tiers use that action, which installs the
+version from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
+A new Chrome release therefore cannot break an unrelated pull request. To change
+the version:
+
+1. Take all four parts of the Stable version from the Chrome for Testing page.
+2. Optionally test it on your machine: download it for your platform and run
+   `SANDMAN_PORTAL_CHROMIUM="/path/to/chrome" make test-browser`.
+3. Change `chrome-version` in the action and open a pull request. Its
+   `portal-continuity-browser` job runs the browser tests with the new version.
+
+No check reports a newer Chrome. Dependabot updates the action, not the browser,
+and Tool Drift leaves Chrome out: Chrome gets stable updates so often that the
+check would almost always fail. Update the version from time to time, for example
+before a release, or when a Portal change needs a newer browser.
+
+Every job that installs Node uses the same major version, and `go test ./scripts`
+rejects a mix. The minor and patch versions are not pinned. The repository has no
+`.node-version`, `.nvmrc` or `package.json` at its root, because `sandman init`
+would read any of them as a sign of a Node project. To change the version, or to go
+back to an earlier one:
+
+1. Change `node-version` in every `setup-node` step of `go.yml`,
+   `native-compatibility.yml` and `release-regression-tier.yml`.
+2. Open a pull request. Its Linux jobs run the Portal tests, install the OpenCode
+   CLI and run the canary with the new version.
+3. Run Native Compatibility by hand on the branch, because its macOS build job
+   also runs the Portal tests. The release tiers use the new version for the first
+   time on the release branch.
+
+The OpenCode CLI package runs an npm install script, and the CLI does not work
+without it. npm 12 blocks install scripts by default. Before CI uses a Node release
+with npm 12, change `scripts/install_opencode.sh` to allow that script.
 
 ### Secret scan fixtures and diagnostics
 
@@ -852,7 +1015,7 @@ through the security response process, not an exception.
 write it as one literal.
 
 - When the run ID grammar matters, compose it from its semantic parts:
-  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/cmd` delegate to
+  `fixtureRunID("42")` and `fixtureBatchID("42")` in `internal/portal` delegate to
   `runid.NewRunID` and `runid.NewBatchID` with a pinned instant and short ID, so
   the value is deterministic and realistic.
 - When only distinctness matters, use a plainly synthetic label such as
@@ -866,14 +1029,15 @@ write it as one literal.
 
 `TestFixtureIDs_JSPreludeMatchesGoHelpers` keeps the script helper and the Go
 helpers identical, and `TestFixtureIDs_ReproduceTheIdentitiesTheMigratedFixturesUsed`
-pins that migrating a fixture changed no value. Two migrated files run only
-under special conditions: `portal_subject_switch_repro_test.go` needs Chromium
-and `batch_id_rules_e2e_test.go` needs `-tags e2e`. For those, these two tests,
-`go vet -tags e2e ./internal/cmd` and the CI browser and e2e jobs are the
-evidence.
+pins that migrating a fixture changed no value. Some migrated files run only
+under special conditions: `portal_subject_switch_repro_test.go` needs Chromium,
+and the batch ID rules (`batch_id_rules_e2e_test.go` in `internal/cmd` and
+`portal_batch_id_rules_e2e_test.go` in `internal/portal`) need `-tags e2e`. For
+those, these two tests, `go vet -tags e2e ./internal/cmd ./internal/portal` and
+the CI browser and e2e jobs are the evidence.
 
-**Diagnose a finding.** Install the pinned scanner with `go install
-github.com/zricethezav/gitleaks/v8@v8.24.3`, then run:
+**Diagnose a finding.** Install the pinned scanner with
+`bash scripts/pinned_tools.sh install gitleaks`, then run:
 
 ```bash
 make security-secrets                                   # full history, exceptions applied (same scan as the gate)
@@ -896,7 +1060,8 @@ validation, the 30-day warning and the named errors, also through the gate with
 stub scanners), `scripts/security_report_test.py` (the sanitizer),
 `scripts/security_check_test.py` (the gate and diagnostic with stub scanners:
 exit-code verdicts, fail-closed behavior, scope and environment handling, output
-sanitization) and `scripts/security_scan_live_test.py`. The live suite drives
+sanitization, and the pinned Go toolchain for the gate and the format targets with
+a stub newer Go on `PATH`) and `scripts/security_scan_live_test.py`. The live suite drives
 the production `secrets` path with the real pinned Gitleaks in disposable
 repositories: convention fixtures pass, while canaries for `key`, `api_key`, a
 provider token and the legacy run ID literal are still detected in the same
@@ -1072,15 +1237,12 @@ source SHA and candidate SHA. Do not replace these dependencies with status-name
 lookups. A merged release commit always receives fresh validation, even if its
 release branch passed. Workflow dispatch is permitted on main for recovery.
 
-The checked-in main ruleset now sets
+The [main ruleset](#verify-the-main-ruleset) sets
 `strict_required_status_checks_policy: true`: concurrent merges require the PR to
-be current with main before merging. Apply and read back protection using the
-procedure above; the file alone does not enforce it. On 2026-10-16 the rulesets
-API returned an empty list; legacy protection/admin access remains unverified.
-An authorized repository administrator must apply/verify strict required checks.
+be current with main before merging.
 A merge queue would also require `merge_group` CI and title-gate support first.
 
-Regular CI runs one tool-free `opencode run` invocation for `CI / opencode-canary`
+Regular CI runs one tool-free `opencode run` invocation for `opencode-canary`
 on Linux (60-second CLI deadline, three-minute job, no in-job retry). It uses the
 release manifest's pinned CLI, a fresh home and a loopback-only network namespace
 with the same scripted model for primary and auxiliary calls. The fixture must see the expected request, and
@@ -1090,26 +1252,27 @@ availability or version acceptance. Diagnose a canary failure as a fixture,
 installation, or CLI compatibility failure; it is not evidence of a hosted
 provider outage.
 
-The regular Linux build also runs two credential-free Podman fixtures:
+The regular Linux build also runs three credential-free Podman fixtures:
 `TestPermissionFakeAgentHomeIsolatedFromHostState` (the real container startup
-path must not snapshot host agent state) and `TestPythonBuildSecretIsTransient`
-(the build secret never persists in the image). Neither makes a provider
+path must not snapshot host agent state), `TestPythonBuildSecretIsTransient`
+(the build secret never persists in the image) and
+`TestContainerReadsOwnerOnlyRunFiles` (a run's container still reads the
+owner-only event log, run log and archived run log). None makes a provider
 request. Diagnostics are included as `container-permissions` in the existing
 Linux build reports; the broader provider suites remain release-only.
 
 The same required Linux build runs `TestBlindReviewDefaultContainerCompatibility`
 as a separate, credential-free Podman scenario. It builds the generated default
 Debian bookworm image's shared-tools layer and verifies its supported `gh 2.23.0`
-and `jq 1.6` against blind-review prompt rendering, V1/V2 native-delegation
-handoff fixtures, and the publication transform. The packaged GitHub CLI follows
-a two-page GraphQL cursor chain against a loopback HTTPS mock using a disposable
-fixture token and CA; all other GitHub calls are faked. No provider, live GitHub,
-or user credential is used. The focused image stops after the generated shared
-package layer, omitting unrelated language, agent, and mise downloads. Reports
-are written under `blind-review-container` without adding a protection context.
-The existing `CI / build (ubuntu-latest)` ruleset entry remains the required
-context and is bound to the GitHub Actions integration; no new context is
-introduced.
+and `jq 1.6` against blind-review prompt rendering and the publication transform.
+The packaged GitHub CLI follows a two-page GraphQL cursor chain against a loopback
+HTTPS mock using a disposable fixture token and CA; all other GitHub calls are
+faked. No provider, live GitHub, or user credential is used. The focused image
+stops after the generated shared package layer, omitting unrelated language,
+agent, and mise downloads. Reports are written under `blind-review-container`
+without adding a protection context. The existing `build (ubuntu-latest)` ruleset
+entry remains the required context and is bound to the GitHub Actions integration;
+no new context is introduced.
 
 Python toolchain image builds mount an optional `github_token` build secret for
 mise downloads and artifact-attestation verification. Image builders share the

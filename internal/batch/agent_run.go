@@ -184,11 +184,12 @@ func (r *AgentRun) openRunLog() (*os.File, error) {
 	if runFolder == "" {
 		return nil, fmt.Errorf("runFolder not set")
 	}
-	if err := os.MkdirAll(runFolder, 0755); err != nil {
+	// The run folder and run.log hold agent output and repository content.
+	if err := os.MkdirAll(runFolder, 0o700); err != nil {
 		return nil, fmt.Errorf("create run folder: %w", err)
 	}
 	logPath := filepath.Join(runFolder, "run.log")
-	logFile, err := atomicfs.OpenAppend(logPath, 0644)
+	logFile, err := atomicfs.OpenAppend(logPath, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("create log file: %w", err)
 	}
@@ -263,17 +264,16 @@ func (r *AgentRun) execute(ctx context.Context, command string, env map[string]s
 // Run executes the full lifecycle of the AgentRun and returns the result.
 //
 // The rendered prompt file path is worktree-relative. When the caller does
-// not supply a RenderedPromptFile, the default is `./.sandman/task.md` —
+// not supply a RenderedPromptFile, the default is paths.RelativeTaskPath:
 // the agent reads this file from inside the worktree, not from the host
-// repo's `.sandman/`. The path is intentionally literal because the
-// worktree has its own `.sandman/` directory that the layout does not own.
+// repo's `.sandman/`.
 func (r *AgentRun) Run(ctx context.Context, renderer prompt.IssueRenderer, command string, renderCfg prompt.RenderConfig) AgentRunResult {
 	r.launcherStarted = false
 	r.ciRerunAction = nil
 	r.usageLimitResetAt = time.Time{}
 	renderedPromptFile := renderCfg.RenderedPromptFile
 	if renderedPromptFile == "" {
-		renderedPromptFile = filepath.Join(".", ".sandman", "task.md")
+		renderedPromptFile = paths.RelativeTaskPath()
 	}
 
 	if renderCfg.TaskPrompt == "" {

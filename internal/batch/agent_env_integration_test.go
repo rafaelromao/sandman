@@ -46,7 +46,7 @@ echo agent-ran
 		t.Fatal(err)
 	}
 	var errorLog, output bytes.Buffer
-	o := NewOrchestrator(&fakeGitHubClient{}, &prompt.Engine{}, nil, &events.JSONLLogger{Path: eventsPath}, WithErrorLog(&errorLog))
+	o := newTestOrchestrator(&fakeGitHubClient{}, &prompt.Engine{}, nil, &events.JSONLLogger{Path: eventsPath}, WithErrorLog(&errorLog))
 	row := RowSpec{
 		BatchID: orchTestRunTS + "-" + orchTestRunShortID, RunID: orchTestRunTS + "-" + orchTestRunShortID + "-prompt",
 		BaseBranch: "main", Branches: map[int]string{0: "agent-env"},

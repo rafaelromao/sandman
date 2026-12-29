@@ -39,7 +39,7 @@ func stalledFeedbackExtrasFor(t *testing.T, body, trigger string, responseIDs ..
 		})
 	}
 	extras := map[string]any{
-		"gate": gateActionableFeedback, "reason": informalFeedbackReason,
+		"gate": string(gateActionableFeedback), "reason": string(informalFeedbackReason),
 		"pull_request": 17, "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": trigger, "informal_feedback": feedback},
 	}
@@ -72,7 +72,7 @@ func TestReviewFeedbackStalled_UnchangedInformalRelaunchEndsTheRun(t *testing.T)
 			t.Errorf("terminal evidence carries the wait marker %q: %v", marker, verdict.Evidence)
 		}
 	}
-	if verdict.Evidence["external_gate"] != gateActionableFeedback {
+	if verdict.Evidence["external_gate"] != string(gateActionableFeedback) {
 		t.Errorf("external_gate = %v, want %s", verdict.Evidence["external_gate"], gateActionableFeedback)
 	}
 	if verdict.Evidence["pull_request"] != 17 && verdict.Evidence["pull_request"] != float64(17) {
@@ -124,7 +124,7 @@ func TestReviewFeedbackStalled_GenuineChangesKeepTheirStallHold(t *testing.T) {
 			extras := stalledFeedbackExtras(t, body)
 			s := &runSession{deps: runDeps{eventLog: stalledLedgerLog(resumeSignature(extras, "head-1"))}, decisionPRHead: "head-1"}
 			verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: extras})
-			if verdict.Action != lifecycleAwait || verdict.Evidence["reason"] != resumeStalledReason {
+			if verdict.Action != lifecycleAwait || verdict.Evidence["reason"] != string(resumeStalledReason) {
 				t.Fatalf("recorded stall of genuine requested changes = %v/%v, want the unchanged stalled wait", verdict.Action, verdict.Evidence)
 			}
 
@@ -149,7 +149,7 @@ func TestReviewFeedbackStalled_RecordedStallEndsTheRun(t *testing.T) {
 
 	verdict := applyContinuityForTest(s, "b", "run", lifecycleVerdict{Action: lifecycleResume, Evidence: extras})
 
-	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != reviewFeedbackStalledReason {
+	if verdict.Action != lifecycleFailure || verdict.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 		t.Fatalf("recorded stall = %v/%v, want the terminal %s failure", verdict.Action, verdict.Evidence, reviewFeedbackStalledReason)
 	}
 	if verdict.Evidence["stalled_resume"] != signature {
@@ -187,7 +187,7 @@ func TestAFKContinuityContract_ParkedStalledFeedbackEndsOnNextObservation(t *tes
 		rowDriverOptions{Awaiting: true},
 	)
 
-	if executor.observed.Evidence["reason"] != reviewFeedbackStalledReason {
+	if executor.observed.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 		t.Fatalf("observation = %v/%v, want %s", executor.observed.Action, executor.observed.Evidence, reviewFeedbackStalledReason)
 	}
 	if executor.executeCalls != 0 || outcome.Result.Status != "failure" || !reflect.DeepEqual(eventsSeen, []string{"finish"}) {
@@ -202,7 +202,7 @@ func TestReviewFeedbackStalled_FinishRecordsFeedbackAndNextAction(t *testing.T) 
 	root := t.TempDir()
 	t.Chdir(root)
 	log := &spyEventLog{}
-	o := NewOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
+	o := newTestOrchestrator(nil, nil, nil, log, WithErrorLog(io.Discard))
 	executor := o.newRunExecutor(context.Background(), BatchConfig{}, &fakeSandboxFactory{sandbox: &fakeSandbox{workDir: root}}, nil)
 	extras := stalledFeedbackExtras(t, stalledFeedbackBody)
 	signature := resumeSignature(extras, "head-1")
@@ -215,7 +215,7 @@ func TestReviewFeedbackStalled_FinishRecordsFeedbackAndNextAction(t *testing.T) 
 	if result.Status != "failure" || finished == nil {
 		t.Fatalf("stalled feedback was not finished: result=%+v events=%+v", result, log.snapshot())
 	}
-	if finished.Payload["reason"] != reviewFeedbackStalledReason || finished.Payload["stalled_resume"] != signature || finished.Payload["external_gate"] != gateActionableFeedback {
+	if finished.Payload["reason"] != string(reviewFeedbackStalledReason) || finished.Payload["stalled_resume"] != signature || finished.Payload["external_gate"] != string(gateActionableFeedback) {
 		t.Fatalf("finish evidence = %+v, want the reason, the stalled resume signature and the gate", finished.Payload)
 	}
 	if next, _ := finished.Payload["next_action"].(string); !strings.Contains(next, "`sandman run --continue`") {
@@ -260,7 +260,7 @@ func TestAFKContinuityContract_ParkedUsedUpInformalHoldEndsOnReobservation(t *te
 	}}
 	ended := applyContinuityForTest(&runSession{deps: runDeps{eventLog: log}, decisionPRHead: "head-1"}, "b", "run",
 		lifecycleVerdict{Action: lifecycleResume, Evidence: extras})
-	if ended.Action != lifecycleFailure || ended.Evidence["reason"] != reviewFeedbackStalledReason {
+	if ended.Action != lifecycleFailure || ended.Evidence["reason"] != string(reviewFeedbackStalledReason) {
 		t.Fatalf("re-observed parked hold = %v/%v, want the terminal %s failure", ended.Action, ended.Evidence, reviewFeedbackStalledReason)
 	}
 }

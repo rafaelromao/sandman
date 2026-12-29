@@ -26,7 +26,7 @@ sandman pr-merge
 - `implement` -> `sandman-implement`
 - `tdd` -> `sandman-tdd`
 - `code-review` -> `sandman-code-review` (self-review or daemon-review context)
-- `run` -> `sandman-run` (standalone implementation, review cycle, and merge composition)
+- `run` -> `sandman-run` (standalone implementation and review cycle; merges only when the user opts in)
 - `pr-review` -> `sandman-pr-review`
 - `back-merge` -> `sandman-back-merge`
 - `pr-merge` -> `sandman-pr-merge`

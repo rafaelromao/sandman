@@ -7,13 +7,6 @@ import (
 	"strings"
 )
 
-// lookupOpenPRFn is the indirection used by LookupOpenPR to invoke the
-// underlying `gh pr list` subprocess. Tests inject a fake to avoid
-// shelling out. The wire shape is `gh pr list --head <branch> --state
-// open --json number,mergeable --limit 1`, whose JSON output is a list of
-// `{"number": int, "mergeable": string}` objects.
-var lookupOpenPRFn = defaultLookupOpenPR
-
 // lookupOpenPRResult mirrors the JSON shape returned by `gh pr list
 // --json number,mergeable` for a single entry.
 type lookupOpenPRResult struct {
@@ -28,7 +21,7 @@ type lookupOpenPRResult struct {
 // `gh` reports mergeable as one of: `"MERGEABLE"`, `"CONFLICTING"`, or
 // `"UNKNOWN"` (when GitHub has not yet finished computing). Callers
 // should compare case-insensitively (see `detectConflictingPR` in
-// orchestrator.go for the canonical helper). When the mergeable value
+// run_session.go for the canonical helper). When the mergeable value
 // is irrelevant for a given caller, the `mergeable` return can be
 // ignored — pass an `_` binding.
 //
@@ -39,11 +32,10 @@ type lookupOpenPRResult struct {
 // Errors from `gh` are surfaced to the caller (network blip, missing
 // auth, etc.). Callers decide whether to treat the error as a soft pass
 // or hard fail.
+//
+// A session calls it through runSessionOptions.openPR, so that tests need no
+// `gh`.
 func LookupOpenPR(branch string) (bool, int, string, error) {
-	return lookupOpenPRFn(branch)
-}
-
-func defaultLookupOpenPR(branch string) (bool, int, string, error) {
 	if strings.TrimSpace(branch) == "" {
 		return false, 0, "", nil
 	}
@@ -61,4 +53,12 @@ func defaultLookupOpenPR(branch string) (bool, int, string, error) {
 	}
 	row := rows[0]
 	return true, row.Number, row.Mergeable, nil
+}
+
+// openPR is LookupOpenPR, or the lookup that a test injected.
+func (opts runSessionOptions) openPR(branch string) (bool, int, string, error) {
+	if opts.lookupOpenPR != nil {
+		return opts.lookupOpenPR(branch)
+	}
+	return LookupOpenPR(branch)
 }

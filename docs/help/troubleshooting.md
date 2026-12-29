@@ -46,9 +46,14 @@ See [`sandman stranded`](../usage/commands.md#sandman-stranded).
 
 The agent never started. The run log shows this line from the shell, with the name of one of the agent's variables after `SANDMAN_AGENT_ENV_`; some shells print `parameter null or not set`.
 
-Sandman passes the variables of an agent, those in `agents.<preset>.env` and those the preset sets itself, through the process environment, and to a container by name only. Something between Sandman and the agent removed them, usually a `docker` or `podman` wrapper that clears its environment, such as a script that calls `sudo docker`.
+Sandman passes the variables of an agent, those in `agents.<preset>.env`, those `pass_env` lists and those the preset sets itself, through the process environment, and to a container by name only. Something between Sandman and the agent removed them, usually a `docker` or `podman` wrapper that clears its environment, such as a script that calls `sudo docker`.
 
 Let the wrapper keep the variables whose names start with `SANDMAN_AGENT_ENV_`, or make the container runtime work without the wrapper. See [Container mode refuses to start](#container-mode-refuses-to-start) for the runtime checks.
+
+## The config file must not store a credential
+
+- `the config file must not store a credential: agents.claude.env.<NAME> looks like one`: remove that line, export the variable in the shell that starts Sandman, and list its name in `pass_env` when the message says so. Do not re-create the file: `sandman init` stops on this error to keep your other settings. If the value was real, replace it at its provider. See [Configuration > Credentials](../usage/configuration.md#credentials).
+- `agents.claude.pass_env lists <NAME>, but the environment Sandman runs in does not set it`: export the variable in the shell that starts Sandman, or remove its name from `pass_env`. A running `sandman review` must be restarted to see it.
 
 ## Claude Code runs fail in containers
 
@@ -63,17 +68,13 @@ Let the wrapper keep the variables whose names start with `SANDMAN_AGENT_ENV_`, 
 
      If `claude` is not on your `PATH` but the Claude desktop app is installed, run the copy the app manages instead, adjusting the version folder to the one present: `"$HOME/Library/Application Support/Claude/claude-code/<version>/claude.app/Contents/MacOS/claude" setup-token`.
 
-  2. Add the token to `.sandman/config.yaml`, keeping `preset: claude` so the entry still inherits the preset:
+  2. Export the token in the shell that starts Sandman, for example from your shell profile:
 
-     ```yaml
-     agents:
-       claude:
-         preset: claude
-         env:
-           CLAUDE_CODE_OAUTH_TOKEN: sk-ant-oat01-...
+     ```bash
+     export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
      ```
 
-  `.sandman/` is gitignored and Sandman writes the config with owner-only permissions, but treat the file as a secret. The token stays off command lines: the container receives it by name only. When it expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
+  No configuration is needed, and `.sandman/config.yaml` refuses to hold the token. The container receives it by name only, so it stays off command lines. Restart a running `sandman review` so it sees the variable. When the token expires the same `Not logged in` or `Login expired` message returns; create a new token. Worktree runs do not need the token: they use the host login.
 - `Failed to authenticate: OAuth session expired and could not be refreshed`, and the run stops with reason `AGENT_AUTHENTICATION`: another copy of your subscription sign-in (the host's Claude Code, or a container of another batch) refreshed first and spent the refresh token this copy held. Export `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the shell that runs Sandman so containers need no refresh, or sign in again with `claude` and `/login`; then resume with `sandman run --continue`. See [Agent Compatibility > Authentication](../usage/agent-compatibility.md#authentication).
 - `⚠ Sandbox disabled: sandbox is enabled but dependencies are missing: bubblewrap (bwrap) not installed, socat not installed` at the top of every run: your `~/.claude/settings.json` enables Claude Code's own sandbox, and the image lacks its tools. The container already isolates the run, so this is harmless; add `bubblewrap socat` to the Dockerfile's `apt-get install` line to enable it anyway.
 - `Permission denied: Bash` with `This Bash command contains multiple operations`: a Claude Code safety check that still applies in bypass mode to some compound commands. The agent normally retries with simpler commands; nothing to fix in Sandman.

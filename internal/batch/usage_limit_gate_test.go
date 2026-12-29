@@ -16,11 +16,11 @@ func TestUsageLimitGate_TerminalFailureDoesNotAssignSiblingOutcome(t *testing.T)
 	initGitRepo(t, dir)
 
 	client := &fakeGitHubClient{
-		issues: map[int]*github.Issue{
+		Issues: map[int]*github.Issue{
 			42: {Number: 42, Title: "First"},
 			43: {Number: 43, Title: "Second", State: "closed"},
 		},
-		prs: map[string]*github.PR{"43-second": {Number: 17, State: "merged", Merged: true, Body: "Closes #43"}},
+		PRs: map[string]*github.PR{"43-second": {Number: 17, State: "merged", Merged: true, Body: "Closes #43", BaseRefName: "main"}},
 	}
 	spyLog := &spyEventLog{}
 	factory := &controlledRunnableFactory{
@@ -29,7 +29,7 @@ func TestUsageLimitGate_TerminalFailureDoesNotAssignSiblingOutcome(t *testing.T)
 			43: &controlledRunnable{result: AgentRunResult{IssueNumber: 43, Status: "success", Branch: "43-second"}},
 		},
 	}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{Agent: "test-agent", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}, AgentProviders: map[string]config.Agent{"test-agent": {Command: "true"}}}}, spyLog,
 		WithRunnableFactory(factory),
 		WithSandboxFactory(&freshSandboxFactory{}),
 	)

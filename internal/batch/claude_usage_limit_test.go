@@ -68,8 +68,8 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 			`{"type":"result","subtype":"error","is_error":true,"result":"` + limitMessage + `"}` + "\n"
 	}
 	client := &reviewWaitSchedulerGitHubClient{fakeGitHubClient: fakeGitHubClient{
-		issues: map[int]*github.Issue{42: {Number: 42, Title: "Claude usage limit", State: "closed"}},
-		prs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
+		Issues: map[int]*github.Issue{42: {Number: 42, Title: "Claude usage limit", State: "closed"}},
+		PRs:    map[string]*github.PR{branch: {Number: 7, State: "open", Body: "Closes #42", HeadRefName: branch}},
 	}}
 	if historicalClosedPR {
 		sb.limitStream = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.99}}` + "\n" +
@@ -85,7 +85,7 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 		client.setPR(branch, func(pr *github.PR) {
 			pr.Number = 8 // Recovery publishes a new PR, rather than reopening history.
 			pr.HeadRefOid = "current-head"
-			pr.State, pr.Merged = "merged", true
+			pr.State, pr.Merged, pr.BaseRefName = "merged", true, "main"
 		})
 	}
 	cfg := &config.Config{
@@ -96,7 +96,7 @@ func testClaudeUsageLimitRecoveryWithMessage(t *testing.T, limitMessage string, 
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")},
 	}
-	o := NewOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, log,
+	o := newTestOrchestrator(client, &retryRenderer{result: "# Task\n\nRetry safely."}, &fakeConfigStore{config: cfg}, log,
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&claudeUsageLimitSandboxFactory{sandbox: sb}),
 		WithRunnableFactory(&usageLimitRetryRunnableFactory{}),

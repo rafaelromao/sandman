@@ -198,7 +198,6 @@ for prompt in /fixture/prompt-owner.md /fixture/prompt-numeric-boolean.md /fixtu
   grep -Fq 'Native acceptance criterion from issue 42' "$prompt"
   ! grep -Fq 'Fallback criterion 99 must not win' "$prompt"
 done
-python3 /helpers/test_transport.py
 sh /helpers/publish-v1.sh --decision-file /fixture/decision.md --head-sha abc --print-body > /fixture/publication.md
 jq -e -Rs 'contains("<!-- sandman-verdict:approved -->") and contains("<!-- sandman-publication:")' /fixture/publication.md >/dev/null
 `

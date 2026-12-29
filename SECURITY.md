@@ -2,18 +2,20 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| Latest  | :white_check_mark: |
-| < Latest| :x:                |
+| Version          | Supported          |
+| ---------------- | ------------------ |
+| Latest release   | :white_check_mark: |
+| Earlier releases | :x:                |
 
-Only the latest released version of Sandman receives security updates. Please ensure you are running the most recent version before reporting a vulnerability.
+Only the latest released version of Sandman receives security updates. There is no stable release yet: every [release](https://github.com/rafaelromao/sandman/releases) is a release candidate (`v1.0.0-rc.<n>`), and until the first stable one the newest release candidate is the supported version. Please ensure you are running the most recent version before reporting a vulnerability.
 
 ## Reporting a Vulnerability
 
 **Please do not open public issues for security vulnerabilities.**
 
 Instead, report security issues privately via email to: **sandman.support@gmail.com**
+
+You can also [report them privately on GitHub](https://github.com/rafaelromao/sandman/security/advisories/new).
 
 We aim to acknowledge receipt within 48 hours and will work with you to understand and resolve the issue. We follow a 90-day disclosure timeline from the date of acknowledgment.
 
@@ -34,7 +36,11 @@ The following are in scope for security reports:
 - Supply-chain attacks (e.g., via `go install` or dependency compromise)
 - Privilege escalation in container sandboxes
 - Information disclosure via event logs or worktree artifacts
-- Unsafe handling of git credentials or SSH keys in sandboxed environments
+- Unsafe handling of credentials in sandboxed environments, including those a container is given: git credentials, SSH keys, `gh` and agent configuration, OpenCode's data directory, and environment variables passed to the agent
+- The installer (`scripts/install.sh`)
+- Image scaffolding: the Dockerfile that `sandman init` generates, and what it downloads and installs
+
+[Container Trust Boundary](#container-trust-boundary) describes what a container can read and change by design, and which limitations Sandman accepts.
 
 ## Out of Scope
 
@@ -83,6 +89,16 @@ A fetch also starts Git in a repository that this one borrows objects from (`obj
 **Accepted limitation:** any hook that becomes visible while a host Git command is already running can still run on the host, in a Git process that command starts. A hook can become visible because an agent changes the configuration at that moment, or because the command itself switches to a branch or writes a file that the configuration includes, which an agent can prepare in advance. Git has no option that stops every such process. Examples are the `git fetch` of a missing object during a checkout in a partial clone, the `git stash` that saves an existing merge autostash, and the `git gc` that a fetch can leave running in the background. Sandman's maintainer accepted this for every case that fits the rule, because an agent that can prepare one can already name a filter driver in `.git/config`, which the same checkouts run. An autostash that an agent adds between Sandman's check and the fast-forward has the same effect.
 
 Sandman's commands still honor the rest of the repository configuration, such as external diff and filter drivers, credential helpers, `core.sshCommand`, `gc.recentObjectsHook` and remote URLs. Each of these can name a program that Git runs. Git commands you run yourself honor all of it, including hooks and an fsmonitor an agent set. Before you run Git in a repository that an untrusted container agent used, check that `.git` is the directory you expect, then check `.git/config`, `.git/hooks/`, `.git/modules/*/config`, `.git/modules/*/hooks/` and each `.git/worktrees/*/config.worktree`.
+
+### Credential snapshots
+
+A container gets copies of your agent config, Git and `gh` configuration (with the `gh` token filled in) and, for an SSH remote, `~/.ssh`. The copies are in `.sandman/batches/<batch-id>/config/`, or `config/` in the Run's folder for a review.
+
+- Only your user can read them on the host: directories are `0700` and files `0600` from the moment they are created. A file that its owner can execute keeps that bit (`0700`), because agents run hook and plugin scripts from their config.
+- The copy of `~/.ssh` leaves out `authorized_keys`, `authorized_keys2`, `environment` and `rc`, which only an SSH server reads. The rest is copied, not just the key of the current remote. Which key, certificate, `known_hosts` or included file a connection needs depends on your SSH configuration, `core.sshCommand` and the other hosts an agent reaches, and signing commits with SSH needs a key that no remote names. Leaving out a file that one of these needs would break the Run.
+- The copies are deleted when the batch or review ends. After a crash, the next `sandman run`, `sandman clean --stale`, `sandman clean --all` or review daemon start deletes them once the process that made them is gone. If the host name has changed since, or the crash was on another host, it takes `sandman clean --stale` or `--all`, which first records the crashed Runs as ended. A copy it cannot prove unused or cannot delete is named in a warning; see [Config snapshot sweep](docs/architecture/disk-layout.md#config-snapshot-sweep).
+- A crash while the review daemon probes whether a usage limit has ended leaves copies in a `sandman-config-*` folder in the system's temporary directory. They are private to your user, but no command deletes them yet.
+- File modes do not separate containers from each other. The repository is mounted at `/workspace`, so an agent can read the snapshots of other batches that are running. Give the agents of one repository only credentials that all of them may use.
 
 The Git guard that Sandman puts first on the agent's `PATH` prevents accidental worktree pruning. It is not a security boundary: an agent can run another Git executable.
 

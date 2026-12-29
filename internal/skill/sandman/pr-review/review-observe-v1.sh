@@ -566,7 +566,7 @@ logins=$(jq -rn --argjson candidates "$candidates_json" --argjson authors "$auth
 ') || author_unavailable
 for login in $logins; do
 	case "$login" in
-		*[!a-z0-9-]*)
+		*[!a-z0-9_-]*)
 			permission=none
 			;;
 		*)

@@ -1,0 +1,24 @@
+name: Tool Drift
+# Fails when a tool in scripts/pinned_tools.txt has a newer upstream version. A
+# new release must not block other work, so pull requests never run this.
+on:
+  schedule:
+    - cron: '47 7 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tool-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+      - name: Compare the pinned tools with their latest versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/pinned_tools.sh drift

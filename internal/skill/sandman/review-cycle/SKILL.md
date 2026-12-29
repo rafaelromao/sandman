@@ -219,7 +219,8 @@ while true; do
     # If the failure looks like base-branch drift, use sandman-back-merge to pull in fixes before retrying.
     # This can recover fixes that landed after the task started.
     # Fix it. Read relevant source files, make minimal changes.
-    git add -A && git commit -m "fix: resolve CI failure on $pr_number" && git push
+    # Review the `git status --porcelain` listing first and stage only the paths this fix touched, by name; leave unexpected files such as credentials unstaged.
+    git add '<path>' '<path>' && git commit -m "fix: resolve CI failure on $pr_number" && git push
     # After pushing, the old CI run is irrelevant.
     # Continue to wait for the NEW CI run triggered by the push.
     continue

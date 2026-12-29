@@ -71,13 +71,13 @@ func observeCancelledSourceWithLog(t *testing.T, pr *github.PR, observation gith
 	t.Helper()
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: observation, err: observeErr,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard, githubStatus: status},
 		renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review"},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(7_000, 0).UTC() },
@@ -142,7 +142,7 @@ func TestLifecycleObservation_InconclusiveFailureGuards(t *testing.T) {
 		{
 			name: "unreadable history cannot rule out a retained replacement", active: true, log: unreadableEventLog{},
 			check: func(t *testing.T, verdict lifecycleVerdict) {
-				if verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["gate"] != gateGitHubUnavailable {
+				if verdict.Kind != lifecycleVerdictGitHubUnavailable || verdict.Evidence["gate"] != string(gateGitHubUnavailable) {
 					t.Fatalf("verdict = %s/%v, want a fail-closed GitHub wait", verdict.status(), verdict.Evidence)
 				}
 			},
@@ -202,7 +202,7 @@ func TestShortageRecovery_InconclusiveShortageWithRunningCIStaysInRecovery(t *te
 		observation.Replacement = shortageReplacement(2, "queued", "")
 		observation.Replacement.BaseRefName = "release"
 		h := newShortageHarness(t, observation, github.ManagedCIRerunResult{Outcome: github.ManagedCIRerunConfirmed})
-		activate(h.client.prs[gateTestBranch])
+		activate(h.client.PRs[gateTestBranch])
 
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
@@ -223,7 +223,7 @@ func TestShortageRecovery_InconclusiveShortageWithRunningCIStaysInRecovery(t *te
 		inconclusive := shortageObservation(1)
 		inconclusive.Failures[0].Classification = "unrecognized"
 		h.client.observation = inconclusive
-		activate(h.client.prs[gateTestBranch])
+		activate(h.client.PRs[gateTestBranch])
 
 		verdict := h.observe(t, lifecycleObservationRequest{})
 
@@ -246,13 +246,13 @@ func TestLifecycleObservation_InconclusiveFailureKeepsCIRerunPrerequisiteWait(t 
 	pr.CIActiveFailedWorkflowRunCheckNames = []string{"build (ubuntu-latest)", "quality-gate"}
 	client := &managedCILifecycleClient{
 		fakeGitHubClient: &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-			prs:    map[string]*github.PR{gateTestBranch: pr},
+			Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+			PRs:    map[string]*github.PR{gateTestBranch: pr},
 		},
 		observation: observation,
 	}
 	session := &runSession{
-		issueNumber: 42, deps: runDeps{githubClient: client, eventLog: &spyEventLog{}, errorLog: io.Discard},
+		issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: &spyEventLog{}, errorLog: io.Discard},
 		opts: runSessionOptions{
 			now:         func() time.Time { return time.Unix(7_100, 0).UTC() },
 			currentHead: func(string) (string, error) { return "current-sha", nil },
@@ -318,14 +318,14 @@ func TestLifecycleObservation_InconclusiveFailureResumesNormalPathWhenCIFinishes
 			pr := cancelledSourcePR(workflow, true)
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:    map[string]*github.PR{gateTestBranch: pr},
+					Issues: map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:    map[string]*github.PR{gateTestBranch: pr},
 				},
 				observation: observation,
 			}
 			now := time.Unix(7_200, 0).UTC()
 			session := &runSession{
-				issueNumber: 42, deps: runDeps{githubClient: client, eventLog: &spyEventLog{}, errorLog: io.Discard},
+				issueNumber: 42, deps: runDeps{github: resolveGitHubRoles(client), eventLog: &spyEventLog{}, errorLog: io.Discard},
 				renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true},
 				opts: runSessionOptions{
 					now:         func() time.Time { return now },
@@ -386,9 +386,9 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			lookups := 0
 			client := &managedCILifecycleClient{
 				fakeGitHubClient: &fakeGitHubClient{
-					issues:     map[int]*github.Issue{42: {Number: 42, State: "open"}},
-					prs:        map[string]*github.PR{gateTestBranch: pr},
-					findPRHook: func() { lookups++ },
+					Issues:           map[int]*github.Issue{42: {Number: 42, State: "open"}},
+					PRs:              map[string]*github.PR{gateTestBranch: pr},
+					OnFindPRByBranch: func() { lookups++ },
 				},
 				observation: observation,
 			}
@@ -396,8 +396,8 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			log := &spyEventLog{events: []events.Event{
 				{Type: "run.started", RunID: runID, Issue: 42, Timestamp: started.Add(-time.Hour), Payload: map[string]any{"branch": gateTestBranch}},
 				{Type: "run.await", RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{
-					"await": true, "await_reason": gateGitHubUnavailable, "gate": gateGitHubUnavailable,
-					"reason": githubUnavailableReason, "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
+					"await": true, "await_reason": string(gateGitHubUnavailable), "gate": string(gateGitHubUnavailable),
+					"reason": string(githubUnavailableReason), "lookup_error": managedCIInconclusiveLookupError, "branch": gateTestBranch,
 					githubRecoveryKey: map[string]any{
 						"protocol":                    githubRecoveryProtocol,
 						"window_started_unix_seconds": started.Unix(),
@@ -413,7 +413,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			observe := func(now time.Time) lifecycleVerdict {
 				session := &runSession{
 					issueNumber: 42, issueState: "open", runID: runID, baseBranch: "main",
-					deps:      runDeps{githubClient: client, eventLog: log, errorLog: io.Discard, githubStatus: status},
+					deps:      runDeps{github: resolveGitHubRoles(client), eventLog: log, errorLog: io.Discard, githubStatus: status},
 					renderCfg: prompt.RenderConfig{ReviewCommand: "/sandman review", ReviewCommandSet: true},
 					opts: runSessionOptions{
 						now:         func() time.Time { return now },
@@ -426,7 +426,7 @@ func TestGitHubRecovery_LegacyInconclusiveWaitLeavesAtNextAttempt(t *testing.T) 
 			}
 
 			early := observe(started.Add(10*time.Minute - time.Second))
-			if early.Action != lifecycleAwait || early.Evidence["gate"] != gateGitHubUnavailable {
+			if early.Action != lifecycleAwait || early.Evidence["gate"] != string(gateGitHubUnavailable) {
 				t.Fatalf("early verdict = %s/%v, want the github-unavailable wait kept", early.status(), early.Evidence)
 			}
 			if lookups != 0 || len(client.requests) != 0 || status.calls != 0 {

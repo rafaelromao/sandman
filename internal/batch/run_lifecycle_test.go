@@ -50,7 +50,7 @@ func TestRunExecutorLifecycleContract(t *testing.T) {
 					t.Fatal(err)
 				}
 				el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
-				client := &lifecycleGitHubClient{fakeGitHubClient: &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Fix it."}}, prs: map[string]*github.PR{}}}
+				client := &lifecycleGitHubClient{fakeGitHubClient: &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Fix it."}}, PRs: map[string]*github.PR{}}}
 				row := RowSpec{BaseBranch: "main", Branches: map[int]string{0: "test-prompt-only"}, BatchID: orchTestRunTS + "-" + orchTestRunShortID,
 					RunID: orchTestRunTS + "-" + orchTestRunShortID + "-prompt", RenderCfg: prompt.RenderConfig{TaskPrompt: "perform task", PromptFlag: "inline", PromptArgs: map[string]string{"EXTRA": "value"}}}
 				branch := "test-prompt-only"
@@ -74,7 +74,7 @@ func TestRunExecutorLifecycleContract(t *testing.T) {
 				defer cancel()
 				factory := &lifecycleRunnableFactory{t: t, client: client, kind: kind, branch: branch, outcomes: scenario.outcomes, cancel: cancel}
 				resets := 0
-				o := NewOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{retryReset: func(context.Context, sandbox.Sandbox, string, string) error { resets++; return nil }}))
+				o := newTestOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard), WithRunnableFactory(factory), WithRunSessionOpts(runSessionOptions{retryReset: func(context.Context, sandbox.Sandbox, string, string) error { resets++; return nil }}))
 				factory.socketPath = daemon.RunSocketPath(o.layout.BatchDir(row.BatchID), runID)
 				executor := o.newRunExecutor(ctx, bc, &fakeSandboxFactory{sandbox: sb}, nil)
 				// The batch normally owns final endpoint cleanup; always clean the
@@ -168,14 +168,14 @@ func TestRunExecutorLifecycleAwaitOwnsOnlyItsEndpoint(t *testing.T) {
 	dir := testenv.MkdirShort(t, "lifecycle-await-")
 	t.Chdir(dir)
 	initGitRepo(t, dir)
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{
 		42: {Number: 42, Title: "First"}, 43: {Number: 43, Title: "Second"},
-	}, prs: map[string]*github.PR{
+	}, PRs: map[string]*github.PR{
 		"42-first":  {Number: 72, State: "open", HeadRefName: "42-first", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 		"43-second": {Number: 73, State: "open", HeadRefName: "43-second", HeadRefOid: "current-sha", StatusCheckRollup: "pending", MergeStateStatus: "BLOCKED"},
 	}}
 	el := &events.JSONLLogger{Path: filepath.Join(dir, "events.jsonl")}
-	o := NewOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard),
+	o := newTestOrchestrator(client, &noopRenderer{}, nil, el, WithErrorLog(io.Discard),
 		WithRunnableFactory(&fakeRunnableFactory{results: []AgentRunResult{
 			{Status: "success", Branch: "42-first"}, {Status: "success", Branch: "43-second"},
 		}}), WithRunSessionOpts(runSessionOptions{currentHead: func(string) (string, error) { return "current-sha", nil }}))
@@ -205,7 +205,7 @@ func TestRunExecutorLifecycleAwaitOwnsOnlyItsEndpoint(t *testing.T) {
 			t.Fatalf("await projection: %+v", state)
 		}
 	}
-	client.prs["42-first"] = &github.PR{Number: 72, State: "closed", Merged: true, HeadRefName: "42-first", Body: "Closes #42"}
+	client.PRs["42-first"] = &github.PR{Number: 72, State: "closed", Merged: true, HeadRefName: "42-first", BaseRefName: "main", Body: "Closes #42"}
 	row.IssueNumber, row.Mode = 42, ModeContinue
 	result, started := executor.Execute(t.Context(), row)
 	if !started || result.Status != "success" {
@@ -262,7 +262,7 @@ func (r *lifecycleRunnable) Run(ctx context.Context, _ prompt.IssueRenderer, _ s
 	}
 	if status == "success" && f.kind == "issue" {
 		f.client.mu.Lock()
-		f.client.prs[f.branch] = mergedPR(f.branch, "")
+		f.client.PRs[f.branch] = mergedPR(f.branch, "")
 		f.client.mu.Unlock()
 	}
 	return AgentRunResult{Status: status, Branch: f.branch}

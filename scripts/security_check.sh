@@ -50,6 +50,22 @@ else
   : >"$scan_dir/ignore"
 fi
 
+# govulncheck judges the standard library that go selects, so select the toolchain
+# in .go-version, as CI installs it, whichever Go is on PATH. go ignores GOTOOLCHAIN
+# when modules are off, and keeps an inherited GOROOT when it does not switch.
+scan_vulnerabilities() {
+  local -x GOROOT='' GO111MODULE=on GOTOOLCHAIN
+  GOTOOLCHAIN="go$(cat .go-version)"
+  if ! go env GOROOT >/dev/null 2>&1; then
+    echo '::error::Go vulnerability scan could not run: the Go toolchain in .go-version is unavailable. Go downloads it on first use; see docs/development/testing.md.'
+    return 1
+  fi
+  if ! govulncheck ./... >"$scan_dir/vulnerabilities" 2>&1; then
+    echo '::error::Go vulnerability scan failed or found reachable vulnerabilities. Reproduce with make security-check.'
+    return 1
+  fi
+}
+
 # The scanner's exit code is the only verdict; the report only shapes output.
 scan_secrets() {
   local code=0
@@ -81,8 +97,7 @@ scan_secrets() {
 
 status=0
 if [ "$mode" = gate ]; then
-  if ! govulncheck ./... >"$scan_dir/vulnerabilities" 2>&1; then
-    echo '::error::Go vulnerability scan failed or found reachable vulnerabilities. Reproduce with make security-check.'
+  if ! scan_vulnerabilities; then
     status=1
   fi
 else

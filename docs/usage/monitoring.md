@@ -32,7 +32,7 @@ Sandman writes structured events to `.sandman/events.jsonl` in newline-delimited
 
 | Field | Description |
 |-------|-------------|
-| `type` | Event type (`run.started`, `run.continued`, `run.queued`, `run.capacity_queued`, `run.blocked`, `run.retry`, `run.idle_timeout`, `run.warning`, `run.await`, `run.resumed`, `run.finished`, `run.aborted`) |
+| `type` | Event type (`run.started`, `run.continued`, `run.queued`, `run.capacity_queued`, `run.blocked`, `run.retry`, `run.idle_timeout`, `run.warning`, `run.await`, `run.resumed`, `run.finished`, `run.aborted`, and the `ci.recovery.*` and `ci.shortage_recovery.*` types [below](#cirecovery-and-cishortage_recovery)). Logs written by an early version can also hold `run.cancelled`, the former name of `run.aborted` |
 | `timestamp` | ISO 8601 timestamp |
 | `run_id` | Per-row RunID. For review runs the shape is `<ts>-<sid>-<linkedIssue?>-PR<pr>`. This is the row-level identifier; the batch-level identifier (public BatchId) is the `batch_id` field on the `run.started` / `run.finished` payloads, not this row. |
 | `batch_id` | Public BatchId (batch-level identifier). Always present on `run.started` and `run.continued` payloads; mirrors the batch folder basename. |
@@ -234,6 +234,20 @@ Payload shape depends on the abort path:
 
 - **Active run cancelled** (same as `run.finished`): `status`, `branch`, `base_branch`, `worktree_state`, `retries_total`, `retries_done` with `status: aborted`.
 - **Queued/blocked run cancelled or cascaded**: minimal payload — `status: aborted`, plus optional `aborted_by` listing the upstream blocker(s) for the cascade case.
+
+#### `ci.recovery.*` and `ci.shortage_recovery.*`
+Emitted while the runtime itself reruns failed CI. The runtime reads them back, also after a restart, so it never repeats a request that may already have been sent. A Run's status never comes from them. Each payload carries `branch`, `base_branch`, `batch_id` and the recovery record described under [`run.await`](#runawait): `ci_recovery` or `ci_shortage_recovery`.
+
+| Type | Meaning |
+|------|---------|
+| `ci.recovery.status_check` | Recovery is due and read the GitHub status; `status_decision` is `attempt` or `skip` |
+| `ci.recovery.rerun_intent` | Written before the failed job is rerun; `mutation_intent` identifies the request |
+| `ci.recovery.rerun_outcome` | What the read-back showed for `intent_id`: `rerun_outcome`, `workflow_attempt` and `source_attempt` |
+| `ci.shortage_recovery.window_opened` | A verified runner shortage opened its 24-hour window |
+| `ci.shortage_recovery.status_check` | Recovery is due and read the GitHub status; `status_decision` is `attempt` or `skip` |
+| `ci.shortage_recovery.rerun_intent` | Written before the failed jobs are rerun; the record's `mutation_intent` identifies the request |
+| `ci.shortage_recovery.rerun_outcome` | What GitHub answered to `intent_id`: `rerun_outcome` |
+| `ci.shortage_recovery.binding_retired` | The pull request's base or CI identity changed, so the window opened for the old one no longer counts |
 
 ## Run logs
 

@@ -10,28 +10,26 @@ import (
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
-const gateReadyToMerge = "ready-to-merge"
-
-func checkPRExternalGate(ctx context.Context, client github.Client, branch string) (string, error) {
+func checkPRExternalGate(ctx context.Context, client github.Client, branch string) (gate, error) {
 	return checkPRExternalGateWithHead(ctx, client, branch, "", false)
 }
 
-func checkPRExternalGateAtHead(ctx context.Context, client github.Client, branch, headSHA string) (string, error) {
+func checkPRExternalGateAtHead(ctx context.Context, client github.Client, branch, headSHA string) (gate, error) {
 	return checkPRExternalGateWithHead(ctx, client, branch, headSHA, true)
 }
 
-func checkPRExternalGateWithHead(ctx context.Context, client github.Client, branch, headSHA string, requireHead bool) (string, error) {
+func checkPRExternalGateWithHead(ctx context.Context, client github.Client, branch, headSHA string, requireHead bool) (gate, error) {
 	_, gate, err := lookupPRExternalGateWithHead(ctx, client, branch, headSHA, requireHead)
 	return gate, err
 }
 
-func lookupPRExternalGateWithHead(ctx context.Context, client github.Client, branch, headSHA string, requireHead bool) (*github.PR, string, error) {
+func lookupPRExternalGateWithHead(ctx context.Context, client github.Client, branch, headSHA string, requireHead bool) (*github.PR, gate, error) {
 	pr, err := lookupPRForExternalGate(ctx, client, branch)
 	if err != nil {
-		return nil, "unavailable", err
+		return nil, lifecycleGateUnavailable, err
 	}
 	if pr == nil {
-		return nil, "none", nil
+		return nil, lifecycleGateNone, nil
 	}
 	return pr, checkPRExternalGateForPR(pr, headSHA, requireHead), nil
 }
@@ -52,15 +50,15 @@ func lookupPRForExternalGate(ctx context.Context, client github.Client, branch s
 	return pr, nil
 }
 
-func checkPRExternalGateForPR(pr *github.PR, headSHA string, requireHead bool) string {
+func checkPRExternalGateForPR(pr *github.PR, headSHA string, requireHead bool) gate {
 	if pr == nil {
-		return "none"
+		return lifecycleGateNone
 	}
 	if pr.Merged || strings.EqualFold(pr.State, "merged") {
-		return "resolved"
+		return lifecycleGateResolved
 	}
 	if !strings.EqualFold(pr.State, "open") {
-		return "unavailable"
+		return lifecycleGateUnavailable
 	}
 
 	checkRollup := strings.ToLower(strings.TrimSpace(pr.StatusCheckRollup))
@@ -70,31 +68,31 @@ func checkPRExternalGateForPR(pr *github.PR, headSHA string, requireHead bool) s
 	mergeStatus := strings.ToUpper(strings.TrimSpace(pr.MergeStateStatus))
 
 	if hasCIFailure {
-		return "failed"
+		return lifecycleGateFailed
 	}
-	if review == "CHANGES_REQUESTED" {
-		return "failed"
+	if review == githubChangesRequested {
+		return lifecycleGateFailed
 	}
 	if mergeStatus == "DIRTY" || mergeStatus == "CONFLICTING" {
-		return "failed"
+		return lifecycleGateFailed
 	}
 
 	if hasCIPending || review == "REVIEW_REQUIRED" || mergeStatus == "BLOCKED" {
-		return "pending"
+		return lifecycleGatePending
 	}
 	if requireHead {
 		if strings.TrimSpace(headSHA) == "" || strings.TrimSpace(pr.HeadRefOid) == "" {
-			return "pending"
+			return lifecycleGatePending
 		}
 		if !strings.EqualFold(pr.HeadRefOid, headSHA) {
-			return "pending"
+			return lifecycleGatePending
 		}
 	}
 	if (checkRollup == "" || checkRollup == "success") && (review == "" || review == "APPROVED") && mergeStatus == "CLEAN" {
 		return gateReadyToMerge
 	}
 
-	return "pending"
+	return lifecycleGatePending
 }
 
 // retainedLifecycleEvidence decodes the latest retained review record without
@@ -106,14 +104,14 @@ func (s *runSession) retainedLifecycleEvidence(ctx context.Context, workDir stri
 		// errors enter GitHub recovery rather than masquerading as no review.
 		return retainedReviewEvidence{}
 	}
-	if pr == nil || pr.Number <= 0 || s.deps.githubClient == nil {
+	if pr == nil || pr.Number <= 0 || s.deps.github.client == nil {
 		return retainedReviewEvidence{}
 	}
 	injectedStore := s.reviewRegistrationStore != nil || s.opts.reviewRegistrationStore != nil
 	if !reviewLifecycleArtifactsPresentForPR(workDir, pr.Number) && !injectedStore {
 		return retainedReviewEvidence{}
 	}
-	repository, err := s.deps.githubClient.RepoName(ctx)
+	repository, err := s.deps.github.client.RepoName(ctx)
 	if err != nil || strings.TrimSpace(repository) == "" {
 		return retainedReviewEvidence{present: true, stateError: true, diagnosticErr: err}
 	}
@@ -167,7 +165,7 @@ func retainedEvidenceFromHandoff(registration *reviewRequestRegistration, handof
 	// an approved current-head request into another repair launch.
 	switch {
 	case handoff.Outcome == retainedReviewApproval:
-		evidence.payload = handoff.payloadFor(gateReadyToMerge, "REVIEW_APPROVED", "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate")
+		evidence.payload = handoff.payloadFor(gateReadyToMerge, reviewApprovedReason, "revalidate current-head approval, CI, and mergeability, then execute the normal pull-request merge gate")
 		if request, ok := evidence.payload["review_request"].(map[string]any); ok {
 			request["outcome"] = "approved"
 			if handoff.Classification != nil {
@@ -203,9 +201,9 @@ func retainedEvidenceFromHandoff(registration *reviewRequestRegistration, handof
 	}
 	if evidence.payload != nil {
 		if evidence.outcome == retainedReviewApproval {
-			evidence.payload["gate"] = gateReadyToMerge
+			evidence.payload["gate"] = string(gateReadyToMerge)
 		} else {
-			evidence.payload["gate"] = gateActionableFeedback
+			evidence.payload["gate"] = string(gateActionableFeedback)
 		}
 		evidence.payload["await"] = true
 	}
@@ -299,14 +297,8 @@ func canonicalReviewHandoff(registration *reviewRequestRegistration, currentHead
 }
 
 func retainedEvidenceIsStale(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "observed head") {
-		return false
-	}
-	return strings.Contains(message, "head") || strings.Contains(message, "superseded") || strings.Contains(message, "includes a trigger") || strings.Contains(message, "state does not match")
+	var stale *staleReviewEvidenceError
+	return errors.As(err, &stale)
 }
 
 func (s *runSession) invalidRetainedReviewDiagnostic(branch string, err error) map[string]any {
@@ -319,7 +311,7 @@ func (s *runSession) invalidRetainedReviewDiagnostic(branch string, err error) m
 	return map[string]any{
 		"review_diagnostic": map[string]any{
 			"status": "invalid",
-			"reason": gateReviewTimeoutError,
+			"reason": string(gateReviewTimeoutError),
 			"error":  err.Error(),
 		},
 	}
@@ -331,7 +323,7 @@ func (s *runSession) currentGateHeadSnapshot(workDir string) (string, error) {
 	}
 	resolver := s.opts.currentHead
 	if resolver == nil {
-		resolver = currentBranchHeadFn
+		resolver = currentBranchHead
 	}
 	headSHA, err := resolver(workDir)
 	if err != nil {

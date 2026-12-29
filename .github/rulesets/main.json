@@ -1,28 +1,72 @@
 {
-  "name": "Protect main",
-  "target": "branch",
-  "enforcement": "active",
+  "bypass_actors": [],
   "conditions": {
     "ref_name": {
-      "include": ["refs/heads/main"]
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
     }
   },
+  "enforcement": "active",
+  "name": "Branch Protection",
   "rules": [
     {
-      "type": "required_status_checks",
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
       "parameters": {
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ],
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "require_last_push_approval": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": false,
+        "required_reviewers": []
+      },
+      "type": "pull_request"
+    },
+    {
+      "parameters": {
+        "do_not_enforce_on_create": true,
         "required_status_checks": [
-          { "context": "CI / build (ubuntu-latest)", "integration_id": 15368 },
-          { "context": "CI / portal-continuity-browser" },
-          { "context": "CI / semantic-pull-request" },
-          { "context": "CI / quality-gate" },
-          { "context": "CI / opencode-canary" },
-          { "context": "CI / workflow-validation" }
+          {
+            "context": "build (ubuntu-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "portal-continuity-browser",
+            "integration_id": 15368
+          },
+          {
+            "context": "semantic-pull-request",
+            "integration_id": 15368
+          },
+          {
+            "context": "quality-gate",
+            "integration_id": 15368
+          },
+          {
+            "context": "opencode-canary",
+            "integration_id": 15368
+          },
+          {
+            "context": "workflow-validation",
+            "integration_id": 15368
+          }
         ],
         "strict_required_status_checks_policy": true
-      }
-    },
-    { "type": "non_fast_forward" },
-    { "type": "deletion" }
-  ]
+      },
+      "type": "required_status_checks"
+    }
+  ],
+  "target": "branch"
 }

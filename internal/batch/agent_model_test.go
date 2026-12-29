@@ -99,10 +99,10 @@ func TestRunBatch_RefusesAnOwnedProviderModelWhoseOwnerIsNotInstalled(t *testing
 	dir := testenv.MkdirShort(t, "agent-model-")
 	t.Chdir(dir)
 	writeImageDockerfile(t, dir, "opencode")
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
 	launches := &launchRecorder{}
 	starter := &fakeContainerStarter{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches),
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}))
 
@@ -125,12 +125,12 @@ func TestRunBatch_RefusesAnAgentMissingFromTheImage(t *testing.T) {
 	dir := testenv.MkdirShort(t, "agent-model-")
 	t.Chdir(dir)
 	writeImageDockerfile(t, dir, "opencode")
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
 	launches := &launchRecorder{}
 	starter := &fakeContainerStarter{}
 	cfg := containerBatchConfig()
 	cfg.AgentProviders = map[string]config.Agent{"claude": {Preset: "claude", Command: "true"}}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches),
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}))
 
@@ -150,9 +150,9 @@ func TestRunBatch_AcceptsAnOwnedProviderModelWhenTheOwnerIsInstalled(t *testing.
 	dir := testenv.MkdirShort(t, "agent-model-")
 	t.Chdir(dir)
 	writeImageDockerfile(t, dir, "opencode, claude")
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
 	starter := &fakeContainerStarter{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(&launchRecorder{}), WithSandboxFactory(&launchRecorder{}),
 		WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}))
 
@@ -170,10 +170,10 @@ func TestRunBatch_WorktreeModeAcceptsAnOwnedProviderModel(t *testing.T) {
 	t.Chdir(dir)
 	// A header-bearing image that lacks claude must not matter on the host.
 	writeImageDockerfile(t, dir, "opencode")
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"}}
 	launches := &launchRecorder{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches))
 
 	_, err := o.RunBatch(t.Context(), Request{Issues: []int{42}, Agent: "opencode", Model: "claude-agent/sonnet"})
@@ -191,11 +191,11 @@ func TestRunBatch_WorktreeModeAcceptsAnAgentMissingFromTheImage(t *testing.T) {
 	dir := testenv.MkdirShort(t, "agent-model-")
 	t.Chdir(dir)
 	writeImageDockerfile(t, dir, "opencode")
-	client := &fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
+	client := &fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}
 	cfg := &config.Config{Agent: "opencode", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees", Git: config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"claude": {Preset: "claude", Command: "true"}}}
 	launches := &launchRecorder{}
-	o := NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(launches), WithSandboxFactory(launches))
 
 	_, err := o.RunBatch(t.Context(), Request{Issues: []int{42}, Agent: "claude"})
@@ -212,7 +212,7 @@ func TestRunRepair_RunsOnTheHostWithoutAnInstalledAgentsCheck(t *testing.T) {
 	writeImageDockerfile(t, dir, "opencode")
 	cfg := &config.Config{DefaultAgent: "opencode", Sandbox: "podman",
 		AgentProviders: map[string]config.Agent{"opencode": {Preset: "opencode", Model: "claude-agent/sonnet"}}}
-	o := NewOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
+	o := newTestOrchestrator(nil, &noopRenderer{}, &fakeConfigStore{config: cfg}, nil,
 		WithErrorLog(io.Discard), WithRunnableFactory(&launchRecorder{}), WithSandboxFactory(&launchRecorder{}))
 
 	_, err := o.RunRepair(t.Context(), Request{RunID: "261009123456-abcd-prompt-health-repair",
@@ -241,7 +241,7 @@ func TestResolveSandboxExecutionPolicy_RefusesAnImageWithoutTheAgentOrTheOwnerOf
 			t.Chdir(dir)
 			writeImageDockerfile(t, dir, "opencode")
 			starter := &fakeContainerStarter{}
-			o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
+			o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: containerBatchConfig()}, nil,
 				WithErrorLog(io.Discard), WithContainerRuntimeFactory(&fakeContainerRuntimeFactory{starter: starter}))
 			cfg := containerBatchConfig()
 			agent, err := cfg.ResolveAgentProvider(tt.preset)

@@ -147,7 +147,7 @@ func (c *CheapGateOracle) Run(in VerifyInput) (OracleResult, OracleCheck, error)
 	if in.PR == nil {
 		return OracleAbstain, OracleCheck{Name: "cheap-gate", Details: map[string]any{"reason": "no-pr"}}, nil
 	}
-	if strings.EqualFold(in.PR.ReviewDecision, "CHANGES_REQUESTED") {
+	if strings.EqualFold(in.PR.ReviewDecision, githubChangesRequested) {
 		return OracleAbstain, OracleCheck{Name: "cheap-gate", Details: map[string]any{"review": in.PR.ReviewDecision}}, nil
 	}
 	if !strings.EqualFold(in.PR.ReviewDecision, "APPROVED") {

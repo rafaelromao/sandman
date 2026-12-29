@@ -204,7 +204,7 @@ type Result struct {
 // unit used by `events.RunState.LiveAttempt` and
 // `events.RunState.RetriesDone` (the initial run is included here;
 // those helpers exclude it). The conversion to retry count happens
-// at write time in `emitTerminal` in `internal/batch/orchestrator.go`,
+// at write time in `emitTerminal` in `internal/batch/run_session.go`,
 // where the `retries_done` payload key is set to `RetriesTotal - 1`.
 type AgentRunResult struct {
 	// OperationalError preserves preparation diagnostics for prompt-only callers.

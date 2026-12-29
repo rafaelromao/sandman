@@ -103,23 +103,12 @@ func TestLocations_ProductionMultiIssueFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = conn.Close()
-	view := &portalRunsView{}
-	rows, err := view.compute(env.repoDir, log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	portal := startPortal(t, env.repoDir)
+	rows := fetchPortalRuns(t, portal.url)
+	portal.stop()
 	for _, id := range []string{terminalID, liveID} {
-		found := false
-		for _, row := range rows {
-			if row.RunID == id {
-				found = true
-				if row.RunDir != daemon.RunFolder(b.Path, id) {
-					t.Errorf("Portal directory = %q", row.RunDir)
-				}
-			}
-		}
-		if !found {
-			t.Fatalf("Portal missing %q", id)
+		if row := portalRunByID(t, rows, id); row.LogPath != filepath.Join(daemon.RunFolder(b.Path, id), "run.log") {
+			t.Errorf("Portal log = %q", row.LogPath)
 		}
 	}
 	archive := NewArchiveCmd(Dependencies{RepoRoot: env.repoDir, EventLog: log})
@@ -143,14 +132,11 @@ func TestLocations_ProductionMultiIssueFlow(t *testing.T) {
 	if _, err := os.Stat(daemon.RunFolder(b.Path, liveID)); err != nil {
 		t.Fatal("archive moved live sibling", err)
 	}
-	rows, err = (&portalRunsView{}).compute(env.repoDir, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range rows {
-		if row.RunID == terminalID && (!row.Archived || row.RunDir != filepath.Join(env.repoDir, rec.ArchivePath) || !strings.Contains(row.Log, "terminal-log")) {
-			t.Fatalf("archived Portal row = %+v", row)
-		}
+	portal = startPortal(t, env.repoDir)
+	row := portalRunByID(t, fetchPortalRuns(t, portal.url), terminalID)
+	portal.stop()
+	if !row.Archived || row.LogPath != filepath.Join(env.repoDir, rec.ArchivePath, "run.log") || !strings.Contains(row.Log, "terminal-log") {
+		t.Fatalf("archived Portal row = %+v", row)
 	}
 	cancel()
 	select {

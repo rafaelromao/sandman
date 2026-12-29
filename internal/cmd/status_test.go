@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -167,4 +168,49 @@ func TestStatus_UsesActiveDurationWhileAwaiting(t *testing.T) {
 		!strings.Contains(got, "#42") || !strings.Contains(got, "elapsed 5m0s") {
 		t.Fatalf("status duration = %q, want frozen 5m0s", got)
 	}
+}
+
+// The status command must show the active durations that the Portal shows for the
+// same history. TestPortal_RunClockContinuity in internal/portal holds the
+// Portal's half: change both together.
+func TestStatus_RunClockContinuity(t *testing.T) {
+	start := time.Date(2026, 10, 9, 15, 0, 0, 0, time.UTC)
+	log := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
+	record := func(entries ...events.Event) {
+		t.Helper()
+		for _, entry := range entries {
+			if err := log.Log(entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	assertElapsed := func(now time.Time, want string) {
+		t.Helper()
+		var output bytes.Buffer
+		cmd := newStatusCmd(log, func() time.Time { return now })
+		cmd.SetOut(&output)
+		cmd.SetErr(&output)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("status at %s: %v", now, err)
+		}
+		if !strings.Contains(output.String(), "elapsed "+want) {
+			t.Fatalf("status at %s = %q, want elapsed %s", now, &output, want)
+		}
+	}
+
+	record(
+		events.Event{Type: "run.queued", Timestamp: start.Add(-time.Minute), RunID: "clock", Issue: 42, Payload: map[string]any{"initial_admission": true}},
+		events.Event{Type: "run.continued", Timestamp: start, RunID: "clock", Issue: 42, Payload: map[string]any{"batch_id": "first", "previous_run_id": "older-run"}},
+		events.Event{Type: "run.await", Timestamp: start.Add(5 * time.Minute), RunID: "clock", Issue: 42},
+		events.Event{Type: "run.capacity_queued", Timestamp: start.Add(10 * time.Minute), RunID: "clock", Issue: 42},
+		events.Event{Type: "run.continued", Timestamp: start.Add(15 * time.Minute), RunID: "clock", Issue: 42, Payload: map[string]any{"batch_id": "second", "previous_run_id": "clock"}},
+	)
+	assertElapsed(start.Add(17*time.Minute), "7m0s")
+
+	record(events.Event{Type: "run.await", Timestamp: start.Add(17 * time.Minute), RunID: "clock", Issue: 42})
+	assertElapsed(start.Add(time.Hour), "7m0s")
+
+	resumeAt := start.Add(2 * time.Hour)
+	record(events.Event{Type: "run.continued", Timestamp: resumeAt, RunID: "clock", Issue: 42, Payload: map[string]any{"batch_id": "third", "previous_run_id": "clock"}})
+	assertElapsed(resumeAt.Add(2*time.Minute), "9m0s")
 }

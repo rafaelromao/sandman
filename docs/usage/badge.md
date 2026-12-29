@@ -10,15 +10,20 @@ The badge is a self-hosted SVG pill that links to the [Sandman repo](https://git
 
 ## Pull-request footer
 
-Sandman's publication guidance requires the linked Built with Sandman logo as
-the final content of every agent-created PR description, separated by a blank
-line. Implementation PRs need a meaningful Summary and actual Verification,
-honor the target repository's pull-request template, and report local checks,
-known failures or skips, and CI observed for the current pull-request head.
-Example headings are not universal; use the repository's own equivalent
-sections. Preserve the closing reference and existing substantive description;
-badge-proposal PRs retain their leading marker. Agents verify the published body
-and keep exactly one footer across retries, continuations, and body edits.
+Sandman's publication guidance adds the linked Built with Sandman logo as the
+final content of agent-created PR descriptions when attribution is on.
+`sandman run` turns it on for every PR it creates. A standalone skill run
+adds it only when `standalone_pr_footer: true` is set in
+`.sandman/config.yaml`, or when the user asks for the footer; otherwise the
+body carries no promotional footer, and a footer already present in an
+existing body is left as it is. Implementation PRs need a meaningful Summary
+and actual Verification, honor the target repository's pull-request template,
+and report local checks, known failures or skips, and CI observed for the
+current pull-request head. Example headings are not universal; use the
+repository's own equivalent sections. Preserve the closing reference and
+existing substantive description; badge-proposal PRs retain their leading
+marker. When the footer is on, agents verify the published body and keep
+exactly one footer across retries, continuations, and body edits.
 
 This attribution footer is separate from the optional README badge proposal.
 Closing that proposal opts out of the README change, not the PR footer.

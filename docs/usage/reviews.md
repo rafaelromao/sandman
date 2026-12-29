@@ -278,9 +278,16 @@ and mergeability before merging.
 The prior-review history supplied to the reviewer labels each earlier comment.
 Sandman review reports are numbered in order with their verdict, for example
 `### Sandman review report 2: CHANGES_REQUESTED (2026-12-13T23:45:28Z)`; other
-comments appear as `### Comment (<time>)`. The reviewer uses the evidence
-across revisions and leaves round counts unspecified when the history is
-incomplete. History alone never justifies requesting changes.
+comments appear as `### Comment (<time>)`. The history contains only comments
+and reviews whose author has write access to the repository (permission `admin`,
+`maintain` or `write`). It ends with the number of entries that were ignored, and
+never quotes them. App and bot comments, such as coverage reports, are ignored
+too. If GitHub cannot report an author's permission, no review starts: the daemon
+retries on its next scan, and a blind round ends without publishing.
+
+The reviewer uses the evidence across revisions and leaves round counts
+unspecified when the history is incomplete. History alone never justifies
+requesting changes.
 
 ### Review contract diagnostics
 
@@ -452,8 +459,8 @@ The template is PR-agnostic. PR context is injected per run through these placeh
 | `{{ACCEPTANCE_CRITERIA}}` | Linked work item's acceptance criteria |
 | `{{REVIEW_FOCUS}}` | The review focus: the text after `/sandman review`, or after `/sandman` for any other `/sandman` command; empty for a blind round |
 | `{{RUN_DIR}}` | The review worktree directory (where `decision.md` is written); a temporary directory outside the worktree for a blind round |
-| `{{PRIOR_REVIEW_EXISTS}}` | `YES`/`NO` — whether a prior review exists |
-| `{{PRIOR_REVIEW_CONTEXT}}` | Prior review entries supplied by the daemon |
+| `{{PRIOR_REVIEW_EXISTS}}` | `YES`/`NO` — whether a prior review from an author with write access exists |
+| `{{PRIOR_REVIEW_CONTEXT}}` | Prior review entries from authors with write access, and how many others were ignored |
 
 A blind round renders the same placeholders from the same pull-request data. It
 has no trigger, so `{{REVIEW_FOCUS}}` is empty, and its `{{RUN_DIR}}` is the

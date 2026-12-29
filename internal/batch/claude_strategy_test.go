@@ -570,10 +570,10 @@ func TestRunBatch_ConfiguredPermissionModeReachesClaudeLaunches(t *testing.T) {
 
 	newOrchestrator := func(sb *fakeSandbox) *Orchestrator {
 		client := &fakeGitHubClient{
-			issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
-			prs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
+			Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug", Body: "Users cannot log in."}},
+			PRs:    map[string]*github.PR{"42-fix-bug": mergedPR("42-fix-bug", "")},
 		}
-		return NewOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+		return newTestOrchestrator(client, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 			Agent:        "claude",
 			DefaultModel: "sonnet",
 			Sandbox:      "worktree",

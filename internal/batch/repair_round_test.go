@@ -42,7 +42,7 @@ func TestRepairRound_RequestFlappingSharesOneAllowance(t *testing.T) {
 	for _, gate := range []struct{ gate, reason string }{
 		{"merge-conflict", "MERGE_CONFLICT"},
 		{"ci-failure", "CI_FAILURE"},
-		{gateReadyToMerge, "REVIEW_APPROVED"},
+		{string(gateReadyToMerge), "REVIEW_APPROVED"},
 	} {
 		t.Run(gate.gate, func(t *testing.T) {
 			got := relaunches(t, gate.gate, gate.reason, "", "T1", "", "T1", "")
@@ -104,7 +104,7 @@ func TestRepairRound_IncomingRequestlessRoundUsesTheKnownRequest(t *testing.T) {
 		}
 		return evidence
 	}
-	feedbackT2 := map[string]any{"gate": gateActionableFeedback, "reason": informalFeedbackReason, "head_sha": "head-1",
+	feedbackT2 := map[string]any{"gate": string(gateActionableFeedback), "reason": string(informalFeedbackReason), "head_sha": "head-1",
 		"review_request": map[string]any{"trigger_id": "T2", "responses": []any{map[string]any{"id": "R2"}}}}
 	t.Run("feedback established a replacement", func(t *testing.T) {
 		log := startedLog()

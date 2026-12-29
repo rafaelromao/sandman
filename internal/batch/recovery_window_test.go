@@ -35,7 +35,7 @@ func probeWindow(started time.Time) recoveryWindow {
 func probeWait(t *testing.T, window recoveryWindow) map[string]any {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
-		"gate":                  probeRecoverySpec.Gate,
+		"gate":                  string(probeRecoverySpec.Gate),
 		probeRecoverySpec.Key:   probeRecoverySpec.payload(window),
 		"unrelated_wait_detail": "kept",
 	})
@@ -151,7 +151,7 @@ func probeObserver(log events.EventLog) *lifecycleObserver {
 func logProbeWait(t *testing.T, log *spyEventLog, runID string, at time.Time, window recoveryWindow) {
 	t.Helper()
 	payload := probeWait(t, window)
-	payload["await"], payload["await_reason"] = true, probeRecoverySpec.Gate
+	payload["await"], payload["await_reason"] = true, string(probeRecoverySpec.Gate)
 	payload["ci_wait"] = map[string]any{"retained": "operation"}
 	if err := log.Log(events.Event{Type: "run.await", RunID: runID, Issue: 7, Timestamp: at, Payload: payload}); err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestRecoveryWindow_RehydratesTheRunsOpenWindowFromTheEventFold(t *testing.T
 	// The retained evidence is a copy of the wait's top-level keys, so the
 	// caller can extend it without rewriting the recorded event.
 	base["gate"] = "mutated"
-	if _, again, _, _ := observer.openRecoveryWindow(probeRecoverySpec, "run-a"); again["gate"] != probeRecoverySpec.Gate {
+	if _, again, _, _ := observer.openRecoveryWindow(probeRecoverySpec, "run-a"); again["gate"] != string(probeRecoverySpec.Gate) {
 		t.Fatalf("retained evidence gate = %v, want the recorded %q: the copy aliases the event log", again["gate"], probeRecoverySpec.Gate)
 	}
 

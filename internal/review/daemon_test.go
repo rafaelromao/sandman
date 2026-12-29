@@ -45,6 +45,8 @@ type fakeGH struct {
 	inlineReviewComments  map[int][]github.PRReviewComment
 	formalReviewErr       error
 	inlineReviewErr       error
+	permissions           map[string]string // by login; unlisted logins have write access
+	permissionErr         error
 	prFetch               map[int]*github.PR
 	listErr               error
 	commentErr            map[int]error
@@ -314,6 +316,18 @@ func (f *fakeGH) ListPRReviewComments(ctx context.Context, number int) ([]github
 	}
 	result := append([]github.PRReviewComment(nil), f.inlineReviewComments[number]...)
 	return result, nil
+}
+
+func (f *fakeGH) CollaboratorPermission(_ context.Context, login string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.permissionErr != nil {
+		return "", f.permissionErr
+	}
+	if permission, ok := f.permissions[login]; ok {
+		return permission, nil
+	}
+	return "write", nil
 }
 
 func (f *fakeGH) FetchPR(ctx context.Context, number int) (*github.PR, error) {

@@ -22,7 +22,7 @@ func TestSyncInstallsBuiltWithSandmanPRFooter(t *testing.T) {
 		"creation, continuation, and body edits", "preserve the selected work-item reference",
 		"existing substantive description",
 		"move an existing footer to the end rather than duplicating it", "independent of the optional repository README badge",
-		"closing reference and final Built with Sandman footer are verified",
+		"its attribution footer when that is on",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("installed publication guidance missing %q", want)
@@ -94,7 +94,6 @@ func TestSyncInstallsMeaningfulPRDescriptionCheckpoint(t *testing.T) {
 		"Failures/skips:",
 		"CI:",
 		"not yet observed",
-		"<a href=\"https://github.com/rafaelromao/sandman\">",
 	} {
 		if !strings.Contains(example, required) {
 			t.Errorf("substantive PR body example missing %q", required)
@@ -104,13 +103,12 @@ func TestSyncInstallsMeaningfulPRDescriptionCheckpoint(t *testing.T) {
 	summaryIndex := strings.Index(example, "## Summary")
 	verificationIndex := strings.Index(example, "## Verification")
 	footer := `<a href="https://github.com/rafaelromao/sandman">`
-	footerIndex := strings.LastIndex(example, footer)
-	if referenceIndex < 0 || summaryIndex < 0 || verificationIndex < 0 || footerIndex < 0 ||
-		!(referenceIndex < summaryIndex && summaryIndex < verificationIndex && verificationIndex < footerIndex) {
-		t.Fatal("example must keep the closing reference first and substantive sections before the final footer")
+	if referenceIndex < 0 || summaryIndex < 0 || verificationIndex < 0 ||
+		!(referenceIndex < summaryIndex && summaryIndex < verificationIndex) {
+		t.Fatal("example must keep the closing reference first and substantive sections in order")
 	}
-	if got := strings.Count(example, footer); got != 1 {
-		t.Fatalf("example footer count = %d, want exactly one", got)
+	if got := strings.Count(example, footer); got != 0 {
+		t.Fatalf("example footer count = %d, want none: the footer is opt-in and must not appear in the default example", got)
 	}
 }
 

@@ -29,7 +29,7 @@ func prepareSnapshotParent(runDir string) (string, func(), error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("resolve run dir for config snapshot: %w", err)
 		}
-		if err := os.MkdirAll(absRunDir, 0755); err != nil {
+		if err := os.MkdirAll(absRunDir, 0700); err != nil {
 			return "", nil, fmt.Errorf("prepare run dir for config snapshot: %w", err)
 		}
 		return absRunDir, func() {}, nil
@@ -47,7 +47,8 @@ func prepareSnapshotParent(runDir string) (string, func(), error) {
 // When runDir is empty (callers without a run-owned parent), a temp dir is
 // created and the snapshot is removed by the returned cleanup.
 //
-// Paths in opts.AgentConfigExcludes are skipped during the snapshot copy.
+// Paths in opts.AgentConfigExcludes are skipped during the snapshot copy, and
+// so are the files in ~/.ssh that only an SSH server reads.
 // Paths in opts.LiveMounts are bind-mounted directly into the container so
 // host-side state remains accessible after the container run completes;
 // LiveMounts are also implicitly excluded from the snapshot — without that
@@ -91,6 +92,7 @@ func PrepareContainerConfigMounts(ctx context.Context, repoPath, runDir string, 
 		sshDir := filepath.Join(home, ".ssh")
 		if _, err := os.Stat(sshDir); err == nil {
 			dirs = append(dirs, sshDir)
+			excludes = append(excludes, sshServerFiles(sshDir)...)
 			convertedSSH = true
 		} else if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("stat ssh config dir %q: %w", sshDir, err)
@@ -158,6 +160,23 @@ func appendLiveMounts(mounts []sandbox.ConfigMount, liveMounts []string) []sandb
 		mounts = append(mounts, sandbox.NewLiveConfigMount(path))
 	}
 	return mounts
+}
+
+// sshServerFiles returns the files directly under sshDir that only an SSH server
+// reads. Everything else stays in the snapshot, because the files a remote
+// needs cannot be told apart safely: the ssh config can name any key,
+// certificate, known-hosts file or include, and Git can use further hosts and
+// sign commits with an SSH key. A directory with one of these names can hold
+// included config, so it stays too.
+func sshServerFiles(sshDir string) []string {
+	var paths []string
+	for _, name := range []string{"authorized_keys", "authorized_keys2", "environment", "rc"} {
+		path := filepath.Join(sshDir, name)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 func addSSHMountAliases(mounts []sandbox.ConfigMount) []sandbox.ConfigMount {

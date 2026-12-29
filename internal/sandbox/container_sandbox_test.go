@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -300,6 +301,127 @@ func TestContainerSandbox_WritePrompt_DelegatesToWorktree(t *testing.T) {
 	}
 }
 
+// containerExecs are the two ways to run an agent in a container.
+var containerExecs = map[string]func(context.Context, *ContainerSandbox) error{
+	"Exec": func(ctx context.Context, sb *ContainerSandbox) error {
+		return sb.Exec(ctx, "echo hello", io.Discard, io.Discard)
+	},
+	"ExecInteractive": func(ctx context.Context, sb *ContainerSandbox) error {
+		return sb.ExecInteractive(ctx, "echo hello")
+	},
+}
+
+// abortContainerExec runs an agent, aborts it once ready exists, and returns
+// the error of the run.
+func abortContainerExec(t *testing.T, run func(context.Context, *ContainerSandbox) error, sb *ContainerSandbox, ready string) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = run(ctx, sb)
+	}()
+	// The run must not outlive the test and its directories.
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitRuntimeMarker(t, ready)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the abort did not end the exec")
+	}
+	return err
+}
+
+func TestContainerSandbox_RunsAndKillsThroughItsOwnFunctions(t *testing.T) {
+	repoPath, worktreePath := testContainerSandboxPaths(t)
+	for name, run := range containerExecs {
+		t.Run(name, func(t *testing.T) {
+			var calls []string
+			build := func(id string) (sb *ContainerSandbox, ready string) {
+				ready = filepath.Join(t.TempDir(), "ready")
+				sb = NewContainerSandbox(&fakeWorktreeForContainer{workDir: worktreePath}, &fakeContainer{id: id}, "docker", repoPath)
+				sb.execCommand = func(string, ...string) *exec.Cmd {
+					calls = append(calls, "exec "+id)
+					return exec.Command("sh", "-c", `echo ready > "$1"; exec sleep 30`, "sh", ready)
+				}
+				sb.killAgent = func(string, string, string) error {
+					calls = append(calls, "kill "+id)
+					return nil
+				}
+				return sb, ready
+			}
+			first, firstReady := build("one")
+			second, secondReady := build("two")
+
+			if err := abortContainerExec(t, run, first, firstReady); !errors.Is(err, context.Canceled) {
+				t.Fatalf("first err = %v", err)
+			}
+			if err := abortContainerExec(t, run, second, secondReady); !errors.Is(err, context.Canceled) {
+				t.Fatalf("second err = %v", err)
+			}
+
+			want := []string{"exec one", "kill one", "exec two", "kill two"}
+			if !slices.Equal(calls, want) {
+				t.Errorf("calls = %q, want %q", calls, want)
+			}
+		})
+	}
+}
+
+// A sandbox that was given no functions, however it was built, runs the
+// runtime CLI for the agent and again for the kill.
+func TestContainerSandbox_RunsAndKillsThroughTheRuntimeByDefault(t *testing.T) {
+	bin := t.TempDir()
+	const runtime = `#!/bin/sh
+printf '%s ' "$@" | tr '\n' ' ' >> "$SANDMAN_TEST_CALLS"
+echo >> "$SANDMAN_TEST_CALLS"
+[ "$2" = "-it" ] || exit 0
+echo ready > "$SANDMAN_TEST_CALLS.ready"
+exec sleep 30
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(runtime), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	repoPath, worktreePath := testContainerSandboxPaths(t)
+	wt, ctr := &fakeWorktreeForContainer{workDir: worktreePath}, &fakeContainer{id: "abc123"}
+	for built, sb := range map[string]*ContainerSandbox{
+		"own":     NewContainerSandbox(wt, ctr, "docker", repoPath),
+		"shared":  NewSharedContainerSandbox(wt, ctr, "docker", repoPath),
+		"literal": {worktree: wt, container: ctr, binary: "docker", repoPath: repoPath},
+	} {
+		for name, run := range containerExecs {
+			t.Run(built+"/"+name, func(t *testing.T) {
+				log := filepath.Join(t.TempDir(), "calls")
+				t.Setenv("SANDMAN_TEST_CALLS", log)
+				err := abortContainerExec(t, run, sb, log+".ready")
+				var failed *CleanupError
+				if !errors.Is(err, context.Canceled) || errors.As(err, &failed) {
+					t.Fatalf("err = %v, want only the cancellation", err)
+				}
+
+				data, err := os.ReadFile(log)
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+				if len(calls) != 2 || !strings.HasPrefix(calls[0], "exec -it ") || !strings.HasPrefix(calls[1], "exec abc123 sh -c ") {
+					t.Fatalf("calls = %q, want the agent exec and the kill", calls)
+				}
+				recorded := regexp.MustCompile(`echo \$\$ > ('/tmp/sandman-agent-pgid-\w+')`).FindStringSubmatch(calls[0])
+				if recorded == nil || !strings.Contains(calls[1], "cat "+recorded[1]) {
+					t.Errorf("the kill does not use the process group the agent recorded: %q", calls)
+				}
+			})
+		}
+	}
+}
+
 func TestContainerSandbox_Exec_RunsContainerExec(t *testing.T) {
 	repoPath, worktreePath := testContainerSandboxPaths(t)
 	wt := &fakeWorktreeForContainer{workDir: worktreePath}
@@ -307,9 +429,7 @@ func TestContainerSandbox_Exec_RunsContainerExec(t *testing.T) {
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
 	var captured []string
-	prev := ExecCommandFn
-	defer func() { ExecCommandFn = prev }()
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		captured = append([]string{name}, arg...)
 		return exec.Command("true")
 	}
@@ -364,9 +484,7 @@ func TestContainerSandbox_Exec_ReturnsErrorOnStartFailure(t *testing.T) {
 	ctr := &fakeContainer{id: "abc123"}
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
-	prev := ExecCommandFn
-	defer func() { ExecCommandFn = prev }()
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		return exec.Command("nonexistent-command-that-fails")
 	}
 
@@ -431,9 +549,7 @@ func TestContainerSandbox_ExecInteractive_RunsContainerExec(t *testing.T) {
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
 	var captured []string
-	prev := ExecCommandFn
-	defer func() { ExecCommandFn = prev }()
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		captured = append([]string{name}, arg...)
 		return exec.Command("true")
 	}
@@ -477,9 +593,7 @@ func TestContainerSandbox_ExecInteractive_ReturnsErrorOnStartFailure(t *testing.
 	ctr := &fakeContainer{id: "abc123"}
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
-	prev := ExecCommandFn
-	defer func() { ExecCommandFn = prev }()
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		return exec.Command("nonexistent-command-that-fails")
 	}
 
@@ -495,9 +609,7 @@ func TestSharedContainerSandbox_Exec_RunsContainerExec(t *testing.T) {
 	sb := NewSharedContainerSandbox(wt, ctr, "docker", repoPath)
 
 	var captured []string
-	prev := ExecCommandFn
-	defer func() { ExecCommandFn = prev }()
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		captured = append([]string{name}, arg...)
 		return exec.Command("true")
 	}
@@ -523,7 +635,7 @@ func TestSharedContainerSandbox_Exec_RunsContainerExec(t *testing.T) {
 	}
 }
 
-func TestContainerSandbox_Exec_KillAgentFnCalledOnAbort(t *testing.T) {
+func TestContainerSandbox_Exec_KillAgentCalledOnAbort(t *testing.T) {
 	if err := exec.Command("sleep", "0").Run(); err != nil {
 		t.Skipf("sleep command not available: %v", err)
 	}
@@ -533,47 +645,29 @@ func TestContainerSandbox_Exec_KillAgentFnCalledOnAbort(t *testing.T) {
 	ctr := &fakeContainer{id: "test-container-123"}
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
-	prevExec := ExecCommandFn
-	prevKill := KillAgentFn
-	defer func() {
-		ExecCommandFn = prevExec
-		KillAgentFn = prevKill
-	}()
-
 	readyPath := filepath.Join(t.TempDir(), "child.ready")
 	var killCalls []string
-	KillAgentFn = func(containerID, binary, _ string) error {
+	sb.killAgent = func(containerID, binary, _ string) error {
 		killCalls = append(killCalls, containerID)
 		return nil
 	}
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		// Keep the injected command short-lived. On macOS-CI the process-group
 		// SIGKILL can occasionally fail to reach the shell, and a 60 s sleep
 		// would blow past the job timeout; this test only asserts that
-		// KillAgentFn is invoked, not that the signal path is fast.
+		// killAgent is called, not that the signal path is fast.
 		return exec.Command("sh", "-c", fmt.Sprintf("touch %s && sleep 5", shellenv.Quote(readyPath)))
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 
 	errCh := make(chan error, 1)
-	// doneCh signals full goroutine exit, not just the errCh-write.
-	// Closing it guarantees the production goroutine has stopped touching
-	// KillAgentFn — important on macOS-CI where signal-delivery latency
-	// can stretch past the 5s select ceiling, leaving waitCmd mid-flight
-	// when the test's t.Fatal unwinds. Without this barrier, the
-	// deferred `KillAgentFn = prevKill` reset races with the still-running
-	// onAbort() callback reading the same package-level variable
-	// (container_sandbox.go:185).
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
 		errCh <- sb.Exec(ctx, "echo hello", io.Discard, io.Discard)
 	}()
-	// This defer runs BEFORE the restore-globals defer (LIFO order
-	// — this one was registered later). Waiting here ensures no further
-	// read of KillAgentFn from the production goroutine is in flight
-	// when the restore assigns the package-level variables.
+	// The Exec goroutine must not outlive the test and its directories.
 	defer func() { <-doneCh }()
 
 	waitForChildReadyTB(t, readyPath, 2*time.Second)
@@ -599,7 +693,7 @@ func TestContainerSandbox_Exec_KillAgentFnCalledOnAbort(t *testing.T) {
 	}
 
 	if len(killCalls) != 1 {
-		t.Fatalf("expected KillAgentFn to be called exactly once, got %d calls", len(killCalls))
+		t.Fatalf("expected killAgent to be called exactly once, got %d calls", len(killCalls))
 	}
 	if killCalls[0] != "test-container-123" {
 		t.Errorf("expected containerID=test-container-123, got %q", killCalls[0])
@@ -616,18 +710,12 @@ func TestContainerSandbox_Exec_CancelsViaContext(t *testing.T) {
 	ctr := &fakeContainer{id: "abc123"}
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
-	prev := ExecCommandFn
-	prevKill := KillAgentFn
-	defer func() {
-		ExecCommandFn = prev
-		KillAgentFn = prevKill
-	}()
 	readyPath := filepath.Join(t.TempDir(), "child.ready")
 	// Start the descendant before readiness, and keep the shell waiting for it.
 	// Its PID file also lets teardown kill only this fixture after a regression.
 	fixture := exec.Command("sh", "-c", `sleep 60 & child=$!; printf '%s %s' "$$" "$child" > "$1"; wait "$child"`, "sh", readyPath)
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd { return fixture }
-	KillAgentFn = func(string, string, string) error { return nil }
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd { return fixture }
+	sb.killAgent = func(string, string, string) error { return nil }
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -638,7 +726,7 @@ func TestContainerSandbox_Exec_CancelsViaContext(t *testing.T) {
 		errCh <- sb.Exec(ctx, "echo hello", io.Discard, io.Discard)
 	}()
 
-	// Join before restoring factory/kill seams, including on readiness or timeout failure.
+	// Join Exec, including on readiness or timeout failure.
 	defer func() {
 		cancel()
 		// Interactive execution may return while a descendant still owns the
@@ -679,18 +767,12 @@ func TestContainerSandbox_ExecInteractive_CancelsViaContext(t *testing.T) {
 	ctr := &fakeContainer{id: "abc123"}
 	sb := NewContainerSandbox(wt, ctr, "docker", repoPath)
 
-	prev := ExecCommandFn
-	prevKill := KillAgentFn
-	defer func() {
-		ExecCommandFn = prev
-		KillAgentFn = prevKill
-	}()
-	KillAgentFn = func(string, string, string) error { return nil }
+	sb.killAgent = func(string, string, string) error { return nil }
 	readyPath := filepath.Join(t.TempDir(), "child.ready")
 	// Start the descendant before readiness, and keep the shell waiting for it.
 	// Its PID file also lets teardown kill only this fixture after a regression.
 	fixture := exec.Command("sh", "-c", `sleep 60 & child=$!; printf '%s %s' "$$" "$child" > "$1"; wait "$child"`, "sh", readyPath)
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd { return fixture }
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd { return fixture }
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -701,7 +783,7 @@ func TestContainerSandbox_ExecInteractive_CancelsViaContext(t *testing.T) {
 		errCh <- sb.ExecInteractive(ctx, "echo hello")
 	}()
 
-	// Join before restoring factory/kill seams, including on readiness or timeout failure.
+	// Join Exec, including on readiness or timeout failure.
 	defer func() {
 		cancel()
 		// Interactive execution may return while a descendant still owns the
@@ -763,12 +845,10 @@ func testAbortKillsOnlyItsAgentProcessGroup(t *testing.T, shell []string) {
 	pgidDir := t.TempDir()
 	ctr := &fakeContainer{id: "shared123"}
 
-	prevExec, prevKill := ExecCommandFn, KillAgentFn
-	defer func() { ExecCommandFn, KillAgentFn = prevExec, prevKill }()
-	KillAgentFn = func(_, _, pgidFile string) error {
+	killAgent := func(_, _, pgidFile string) error {
 		return exec.Command("sh", "-c", killAgentScript(pgidFile)).Run()
 	}
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	execCommand := func(name string, arg ...string) *exec.Cmd {
 		i := slices.Index(arg, "sh")
 		if i < 0 {
 			t.Errorf("container-side shell missing from exec arguments %q", arg)
@@ -804,7 +884,7 @@ func testAbortKillsOnlyItsAgentProcessGroup(t *testing.T, shell []string) {
 		childPID int
 	}
 	var started []*agentExec
-	// Join every Exec before the seams are restored.
+	// Join every Exec before its directories are removed.
 	defer func() {
 		for _, e := range started {
 			e.cancel()
@@ -819,7 +899,7 @@ func testAbortKillsOnlyItsAgentProcessGroup(t *testing.T, shell []string) {
 		t.Helper()
 		worktree := filepath.Join(repoPath, ".sandman", "worktrees", name)
 		sb := NewSharedContainerSandbox(&fakeWorktreeForContainer{workDir: worktree}, ctr, "podman", repoPath)
-		sb.pgidDir = pgidDir
+		sb.pgidDir, sb.execCommand, sb.killAgent = pgidDir, execCommand, killAgent
 		childPIDFile := filepath.Join(pgidDir, name+".child")
 		ctx, cancel := context.WithCancel(context.Background())
 		e := &agentExec{cancel: cancel, finished: make(chan struct{})}
@@ -877,7 +957,7 @@ func testAbortKillsOnlyItsAgentProcessGroup(t *testing.T, shell []string) {
 	abort(b)
 }
 
-func TestContainerSandbox_Exec_KillAgentFnUsesBinary(t *testing.T) {
+func TestContainerSandbox_Exec_KillAgentUsesBinary(t *testing.T) {
 	if err := exec.Command("sleep", "0").Run(); err != nil {
 		t.Skipf("sleep command not available: %v", err)
 	}
@@ -887,26 +967,19 @@ func TestContainerSandbox_Exec_KillAgentFnUsesBinary(t *testing.T) {
 	ctr := &fakeContainer{id: "podman-container-456"}
 	sb := NewContainerSandbox(wt, ctr, "podman", repoPath)
 
-	prevExec := ExecCommandFn
-	prevKill := KillAgentFn
-	defer func() {
-		ExecCommandFn = prevExec
-		KillAgentFn = prevKill
-	}()
-
 	readyPath := filepath.Join(t.TempDir(), "child.ready")
 	var killCalls []struct {
 		containerID string
 		binary      string
 	}
-	KillAgentFn = func(containerID, binary, _ string) error {
+	sb.killAgent = func(containerID, binary, _ string) error {
 		killCalls = append(killCalls, struct {
 			containerID string
 			binary      string
 		}{containerID, binary})
 		return nil
 	}
-	ExecCommandFn = func(name string, arg ...string) *exec.Cmd {
+	sb.execCommand = func(name string, arg ...string) *exec.Cmd {
 		return exec.Command("sh", "-c", fmt.Sprintf("touch %s && sleep 5", shellenv.Quote(readyPath)))
 	}
 
@@ -936,7 +1009,7 @@ func TestContainerSandbox_Exec_KillAgentFnUsesBinary(t *testing.T) {
 	}
 
 	if len(killCalls) != 1 {
-		t.Fatalf("expected KillAgentFn to be called exactly once, got %d calls", len(killCalls))
+		t.Fatalf("expected killAgent to be called exactly once, got %d calls", len(killCalls))
 	}
 	if killCalls[0].containerID != "podman-container-456" {
 		t.Errorf("expected containerID=podman-container-456, got %q", killCalls[0].containerID)
@@ -948,7 +1021,7 @@ func TestContainerSandbox_Exec_KillAgentFnUsesBinary(t *testing.T) {
 
 // waitForChildReadyTB polls for a child-process readiness marker
 // file; fails the test on timeout. The container-exec tests inject
-// an ExecCommandFn whose underlying command writes the marker
+// an execCommand whose underlying command writes the marker
 // before sleeping, so the marker observing the file means the OS
 // has actually forked+exec'd the child — the same guarantee the
 // previous fixed time.Sleep(200ms) provided, with a deadline
@@ -1001,10 +1074,8 @@ func TestExecWithEnv_SpawnsNothingAfterAnAbort(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			prev := ExecCommandFn
-			defer func() { ExecCommandFn = prev }()
 			// The abort arrives while the command is being built.
-			ExecCommandFn = func(string, ...string) *exec.Cmd {
+			container.execCommand = func(string, ...string) *exec.Cmd {
 				cancel()
 				return exec.Command("true")
 			}

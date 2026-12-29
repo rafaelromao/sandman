@@ -199,7 +199,7 @@ func (s *runSession) execute(ctx context.Context) (AgentRunResult, bool) {
 					s.quotaAllowance = s.quotaAllowance.startProbe(s.runtimeNow()).withProviderReset(result.UsageLimitResetAt)
 					result.UsageLimitDeadline = s.quotaAllowance.deadlineEstimate()
 					extras := map[string]any{
-						"await_reason":                     "usage-limit",
+						"await_reason":                     string(continuityGateQuota),
 						"usage_limit_poll_seconds":         int(usageLimitPollInterval / time.Second),
 						"usage_limit_retry_window_seconds": int(usageLimitRetryWindow / time.Second),
 					}
@@ -250,7 +250,7 @@ func (s *runSession) prepareInputs(ctx context.Context) (*github.Issue, string, 
 		return nil, s.branches[0], AgentRunResult{}, true
 	}
 	_ = s.runLogWriter()
-	issue, err := fetchIssueContent(ctx, s.deps.githubClient, s.issueNumber)
+	issue, err := s.deps.github.issueContent.FetchIssueContent(ctx, s.issueNumber)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", s.lifecycleEarlyAbort(ctx, s.branches[s.issueNumber]), false
@@ -301,7 +301,7 @@ func (s *runSession) startExtras(ctx context.Context, branch string, sandboxStar
 		return AgentRunResult{}, true
 	}
 	s.coord.firstSandboxStart(sandboxStarted)
-	blockedBy, err := recheckBlockedBy(ctx, s.deps.githubClient, s.externalBlockers, s.baseBranch)
+	blockedBy, err := recheckBlockedBy(ctx, s.deps.github, s.externalBlockers, s.baseBranch)
 	if err != nil {
 		return s.lifecycleEarlyFailure("recheck blockers", branch, s.runID, err), false
 	}
@@ -453,9 +453,9 @@ func (s *runSession) emitStarted(issue *github.Issue, branch, runID string) {
 	if s.batchID != "" {
 		payload["batch_id"] = s.batchID
 	}
-	eventType := "run.started"
+	eventType := events.TypeRunStarted
 	if s.mode == ModeContinue {
-		eventType = "run.continued"
+		eventType = events.TypeRunContinued
 	}
 	event := events.Event{
 		Type:      eventType,

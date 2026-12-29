@@ -45,6 +45,8 @@ All five strategies are local to the worktree base and the main repo. They never
 
 The package-level function variable seam that ADR-0019 introduced is replicated here. The recovery loop calls a package-level `reconcileStrandedFn func(repoRoot, worktreeBase string) error` (or the equivalent closure captured by the orchestrator) so tests can stub the side effect without spawning a real git repo. The default closure calls the real helper; tests inject a stub that records the call and returns success.
 
+> **Later change (annotated 2026-12-28, #3153):** `reconcileStrandedFn` is gone. `internal/batch` and `internal/sandbox` have no package-level hooks any more. `WorktreeSandbox.Start` has not called this recovery since #2377, so the seam had no user left; the test that armed it now checks the outcome in a real git repo. The decision above is otherwise unchanged.
+
 ## Consequences
 
 ### Positive

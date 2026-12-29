@@ -35,7 +35,8 @@ func (s *RepositoryHostSandbox) Start(SandboxStart) error {
 }
 
 func (s *RepositoryHostSandbox) WritePrompt(content string) error {
-	if err := os.MkdirAll(filepath.Dir(s.promptPath), 0755); err != nil {
+	// The prompt is the first file of a repair Run's folder.
+	if err := os.MkdirAll(filepath.Dir(s.promptPath), 0o700); err != nil {
 		return err
 	}
 	return atomicfs.WriteAtomic(s.promptPath, []byte(content), 0644)

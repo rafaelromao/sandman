@@ -24,7 +24,7 @@ func TestCIRerunRecoveryRepeatFailureKeepsWindowAndRerunsAgain(t *testing.T) {
 		CIActiveFailedWorkflowRunCheckNames: []string{"opencode-canary", "quality-gate"},
 	}
 	client := &ciRecoveryFakeClient{
-		fakeGitHubClient: &fakeGitHubClient{prs: map[string]*github.PR{"42-work": pr}},
+		fakeGitHubClient: &fakeGitHubClient{PRs: map[string]*github.PR{"42-work": pr}},
 		jobs: []github.CIWorkflowJob{
 			{RunID: 101, RunAttempt: 2, ID: 21, Name: "opencode-canary", Status: "completed", Conclusion: "failure"},
 			{RunID: 101, RunAttempt: 2, ID: 22, Name: "quality-gate", Status: "completed", Conclusion: "failure"},
@@ -71,7 +71,7 @@ func TestCIRerunRecoveryRepeatFailureKeepsWindowAndRerunsAgain(t *testing.T) {
 	e.deps.runSessionOpts.now = func() time.Time { return now }
 	second := e.observeAwaitingRowLifecycle(context.Background(), row)
 	state, valid := ciRecoveryFromEvidence(second.Evidence)
-	if second.Action != lifecycleAwait || stringEvidence(second.Evidence, "gate") != ciRecoveryGate || !valid {
+	if second.Action != lifecycleAwait || stringEvidence(second.Evidence, "gate") != string(ciRecoveryGate) || !valid {
 		t.Fatalf("repeat failure left the window: %s/%v", second.status(), second.Evidence)
 	}
 	if len(client.rerunCalls) != 2 || client.rerunCalls[0] != 21 || client.rerunCalls[1] != 31 {

@@ -115,7 +115,7 @@ func runArchiveStale(cmd *cobra.Command, deps Dependencies) error {
 		repoRoot = "."
 	}
 	layout := paths.NewLayout(&config.Config{}, repoRoot)
-	recovered, _, err := runCleanStale(layout, eventsList, deps.EventLog)
+	recovered, _, err := daemon.RecoverStaleRuns(layout.SandmanDir, eventsList, deps.EventLog)
 	if err != nil {
 		return fmt.Errorf("recover stale runs: %w", err)
 	}
@@ -125,7 +125,7 @@ func runArchiveStale(cmd *cobra.Command, deps Dependencies) error {
 		if err := idx.EnsureStatusWithLayout(repoRoot); err != nil {
 			return fmt.Errorf("ensure status: %w", err)
 		}
-		if err := os.MkdirAll(layout.ArchiveDir, 0755); err != nil {
+		if err := os.MkdirAll(layout.ArchiveDir, 0o700); err != nil {
 			return fmt.Errorf("create archive dir: %w", err)
 		}
 		return archiveAllTerminalRows(cmd, idx, layout, repoRoot, &archived, deps.EventLog)
@@ -304,7 +304,7 @@ func runArchiveBatch(cmd *cobra.Command, batchID string, probe runActivityProbe,
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("stat archive target: %w", err)
 		}
-		if err := os.MkdirAll(layout.ArchiveDir, 0755); err != nil {
+		if err := os.MkdirAll(layout.ArchiveDir, 0o700); err != nil {
 			return fmt.Errorf("create archive dir: %w", err)
 		}
 		if err := os.Rename(location.Dir, archivePath); err != nil {
@@ -351,7 +351,7 @@ func runArchiveOlderThan(cmd *cobra.Command, daysArg string, repoRoot string, lo
 		if err := idx.EnsureStatusWithLayout(repoRoot); err != nil {
 			return fmt.Errorf("ensure status: %w", err)
 		}
-		if err := os.MkdirAll(layout.ArchiveDir, 0755); err != nil {
+		if err := os.MkdirAll(layout.ArchiveDir, 0o700); err != nil {
 			return fmt.Errorf("create archive dir: %w", err)
 		}
 		for i := range idx.Batches {

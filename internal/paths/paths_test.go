@@ -196,3 +196,31 @@ func TestLayout_DecisionFile(t *testing.T) {
 		t.Errorf("DecisionFile = %q, want %q", got, want)
 	}
 }
+
+// The expected paths of a worktree are spelled out, so a change of one segment
+// fails here. An agent gets the relative one, which has to stay relative: a
+// container mounts the worktree under another path.
+func TestWorktreePaths_AreExact(t *testing.T) {
+	cases := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"Task of a worktree", WorktreeTaskPath("/r/.sandman/worktrees/42-fix"), "/r/.sandman/worktrees/42-fix/.sandman/task.md"},
+		{"Task of a relative worktree", WorktreeTaskPath("custom/42-fix"), "custom/42-fix/.sandman/task.md"},
+		{"relative Task", RelativeTaskPath(), ".sandman/task.md"},
+		{"default worktree directory", DefaultWorktreeDir("/r"), "/r/.sandman/worktrees"},
+		{"relative default worktree directory", DefaultWorktreeDir(""), ".sandman/worktrees"},
+		{"nil config", NewLayout(nil, "/r").WorktreeDir, "/r/.sandman/worktrees"},
+		{"empty worktree_dir", NewLayout(&config.Config{}, "/r").WorktreeDir, "/r/.sandman/worktrees"},
+		{"blank worktree_dir", NewLayout(&config.Config{WorktreeDir: " \t"}, "/r").WorktreeDir, "/r/.sandman/worktrees"},
+		{"configured worktree_dir", NewLayout(&config.Config{WorktreeDir: "custom/trees/"}, "/r").WorktreeDir, "/r/custom/trees"},
+		{"absolute worktree_dir", NewLayout(&config.Config{WorktreeDir: "/abs/trees"}, "/r").WorktreeDir, "/abs/trees"},
+		{"relative repository", NewLayout(nil, ".").WorktreeDir, ".sandman/worktrees"},
+	}
+	for _, tc := range cases {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}

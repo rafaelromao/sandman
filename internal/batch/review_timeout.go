@@ -16,15 +16,6 @@ import (
 	"github.com/rafaelromao/sandman/internal/reviewpub"
 )
 
-const (
-	gateReviewTimeout          = "review-timeout"
-	gateReviewTimeoutError     = "review-timeout-state-error"
-	gateActionableFeedback     = "actionable-feedback"
-	reviewTimeoutReason        = "REVIEW_TIMEOUT"
-	reviewRequestExpiredReason = "REVIEW_REQUEST_EXPIRED"
-	actionableFeedbackReason   = "REVIEW_CHANGES_REQUESTED"
-)
-
 const reviewTimeoutNextAction = "inspect the retained delegated-review request and continue after a new confirmed review trigger or a resolved pull-request gate"
 
 const reviewRequestExpiredNextAction = "check that `sandman review` is running, then continue with `sandman run --continue`"
@@ -461,7 +452,11 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		"deadline_unix_seconds": request.DeadlineUnixSeconds,
 	} {
 		if !classificationValueEqual(classificationRequest[key], want) {
-			return fmt.Errorf("review classification request %s does not match retained request", key)
+			mismatch := fmt.Errorf("review classification request %s does not match retained request", key)
+			if key == "head_sha" {
+				return &staleReviewEvidenceError{err: mismatch}
+			}
+			return mismatch
 		}
 	}
 	classificationTriggerID, triggerIDOK := classificationRequest["trigger_id"].(string)
@@ -469,7 +464,7 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		return fmt.Errorf("review classification request trigger_id does not match retained request")
 	}
 	if stringValue(raw, "observed_head_sha") != request.HeadSHA || !strings.EqualFold(strings.TrimSpace(currentHead), request.HeadSHA) {
-		return fmt.Errorf("review classification head does not match the retained request")
+		return staleReviewEvidencef("review classification head does not match the retained request")
 	}
 	requestState := stringValue(raw, "request_state")
 	if requestState != "active" && requestState != "superseded" {
@@ -531,7 +526,7 @@ func validateReviewClassification(raw map[string]any, request reviewRequestEnvel
 		}
 	}
 	for _, evidence := range requestedChanges {
-		if err := validateFormalEvidence(evidence, "CHANGES_REQUESTED", request.HeadSHA); err != nil || !containsEvidence(formalReviews, evidence) {
+		if err := validateFormalEvidence(evidence, githubChangesRequested, request.HeadSHA); err != nil || !containsEvidence(formalReviews, evidence) {
 			return fmt.Errorf("review classification requested-changes evidence is invalid")
 		}
 	}
@@ -613,7 +608,7 @@ func classificationWindowEnd(raw map[string]any, request reviewRequestEnvelope) 
 	nextValue, nextPresent := window["next_trigger"]
 	if (!endPresent || endValue == nil) && (!nextPresent || nextValue == nil) {
 		if stringValue(raw, "request_state") != "active" {
-			return "", fmt.Errorf("superseded review classification is missing its next trigger")
+			return "", staleReviewEvidencef("superseded review classification is missing its next trigger")
 		}
 		return "", nil
 	}
@@ -667,7 +662,7 @@ func validateClassificationSources(sources map[string]any, request reviewRequest
 			}
 			headStatus := stringValue(evidence, "head_status")
 			if headStatus != "current" && headStatus != "stale" && headStatus != "unknown" {
-				return nil, nil, nil, fmt.Errorf("review classification source %s has invalid head status", key)
+				return nil, nil, nil, staleReviewEvidencef("review classification source %s has invalid head status", key)
 			}
 			if key == "top_level" && headStatus != "current" {
 				return nil, nil, nil, fmt.Errorf("review classification top-level evidence is not current")
@@ -678,17 +673,17 @@ func validateClassificationSources(sources map[string]any, request reviewRequest
 					return nil, nil, nil, fmt.Errorf("review classification top-level evidence body is invalid")
 				}
 				if strings.HasPrefix(body, request.TriggerPrefix) {
-					return nil, nil, nil, fmt.Errorf("review classification includes a trigger as response evidence")
+					return nil, nil, nil, staleReviewEvidencef("review classification includes a trigger as response evidence")
 				}
 			}
 			if key != "top_level" {
 				if err := validateEvidenceHeadStatus(evidence, request.HeadSHA); err != nil {
-					return nil, nil, nil, fmt.Errorf("review classification source %s has inconsistent head status", key)
+					return nil, nil, nil, staleReviewEvidencef("review classification source %s has inconsistent head status", key)
 				}
 			}
 			if key == "formal_reviews" {
 				state := strings.ToUpper(stringValue(evidence, "state"))
-				if state != "COMMENTED" && state != "APPROVED" && state != "CHANGES_REQUESTED" && state != "DISMISSED" {
+				if state != "COMMENTED" && state != "APPROVED" && state != githubChangesRequested && state != "DISMISSED" {
 					return nil, nil, nil, fmt.Errorf("review classification formal source has invalid state")
 				}
 			}
@@ -729,7 +724,7 @@ func validateLateRequestEvidence(evidence map[string]any, source string, request
 	case "formal_reviews":
 		commitID, validCommitID := evidenceCommitID(evidence)
 		switch strings.ToUpper(stringValue(evidence, "state")) {
-		case "CHANGES_REQUESTED":
+		case githubChangesRequested:
 			return true
 		case "APPROVED":
 			return stringValue(evidence, "head_status") == "current" && validCommitID && strings.EqualFold(commitID, request.HeadSHA)
@@ -848,7 +843,7 @@ func formalEvidenceMatchesSources(sources, approvals, ambiguousApprovals, reques
 	expectedRequestedChanges := make([]map[string]any, 0, len(requestedChanges))
 	for _, evidence := range sources {
 		switch {
-		case strings.EqualFold(stringValue(evidence, "state"), "CHANGES_REQUESTED"):
+		case strings.EqualFold(stringValue(evidence, "state"), githubChangesRequested):
 			expectedRequestedChanges = append(expectedRequestedChanges, evidence)
 		case strings.EqualFold(stringValue(evidence, "state"), "APPROVED") && stringValue(evidence, "head_status") == "current":
 			expectedApprovals = append(expectedApprovals, evidence)
@@ -1058,7 +1053,7 @@ func (h *reviewTimeoutHandoff) payload() map[string]any {
 	return h.payloadFor(gateReviewTimeout, reviewTimeoutReason, reviewTimeoutNextAction)
 }
 
-func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[string]any {
+func (h *reviewTimeoutHandoff) payloadFor(gate gate, reason reason, nextAction string) map[string]any {
 	reviewRequest := map[string]any{
 		"protocol":                  h.Request.Protocol,
 		"repository":                h.Request.Repository,
@@ -1076,7 +1071,7 @@ func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[s
 		"elapsed_seconds":           valueOrZero(h.State.ElapsedSeconds),
 		"state":                     h.State.State,
 		"response_counts":           h.ResponseCounts,
-		"reason":                    reason,
+		"reason":                    string(reason),
 		"wait_reason":               h.State.Reason,
 		"next_action":               nextAction,
 	}
@@ -1084,7 +1079,7 @@ func (h *reviewTimeoutHandoff) payloadFor(gate, reason, nextAction string) map[s
 		reviewRequest["classification"] = h.Classification.Raw
 	}
 	return map[string]any{
-		"reason":         reason,
+		"reason":         string(reason),
 		"next_action":    nextAction,
 		"review_request": reviewRequest,
 	}
@@ -1103,7 +1098,7 @@ func (h *reviewTimeoutHandoff) hasActionableFeedback() bool {
 	}
 	currentEvidence := false
 	for _, evidence := range h.Classification.RequestedChanges {
-		if !strings.EqualFold(stringValue(evidence, "state"), "CHANGES_REQUESTED") {
+		if !strings.EqualFold(stringValue(evidence, "state"), githubChangesRequested) {
 			return false
 		}
 		withinRequest := classificationTimestampInWindow(stringValue(evidence, "response_timestamp"), h.Request, h.Classification.WindowEnd)

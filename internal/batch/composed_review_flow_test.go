@@ -19,6 +19,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/github/githubtest"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/review"
@@ -90,8 +91,11 @@ None.
 // composedGitHub is the single shared fake GitHub. It satisfies
 // github.Client (used by the batch orchestrator), review.GitHubClient (used
 // by the daemon) and the optional formal/inline review listers so the
-// runtime observes every response surface.
+// runtime observes every response surface. Its own issues and prs are the
+// fixtures; the embedded client only answers what no test here looks at.
 type composedGitHub struct {
+	*githubtest.Client
+
 	mu        sync.Mutex
 	issues    map[int]*github.Issue
 	prs       map[int]*github.PR
@@ -106,6 +110,9 @@ type composedGitHub struct {
 
 func newComposedGitHub() *composedGitHub {
 	return &composedGitHub{
+		Client: &githubtest.Client{
+			AuthenticatedLoginFunc: func(context.Context) (string, error) { return composedDaemonLogin, nil },
+		},
 		issues: map[int]*github.Issue{
 			composedParentIssue:    {Number: composedParentIssue, State: "open", Title: "Parent"},
 			composedDependentIssue: {Number: composedDependentIssue, State: "open", Title: "Dependent"},
@@ -116,14 +123,18 @@ func newComposedGitHub() *composedGitHub {
 	}
 }
 
-// postComment appends a server-stamped comment and returns it.
+// postComment appends a server-stamped comment and returns it. Stamps are
+// distinct, so comments keep their order, and never in the future: the
+// lifecycle rejects a review request that is newer than its own clock. When two
+// comments land in one clock tick (macOS wall time has microsecond resolution),
+// the second waits for the next tick instead of inventing a later stamp.
 func (g *composedGitHub) postComment(pr int, author, body string) github.PRComment {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nextID++
 	stamp := time.Now().UTC()
-	if !stamp.After(g.lastStamp) {
-		stamp = g.lastStamp.Add(time.Millisecond)
+	for !stamp.After(g.lastStamp) {
+		stamp = time.Now().UTC()
 	}
 	g.lastStamp = stamp
 	comment := github.PRComment{
@@ -183,10 +194,6 @@ func (g *composedGitHub) FetchIssue(_ context.Context, number int) (*github.Issu
 	return &snapshot, nil
 }
 
-func (g *composedGitHub) FetchIssueDependencies(context.Context, int) ([]int, error) {
-	return nil, nil
-}
-
 func (g *composedGitHub) FetchPR(_ context.Context, number int) (*github.PR, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -213,10 +220,6 @@ func (g *composedGitHub) FindPRByBranch(_ context.Context, branch string) (*gith
 	return nil, nil
 }
 
-func (g *composedGitHub) SearchIssues(context.Context, string) ([]github.Issue, error) {
-	return nil, nil
-}
-
 func (g *composedGitHub) ListOpenPRs(context.Context) ([]github.PR, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -240,40 +243,6 @@ func (g *composedGitHub) ListPRReviews(context.Context, int) ([]github.PRReview,
 func (g *composedGitHub) ListPRReviewComments(context.Context, int) ([]github.PRReviewComment, error) {
 	return []github.PRReviewComment{}, nil
 }
-
-func (g *composedGitHub) CollaboratorPermission(context.Context, string) (string, error) {
-	return "write", nil
-}
-
-func (g *composedGitHub) AuthenticatedLogin(context.Context) (string, error) {
-	return composedDaemonLogin, nil
-}
-
-func (g *composedGitHub) ListIssueComments(context.Context, int) ([]github.IssueComment, error) {
-	return nil, nil
-}
-
-func (g *composedGitHub) ListSubIssues(context.Context, int) ([]int, error) { return []int{}, nil }
-
-func (g *composedGitHub) RepoName(context.Context) (string, error) { return "owner/repo", nil }
-
-func (g *composedGitHub) EditComment(context.Context, string, string) error { return nil }
-
-func (g *composedGitHub) EditPRBody(context.Context, int, string) error { return nil }
-
-func (g *composedGitHub) AddCommentReaction(context.Context, string, string) (string, error) {
-	return "reaction", nil
-}
-
-func (g *composedGitHub) AddIssueReaction(context.Context, int, string) (string, error) {
-	return "reaction", nil
-}
-
-func (g *composedGitHub) RemoveCommentReaction(context.Context, string, string) error { return nil }
-
-func (g *composedGitHub) RemoveIssueReaction(context.Context, int, string) error { return nil }
-
-func (g *composedGitHub) ClosePR(context.Context, int) error { return nil }
 
 // composedPoster lands the daemon's publication on the shared PR as the
 // daemon's login. When armed, it sabotages the review-state acknowledgement

@@ -121,36 +121,6 @@ func findDeadBatchLocations(locations []paths.BatchLocation) ([]DeadBatch, error
 	return batches, nil
 }
 
-// CleanupStaleRunSnapshots removes `<baseDir>/batches/<id>/config/` subtrees
-// for batch dirs that are not currently active (no live `batch.sock`). Returns
-// the number of snapshot directories removed. The batch dir itself and its
-// manifest are left in place so operators can inspect them; the snapshot
-// subtree, which can contain secrets copied from the host, is the part
-// that must not accumulate after crashes.
-func CleanupStaleRunSnapshots(baseDir string) (int, error) {
-	dead, err := FindDeadRunBatches(baseDir)
-	if err != nil {
-		return 0, err
-	}
-
-	var removed int
-	for _, batch := range dead {
-		snapshotPath := filepath.Join(batch.RunDir, "config")
-		info, err := os.Stat(snapshotPath)
-		if err != nil {
-			continue
-		}
-		if !info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(snapshotPath); err != nil {
-			continue
-		}
-		removed++
-	}
-	return removed, nil
-}
-
 // BatchManifest records the issues included in a batch run and when the
 // batch was started. It is persisted to disk via WriteManifest and read
 // back via ReadManifest so other sandman commands (status, portal) can
@@ -278,7 +248,7 @@ func RunSocketPath(batchDir, runID string) string {
 // It creates the run folder if it does not exist.
 func WriteRunManifest(batchDir, runID string, manifest batchindex.RunManifest) error {
 	runDir := RunFolder(batchDir, runID)
-	if err := os.MkdirAll(runDir, 0755); err != nil {
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return fmt.Errorf("create run dir: %w", err)
 	}
 	return batchindex.WriteManifest(runDir, manifest)
@@ -395,7 +365,7 @@ func RecoverStaleRuns(baseDir string, eventsList []events.Event, log events.Even
 				if _, ok := recoveredRunIDs[run.RunID]; ok {
 					continue
 				}
-				if run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+				if run.IsTerminal() || !run.HasStarted() {
 					continue
 				}
 				// Batch-identity guard: when the candidate run was
@@ -460,7 +430,7 @@ func recoverPersistedBatchRuns(baseDir string, layout paths.Layout, idx *batchin
 	var recovered int
 	for _, batch := range dead {
 		for _, run := range runs {
-			if run.IsCapacityQueued() || run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+			if run.IsCapacityQueued() || run.IsTerminal() || !run.HasStarted() {
 				continue
 			}
 			// A persisted awaiting run can outlive its coordinator. Check its
@@ -515,12 +485,7 @@ func latestTerminalForIssues(issues []int, byIssue map[int][]events.RunState) ti
 	var latest time.Time
 	for _, issue := range issues {
 		for _, run := range byIssue[issue] {
-			if run.Finished == nil {
-				continue
-			}
-			switch run.Finished.Type {
-			case "run.finished", "run.aborted", "run.cancelled":
-			default:
+			if run.Finished == nil || !run.Finished.EndsExecution() {
 				continue
 			}
 			if run.Finished.Timestamp.After(latest) {
@@ -578,7 +543,7 @@ func recoverOrphanActiveRuns(layout paths.Layout, idx *batchindex.Index, locatio
 		}
 		// Diagnostics without a start/continuation are unknown lifecycle,
 		// not execution that recovery can declare aborted.
-		if run.IsTerminal() || (run.Started.Type != "run.started" && run.Started.Type != "run.continued") {
+		if run.IsTerminal() || !run.HasStarted() {
 			continue
 		}
 		if _, ok := skipRunIDs[run.RunID]; ok {
@@ -709,7 +674,7 @@ func emitRecoveredAbort(baseDir, batchDir string, run events.RunState, issueNumb
 	if issueNumber > 0 {
 		issueRef = &issueNumber
 	}
-	event := events.Event{Type: "run.aborted", Timestamp: recoveredAt, RunID: run.RunID, Issue: issueNumber, IssueRef: issueRef, Payload: map[string]any{"recovered": true}}
+	event := events.Event{Type: events.TypeRunAborted, Timestamp: recoveredAt, RunID: run.RunID, Issue: issueNumber, IssueRef: issueRef, Payload: map[string]any{"recovered": true}}
 	if err := log.Log(event); err != nil {
 		return false, fmt.Errorf("log run.aborted for orphan %q: %w", run.RunID, err)
 	}

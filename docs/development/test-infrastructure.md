@@ -73,6 +73,10 @@ Then use `fast_test_wait 600` instead of `sleep 600`.
 
 The test owns `WAKEUP_DIR`, sets `SANDMAN_TEST_FAST=1`, and creates `$WAKEUP_DIR/wakeup` when the shim should return. For container-based shims, mount the wakeup directory into the container at the same path and pass `WAKEUP_DIR` into the container environment.
 
+## Fake GitHub client
+
+Go tests that need a `github.Client` in process use `githubtest.Client` and its capability adapters; see [Preserve dependency-injection seams](architecture-guidelines.md#preserve-dependency-injection-seams).
+
 ## Hermetic `gh` shims
 
 E2E tests use a fake `gh` command to avoid calling the real GitHub API. The shim should respond to the subcommands the code path under test needs, with JSON shaped like the real command output.
@@ -132,7 +136,7 @@ Call `chdirTempRepo(t)` first in any `internal/batch` test that starts a Run. It
 `TestMain` in `internal/batch` guards this rule for the whole package:
 
 - Git commands started in the package directory find no repository (`GIT_CEILING_DIRECTORIES`), so a test cannot create a worktree or branch in the real one.
-- The package run fails and lists the files when a test adds or changes anything in `internal/batch/.sandman`. The list does not name the test: run suspects alone with `-run` to find it, then remove the files.
+- At the end of the package run, the guard compares `internal/batch/.sandman` with its initial snapshot. New entries and files whose size or modification time changed fail the run. The report lists paths. Run suspected tests individually with `-run` to identify the source, then remove the leaked files.
 
 `TestNoLeakToRealBatchesDir` is a narrower check for `internal/cmd`: it only detects new entries in `internal/cmd/.sandman/batches`, and it does not hide the real repository from Git.
 

@@ -76,7 +76,7 @@ func TestRunBatch_InvalidPhraseFileStopsTheRunWithoutRetry(t *testing.T) {
 	}
 	sb := &fakeSandbox{workDir: filepath.Join(dir, "worktree")}
 	log := &spyEventLog{}
-	o := NewOrchestrator(&fakeGitHubClient{issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
+	o := newTestOrchestrator(&fakeGitHubClient{Issues: map[int]*github.Issue{42: {Number: 42, Title: "Fix bug"}}}, &noopRenderer{},
 		&fakeConfigStore{config: &config.Config{
 			Agent:          "claude",
 			Sandbox:        "worktree",
@@ -134,7 +134,7 @@ func TestRunBatch_PromptOnlyLaunchClassifiesWithTheRepositoryPhraseFile(t *testi
 		execStdout: `{"type":"result","subtype":"success","is_error":true,"result":"Reviewer credits exhausted for today"}` + "\n",
 		execError:  errors.New("exit status 1"),
 	}
-	o := NewOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
+	o := newTestOrchestrator(&fakeGitHubClient{}, &noopRenderer{}, &fakeConfigStore{config: &config.Config{
 		Agent: "claude", Sandbox: "worktree", WorktreeDir: ".sandman/worktrees",
 		Git:            config.GitConfig{BaseBranch: "main"},
 		AgentProviders: map[string]config.Agent{"claude": config.BuiltInAgentPresets["claude"].Agent("claude")},

@@ -194,11 +194,13 @@ The temp-dir and `sandman-smoke-*` image sweep runs in every mode — `--all`, `
 
 | Flag | Description |
 |------|-------------|
-| `--all` | Run the full cleanup sequence: recover stale runs, remove orphaned test batches, remove archived batches, reclaim completed active batches (daemon gone, all runs terminal or all rows archived), remove terminal Runs' claim files, then sweep Sandman-owned temp dirs and `sandman-smoke-*` images. Live or in-flight active batches are preserved. |
+| `--all` | Run the full cleanup sequence: recover stale runs, remove unused config snapshots, remove orphaned test batches, remove archived batches, reclaim completed active batches (daemon gone, all runs terminal or all rows archived), remove terminal Runs' claim files, then sweep Sandman-owned temp dirs and `sandman-smoke-*` images. Live or in-flight active batches are preserved. |
 | `--archived` | Remove archived batches |
-| `--dry-run` | Print intended deletions without performing I/O |
-| `--stale` | Recover stale runs in dead batches by emitting `run.aborted` events, then remove the `.sandman/state/run-claims/<RunID>.lock` files of event-terminal Runs |
+| `--dry-run` | Print intended deletions without performing them. `--all` still recovers stale runs and removes unused config snapshots |
+| `--stale` | Recover stale runs in dead batches by emitting `run.aborted` events, then remove unused config snapshots and the `.sandman/state/run-claims/<RunID>.lock` files of event-terminal Runs |
 | `--orphaned` | Remove orphaned test batch directories (no matching run.started event and no live daemon socket) |
+
+A container batch copies agent config, Git and GitHub credentials, and for SSH remotes `~/.ssh`, into a `config/` folder under `.sandman/batches/`, and removes it at the end. `--stale` and `--all` remove the copies that a crash left behind, and so do `sandman run` and the review daemon when they start. A copy that may still be in use, or that cannot be deleted, stays and is named in a warning on stderr. If no Sandman process uses it, delete that folder yourself. See [Config snapshot sweep](../architecture/disk-layout.md#config-snapshot-sweep).
 
 Claim-file cleanup keeps the claims of unfinished Runs, of Runs with no events, and of any claim still held by a live process; `--dry-run` never removes them.
 
@@ -311,11 +313,17 @@ sandman config set <key> <value>
 | `sandbox_host_ports` | comma-separated ints | `18080,11435` (unset by default; podman only) |
 | `cleanup_worktrees` | bool | `true` |
 | `status_labels` | bool | `false` (opt-in `sandman:implemented` and `sandman:needs-attention` labels on issue-driven work items; see [Configuration > Status labels](configuration.md#status-labels)) |
+| `standalone_merge` | string | `manual` (a standalone skill run stops at "Approved, ready to merge"; `auto` lets it merge after approval; see [Configuration > Standalone merge mode](configuration.md#standalone-merge-mode)) |
+| `standalone_pr_footer` | bool | `false` (a standalone skill run adds the "Built with Sandman" badge to its pull request only when `true`; see [Configuration > Standalone pull-request footer](configuration.md#standalone-pull-request-footer)) |
 | `git.base_branch` | string | unset (`sandman init` records the repository's default branch; a Run with none uses the default branch GitHub reports) |
 
 `review_command` may be an empty string. An absent, empty, or whitespace-only
 value selects blind review; a non-empty value selects delegated review. Setting
 it explicitly to `""` is a real selection, not a request to restore the default.
+
+`standalone_merge` accepts only `manual` (the default when the key is absent)
+and `auto`; `sandman config set standalone_merge <other>` is rejected and
+leaves the file unchanged.
 
 `sandman config set agent|review_agent|model|review_model` refuses, in container sandbox mode, an agent that the Dockerfile's `installed-agents` header does not list and a `claude-agent/<model>` whose owner (`claude`) is not listed, leaving the file unchanged and naming `sandman init --install-agents`; other keys, such as `sandbox`, are never blocked by it.
 

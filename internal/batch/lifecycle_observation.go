@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
 )
 
@@ -139,7 +140,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		_, retainedReplacement := managedCIReplacementWait(retained)
 		anchoredReplacement := s.shortageAnchor != nil && s.shortageAnchor.matchesPR(result.PR, headSHA)
 		if result.PR != nil && strings.TrimSpace(result.PR.BaseRefOid) == "" && (retainedReplacement || anchoredReplacement) {
-			provider, ok := s.deps.githubClient.(github.ManagedCIPullRequestIdentityProvider)
+			provider, ok := s.deps.github.pullRequest.get()
 			if !ok {
 				result.Failure.Unknown = true
 			} else if identity, identityErr := provider.FetchManagedCIPullRequestIdentity(
@@ -208,7 +209,7 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 		}
 		if s.shortageAnchor != nil && result.Failure.Replacement == nil && result.Failure.Source == nil &&
 			s.shortageAnchor.matchesPR(result.PR, headSHA) {
-			lookup, ok := s.deps.githubClient.(managedCIReplacementLookup)
+			lookup, ok := s.deps.github.replacements.get()
 			if ok {
 				source := s.shortageAnchor.Source.managed()
 				replacement, err := lookup.FindManagedCIReplacement(ctx, source)
@@ -239,17 +240,15 @@ func (s *lifecycleObserver) observeManagedCIFailureForAttempt(
 			sourceFailures = result.Failure.ConfirmedSourceJobs
 		}
 		var jobs []github.ManagedCIJobEvidence
-		if reader, ok := s.deps.githubClient.(github.ManagedCIExecutionJobsReader); ok {
-			if len(sourceFailures) > 0 {
-				readJobs, err := reader.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
-				if err != nil {
-					result.Failure.Unknown, result.Failure.ReadFailed = true, true
-					result.Failure.IndependentFailure = result.ReplacementFailure != nil
-					result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
-					return result
-				}
-				jobs = readJobs
+		if len(sourceFailures) > 0 {
+			readJobs, err := s.deps.github.executionJobs.ReadManagedCIExecutionJobs(ctx, *result.Failure.Replacement)
+			if err != nil {
+				result.Failure.Unknown, result.Failure.ReadFailed = true, true
+				result.Failure.IndependentFailure = result.ReplacementFailure != nil
+				result.Error = fmt.Errorf("read retained managed CI jobs: %w", err)
+				return result
 			}
+			jobs = readJobs
 		}
 		result.Failure.SourceFailures = managedCIUnsupersededSourceFailures(sourceFailures, result.Failure.Replacement, jobs)
 		result.Failure.IndependentFailure = len(result.Failure.SourceFailures) > 0 || result.ReplacementFailure != nil
@@ -277,7 +276,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 	retained github.ManagedCIExecution,
 ) (refreshed, readFailed bool) {
 	if result.Failure.Repository == "" {
-		name, repoErr := s.deps.githubClient.RepoName(ctx)
+		name, repoErr := s.deps.github.client.RepoName(ctx)
 		if repoErr != nil || strings.TrimSpace(name) == "" {
 			result.Failure.Unknown = true
 			result.Failure.ReadFailed = repoErr != nil
@@ -297,7 +296,7 @@ func (s *lifecycleObserver) reconcileRetainedManagedCIExecution(
 			return true, false
 		}
 	}
-	refresher, canRefresh := s.deps.githubClient.(github.ManagedCIExecutionRefresher)
+	refresher, canRefresh := s.deps.github.executionRefresh.get()
 	if !canRefresh {
 		// Visible active checks mean a newer attempt may be running, so the
 		// retained checkpoint cannot be diagnosed as the current execution.
@@ -410,11 +409,7 @@ func (s *lifecycleObserver) observeManagedCIActiveExecution(
 	retained github.ManagedCIExecution,
 	checks []github.CIWorkflowCheck,
 ) (*github.ManagedCIExecution, error) {
-	observer, ok := s.deps.githubClient.(github.ManagedCIActiveExecutionObserver)
-	if !ok {
-		return nil, errors.New("managed CI active execution observer is unavailable")
-	}
-	execution, err := observer.ObserveManagedCIActiveExecution(ctx, github.ManagedCIActiveExecutionRequest{
+	execution, err := s.deps.github.activeExecution.ObserveManagedCIActiveExecution(ctx, github.ManagedCIActiveExecutionRequest{
 		Repository: retained.Repository, PullRequest: retained.PullRequest,
 		BaseRefName: retained.BaseRefName, BaseSHA: retained.BaseSHA, HeadSHA: retained.HeadSHA,
 		WorkflowID: retained.WorkflowID, RunID: retained.RunID,
@@ -455,19 +450,19 @@ func (s *runSession) observeManagedCIFailure(
 	headSHA string,
 	repository string,
 ) managedCIFailureObservation {
-	if s == nil || s.deps.githubClient == nil || ctx.Err() != nil {
+	if s == nil || s.deps.github.client == nil || ctx.Err() != nil {
 		return managedCIFailureObservation{Repository: repository}
 	}
 	request, eligible := managedCIRequestForPR(pr, headSHA, repository)
 	if !eligible {
 		return managedCIFailureObservation{Repository: repository}
 	}
-	observer, ok := s.deps.githubClient.(github.ManagedCIObserver)
+	observer, ok := s.deps.github.managedCI.get()
 	if !ok {
 		return managedCIFailureObservation{Repository: repository, Unknown: true}
 	}
 	if strings.TrimSpace(repository) == "" {
-		name, err := s.deps.githubClient.RepoName(ctx)
+		name, err := s.deps.github.client.RepoName(ctx)
 		if err != nil {
 			return managedCIFailureObservation{Repository: repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil}
 		}
@@ -491,14 +486,10 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	ctx context.Context,
 	execution github.ManagedCIExecution,
 ) managedCIFailureObservation {
-	if s == nil || s.deps.githubClient == nil || ctx.Err() != nil {
+	if s == nil || s.deps.github.client == nil || ctx.Err() != nil {
 		return managedCIFailureObservation{Repository: execution.Repository}
 	}
-	observer, ok := s.deps.githubClient.(github.ManagedCIExecutionFailureObserver)
-	if !ok {
-		return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
-	}
-	failures, err := observer.DiagnoseManagedCIExecutionFailure(ctx, execution)
+	failures, err := s.deps.github.executionFailures.DiagnoseManagedCIExecutionFailure(ctx, execution)
 	if err != nil {
 		return managedCIFailureObservation{
 			Repository: execution.Repository, Unknown: ctx.Err() == nil, ReadFailed: ctx.Err() == nil,
@@ -513,7 +504,7 @@ func (s *runSession) observeRetainedManagedCIExecutionFailure(
 	}
 	if !hasConfirmedFailure {
 		shortages := managedCIShortageFailures(failures)
-		_, canRerun := s.deps.githubClient.(github.ManagedCIRerunner)
+		_, canRerun := s.deps.github.managedCIReruns.get()
 		if len(shortages) == 0 || !canRerun && !managedCIFailuresAreVerifiedShortage(failures) {
 			// An unexplained terminal failure stays inconclusive.
 			return managedCIFailureObservation{Repository: execution.Repository, Unknown: true}
@@ -1356,7 +1347,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 	o.shortageAnchor = nil
 	o.retiredShortageBindings = nil
 	o.retiredAwaitCI = false
-	if _, capable := o.shortageRerunner(); capable &&
+	if _, capable := o.deps.github.managedCIReruns.get(); capable &&
 		o.deps.eventLog != nil && request.RunID != "" {
 		fold, err := shortageRecoveryFold(o.deps.eventLog, request.RunID, 0, "")
 		if err != nil {
@@ -1414,7 +1405,7 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 		state.LastOutcome == string(github.ManagedCIRerunRefused) {
 		return o.ciShortageRefused(*state, github.ManagedCIRerunResult{Cause: state.LastCause})
 	}
-	if _, capable := o.shortageRerunner(); shortage != nil && capable && ctx.Err() == nil &&
+	if _, capable := o.deps.github.managedCIReruns.get(); shortage != nil && capable && ctx.Err() == nil &&
 		shortageRecoveryEligible(verdict, shortage) {
 		// A verified runner shortage is not a code defect: the runtime reruns
 		// the failed jobs instead of spending implementor repair.
@@ -1439,10 +1430,10 @@ func (o *lifecycleObserver) Observe(ctx context.Context, request lifecycleObserv
 				evidence["gate"] = string(lifecycleGatePending)
 				evidence["await_reason"] = string(lifecycleGatePending)
 				if deadline, ok := lifecycleCIWaitDeadline(evidence); ok && !now.Before(deadline) {
-					evidence["reason"] = "CI_WAIT_TIMEOUT"
-					evidence["gate"] = gateCIWaitTimeout
+					evidence["reason"] = string(ciWaitTimeoutReason)
+					evidence["gate"] = string(gateCIWaitTimeout)
 					return o.applyContinuityDisposition(
-						continuityRow{gate: gateCIWaitTimeout, reason: "CI_WAIT_TIMEOUT", cause: causeFailure},
+						continuityRow{gate: gateCIWaitTimeout, reason: ciWaitTimeoutReason, cause: causeFailure},
 						lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}, lifecycleVerdict{})
 				}
 				return lifecycleVerdict{Action: lifecycleAwait, Evidence: evidence}
@@ -1489,14 +1480,14 @@ func ordinaryRetryNoOp(verdict lifecycleVerdict) bool {
 			return false
 		}
 	}
-	reason := stringEvidence(verdict.Evidence, "reason")
-	if reason == "" {
-		reason = stringEvidence(verdict.Evidence, stalledReasonKey)
+	recorded := evidenceReason(verdict.Evidence)
+	if recorded == "" {
+		recorded = reason(stringEvidence(verdict.Evidence, stalledReasonKey))
 	}
 	if verdict.Action == lifecycleNone {
 		return true
 	}
-	return reason == idleGateReason || reason == "REVIEW_REQUEST_REQUIRED" || reason == blindReviewRequiredReason
+	return recorded == idleGateReason || recorded == reviewRequestRequiredReason || recorded == blindReviewRequiredReason
 }
 
 func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) lifecycleVerdict {
@@ -1506,12 +1497,12 @@ func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) l
 		ordinaryRetryKey:  state.payload(),
 	}
 	if !state.hasRemainingRetry() {
-		evidence["reason"] = "AGENT_FAILED"
+		evidence["reason"] = string(agentFailedReason)
 		evidence["next_action"] = "GitHub recovered, but the configured ordinary retry budget is exhausted"
 		return lifecycleVerdict{Action: lifecycleFailure, Evidence: evidence, Kind: lifecycleVerdictOrdinaryRetry}
 	}
-	evidence["gate"] = "agent-failed-retry"
-	evidence["reason"] = "agent-failed"
+	evidence["gate"] = string(gateAgentFailedRetry)
+	evidence["reason"] = string(agentFailedRetryReason)
 	evidence["next_action"] = "resume the configured ordinary retry after GitHub recovery"
 	return lifecycleVerdict{Action: lifecycleResume, Evidence: evidence, Kind: lifecycleVerdictOrdinaryRetry}
 }
@@ -1521,7 +1512,7 @@ func ordinaryRetryAfterGitHubRecovery(state ordinaryRetryState, branch string) l
 // override as every other observed action.
 func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifecycleObservationRequest, result AgentRunResult, initial lifecycleVerdict) lifecycleVerdict {
 	verdict := initial
-	if stringEvidence(initial.Evidence, "gate") == ciRecoveryGate {
+	if evidenceGate(initial.Evidence) == ciRecoveryGate {
 		request.CIRecoveryRequired = true
 	}
 	plan := o.lifecyclePollIntervals(verdict.Evidence)
@@ -1530,7 +1521,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 		_, githubWait := githubRecoveryNextAttempt(verdict.Evidence)
 		_, ciRecoveryWait := ciRecoveryNextAttempt(verdict.Evidence)
 		if deadline, gate, ok := lifecycleDeadline(verdict.Evidence); ok && !githubWait && !ciRecoveryWait && !o.runtimeNow().Before(deadline) {
-			if (gate == gateReviewTimeout || gate == gateCIWaitTimeout) && o.deps.githubClient != nil {
+			if (gate == gateReviewTimeout || gate == gateCIWaitTimeout) && o.deps.github.client != nil {
 				// Operation expiry cannot override another live resolver.
 				// Reobserve at the foreground boundary, then continue under
 				// that resolver's original deadline when it remains active.
@@ -1568,8 +1559,8 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 				}
 			} else {
 				evidence := cloneLifecycleExtras(verdict.Evidence)
-				evidence["gate"] = gate
-				evidence["reason"] = lifecycleDeadlineReason(gate)
+				evidence["gate"] = string(gate)
+				evidence["reason"] = string(lifecycleDeadlineReason(gate))
 				evidence["next_action"] = lifecycleDeadlineNextAction(gate)
 				deadlineVerdict := lifecycleVerdict{Action: lifecycleResume, Evidence: evidence}
 				deadlineVerdict.ImplementorWork = isImplementorOwnedGateFailure(evidence)
@@ -1618,8 +1609,8 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 			verdict = failureForUnhandledObservation(verdict)
 		}
 		if verdict.Action == lifecycleAwait {
-			request.CIRecoveryRequired = stringEvidence(verdict.Evidence, "gate") == ciRecoveryGate
-			if stringEvidence(verdict.Evidence, "reason") != ciRecoveryStateUnavailableReason &&
+			request.CIRecoveryRequired = evidenceGate(verdict.Evidence) == ciRecoveryGate
+			if evidenceReason(verdict.Evidence) != ciRecoveryStateUnavailableReason &&
 				(!ciRecoveryWait || awaitOperationChanged(previousEvidence, verdict.Evidence)) {
 				o.emitAwait(ctx, request.RunID, result, verdict.Evidence)
 			}
@@ -1634,7 +1625,7 @@ func (o *lifecycleObserver) waitForTransition(ctx context.Context, request lifec
 // loop. An expired review leaves current-head CI that is still within its own
 // deadline untouched. A GitHub recovery wait never passes through here: it
 // retains its operation and original deadline until GitHub recovers.
-func (o *lifecycleObserver) dropExpiredOperationBounds(evidence map[string]any, gate string) {
+func (o *lifecycleObserver) dropExpiredOperationBounds(evidence map[string]any, gate gate) {
 	delete(evidence, "review_request")
 	if gate == gateReviewTimeout && hasUnexpiredCIWait(evidence, o.runtimeNow()) {
 		return
@@ -1648,10 +1639,10 @@ func hasUnexpiredCIWait(evidence map[string]any, now time.Time) bool {
 }
 
 func isImplementorOwnedGateFailure(evidence map[string]any) bool {
-	reason, _ := evidence["reason"].(string)
+	reason := evidenceReason(evidence)
 	// Blind rounds use lifecycle relaunch allowances, not the ordinary
 	// publication/request-delivery retry path represented by this predicate.
-	return reason == idleGateReason || reason == missingPRReason || reason == "REVIEW_REQUEST_REQUIRED"
+	return reason == idleGateReason || reason == missingPRReason || reason == reviewRequestRequiredReason
 }
 
 func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecycleVerdict) (decided lifecycleVerdict) {
@@ -1694,10 +1685,10 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	signatureEvidence := verdict.Evidence
 	if verdict.ImplementorWork {
 		signatureEvidence = cloneLifecycleExtras(verdict.Evidence)
-		signatureEvidence["gate"] = gateOwnedWorkRequired
-	} else if verdict.ciRepairRequired && stringEvidence(verdict.Evidence, "reason") == "CI_FAILURE" {
+		signatureEvidence["gate"] = string(gateOwnedWorkRequired)
+	} else if verdict.ciRepairRequired && evidenceReason(verdict.Evidence) == ciFailureReason {
 		signatureEvidence = cloneLifecycleExtras(verdict.Evidence)
-		signatureEvidence["gate"] = "ci-failure"
+		signatureEvidence["gate"] = string(gateCIFailure)
 		if verdict.ciExecutionID != "" {
 			signatureEvidence["ci_execution_id"] = verdict.ciExecutionID
 		} else {
@@ -1783,7 +1774,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 	}
 	if containsSignature(stalled, signature) || (firstIdentity && firstIdentityMatchesHold(stalled, signature)) {
 		row := continuityRow{
-			gate:   stringEvidence(verdict.Evidence, "gate"),
+			gate:   evidenceGate(verdict.Evidence),
 			reason: continuityOutcomeReason(verdict.Evidence, causeStall),
 			cause:  causeStall,
 		}
@@ -1806,7 +1797,7 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		}
 		return verdict
 	}
-	gate := stringEvidence(verdict.Evidence, "gate")
+	gate := evidenceGate(verdict.Evidence)
 	used := o.resumeCount
 	if gate == gateActionableFeedback {
 		used = o.feedbackAllowance.usedFor(allowanceRound)
@@ -1822,8 +1813,8 @@ func (o *lifecycleObserver) applyContinuity(branch, runID string, verdict lifecy
 		return verdict
 	}
 	cause := causeExhausted
-	reason := stringEvidence(verdict.Evidence, "reason")
-	permanentEvidence := formalChangesRequested(verdict.Evidence) || reason == "CI_WAIT_STATE_ERROR"
+	reason := evidenceReason(verdict.Evidence)
+	permanentEvidence := formalChangesRequested(verdict.Evidence) || reason == ciWaitStateErrorReason
 	if repeated && used < o.resumeCapFor() {
 		if permanentEvidence {
 			// The blocker itself is terminal; the relaunch allowance has not
@@ -1871,11 +1862,11 @@ func finalOwnedWorkContinuityRow(evidence map[string]any, reviewCommand string) 
 	return continuityRow{gate: gateOwnedWorkRequired, reason: reason, cause: causeExhausted}
 }
 
-func continuityOutcomeReason(evidence map[string]any, cause continuityCause) string {
-	gate := stringEvidence(evidence, "gate")
-	reason := stringEvidence(evidence, "reason")
+func continuityOutcomeReason(evidence map[string]any, cause continuityCause) reason {
+	gate := evidenceGate(evidence)
+	reason := evidenceReason(evidence)
 	ownedFormalChanges := gate == gateOwnedWorkRequired && reason == idleGateReason &&
-		strings.EqualFold(strings.TrimSpace(stringEvidence(evidence, "review_decision")), "CHANGES_REQUESTED")
+		strings.EqualFold(strings.TrimSpace(stringEvidence(evidence, "review_decision")), githubChangesRequested)
 	if (cause == causeExhausted || cause == causeFailure) && (formalChangesRequested(evidence) || ownedFormalChanges) {
 		return actionableFeedbackReason
 	}
@@ -1944,7 +1935,7 @@ func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lif
 	}
 	row := continuityRow{
 		gate:   gateReviewTimeout,
-		reason: stringEvidence(verdict.Evidence, "reason"),
+		reason: evidenceReason(verdict.Evidence),
 		cause:  causeExpired,
 	}
 	if row.reason == "" {
@@ -1962,8 +1953,8 @@ func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lif
 	delete(evidence, "continuity_hold")
 	evidence["pull_request"] = request["pull_request"]
 	evidence["head_sha"] = request["head_sha"]
-	evidence["reason"] = reviewRequestExpiredReason
-	evidence["external_gate"] = row.gate
+	evidence["reason"] = string(reviewRequestExpiredReason)
+	evidence["external_gate"] = string(row.gate)
 	evidence["next_action"] = reviewRequestExpiredNextAction
 	if _, observed := evidence["review_run_observed"]; !observed {
 		evidence["review_run_observed"] = false
@@ -1972,8 +1963,7 @@ func expiredReviewTerminal(table continuityTable, verdict lifecycleVerdict) (lif
 }
 
 func stringEvidence(evidence map[string]any, key string) string {
-	value, _ := evidence[key].(string)
-	return value
+	return events.PayloadText(evidence, key)
 }
 
 func (o *lifecycleObserver) resumeUnavailable(ctx context.Context, verdict lifecycleVerdict, nextAction string) lifecycleVerdict {
@@ -1986,14 +1976,14 @@ func (o *lifecycleObserver) resumeUnavailable(ctx context.Context, verdict lifec
 	return lifecycleVerdict{
 		Action: lifecycleFailure,
 		Evidence: remediationBudgetFailureEvidence(
-			stringEvidence(verdict.Evidence, "gate"),
+			evidenceGate(verdict.Evidence),
 			verdict.Evidence,
 			nextAction,
 		),
 	}
 }
 
-func (o *lifecycleObserver) failUnperformedResume(verdict lifecycleVerdict, reason, nextAction string) lifecycleVerdict {
+func (o *lifecycleObserver) failUnperformedResume(verdict lifecycleVerdict, reason reason, nextAction string) lifecycleVerdict {
 	if verdict.Action != lifecycleResume {
 		return verdict
 	}
