@@ -184,11 +184,12 @@ func (r *AgentRun) openRunLog() (*os.File, error) {
 	if runFolder == "" {
 		return nil, fmt.Errorf("runFolder not set")
 	}
-	if err := os.MkdirAll(runFolder, 0755); err != nil {
+	// The run folder and run.log hold agent output and repository content.
+	if err := os.MkdirAll(runFolder, 0o700); err != nil {
 		return nil, fmt.Errorf("create run folder: %w", err)
 	}
 	logPath := filepath.Join(runFolder, "run.log")
-	logFile, err := atomicfs.OpenAppend(logPath, 0644)
+	logFile, err := atomicfs.OpenAppend(logPath, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("create log file: %w", err)
 	}
