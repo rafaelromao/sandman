@@ -233,7 +233,7 @@ The required `portal-continuity-browser` job provisions Node and Chromium on Lin
 
 Release Please branch updates add two release-validation workflows:
 
-- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, plus the code-review smoke. Only the review smoke uses provider credentials on trusted release refs.
+- `Full Regression - Linux` is the exhaustive authority for Linux. It runs independent unit/browser, smoke container, integration, and scripted OpenCode host and container jobs with the canonical 60- and 90-minute budgets, then the code-review smoke once all of them pass. Only the review smoke uses provider credentials on trusted release refs.
 - `Native Compatibility` is a focused suite with four parallel arch-specific jobs — `Native Compatibility (linux/amd64)` on `ubuntu-latest`, `Native Compatibility (darwin/amd64)` on `macos-15-intel`, `Native Compatibility (darwin/arm64)` on `macos-15`, and `Native Compatibility (linux/arm64)` on `ubuntu-24.04-arm`. Each job builds Sandman natively for its arch, then exercises Darwin/Linux socket paths plus portal and attach streaming, and verifies the native portal and attach streaming boundary through two hermetic portal E2E cases. Linux-container preset portability remains covered by the Linux workflow rather than being rebuilt inside the macOS Podman VM.
 
 The contract test `TestPlatformCoverageMapMatchesWorkflowsAndGoReleaser` checks that required substrings are present in the workflow files (for the native platforms, in the expanded matrix jobs taken together), `scripts/release_tier.sh`, and `.goreleaser.yml`: the platform build jobs' runner labels and `runs-on`, the three native runner labels with their GOOS/GOARCH/`uname` assertions and two portal E2E test names, the exhaustive-regression environment (`SANDMAN_RUN_AGENT_E2E=1`, `SANDMAN_E2E_GATES: all`), and the four GoReleaser build IDs. It does not parse the matrix above, so edits to this table are not enforced; keep the table aligned with those files by review.
@@ -684,7 +684,10 @@ release gate requires it. Trusted release runs pass the repository's
 runs with an explicit error. PR release validation remains anonymous, and
 scripted E2Es do not receive the key. CI still refuses other models and host
 credential imports. Authentication and provider limits fail the job; after
-resolving the cause, rerun the failed job.
+resolving the cause, rerun the failed job. The job starts only after every
+regression tier passes, because OpenCode has refused these runs after about five
+in a day. When a tier fails, the review smoke is skipped and the release gate
+fails; rerunning the failed jobs runs both.
 Keep a case in the list only while it passes consistently with that model.
 
 The complete suite, including the #3083 snapshots and the production path, is

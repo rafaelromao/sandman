@@ -50,8 +50,11 @@ jobs:
     with:
       tier: scripted-host
 
+  # OpenCode has refused these runs after about five in a day, so start one only
+  # when every tier has passed. A skipped run still fails the release gate.
   review-smoke:
     name: Release regression (review smoke)
+    needs: [unit, smoke, integration, scripted, scripted-host]
     runs-on: ubuntu-latest
     # Use the repository key only on trusted release refs. PR validation remains anonymous.
     # Authentication, provider limits and missing decisions still fail the release gate.
