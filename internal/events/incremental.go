@@ -41,10 +41,14 @@ func (l *IncrementalLog) ReadSince(previous string) ([]Event, string, error) {
 	var snapshot []Event
 	var version string
 	err := l.withLock(func() error {
-		f, err := l.ensureOpen()
+		// Recheck access even when the bytes are unchanged. A retained
+		// writer can outlive permission changes. Match a fresh JSONL
+		// read's access flags and leave creation to the logger.
+		f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_RDWR, 0)
 		if err != nil {
-			return err
+			return fmt.Errorf("open event log: %w", err)
 		}
+		defer f.Close()
 		if err := l.refresh(f); err != nil {
 			return err
 		}

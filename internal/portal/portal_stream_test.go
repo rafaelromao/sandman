@@ -193,6 +193,59 @@ func readPortalLegacyEvent(t *testing.T, reader *bufio.Reader) string {
 	}
 }
 
+func savedStreamReader(t *testing.T, r *bufio.Reader, protocol string) func(string, string) {
+	t.Helper()
+	return func(kind, want string) {
+		t.Helper()
+		if protocol == "frames" {
+			frame := readPortalLogFrame(t, r)
+			if frame.Type != kind || !reflect.DeepEqual(recordTexts(frame), []string{want}) {
+				t.Fatalf("want %s %q, got %+v", kind, want, frame)
+			}
+		} else if got := readPortalLegacyEvent(t, r); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestPortalStreamLogAccessRevoked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	for _, protocol := range []string{"plain", "frames"} {
+		t.Run(protocol, func(t *testing.T) {
+			server, saved, writer, id := savedPortalStreamHTTPFixture(t, "first\n")
+			resp := getSavedPortalStreamProtocol(t, server.URL, id, protocol)
+			defer resp.Body.Close()
+			r := bufio.NewReader(resp.Body)
+			read := savedStreamReader(t, r, protocol)
+			read("snapshot", "first")
+			if err := os.Chmod(writer.Path, 0); err != nil {
+				t.Fatal(err)
+			}
+			// The writer still holds its append descriptor. The reader must
+			// keep tailing until it can independently verify the finish.
+			if err := writer.Log(events.Event{Type: events.TypeRunFinished, RunID: id, Issue: 42, Timestamp: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			appendSavedLog(t, saved, "mid\npart")
+			read("append", "mid")
+			appendSavedLog(t, saved, "ial\nlast")
+			read("append", "partial")
+			if err := os.Chmod(writer.Path, 0600); err != nil {
+				t.Fatal(err)
+			}
+			read("append", "last")
+			if protocol == "frames" && readPortalLogFrame(t, r).Type != "end" {
+				t.Fatal("expected end")
+			}
+			if _, err := r.ReadByte(); err != io.EOF {
+				t.Fatalf("stream did not end once: %v", err)
+			}
+		})
+	}
+}
+
 func TestPortalStreamUsesInjectedLifecycleAcrossRewrite(t *testing.T) {
 	for _, protocol := range []string{"plain", "frames"} {
 		t.Run(protocol, func(t *testing.T) {
@@ -224,17 +277,7 @@ func TestPortalStreamUsesInjectedLifecycleAcrossRewrite(t *testing.T) {
 			resp := getSavedPortalStreamProtocol(t, server.URL, id, protocol)
 			defer resp.Body.Close()
 			r := bufio.NewReader(resp.Body)
-			read := func(kind, want string) {
-				t.Helper()
-				if protocol == "frames" {
-					frame := readPortalLogFrame(t, r)
-					if frame.Type != kind || !reflect.DeepEqual(recordTexts(frame), []string{want}) {
-						t.Fatalf("want %s %q, got %+v", kind, want, frame)
-					}
-				} else if got := readPortalLegacyEvent(t, r); got != want {
-					t.Fatalf("got %q, want %q", got, want)
-				}
-			}
+			read := savedStreamReader(t, r, protocol)
 			read("snapshot", "first")
 			appendSavedLog(t, saved, "ial\nlast")
 			read("append", "partial")

@@ -18,8 +18,8 @@ import (
 	"github.com/rafaelromao/sandman/internal/paths"
 )
 
-func TestPortalMappedRewriteRevokesArchiveEligibility(t *testing.T) {
-	t.Parallel()
+func portalArchiveFixture(t *testing.T) (string, batchindex.Batch, string) {
+	t.Helper()
 	root := t.TempDir()
 	layout := paths.NewLayout(nil, root)
 	runID := fixtureRunID("42")
@@ -32,6 +32,14 @@ func TestPortalMappedRewriteRevokesArchiveEligibility(t *testing.T) {
 	if err := idx.Save(layout.BatchesIndexPath); err != nil {
 		t.Fatal(err)
 	}
+	return root, batch, live
+}
+
+func TestPortalMappedRewriteRevokesArchiveEligibility(t *testing.T) {
+	t.Parallel()
+	root, batch, live := portalArchiveFixture(t)
+	layout := paths.NewLayout(nil, root)
+	runID := batch.ID
 	started := time.Unix(1760000000, 0).UTC()
 	writePortalLog(t, layout.EventsLogPath, []events.Event{
 		{Type: events.TypeRunStarted, RunID: runID, Issue: 42, Timestamp: started, Payload: map[string]any{"branch": "42-fix"}},
@@ -127,5 +135,88 @@ func TestPortalRejectsNonRegularEventLog(t *testing.T) {
 	}
 	if _, err := server.runsIndex.SummarySnapshot(t.Context(), before.ETag); err == nil {
 		t.Error("served a stale summary after FIFO replacement")
+	}
+}
+
+func TestPortalLogAccessRevoked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	for _, source := range []string{"default", "injected"} {
+		t.Run(source, func(t *testing.T) {
+			root, batch, live := portalArchiveFixture(t)
+			server := newPortalServer(root, DefaultHost)
+			if source == "injected" {
+				server = newPortalServerWithLog(root, DefaultHost, events.NewIncrementalLog(&events.JSONLLogger{Path: filepath.Join(t.TempDir(), "injected.jsonl")}))
+			}
+			log := server.runsIndex.eventLog.(*events.IncrementalLog)
+			id := batch.ID
+			if err := log.Log(events.Event{Type: events.TypeRunStarted, RunID: id, Issue: 42, Timestamp: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			_, version, err := log.ReadSince("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := server.runsIndex.SummarySnapshot(t.Context(), "")
+			if err != nil || before.ETag == "" {
+				t.Fatalf("initial summary: %+v, %v", before, err)
+			}
+			terminal := portalSavedLogTerminal(log, id)
+			if done, err := terminal(t.Context()); done || err != nil {
+				t.Fatalf("started: %v %v", done, err)
+			}
+			checkDenied := func() {
+				t.Helper()
+				if err := os.Chmod(log.Path, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := (&events.JSONLLogger{Path: log.Path}).Read(); !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("fresh read: %v", err)
+				}
+				if got, err := log.Read(); got != nil || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("read: %+v %v", got, err)
+				}
+				if got, v, err := log.ReadSince(version); got != nil || v != "" || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("conditional read: %+v %q %v", got, v, err)
+				}
+				if got, err := events.ReadRunStates(log); got != nil || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("projection: %+v %v", got, err)
+				}
+				if done, err := terminal(t.Context()); done || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("terminal: %v %v", done, err)
+				}
+				if _, err := server.runsIndex.Snapshot(t.Context()); !errors.Is(err, os.ErrPermission) {
+					t.Errorf("snapshot: %v", err)
+				}
+				if got, err := server.runsIndex.SummarySnapshot(t.Context(), before.ETag); got.NotModified || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("conditional summary: %+v %v", got, err)
+				}
+				var archiveErr *portalArchiveError
+				if _, err := server.archivePortalRun(id); !errors.As(err, &archiveErr) || archiveErr.status != http.StatusInternalServerError {
+					t.Errorf("portal archive: %v", err)
+				}
+				if _, err := daemon.ArchiveRow(root, &batch, id, log); !errors.Is(err, os.ErrPermission) {
+					t.Errorf("direct archive: %v", err)
+				}
+				if _, err := os.Stat(live); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(log.Path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkDenied()
+			if err := log.LogDurable(events.Event{Type: events.TypeRunFinished, RunID: id, Issue: 42, Timestamp: time.Now(), Payload: map[string]any{"status": "success"}}); err != nil {
+				t.Fatal(err)
+			}
+			checkDenied()
+			if done, err := terminal(t.Context()); !done || err != nil {
+				t.Fatalf("restored: %v %v", done, err)
+			}
+			if got, err := log.Read(); err != nil || len(got) != 2 || got[1].Type != events.TypeRunFinished {
+				t.Fatalf("restored read: %+v %v", got, err)
+			}
+		})
 	}
 }
