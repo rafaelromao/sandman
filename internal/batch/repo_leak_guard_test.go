@@ -26,6 +26,12 @@ func runOutsideRepository(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "leak guard: %v\n", err)
 		return 1
 	}
+	// Getwd may preserve a symlink in PWD. Git walks the physical parents.
+	pkgDir, err = filepath.EvalSymlinks(pkgDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "leak guard: resolve package directory: %v\n", err)
+		return 1
+	}
 	// The ceiling only limits discovery. Git aliases and hooks can also
 	// export explicit paths into the source repository, even after Chdir.
 	local, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
@@ -41,6 +47,15 @@ func runOutsideRepository(m *testing.M) int {
 	}
 	if err := os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(pkgDir)); err != nil {
 		fmt.Fprintf(os.Stderr, "leak guard: %v\n", err)
+		return 1
+	}
+	// Check before running even a filtered subset that omits the guard tests.
+	probe := exec.Command("git", "rev-parse", "--git-dir")
+	probe.Env = append(os.Environ(), "LC_ALL=C")
+	var exit *exec.ExitError
+	if _, err := probe.Output(); !errors.As(err, &exit) || exit.ExitCode() != 128 ||
+		!strings.Contains(string(exit.Stderr), "not a git repository") {
+		fmt.Fprintln(os.Stderr, "leak guard: cannot confirm Git isolation in the package directory")
 		return 1
 	}
 	before, err := sandmanEntries(pkgDir)
@@ -185,5 +200,28 @@ func TestLeakGuard_IgnoresInheritedRepository(t *testing.T) {
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("package guard with inherited repository: %v\n%s", err, out)
+	}
+}
+
+func TestLeakGuard_UsesPhysicalPackageDirectory(t *testing.T) {
+	root := t.TempDir()
+	initGitRepo(t, root)
+	pkg := filepath.Join(root, "internal", "batch")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "package")
+	if err := os.Symlink(pkg, link); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "-test.run=^TestLeakGuard_HidesTheRepositoryFromGit$")
+	cmd.Dir = link
+	cmd.Env = append(os.Environ(), "PWD="+link)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package guard through symlink: %v\n%s", err, out)
 	}
 }
