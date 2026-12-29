@@ -268,42 +268,62 @@ func TestHeartbeat_RealLogAdvancesSuppressesKill(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("first line\n"), 0644); err != nil {
 		t.Fatalf("write log: %v", err)
 	}
+	// Distinct real file timestamps avoid filesystem clock-resolution issues.
+	mtime := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(logPath, mtime, mtime); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const samples = 10
+	observed := 0
+	logicalNow := time.Now()
 	hb := &Heartbeat{
 		LogPath:      logPath,
 		IdleTimeout:  300 * time.Millisecond,
-		TickInterval: 10 * time.Millisecond,
+		TickInterval: time.Millisecond,
+		now:          func() time.Time { return logicalNow },
+		stat: func(path string) (os.FileInfo, error) {
+			// The initial stat reads the original file. Each subsequent poll
+			// sees a real append and advances logical time by 100ms. No
+			// independent writer/deadline goroutine can be starved by CI load.
+			if observed > 0 {
+				logicalNow = logicalNow.Add(100 * time.Millisecond)
+				f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0644)
+				if err != nil {
+					t.Fatalf("open log: %v", err)
+				}
+				_, writeErr := f.WriteString("more output\n")
+				closeErr := f.Close()
+				if writeErr != nil || closeErr != nil {
+					t.Fatalf("append log: write=%v close=%v", writeErr, closeErr)
+				}
+				mtime = mtime.Add(time.Second)
+				if err := os.Chtimes(logPath, mtime, mtime); err != nil {
+					t.Fatalf("advance mtime: %v", err)
+				}
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat log: %v", err)
+			}
+			observed++
+			if observed == samples {
+				cancel()
+			}
+			return info, nil
+		},
 	}
 	kill := atomic.Bool{}
 	hb.OnIdle = func(time.Duration) { kill.Store(true) }
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		_ = hb.Run(ctx, func() error { kill.Store(true); return nil })
-		close(done)
-	}()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(20 * time.Millisecond):
-				f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0644)
-				if err == nil {
-					_, _ = f.WriteString("more output\n")
-					_ = f.Close()
-				}
-			}
-		}
-	}()
-	time.Sleep(120 * time.Millisecond)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("heartbeat did not stop on ctx cancel")
+	if err := hb.Run(ctx, func() error { kill.Store(true); return nil }); err != nil {
+		t.Fatalf("Run returned %v, want nil", err)
 	}
 	if kill.Load() {
 		t.Fatal("expected no kill while log file keeps advancing")
+	}
+	if observed < samples {
+		t.Fatalf("observed %d samples, want at least %d", observed, samples)
 	}
 }
