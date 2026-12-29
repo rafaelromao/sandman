@@ -71,15 +71,15 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 		case "rtk":
 			return "1.4.0", nil
 		case "mise":
-			return "2026.11.8", nil
+			return "2026.12.21", nil
 		}
 		return "", os.ErrNotExist
 	}
 	sums := map[string]string{
-		"https://github.com/jdx/mise/releases/download/v2026.11.8/mise-v2026.11.8-linux-x64.tar.gz":    strings.Repeat("a1", 32),
-		"https://github.com/jdx/mise/releases/download/v2026.11.8/mise-v2026.11.8-linux-arm64.tar.gz":  strings.Repeat("a2", 32),
-		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz":  strings.Repeat("b1", 32),
-		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-aarch64-unknown-linux-musl.tar.gz": strings.Repeat("b2", 32),
+		"https://github.com/jdx/mise/releases/download/v2026.12.21/mise-v2026.12.21-linux-x64.tar.gz":   strings.Repeat("a1", 32),
+		"https://github.com/jdx/mise/releases/download/v2026.12.21/mise-v2026.12.21-linux-arm64.tar.gz": strings.Repeat("a2", 32),
+		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz":   strings.Repeat("b1", 32),
+		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-aarch64-unknown-linux-musl.tar.gz":  strings.Repeat("b2", 32),
 	}
 	deps.ReleaseChecksums = func(urls []string) ([]string, error) {
 		var published []string
@@ -105,7 +105,7 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"# sandman rtk-version: v1.4.0\n", "# sandman mise-version: v2026.11.8\n"}
+	want := []string{"# sandman rtk-version: v1.4.0\n", "# sandman mise-version: v2026.12.21\n"}
 	for url, sum := range sums {
 		want = append(want, "url="+url+"; sha256="+sum+" ;;")
 	}
@@ -134,7 +134,7 @@ func TestInitViaRoot_KeepsTheBundledVersionsWithoutPublishedChecksums(t *testing
 				case "rtk":
 					return "1.4.0", nil
 				case "mise":
-					return "2026.11.8", nil
+					return "2026.12.21", nil
 				}
 				return "", os.ErrNotExist
 			}
@@ -161,7 +161,7 @@ func TestInitViaRoot_KeepsTheBundledVersionsWithoutPublishedChecksums(t *testing
 					t.Errorf("Dockerfile missing %q:\n%s", line, data)
 				}
 			}
-			if strings.Contains(string(data), "v1.4.0") || strings.Contains(string(data), "v2026.11.8") {
+			if strings.Contains(string(data), "v1.4.0") || strings.Contains(string(data), "v2026.12.21") {
 				t.Errorf("a host version without checksums reached the Dockerfile:\n%s", data)
 			}
 		})
