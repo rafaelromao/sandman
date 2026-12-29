@@ -15,6 +15,7 @@ func TestPRFooterIsOptInForStandaloneRuns(t *testing.T) {
 		"**Attribution footer.** Off by default.",
 		"It is on only when the managed Task requires a final linked Sandman footer, when the caller supplies the pull-request footer as on, or, when neither says, when `standalone_pr_footer` is `true` in `.sandman/config.yaml`.",
 		"When it is off, add no footer and no other promotional text, and leave a footer already present in an existing body as it is.",
+		"when the attribution footer is on, move an existing footer to the end rather than duplicating it.",
 	)
 	_, rest, ok := strings.Cut(raw, "cat <<'PR_BODY'\n")
 	if !ok {

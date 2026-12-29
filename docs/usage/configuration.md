@@ -477,7 +477,6 @@ source for the current request and head.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `standalone_merge` | `manual` | Whether a standalone skill run merges its approved pull request (`auto`) or stops at the ready-to-merge checkpoint (`manual`). Only `manual` and `auto` are accepted; any other value is rejected when the configuration loads |
-| `standalone_pr_footer` | `false` | Whether a standalone skill run adds the "Built with Sandman" badge to the pull request it publishes (`true`) or publishes without any promotional footer (`false`). Only `true` and `false` are accepted; any other value is rejected when the configuration loads |
 
 Standalone skill runs stop at "Approved, ready to merge" by default and
 leave the merge to a person. They do not enable auto-merge or join a merge queue.
