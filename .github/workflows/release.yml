@@ -17,13 +17,16 @@ jobs:
       pull-requests: write
     timeout-minutes: 10
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      deployment: false
     steps:
       - name: Verify release credential
         env:
           RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_PLEASE_TOKEN" ]; then
-            echo "::error::The RELEASE_PLEASE_TOKEN repository secret is required for release PR creation."
+            echo "::error::The RELEASE_PLEASE_TOKEN secret in the release environment is required for release PR creation."
             exit 1
           fi
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
