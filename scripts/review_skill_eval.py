@@ -30,6 +30,8 @@ import tempfile
 import threading
 import time
 
+from opencode_auth import CredentialCheckError, inspect_api_key, provider_key_binding
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "internal/skill/sandman/code-review"
 ISOLATED_ROOTS = (SKILL_DIR / "evals", ROOT / "scripts/review-evals/isolated")
@@ -285,6 +287,8 @@ class Runner:
             env[f"XDG_{kind}_HOME"] = str(root / kind.lower())
         env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
         providers = claude_agent_models(self.args.model, self.args.grader_model)
+        if self.opencode_api_key:
+            providers["opencode"] = provider_key_binding("OPENCODE_API_KEY")
         if providers:
             config = {**config, "providers": {**config.get("providers", {}), **providers}}
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
@@ -599,6 +603,11 @@ def main(argv=None):
             parser.error("--use-opencode-api-key cannot be combined with --import-host-credentials")
         if not os.environ.get("OPENCODE_API_KEY"):
             parser.error("OPENCODE_API_KEY is required for authenticated Review Smoke")
+        try:
+            kind = inspect_api_key(os.environ["OPENCODE_API_KEY"])
+        except CredentialCheckError as exc:
+            parser.error(str(exc))
+        print(f"OpenCode Console credential verified: {kind}", flush=True)
     args.output = results_directory(args.output)
     print(f"results: {args.output}", flush=True)
     cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))

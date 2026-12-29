@@ -189,7 +189,7 @@ def stream(position, reply):
 
 
 @contextmanager
-def serve(turns):
+def serve(turns, *, expected_authorization=None):
     script = Script(turns)
 
     class Handler(BaseHTTPRequestHandler):
@@ -208,6 +208,8 @@ def serve(turns):
 
         def do_POST(self):
             try:
+                if expected_authorization is not None and self.headers.get("Authorization") != expected_authorization:
+                    raise ValueError("fixture received incorrect Authorization header")
                 if self.path != "/v1/chat/completions":
                     raise ValueError("unexpected model endpoint")
                 size = int(self.headers.get("Content-Length", "0"))

@@ -80,6 +80,29 @@ class FixtureTest(unittest.TestCase):
             self.assertNotIn("permission", config)
             self.assertNotIn("provider", config)
 
+    def test_optional_authorization_header_is_checked_without_disclosing_it(self):
+        body = {"model": "scripted", "stream": True,
+                "messages": [{"role": "user", "content": "Expected input"}]}
+        for key in (None, "wrong-synthetic-secret"):
+            with self.subTest(key_present=key is not None), serve(
+                    [Turn("user", "Expected input", "OK")],
+                    expected_authorization="Bearer synthetic-secret") as fixture:
+                with self.assertRaises(HTTPError) as error:
+                    send(fixture.url, body, authorization=key)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
+                with self.assertRaisesRegex(AssertionError, "incorrect Authorization header") as exc:
+                    fixture.verify()
+                self.assertNotIn("synthetic-secret", str(exc.exception))
+                self.assertEqual(fixture.position, 0)
+                send(fixture.url, body, authorization="Bearer synthetic-secret")
+                with self.assertRaises(AssertionError):
+                    fixture.verify()
+        with serve([Turn("user", "Expected input", "OK")],
+                   expected_authorization="Bearer synthetic-secret") as fixture:
+            self.assertIn('"content":"OK"', send(fixture.url, body, authorization="Bearer synthetic-secret"))
+            fixture.verify()
+
     def test_streams_a_tool_then_checks_its_result(self):
         with serve([
             Turn("user", "Run the local build", Tool("bash", {"command": "make"})),
@@ -223,9 +246,11 @@ class FixtureTest(unittest.TestCase):
         return env
 
 
-def send(url, body):
-    request = Request(url + "/chat/completions", data=json.dumps(body).encode(),
-                      headers={"Content-Type": "application/json"})
+def send(url, body, authorization=None):
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    request = Request(url + "/chat/completions", data=json.dumps(body).encode(), headers=headers)
     with urlopen(request, timeout=5) as response:
         return response.read().decode()
 

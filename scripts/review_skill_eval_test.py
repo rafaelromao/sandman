@@ -8,6 +8,11 @@ import sys
 import tempfile
 import time
 import unittest
+from io import BytesIO
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import opencode_auth
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("review_skill_eval", HERE / "review_skill_eval.py")
@@ -110,6 +115,51 @@ def git(*args, cwd=None):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
+class CredentialCheckTest(unittest.TestCase):
+    def test_valid_key_is_sent_only_to_official_credential_endpoint(self):
+        for kind in ("personal_key", "service_key"):
+            with self.subTest(kind=kind), patch("opencode_auth.request.build_opener") as build:
+                opener = build.return_value
+                opener.open.return_value = BytesIO(json.dumps({
+                    "credential": {"kind": kind, "key_prefix": "private-prefix"},
+                    "workspace": {"name": "private-workspace"},
+                }).encode())
+                self.assertEqual(opencode_auth.inspect_api_key("synthetic-key"), kind)
+                req = opener.open.call_args.args[0]
+                self.assertEqual(req.full_url, opencode_auth.CONSOLE_ME)
+                self.assertEqual(req.get_method(), "GET")
+                self.assertEqual(req.get_header("Authorization"), "Bearer synthetic-key")
+                self.assertEqual(opener.open.call_args.kwargs, {"timeout": 15})
+                self.assertIsInstance(build.call_args.args[0], opencode_auth.NoRedirect)
+                self.assertIsNone(build.call_args.args[0].redirect_request(
+                    req, None, 302, "redirect", {}, "https://other.example"))
+
+    def test_refusal_or_malformed_response_cannot_leak_identity_or_pass(self):
+        for body in (b'{"credential":{"kind":"session"},"secret":"synthetic-key"}',
+                     b'not-json synthetic-key', b'[]',
+                     b' ' * (opencode_auth.MAX_RESPONSE_BYTES + 1)):
+            with self.subTest(body=body[:20]), patch("opencode_auth.request.build_opener") as build:
+                build.return_value.open.return_value = BytesIO(body)
+                with self.assertRaises(opencode_auth.CredentialCheckError) as exc:
+                    opencode_auth.inspect_api_key("synthetic-key")
+                self.assertNotIn("synthetic-key", str(exc.exception))
+        for status in (302, 401, 403, 429, 503):
+            with self.subTest(status=status), patch("opencode_auth.request.build_opener") as build:
+                build.return_value.open.side_effect = HTTPError(
+                    opencode_auth.CONSOLE_ME, status, "synthetic-key", {}, BytesIO(b"synthetic-key"))
+                with self.assertRaisesRegex(opencode_auth.CredentialCheckError, f"HTTP {status}") as exc:
+                    opencode_auth.inspect_api_key("synthetic-key")
+                self.assertNotIn("synthetic-key", str(exc.exception))
+        with patch("opencode_auth.request.build_opener") as build:
+            build.return_value.open.side_effect = OSError("synthetic-key")
+            with self.assertRaisesRegex(opencode_auth.CredentialCheckError, "unavailable or malformed"):
+                opencode_auth.inspect_api_key("synthetic-key")
+            for key in ("", "public"):
+                with self.assertRaisesRegex(opencode_auth.CredentialCheckError, "non-anonymous"):
+                    opencode_auth.inspect_api_key(key)
+            self.assertEqual(build.call_count, 1)
+
+
 class HarnessContractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -119,6 +169,10 @@ class HarnessContractTest(unittest.TestCase):
         self.fake = {"FAKE_LOG": str(self.log), "FAKE_DECISION": DECISION, "FAKE_PIDFILE": str(self.tmp / "pid")}
         self.configure()
         self.saved = dict(os.environ)
+        # Never contact the Console in hermetic harness tests.
+        preflight = patch.object(evals, "inspect_api_key", return_value="personal_key")
+        self.inspect_key = preflight.start()
+        self.addCleanup(preflight.stop)
         # These runs cost nothing and belong in the test's temporary directory.
         self.volatile_roots, evals.VOLATILE_ROOTS = evals.VOLATILE_ROOTS, ()
         for key in ("CI", "GITHUB_ACTIONS"):
@@ -332,6 +386,7 @@ class HarnessContractTest(unittest.TestCase):
         output = self.tmp / "stopped"
         # A real process, because only a real SIGTERM shows what survives it.
         program = ("import importlib.util, sys\n"
+                   f"sys.path.insert(0, {str(HERE)!r})\n"
                    f"spec = importlib.util.spec_from_file_location('e', {str(HERE / 'review_skill_eval.py')!r})\n"
                    "evals = importlib.util.module_from_spec(spec); spec.loader.exec_module(evals)\n"
                    "evals.VOLATILE_ROOTS = ()\n"
@@ -377,12 +432,20 @@ class HarnessContractTest(unittest.TestCase):
         self.assertEqual(0, code)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertFalse(any(call["opencode_key_present"] for call in calls))
+        self.assertTrue(all("providers" not in json.loads(call["config"]) for call in calls))
+        self.inspect_key.assert_not_called()
         self.log.unlink()
         code, _ = self.run_suite("--suite", "smoke", "--use-opencode-api-key")
         self.assertEqual(0, code)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual({False, True}, {call["grading"] for call in calls})
         self.assertTrue(all(call["opencode_key_present"] for call in calls))
+        self.inspect_key.assert_called_once_with("sentinel-fake-opencode-key")
+        for call in calls:
+            provider = json.loads(call["config"])["providers"]["opencode"]
+            self.assertEqual(provider, {"env": ["OPENCODE_API_KEY"],
+                                       "settings": {"apiKey": "{env:OPENCODE_API_KEY}"}})
+            self.assertNotIn("sentinel-fake-opencode-key", call["config"])
 
     def test_authenticated_smoke_refuses_missing_key_or_other_suite(self):
         os.environ["GITHUB_ACTIONS"] = "true"
@@ -392,6 +455,15 @@ class HarnessContractTest(unittest.TestCase):
         os.environ["OPENCODE_API_KEY"] = "sentinel-fake-opencode-key"
         with self.assertRaises(SystemExit):
             self.run_cases("--use-opencode-api-key")
+        self.assertFalse(self.log.exists())
+
+    def test_authenticated_smoke_stops_before_inference_if_console_rejects_key(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        os.environ["OPENCODE_API_KEY"] = "sentinel-fake-opencode-key"
+        self.inspect_key.side_effect = opencode_auth.CredentialCheckError("Console credential check returned HTTP 401")
+        with self.assertRaises(SystemExit):
+            self.run_suite("--suite", "smoke", "--use-opencode-api-key")
+        self.inspect_key.assert_called_once_with("sentinel-fake-opencode-key")
         self.assertFalse(self.log.exists())
 
     def test_authenticated_smoke_does_not_store_provider_error_messages(self):

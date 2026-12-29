@@ -681,8 +681,13 @@ regression workflow runs `--suite smoke`, the isolated cases listed in
 `scripts/review-evals/smoke.txt`, on the pinned OpenCode model (`opencode/deepseek-v4.1-flash-free`), and the
 release gate requires it. Trusted release runs pass the repository's
 `OPENCODE_API_KEY` to the reviewer and grader only. A missing key fails those
-runs with an explicit error. PR release validation remains anonymous, and
-scripted E2Es do not receive the key. CI still refuses other models and host
+runs with an explicit error. Before inference, the authenticated run checks
+[Console credential identity](https://opencode.ai/docs/console/api/management/#inspect-the-credential)
+via a bounded, read-only request; it confirms only the credential kind in logs,
+never the key, workspace identity, or response body. The run explicitly binds the
+key to the v2 provider using an environment reference. The scripted CLI canary
+checks the same binding against a loopback fixture with a synthetic key.
+PR release validation remains anonymous, and scripted E2Es do not receive the key. CI still refuses other models and host
 credential imports. Authentication and provider limits fail the job; after
 resolving the cause, rerun the failed job.
 Keep a case in the list only while it passes consistently with that model.

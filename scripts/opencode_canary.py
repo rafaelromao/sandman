@@ -7,11 +7,14 @@ import signal
 import subprocess
 import tempfile
 
+from opencode_auth import provider_key_binding
 from opencode_fixture import MODEL_REF, Turn, cli_version_matches, serve
 
 TIMEOUT = 60
 PROMPT = "Reply with exactly SANDMAN_CANARY_OK. Do not use tools."
 REPLY = "SANDMAN_CANARY_OK"
+FIXTURE_KEY = "sandman-synthetic-canary-key"
+FIXTURE_KEY_ENV = "SANDMAN_CANARY_KEY"
 
 
 def evaluate(output, returncode):
@@ -61,8 +64,17 @@ def main():
     pin = manifest["providers"]["opencode"]["cli"]
     try:
         with tempfile.TemporaryDirectory(prefix="sandman-opencode-canary-") as root, \
-                serve([Turn("user", PROMPT, REPLY)]) as fixture:
+                serve([Turn("user", PROMPT, REPLY)], expected_authorization=f"Bearer {FIXTURE_KEY}") as fixture:
             env = fixture.environment(root, {})
+            # Exercise the same explicit v2 key binding on a synthetic, loopback-only provider.
+            # No repository key or live model is involved.
+            config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            provider = config["providers"]["fixture"]
+            binding = provider_key_binding(FIXTURE_KEY_ENV)
+            provider["env"] = binding["env"]
+            provider["settings"].update(binding["settings"])
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+            env[FIXTURE_KEY_ENV] = FIXTURE_KEY
             version = subprocess.check_output(["opencode", "--version"], cwd=root, env=env,
                                               text=True, timeout=10).strip()
             if not cli_version_matches(version, pin):
