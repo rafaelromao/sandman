@@ -1,0 +1,48 @@
+# Temporary, never merged: asks OpenCode which key OPENCODE_API_KEY holds.
+name: OpenCode key check (temporary)
+on:
+  push:
+    branches: [tmp/opencode-key-check]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask OpenCode which key this is
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *_):
+                  return None
+
+          key = os.environ.get("OPENCODE_API_KEY", "")
+          if not key:
+              sys.exit("result: the secret is empty or missing")
+          if not (key.isascii() and key.isprintable()) or key != key.strip():
+              sys.exit("result: the secret has stray spaces, line breaks or symbols")
+          request = urllib.request.Request(
+              "https://opencode.ai/console/api/v2/me",
+              headers={"Authorization": "Bearer " + key, "User-Agent": "sandman-key-check", "Accept": "application/json"})
+          try:
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as reply:
+                  status, body = reply.status, reply.read(65536)
+          except urllib.error.HTTPError as error:
+              sys.exit(f"result: OpenCode did not accept the check (HTTP {error.code})")
+          except Exception as error:
+              sys.exit(f"result: no answer from OpenCode ({type(error).__name__})")
+          try:
+              credential = json.loads(body)["credential"]
+              kind = credential["kind"]
+              account = credential.get("service_account")
+          except Exception:
+              sys.exit(f"result: HTTP {status}, but the reply was not in the documented form")
+          name = account.get("name") if isinstance(account, dict) else None
+          print("HTTP status:", status)
+          print("key type:", kind if kind in ("service_key", "personal_key", "session") else "other")
+          print("is the sandman-ci service account:", "yes" if name == "sandman-ci" else "no")
+          PY
