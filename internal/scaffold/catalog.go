@@ -27,7 +27,10 @@ const rustBuildToolsPreset = "rust"
 
 const javaBuildToolsPreset = "java"
 
-const DefaultMISEVersion = "v2026.5.8"
+// DefaultMISEVersion must read GitHub attestations with a retry and a second
+// source. v2026.5.8 asked api.github.com only once, so one lost request failed
+// the whole Python image build.
+const DefaultMISEVersion = "v2026.11.16"
 
 const DefaultRTKVersion = "v1.3.0"
 
