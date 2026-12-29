@@ -46,6 +46,8 @@ func runHostPortsBatch(t *testing.T, cfgSandbox, reqSandbox string, sandboxes *f
 }
 
 func TestRunBatch_ForwardsSandboxHostPortsToPodmanContainers(t *testing.T) {
+	chdirTempRepo(t)
+
 	fakeRuntimePath(t, "podman")
 
 	starter, _ := runHostPortsBatch(t, "podman", "", &fakeSandboxFactory{sandbox: &fakeSandbox{}})
@@ -83,6 +85,8 @@ func TestRunBatch_RefusesSandboxHostPortsOnDocker(t *testing.T) {
 }
 
 func TestRunBatch_WorktreeSandboxIgnoresSandboxHostPorts(t *testing.T) {
+	chdirTempRepo(t)
+
 	fakeRuntimePath(t)
 
 	worktree := &fakeSandbox{}
