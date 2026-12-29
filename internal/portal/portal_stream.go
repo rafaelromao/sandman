@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,7 +79,7 @@ func (s *portalServer) servePortalRunStream(w http.ResponseWriter, r *http.Reque
 			}
 			return relocated, err
 		},
-		Terminal: portalSavedLogTerminal(repoRoot, run.RunID),
+		Terminal: portalSavedLogTerminal(idx.eventLog, run.RunID),
 	})
 }
 
@@ -101,38 +100,21 @@ func validatePortalSavedLogPath(repoRoot string, run portalRun) error {
 	return nil
 }
 
-// Stat on every observation, fold fresh authoritative events only when they
-// change. This is independent of cached Portal metadata and socket liveness.
-func portalSavedLogTerminal(repoRoot, runID string) func(context.Context) (bool, error) {
-	path := paths.NewLayout(nil, repoRoot).EventsLogPath
-	var previous os.FileInfo
+// Check the same lifecycle source as the index without hydrating the
+// view or contacting any daemon on an idle stream tick.
+func portalSavedLogTerminal(log events.EventLog, runID string) func(context.Context) (bool, error) {
+	var previous string
 	var terminal bool
 	return func(ctx context.Context) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		info, err := os.Stat(path)
+		list, version, err := readPortalEvents(log, previous)
 		if err != nil {
-			previous, terminal = nil, false
 			return false, err
 		}
-		if previous != nil && os.SameFile(previous, info) && previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) {
+		if previous != "" && previous == version {
 			return terminal, nil
-		}
-		// Use a read-only, promptly closed descriptor. JSONLLogger owns a
-		// long-lived writable handle and quarantine sidecars, neither of which
-		// belongs to an HTTP subscription. The canonical event fold still owns
-		// the lifecycle decision, including legacy queued/abort semantics.
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return false, err
-		}
-		var list []events.Event
-		for _, line := range bytes.Split(data, []byte{'\n'}) {
-			var event events.Event
-			if json.Unmarshal(line, &event) == nil {
-				list = append(list, event)
-			}
 		}
 		terminal = false
 		for _, state := range events.ProjectRunStates(list) {
@@ -141,7 +123,7 @@ func portalSavedLogTerminal(repoRoot, runID string) func(context.Context) (bool,
 				break
 			}
 		}
-		previous = info
+		previous = version
 		return terminal, nil
 	}
 }

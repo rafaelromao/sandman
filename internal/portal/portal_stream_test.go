@@ -192,3 +192,66 @@ func readPortalLegacyEvent(t *testing.T, reader *bufio.Reader) string {
 		}
 	}
 }
+
+func TestPortalStreamUsesInjectedLifecycleAcrossRewrite(t *testing.T) {
+	for _, protocol := range []string{"plain", "frames"} {
+		t.Run(protocol, func(t *testing.T) {
+			injected := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "injected.jsonl")}
+			server, saved, local, id := savedPortalStreamHTTPFixture(t, "first\npart", func(s *portalServer) {
+				s.runsIndex.eventLog = events.NewIncrementalLog(injected)
+			})
+			// Only the repository-local log has finished. The injected log waits.
+			if err := local.Log(events.Event{Type: events.TypeRunFinished, RunID: id, Issue: 42, Timestamp: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			for _, kind := range []string{events.TypeRunStarted, events.TypeRunAwait} {
+				if err := injected.Log(events.Event{Type: kind, RunID: id, Issue: 42, Timestamp: time.Now(), Payload: map[string]any{"batch_id": "test-batch"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := os.ReadFile(injected.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waiting := strings.Replace(string(data), `"run.await"`, `"run.await"   `, 1)
+			if err := os.WriteFile(injected.Path, []byte(waiting), 0600); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(injected.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := getSavedPortalStreamProtocol(t, server.URL, id, protocol)
+			defer resp.Body.Close()
+			r := bufio.NewReader(resp.Body)
+			read := func(kind, want string) {
+				t.Helper()
+				if protocol == "frames" {
+					frame := readPortalLogFrame(t, r)
+					if frame.Type != kind || !reflect.DeepEqual(recordTexts(frame), []string{want}) {
+						t.Fatalf("want %s %q, got %+v", kind, want, frame)
+					}
+				} else if got := readPortalLegacyEvent(t, r); got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			}
+			read("snapshot", "first")
+			appendSavedLog(t, saved, "ial\nlast")
+			read("append", "partial")
+			finished := strings.Replace(waiting, `"run.await"   `, `"run.finished"`, 1)
+			if err := os.WriteFile(injected.Path, []byte(finished), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(injected.Path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			read("append", "last")
+			if protocol == "frames" && readPortalLogFrame(t, r).Type != "end" {
+				t.Fatal("expected end")
+			}
+			if _, err := r.ReadByte(); err != io.EOF {
+				t.Fatalf("stream did not end once: %v", err)
+			}
+		})
+	}
+}

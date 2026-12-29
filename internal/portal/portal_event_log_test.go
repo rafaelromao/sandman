@@ -103,11 +103,18 @@ func TestPortalRejectsNonRegularEventLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	terminal := portalSavedLogTerminal(log, fixtureRunID("42"))
+	if done, err := terminal(t.Context()); err != nil || done {
+		t.Fatalf("started stream: %v, %v", done, err)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	if err := unix.Mkfifo(path, 0600); err != nil {
 		t.Fatal(err)
+	}
+	if done, err := terminal(t.Context()); err == nil || done {
+		t.Fatalf("stream certified a FIFO: %v, %v", done, err)
 	}
 	if _, err := log.Read(); err == nil {
 		t.Error("Read accepted a FIFO as an empty log")

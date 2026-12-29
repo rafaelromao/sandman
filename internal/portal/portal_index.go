@@ -126,19 +126,19 @@ func (idx *portalRunsIndex) snapshot(ctx context.Context, ifNoneMatch string, su
 	return portalSummaryResponse{Runs: portalSummaryRuns(runs), ETag: etag}, nil
 }
 
-// Only reuse a view when the log confirms its exact version. A plain
-// EventLog has no version, so always project its current read.
-func (idx *portalRunsIndex) readSnapshot(ifNoneMatch string, summary bool) ([]events.Event, string, *portalSummaryResponse, error) {
-	log, ok := idx.eventLog.(interface {
+// Both views and streams may reuse a projection only after the injected
+// log confirms its version. An unversioned log always needs a fresh fold.
+func readPortalEvents(log events.EventLog, previous string) ([]events.Event, string, error) {
+	if versioned, ok := log.(interface {
 		ReadSince(string) ([]events.Event, string, error)
-	})
-	if !ok {
-		list, err := idx.eventLog.Read()
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("read event log: %w", err)
-		}
-		return list, "", nil, nil
+	}); ok {
+		return versioned.ReadSince(previous)
 	}
+	list, err := log.Read()
+	return list, "", err
+}
+
+func (idx *portalRunsIndex) readSnapshot(ifNoneMatch string, summary bool) ([]events.Event, string, *portalSummaryResponse, error) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	var previous string
@@ -146,7 +146,7 @@ func (idx *portalRunsIndex) readSnapshot(ifNoneMatch string, summary bool) ([]ev
 		(!summary || (idx.snapshotETag != "" && etagMatches(ifNoneMatch, idx.snapshotETag))) {
 		previous = idx.snapshotVersion
 	}
-	list, version, err := log.ReadSince(previous)
+	list, version, err := readPortalEvents(idx.eventLog, previous)
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("read event log: %w", err)
 	}
