@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // IncrementalLog decorates a JSONL logger. The logger's mutex and flock
@@ -16,10 +13,9 @@ import (
 type IncrementalLog struct {
 	*JSONLLogger
 	cache    []Event
-	last     unix.Stat_t
+	offset   int64
 	digest   []byte
 	complete bool
-	stable   bool
 }
 
 // NewIncrementalLog keeps Log and LogDurable on the supplied logger.
@@ -49,11 +45,7 @@ func (l *IncrementalLog) ReadSince(previous string) ([]Event, string, error) {
 		if err != nil {
 			return err
 		}
-		var info unix.Stat_t
-		if err := unix.Fstat(int(f.Fd()), &info); err != nil {
-			return fmt.Errorf("stat event log: %w", err)
-		}
-		if err := l.refresh(f, info); err != nil {
+		if err := l.refresh(f); err != nil {
 			return err
 		}
 		version = string(l.digest)
@@ -68,41 +60,44 @@ func (l *IncrementalLog) ReadSince(previous string) ([]Event, string, error) {
 	return cloneEvents(snapshot), version, nil
 }
 
-// A larger file might also be a truncate-and-rewrite. Validate the
-// previous prefix before decoding just the tail. Unchanged polls need
-// only metadata, including ctime for rewrites that restore mtime.
-func (l *IncrementalLog) refresh(f *os.File, info unix.Stat_t) error {
-	old := l.last
-	same := info.Dev == old.Dev && info.Ino == old.Ino
-	unchanged := same && info.Size == old.Size && info.Mtim == old.Mtim && info.Ctim == old.Ctim
-	if unchanged && l.stable {
-		return nil
+// refresh runs under the logger lock. Size and timestamps cannot prove
+// the prefix is intact: even an old, unchanged inode can be rewritten via
+// a shared mapping. Stream the prefix without retaining or decoding it
+// again. Only a verified, newline-terminated prefix can precede a new tail.
+func (l *IncrementalLog) refresh(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat event log: %w", err)
 	}
-	// Two writes within a filesystem timestamp tick can share both times.
-	// Trust metadata only after verifying the contents outside that tick,
-	// allowing for filesystems with whole-second timestamp resolution.
-	stable := time.Since(time.Unix(info.Ctim.Unix())) > time.Second
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("read event log: expected a regular file, got %s", info.Mode().Type())
+	}
 	h := sha256.New()
 	var offset int64
 	var prefix []Event
-	if unchanged || (same && info.Size > old.Size && l.complete) {
-		if _, err := io.CopyN(h, io.NewSectionReader(f, 0, old.Size), old.Size); err != nil {
+	if l.offset > 0 && info.Size() >= l.offset {
+		if _, err := io.CopyN(h, io.NewSectionReader(f, 0, l.offset), l.offset); err != nil {
 			return fmt.Errorf("verify event log prefix: %w", err)
 		}
 		if bytes.Equal(h.Sum(nil), l.digest) {
-			if unchanged {
-				l.stable = stable
+			if info.Size() == l.offset {
 				return nil
 			}
-			offset = old.Size
-			prefix = l.cache
-		} else {
+			if l.complete {
+				offset = l.offset
+				prefix = l.cache
+			}
+		}
+		if offset == 0 {
 			h.Reset()
 		}
 	}
-	raw := make([]byte, info.Size-offset)
-	if _, err := f.ReadAt(raw, offset); err != nil {
+	raw, err := io.ReadAll(io.NewSectionReader(f, offset, info.Size()-offset))
+	if err != nil {
 		return fmt.Errorf("read event log: %w", err)
+	}
+	if int64(len(raw)) != info.Size()-offset {
+		return fmt.Errorf("read event log: %w", io.ErrUnexpectedEOF)
 	}
 	next, bad := parseLogLines(string(raw))
 	if err := l.quarantine(bad); err != nil {
@@ -111,8 +106,7 @@ func (l *IncrementalLog) refresh(f *os.File, info unix.Stat_t) error {
 	h.Write(raw)
 	l.digest = h.Sum(nil)
 	l.cache = append(prefix, next...)
-	l.last = info
-	l.stable = stable
+	l.offset = info.Size()
 	l.complete = len(raw) > 0 && raw[len(raw)-1] == '\n'
 	return nil
 }

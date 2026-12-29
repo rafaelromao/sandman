@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"sync"
 	"testing"
-
-	"golang.org/x/sys/unix"
 )
 
 func TestIncrementalLogSnapshots(t *testing.T) {
@@ -190,8 +188,7 @@ func TestIncrementalLogQuarantineRetryAndPartialTail(t *testing.T) {
 	}
 }
 
-// Simulate a filesystem where two writes fall in the same timestamp tick.
-func TestIncrementalLogSameTickRewrite(t *testing.T) {
+func TestIncrementalLogVersionChangesOnEqualSizeRewrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	log := NewIncrementalLog(&JSONLLogger{Path: path})
 	if err := log.Log(Event{RunID: "old"}); err != nil {
@@ -206,9 +203,6 @@ func TestIncrementalLogSameTickRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, bytes.Replace(data, []byte("old"), []byte("new"), 1), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := unix.Stat(path, &log.last); err != nil {
 		t.Fatal(err)
 	}
 	got, updated, err := log.ReadSince(version)
