@@ -1137,7 +1137,13 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 		strings.Contains(anonymous, "--use-opencode-api-key") {
 		t.Error("anonymous review smoke must run without the key and only when authenticated smoke was skipped")
 	}
-	for _, forbidden := range []string{"--model", "--import-host-credentials", "needs:", "--layer", "continue-on-error", "|| true"} {
+	// Without a condition of its own, the job is skipped when a tier fails, and
+	// the release gate below rejects a skipped run.
+	if !strings.Contains(smoke, "\n    needs: [unit, smoke, integration, scripted, scripted-host]\n") ||
+		strings.Count(smoke, "needs:") != 1 || regexp.MustCompile(`(?m)^    if:`).MatchString(smoke) {
+		t.Error("review smoke must start only after every tier passed")
+	}
+	for _, forbidden := range []string{"--model", "--import-host-credentials", "--layer", "continue-on-error", "|| true"} {
 		if strings.Contains(smoke, forbidden) {
 			t.Errorf("review smoke must keep the pinned model and fail closed: found %q", forbidden)
 		}
