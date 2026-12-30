@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/events"
@@ -86,11 +87,34 @@ func (s *runSession) resumePromptFor(taskContent string, evidence map[string]any
 		directive = prompt.TaskDirectiveCIRemediation
 	case approvalOverrideInEvidence(evidence):
 		directive = prompt.TaskDirectiveApprovalOverride
+	case s.reviewRequestOwed(evidence):
+		directive = prompt.TaskDirectiveReviewRequest
 	}
 	return prompt.ContinuationTaskPromptWithReviewSettings(
 		prompt.TaskWithReviewEvidenceAndDirective(taskContent, evidence, directive),
 		s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, reviewTimeout,
 	)
+}
+
+// reviewRequestOwed reports whether the evidence relaunches the implementor for
+// a missing review request that the current start's review command asks for.
+func (s *runSession) reviewRequestOwed(evidence map[string]any) bool {
+	return evidenceReason(evidence) == reviewRequestRequiredReason && strings.TrimSpace(s.renderCfg.ReviewCommand) != ""
+}
+
+// supersedeSavedStep replaces the implementor's Next Step when the relaunch is
+// for an owed review request: an implementor follows its own saved step before
+// the evidence, so a step naming another review path would repeat it. A Task
+// whose Next Step cannot be located keeps it.
+func (s *runSession) supersedeSavedStep(workDir, taskContent string, evidence map[string]any) string {
+	if !s.reviewRequestOwed(evidence) {
+		return taskContent
+	}
+	nonce, ok := readTaskNonce(workDir)
+	if !ok {
+		return taskContent
+	}
+	return prompt.SupersedeNextStep(taskContent, nonce, prompt.ReviewRequestNextStep)
 }
 
 // tryEntryResume re-evaluates the external gate at session entry for resume
@@ -172,6 +196,7 @@ func (s *runSession) prepareEntryResume(ctx context.Context, wt sandbox.Sandbox,
 	// First entry does not consume an allowance. Later feedback entries in
 	// the same active row count as relaunches even after releasing capacity.
 	s.recordResume(verdict.Evidence, true)
+	taskContent = s.supersedeSavedStep(wt.WorkDir(), taskContent, evidence)
 	s.renderCfg.TaskPrompt = s.resumePromptFor(taskContent, evidence, s.renderCfg.ReviewTimeout, verdict.ciRepairRequired)
 	s.entryResumePromptPrepared = true
 	return AgentRunResult{}, false, false
@@ -206,6 +231,7 @@ func (s *runSession) resumePromptFromGate(ctx context.Context, wt sandbox.Sandbo
 	}
 	s.recordResume(verdict.Evidence, false)
 	s.emitResume(ctx, runID, branch, gate, evidence)
+	taskContent = s.supersedeSavedStep(wt.WorkDir(), taskContent, evidence)
 	return s.resumePromptFor(taskContent, evidence, s.renderCfg.ReviewTimeout, verdict.ciRepairRequired), true, nil
 }
 

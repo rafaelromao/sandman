@@ -21,8 +21,10 @@ pull request, never from managed lifecycle files.
    An unchanged head never extends a previously exhausted pass allowance within
    this invocation.
 4. Load `sandman-blind-review` and run exactly one round with the verified
-   repository, pull-request number and head. Publish every round, not just an
-   approving round. Increment the pass count.
+   repository, pull-request number and head. Pass `--standalone` to its prompt
+   helper: the empty command this cycle selected wins over the Task of an
+   earlier Run. Publish every round, not just an approving round. Increment the
+   pass count.
 5. Require a confirmed `blind-review/v1` envelope for that exact repository,
    pull request and unchanged head. Re-read the published report and live
    formal reviews. Formal requested changes remain blocking.

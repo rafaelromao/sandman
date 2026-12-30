@@ -954,3 +954,72 @@ func TestSplitTaskSections_ReadsCodeBlocksOpenedByListItems(t *testing.T) {
 		t.Errorf("open = %+v", open)
 	}
 }
+
+func TestSupersedeNextStep_ReplacesTheStepAndQuotesIt(t *testing.T) {
+	task := strings.Replace(structuredTask(), "Implement the first slice.\n",
+		"Load the wrong skill.\n\n### Open\n\n- [ ] one test\n\n## Blockers\n\nnone\n", 1)
+
+	got := SupersedeNextStep(task, testNonce, "Do this.")
+
+	want := "## Next Step\n" + structureMarker(nextStepBodyMarker, testNonce) + "\n\nDo this.\n\n" +
+		supersededNextStep + "\n\n> Load the wrong skill.\n>\n> ### Open\n>\n> - [ ] one test\n\n## Blockers\n\nnone\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("missing %q in:\n%s", want, got)
+	}
+	gotBefore, _, _ := strings.Cut(got, "## Next Step")
+	taskBefore, _, _ := strings.Cut(task, "## Next Step")
+	if gotBefore != taskBefore {
+		t.Errorf("the Task before Next Step changed:\n%q", gotBefore)
+	}
+	_, gotRest, _ := strings.Cut(got, "## Blockers\n")
+	_, taskRest, _ := strings.Cut(task, "## Blockers\n")
+	if gotRest != taskRest {
+		t.Errorf("the Task from Blockers on changed:\n%q", gotRest)
+	}
+	if bounds, located := MarkedTaskBounds(got, testNonce); !located || bounds.NextStepEnd <= bounds.NextStepStart {
+		t.Fatalf("the structure no longer locates a Next Step: %+v, %t", bounds, located)
+	}
+}
+
+// Quoting the quote would grow the Task with every rewrite, so a section that
+// already begins with step is left alone.
+func TestSupersedeNextStep_IsIdempotent(t *testing.T) {
+	first := SupersedeNextStep(structuredTask(), testNonce, "Do this.")
+
+	if second := SupersedeNextStep(first, testNonce, "Do this."); second != first {
+		t.Fatalf("the second call changed the Task:\n%s", second)
+	}
+
+	edited := strings.Replace(first, "Do this.", "A new note.", 1)
+	got := SupersedeNextStep(edited, testNonce, "Do this.")
+	if !strings.Contains(got, "Do this.") || !strings.Contains(got, "> A new note.") {
+		t.Fatalf("got:\n%s", got)
+	}
+	if n := strings.Count(got, supersededNextStep); n != 1 {
+		t.Errorf("history introduced %d times, want 1:\n%s", n, got)
+	}
+	if strings.Contains(got, "> >") {
+		t.Errorf("history quotes a quote:\n%s", got)
+	}
+	if strings.Contains(got, "Implement the first slice.") {
+		t.Errorf("old replaced text survived:\n%s", got)
+	}
+}
+
+func TestSupersedeNextStep_LeavesOtherTasksAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content string
+		nonce   string
+	}{
+		"another nonce":          {structuredTask(), "other"},
+		"empty nonce":            {structuredTask(), ""},
+		"a Task without markers": {"# Task\n\n## Next Step\n\nx\n", testNonce},
+		"empty Task":             {"", testNonce},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := SupersedeNextStep(tc.content, tc.nonce, "Do this."); got != tc.content {
+				t.Fatalf("changed:\n%s", got)
+			}
+		})
+	}
+}
