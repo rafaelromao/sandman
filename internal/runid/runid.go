@@ -76,10 +76,7 @@ func NewBatchID(kind Kind, n int, firstSubject string, ts, shortid string) strin
 	case KindReview:
 		return fmt.Sprintf("%s-%s-PR%s", ts, shortid, firstSubject)
 	case KindPromptOnly:
-		if firstSubject == "" {
-			return fmt.Sprintf("%s-%s-prompt", ts, shortid)
-		}
-		return fmt.Sprintf("%s-%s-prompt-%s", ts, shortid, firstSubject)
+		return promptOnlyID(ts, shortid, firstSubject)
 	default:
 		return ""
 	}
@@ -87,15 +84,20 @@ func NewBatchID(kind Kind, n int, firstSubject string, ts, shortid string) strin
 
 func NewRunID(kind Kind, subject string, ts, shortid string) string {
 	if kind == KindPromptOnly {
-		if subject == "" {
-			return fmt.Sprintf("%s-%s-prompt", ts, shortid)
-		}
-		return fmt.Sprintf("%s-%s-prompt-%s", ts, shortid, subject)
+		return promptOnlyID(ts, shortid, subject)
 	}
 	if subject == "" {
 		return fmt.Sprintf("%s-%s", ts, shortid)
 	}
 	return fmt.Sprintf("%s-%s-%s", ts, shortid, subject)
+}
+
+// promptOnlyID is the shared identifier format for a prompt-only Batch and Run.
+func promptOnlyID(ts, shortid, subject string) string {
+	if subject == "" {
+		return fmt.Sprintf("%s-%s-prompt", ts, shortid)
+	}
+	return fmt.Sprintf("%s-%s-prompt-%s", ts, shortid, subject)
 }
 
 // BatchPrefix returns the <ts>-<shortid> prefix a RunID shares with its Batch:
