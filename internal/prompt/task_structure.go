@@ -220,6 +220,57 @@ func MarkedTaskBounds(content, nonce string) (bounds TaskBounds, located bool) {
 	return bounds, true
 }
 
+// supersededNextStep introduces the text SupersedeNextStep replaced.
+const supersededNextStep = "What this section held before, as history only:"
+
+// SupersedeNextStep makes step the body of the Next Step a fresh render marked
+// with nonce, and keeps what the section held below it as quoted history: it
+// can name unfinished work. Only the newest replaced text is kept.
+// Sections an agent added after it stay as they are.
+// The Task is returned unchanged when the section cannot be located or already
+// begins with step.
+func SupersedeNextStep(content, nonce, step string) (result string) {
+	// A Task the parser fails on is left alone.
+	defer func() {
+		if recover() != nil {
+			result = content
+		}
+	}()
+	bounds, located := MarkedTaskBounds(content, nonce)
+	if !located || bounds.NextStepStart == bounds.NextStepEnd {
+		return content
+	}
+	start := bounds.NextStepStart
+	end := min(readTask(content).nextATXSection(start), bounds.NextStepEnd)
+	heading, body, _ := strings.Cut(content[start:end], "\n")
+	marker := structureMarker(nextStepBodyMarker, nonce)
+	before, after, marked := strings.Cut(body, marker)
+	if marked && strings.TrimSpace(before) == "" {
+		heading, body = heading+"\n"+marker, after
+	}
+	note := strings.TrimSpace(body)
+	if strings.HasPrefix(note, step) {
+		return content
+	}
+	// Only the newest replaced text is kept.
+	note, _, _ = strings.Cut(note, supersededNextStep)
+	note = strings.TrimSpace(note)
+	section := heading + "\n\n" + step + "\n\n"
+	if note != "" {
+		section += supersededNextStep + "\n\n" + quoted(note) + "\n\n"
+	}
+	return content[:start] + section + content[end:]
+}
+
+// quoted returns text as a block quote.
+func quoted(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight("> "+line, " \r")
+	}
+	return strings.Join(lines, "\n")
+}
+
 const (
 	issueContextHeading    = "## Issue Context"
 	runtimeContextHeading  = "## Runtime Context"

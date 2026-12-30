@@ -47,6 +47,13 @@ Each blind round works as follows:
   returns `REVIEW_SUBAGENT_UNAVAILABLE` with the next action to configure
   `review_command`. The implementor never reviews its own change in its own
   context and never silently posts a delegated-review trigger instead.
+- **Refused when a review command is configured.** Sandman writes the review
+  command of the current start into the Runtime Context of `.sandman/task.md`, on
+  a fresh start and on every retry and continuation. When that line names a
+  command, the prompt helper makes no GitHub call, prints no prompt and fails with
+  `REVIEW_COMMAND_CONFIGURED`. A continuation with another or an empty command
+  follows the new value. A standalone cycle passes `--standalone`, so the Task of an
+  earlier Run in the same worktree does not decide for it.
 
 ### Blind evidence and the runtime
 

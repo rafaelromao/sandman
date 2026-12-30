@@ -295,7 +295,16 @@ const (
 	// report that its own verdict sections contradict: the runtime treated it
 	// as requested changes, so it is not an eligible informal approval.
 	TaskDirectiveApprovalOverride
+	// TaskDirectiveReviewRequest marks a relaunch for a head that has no
+	// delegated review request although a review command is configured.
+	TaskDirectiveReviewRequest
 )
+
+// ReviewRequestNextStep replaces the Next Step of a Task relaunched for a
+// missing review request. It names no command and no skill, because a later
+// start can configure another review path, and says when it is done, because
+// the implementor may leave it in place.
+const ReviewRequestNextStep = "Sandman set this step because the pull request head had no review request. Finish open implementation work first. Once the head is pushed, its required checks are green and its merge state allows review, take the review path that the Review command in Runtime Context selects. Sandman refreshes that line at every start, so an earlier note about the review path is void. Once the head has its review, continue with the first unchecked checklist item."
 
 // TaskWithReviewEvidence appends a canonical "## Review Evidence" section to
 // preserved task content when the runtime resumes an agent session with
@@ -326,6 +335,9 @@ func TaskWithReviewEvidenceAndDirective(content string, evidence map[string]any,
 		b.WriteString("A failed required check on the current pull request head is implementation work you own. Diagnose the concrete failure and either make and validate the narrow repair or initiate an authorized, bounded rerun of the identified current-head execution. Pending sibling checks, review delivery, or approval do not transfer this work to the runtime. Do not hand off an untouched failure.\n\n")
 		b.WriteString("The canary's no-retry rule applies within one job invocation; it does not prohibit a bounded rerun of the existing failed execution. A transient provider or network timeout may justify rerunning that identified execution after verifying its repository, pull request, source head, workflow run, and failed job. Do not blindly rerun deterministic source failures, use workflow_dispatch as a replacement for the existing run, or invent credentials or permissions.\n\n")
 		b.WriteString("The runtime owns asynchronous observation and admission, not CI repair. After the failure has been diagnosed and the corrective action is actually complete, verify the current head and live check execution. Only when no implementor-owned work remains and required checks are queued or running should you checkpoint and yield for runtime observation.\n\n")
+	}
+	if directive == TaskDirectiveReviewRequest {
+		b.WriteString("The current pull request head has no delivered review request, and only the configured review satisfies this gate. Finish open implementation work first, then push, and make sure that the required checks are green and the merge state allows review. Then read the Review command in Runtime Context: while it names a command, load `sandman-review-request`, deliver that command once for the current head and end the session. A blind review does not count for this gate, whatever an earlier note in this Task says about the review path.\n\n")
 	}
 	if directive == TaskDirectiveApprovalOverride {
 		b.WriteString("The review daemon's APPROVED decision for this request is contradicted by its own Findings, Suggested next steps or Decision, so the runtime treated the report as requested changes (see `approval_override` below). It is not an approval and must not be merged on: address every condition and finding the report names, complete the required local verification, push a new head, and request review for that head. Do not ask the reviewer or a maintainer to confirm the approval, and do not run the merge gate on this request.\n\n")

@@ -17,6 +17,11 @@ An empty review command selects this capability; a configured command selects
   the new head.
 - The caller supplies the repository, pull-request number and current head.
 - The checkout is on the implementation branch, clean and at that exact head.
+- No review command is configured. In a Sandman Run, the `Review command` line in
+  the Runtime Context of `.sandman/task.md` decides. Sandman refreshes it at every
+  start, so read it now and trust no saved note about it. When it names a
+  command, the prompt helper refuses with `REVIEW_COMMAND_CONFIGURED`: load
+  `sandman-review-request` instead, and correct the saved next step.
 - The harness can spawn a fresh subagent without inheriting conversation context.
 
 Use the current harness's native subagent capability (for example, Agent, Task,
@@ -48,6 +53,9 @@ or silently post a delegated-review trigger.
 3. Run `review-prompt-v1.sh` with `--repository`, `--pull-request`, `--head-sha`
    and `--run-dir` (the temporary directory). Save its exact stdout as the prompt.
    A failed lookup or render ends this round without publication.
+   Only a standalone review cycle that selected an empty review command adds
+   `--standalone`, because the worktree can still hold the Task of an earlier
+   Run. A Sandman Run never passes it.
    The prompt quotes earlier comments and reviews only from authors with write
    access to the repository and states how many others it ignored. When an
    author's permission cannot be read, the helper prints no prompt and reports
