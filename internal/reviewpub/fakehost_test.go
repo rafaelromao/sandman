@@ -192,9 +192,11 @@ func runPublishHelper(t *testing.T, readback *string, env ...string) hostRun {
 	}
 }
 
-// runPromptHelper runs review-prompt-v1.sh in a fresh git worktree against
+// runPromptHelperInTask runs review-prompt-v1.sh in a fresh git worktree against
 // fakeGH. prBody, when not empty, is the pull request body the host returns.
-func runPromptHelper(t *testing.T, prBody string, env ...string) hostRun {
+// task, when not empty, is written to the worktree's .sandman/task.md before
+// the helper runs; args are appended to the helper's arguments.
+func runPromptHelperInTask(t *testing.T, prBody, task string, args []string, env ...string) hostRun {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq unavailable")
@@ -227,8 +229,17 @@ func runPromptHelper(t *testing.T, prBody string, env ...string) hostRun {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", helper, "--repository", "owner/repo", "--pull-request", "17",
-		"--head-sha", "abc", "--run-dir", "/tmp/blind-review-round")
+	if task != "" {
+		sandman := filepath.Join(worktree, ".sandman")
+		if err := os.MkdirAll(sandman, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sandman, "task.md"), []byte(task), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", append([]string{helper, "--repository", "owner/repo", "--pull-request", "17",
+		"--head-sha", "abc", "--run-dir", "/tmp/blind-review-round"}, args...)...)
 	cmd.Dir = worktree
 	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FIXTURE_DIR="+fixture), env...)
@@ -238,6 +249,68 @@ func runPromptHelper(t *testing.T, prBody string, env ...string) hostRun {
 	calls, _ := os.ReadFile(filepath.Join(fixture, "calls"))
 	return hostRun{stdout: stdout.String(), stderr: stderr.String(), err: runErr,
 		calls: strings.Split(strings.TrimSpace(string(calls)), "\n")}
+}
+
+// runPromptHelper runs review-prompt-v1.sh in a fresh git worktree against
+// fakeGH. prBody, when not empty, is the pull request body the host returns.
+func runPromptHelper(t *testing.T, prBody string, env ...string) hostRun {
+	return runPromptHelperInTask(t, prBody, "", nil, env...)
+}
+
+// TestPromptHelper_FollowsTheReviewCommandOfTheCurrentStart covers the rule
+// that Sandman rewrites the Runtime Context at every start: the review command
+// the current Task names is the one followed, not the command the work item
+// text was written for.
+func TestPromptHelper_FollowsTheReviewCommandOfTheCurrentStart(t *testing.T) {
+	runtime := func(command string) string {
+		return "## Runtime Context\n\n- Current branch: `x`\n- Review command: " + command +
+			"\n- Review mode: whatever\n\n## Next Step\n\nReview command is empty: load `sandman-blind-review`.\n"
+	}
+	tests := []struct {
+		name       string
+		task       string
+		args       []string
+		wantRefuse bool
+	}{
+		{name: "configured command", task: "# Task\n\n" + runtime("`/sandman review`"), wantRefuse: true},
+		{name: "empty command", task: runtime("``")},
+		{name: "no command setting", task: runtime("(not configured)")},
+		{name: "Task without a Runtime Context", task: "# Task\n\n- Review command: `/sandman review`\n"},
+		{name: "work item text names a command", task: "## Issue Context\n\n" + runtime("`/sandman review`") + "\n" + runtime("``")},
+		{name: "work item text names an empty command", task: "## Issue Context\n\n" + runtime("``") + "\n" + runtime("`/sandman review`"), wantRefuse: true},
+		{name: "section Sandman adds to a custom template", task: "# Task\n\n## Sandman Runtime Context\n\n- Review command: `@bot review`\n", wantRefuse: true},
+		{name: "standalone cycle in the worktree of an earlier Run", task: runtime("`/sandman review`"), args: []string{"--standalone"}},
+		{name: "annotated empty command", task: runtime("`` (empty: blind review)")},
+		{name: "annotated command", task: runtime("`/sandman review` (from the config)"), wantRefuse: true},
+		{name: "blank command", task: runtime("`  `")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runPromptHelperInTask(t, "Closes #42", tc.task, tc.args)
+			if tc.wantRefuse {
+				if run.err == nil {
+					t.Fatalf("expected refusal, got success\nstdout=%q\nstderr=%q", run.stdout, run.stderr)
+				}
+				if run.stdout != "" {
+					t.Errorf("refusal wrote stdout %q", run.stdout)
+				}
+				if !strings.Contains(run.stderr, "REVIEW_COMMAND_CONFIGURED") ||
+					!strings.Contains(run.stderr, "sandman-review-request") {
+					t.Errorf("stderr lacks the refusal markers: %q", run.stderr)
+				}
+				if joined := strings.Join(run.calls, ""); joined != "" {
+					t.Errorf("refusal made a GitHub call: %q", joined)
+				}
+				return
+			}
+			if run.err != nil {
+				t.Fatalf("unexpected failure: %v\nstdout=%q\nstderr=%q", run.err, run.stdout, run.stderr)
+			}
+			if run.stdout == "" {
+				t.Errorf("expected a rendered prompt, got empty stdout\nstderr=%q", run.stderr)
+			}
+		})
+	}
 }
 
 // called reports whether any recorded gh invocation starts with prefix.
