@@ -232,6 +232,10 @@ type runSession struct {
 	// finalOwnedWorkAttempt reports that the current attempt is the last
 	// ordinary attempt, so owned work nothing can advance may wait.
 	finalOwnedWorkAttempt bool
+	// owedReviewRequest is the evidence of an attempt that ended without the
+	// configured review request. The ordinary retry that has to deliver it
+	// carries the evidence in its Task.
+	owedReviewRequest map[string]any
 
 	// resumeCount counts non-feedback relaunches within this executor entry.
 	resumeCount int
@@ -1278,6 +1282,9 @@ loop:
 						// Use the configured ordinary retry budget to perform it.
 						result.Status = "failure"
 						ownedWorkRetry = true
+						if s.reviewRequestOwed(verdict.Evidence) {
+							s.owedReviewRequest = verdict.Evidence
+						}
 						terminalExtras = cloneLifecycleExtras(verdict.Evidence)
 						delete(terminalExtras, "await")
 						delete(terminalExtras, "gate")
@@ -1650,10 +1657,12 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 			)
 			attemptRenderCfg.ContextRecovery = true
 		} else {
-			attemptRenderCfg.TaskPrompt = prompt.ContinuationTaskPromptWithReviewSettings(
-				taskContent, s.renderCfg.ReviewCommand, s.renderCfg.ReviewCommandSet, s.renderCfg.ReviewTimeout,
-			)
+			// Without owed evidence this is the plain continuation prompt.
+			owed := s.owedReviewRequest
+			taskContent = s.supersedeSavedStep(wt.WorkDir(), taskContent, owed)
+			attemptRenderCfg.TaskPrompt = s.resumePromptFor(taskContent, owed, s.renderCfg.ReviewTimeout, false)
 		}
+		s.owedReviewRequest = nil
 		attemptRenderCfg.RenderedPromptFile = paths.RelativeTaskPath()
 		if !taskExists && openPR == nil && !previous.ContextExhausted {
 			if prLookupErr != nil {

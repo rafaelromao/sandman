@@ -7,7 +7,7 @@
 # are read over REST and the closing reference comes from the pull request body
 # alone. Every lookup fails closed.
 set -eu
-repository='' pull_request='' head='' run_dir=''
+repository='' pull_request='' head='' run_dir='' standalone=no
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -15,6 +15,7 @@ while [ "$#" -gt 0 ]; do
     --pull-request) pull_request=$2; shift 2 ;;
     --head-sha) head=$2; shift 2 ;;
     --run-dir) run_dir=$2; shift 2 ;;
+    --standalone) standalone=yes; shift ;;
     *) fail REVIEW_PROMPT_INVALID_ARGUMENT ;;
   esac
 done
@@ -29,6 +30,32 @@ repository_name=${repository#*/}
 helper_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 template=$helper_dir/review-prompt.md
 root=$(git rev-parse --show-toplevel) || fail REVIEW_PROMPT_WORKTREE_MISSING
+# Sandman writes the review command of the current start into the Runtime
+# Context of its Task, so a continuation with another command is followed. The
+# last Runtime Context counts: the work item's own text comes before it.
+task=$root/.sandman/task.md
+if [ "$standalone" = no ] && [ -f "$task" ]; then
+  review_command=$(awk '
+    { line = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", line) }
+    line == "## Runtime Context" || line == "## Sandman Runtime Context" { inside = 1; seen = 0; command = ""; next }
+    line ~ /^##? / { inside = 0 }
+    inside && !seen && index(line, "- Review command:") == 1 {
+      seen = 1
+      command = substr(line, length("- Review command:") + 1)
+      # The value stands in backquotes; an agent may have annotated it.
+      if (match(command, /`[^`]*`/)) command = substr(command, RSTART + 1, RLENGTH - 2)
+      gsub(/^[ \t]+|[ \t]+$/, "", command)
+    }
+    END { print command }
+  ' "$task") || fail REVIEW_PROMPT_TASK_UNREADABLE
+  case "$review_command" in
+    '' | '(not configured)') ;;
+    *)
+      printf 'this Run has the review command %s: load sandman-review-request instead\n' "$review_command" >&2
+      fail REVIEW_COMMAND_CONFIGURED
+      ;;
+  esac
+fi
 if [ -s "$root/.sandman/reviews/review-prompt.md" ] &&
   jq -Rse 'test("[^\\s]")' "$root/.sandman/reviews/review-prompt.md" >/dev/null; then
   template=$root/.sandman/reviews/review-prompt.md

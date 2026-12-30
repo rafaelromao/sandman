@@ -417,6 +417,17 @@ the newest current-head publication whose author has write access is the
 evidence. A configured review command
 ignores blind publications entirely.
 
+A blind round cannot satisfy that gate, so two guards keep an implementor from
+running one. The blind prompt helper refuses while the Runtime Context of the
+Task names a review command. A relaunch for `REVIEW_REQUEST_REQUIRED`, whether a
+resume or an owned-work retry, adds its own instruction to `## Review Evidence`
+and replaces the implementor's `## Next Step`, whose old text stays below it as
+quoted history. The new step names no command and no skill: it points at the
+Review command in Runtime Context, which every start refreshes, so a later
+continuation can still change the review path. A Task whose Next Step cannot be
+located, such as one from a custom template without that section, gets the
+instruction only.
+
 A managed sandbox host may append exactly one recognised host footer block
 (a separator and a known footer line) without invalidating the publication.
 Every other mutation stays unconfirmed and never triggers a replacement post.
