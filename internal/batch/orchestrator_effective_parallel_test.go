@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rafaelromao/sandman/internal/config"
@@ -664,6 +665,38 @@ func TestBatchStartGate_CancelledPriorityWaiterIsRemoved(t *testing.T) {
 		t.Fatal("normal waiter did not acquire after priority cancellation")
 	}
 	gate.Release()
+}
+
+// TestBatchStartGate_DoesNotStaggerSimultaneousReadyRuns checks the actual
+// admission boundary with virtual time, independently of worktree and agent
+// initialization. The second ready run must not pay another delay.
+func TestBatchStartGate_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const delay = 100 * time.Millisecond
+		gate := newBatchStartGate(2, delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*delay)
+		defer cancel()
+
+		if err := gate.Acquire(ctx); err != nil {
+			t.Fatalf("initial acquire: %v", err)
+		}
+		releasedAt := time.Now()
+		gate.Release()
+		if err := gate.Acquire(ctx); err != nil {
+			t.Fatalf("first ready run: %v", err)
+		}
+		if elapsed := time.Since(releasedAt); elapsed != delay {
+			t.Fatalf("first ready run admitted after %s, want %s", elapsed, delay)
+		}
+		if err := gate.Acquire(ctx); err != nil {
+			t.Fatalf("second ready run: %v", err)
+		}
+		if elapsed := time.Since(releasedAt); elapsed != delay {
+			t.Fatalf("second ready run admitted after %s, want %s", elapsed, delay)
+		}
+		gate.Release()
+		gate.Release()
+	})
 }
 
 func TestBatchStartGate_PriorityWaiterHonoursStartDelay(t *testing.T) {
