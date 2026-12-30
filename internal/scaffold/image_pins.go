@@ -30,9 +30,9 @@ type archChecksums struct{ amd64, arm64 string }
 var (
 	// From SHASUMS256.txt in the mise release.
 	miseChecksums = map[string]archChecksums{
-		"v2026.5.8": {
-			amd64: "19e56db5286f7fae879f13c43a6f2aa9bf80a959b3bfb71eff8ee001fe2532d6",
-			arm64: "7759e0a149481b1e757653964aa04f72cd29c48f9aee0a44fe7f2bd1a027535e",
+		"v2026.11.16": {
+			amd64: "c68e5f254cf95352e32d8d546a7eb8c21e7d1e8dab4a2f4bd8247d8b3c250a3f",
+			arm64: "23f82897bf2e85e152b4b8567b6af4aae4c283671ee0430aec3da65b38fe743b",
 		},
 	}
 	// From checksums.txt in the RTK release.

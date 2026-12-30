@@ -19,7 +19,7 @@ func TestScaffoldHostSharedToolVersions(t *testing.T) {
 		case "rtk":
 			return "1.4.0", nil
 		case "mise":
-			return "2026.11.8", nil
+			return "2026.12.21", nil
 		default:
 			return "", os.ErrNotExist
 		}
@@ -34,8 +34,8 @@ func TestScaffoldHostSharedToolVersions(t *testing.T) {
 	for _, want := range []string{
 		"# sandman rtk-version: v1.4.0",
 		"releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz",
-		"# sandman mise-version: v2026.11.8",
-		"releases/download/v2026.11.8/mise-v2026.11.8-linux-x64.tar.gz",
+		"# sandman mise-version: v2026.12.21",
+		"releases/download/v2026.12.21/mise-v2026.12.21-linux-x64.tar.gz",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("generated Dockerfile missing %q", want)
@@ -285,9 +285,9 @@ func TestScaffoldHostMiseBelowTheBundledVersionIsNotUsed(t *testing.T) {
 		name, host, want string
 	}{
 		{"the reviewer's older mise", "2024.12.14", bundled},
-		{"one release before the bundled mise", "2026.5.7", bundled},
+		{"one release before the bundled mise", "2026.11.15", bundled},
 		{"the bundled mise", strings.TrimPrefix(bundled, "v"), bundled},
-		{"a newer mise", "2026.11.8", "v2026.11.8"},
+		{"a newer mise", "2026.12.21", "v2026.12.21"},
 	} {
 		for _, preset := range []struct{ name, toolVersion string }{
 			{"generic", ""},
