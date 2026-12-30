@@ -143,14 +143,15 @@ func TestNewRunID(t *testing.T) {
 func TestPromptOnlyBatchAndRunIDs(t *testing.T) {
 	const ts, sid = "260618113825", "abcd"
 	for _, tc := range []struct {
+		name    string
 		subject string
 		want    string
 	}{
-		{"", "260618113825-abcd-prompt"},
-		{"my-id_2", "260618113825-abcd-prompt-my-id_2"},
-		{"health-repair", "260618113825-abcd-prompt-health-repair"},
+		{"empty subject", "", "260618113825-abcd-prompt"},
+		{"hyphen and underscore", "my-id_2", "260618113825-abcd-prompt-my-id_2"},
+		{"health repair", "health-repair", "260618113825-abcd-prompt-health-repair"},
 	} {
-		t.Run(tc.subject, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			run := NewRunID(KindPromptOnly, tc.subject, ts, sid)
 			if run != tc.want {
 				t.Fatalf("RunID = %q, want %q", run, tc.want)
