@@ -54,8 +54,8 @@ func newInitCommandForTest(t *testing.T) *cobra.Command {
 // initMiseInstall is the verified install of the bundled mise that `sandman init`
 // scaffolds, from the choice of archive to its checksum.
 const initMiseInstall = `RUN case "$(dpkg --print-architecture)" in \
-      amd64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-x64.tar.gz; sha256=19e56db5286f7fae879f13c43a6f2aa9bf80a959b3bfb71eff8ee001fe2532d6 ;; \
-      arm64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-arm64.tar.gz; sha256=7759e0a149481b1e757653964aa04f72cd29c48f9aee0a44fe7f2bd1a027535e ;; \
+      amd64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-x64.tar.gz; sha256=c68e5f254cf95352e32d8d546a7eb8c21e7d1e8dab4a2f4bd8247d8b3c250a3f ;; \
+      arm64) url=https://github.com/jdx/mise/releases/download/` + scaffold.DefaultMISEVersion + `/mise-` + scaffold.DefaultMISEVersion + `-linux-arm64.tar.gz; sha256=23f82897bf2e85e152b4b8567b6af4aae4c283671ee0430aec3da65b38fe743b ;; \
       *) echo "sandman: no mise build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac && \
     curl -fsSL "$url" -o /tmp/mise.tar.gz && \
@@ -71,15 +71,15 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 		case "rtk":
 			return "1.4.0", nil
 		case "mise":
-			return "2026.11.8", nil
+			return "2026.12.21", nil
 		}
 		return "", os.ErrNotExist
 	}
 	sums := map[string]string{
-		"https://github.com/jdx/mise/releases/download/v2026.11.8/mise-v2026.11.8-linux-x64.tar.gz":    strings.Repeat("a1", 32),
-		"https://github.com/jdx/mise/releases/download/v2026.11.8/mise-v2026.11.8-linux-arm64.tar.gz":  strings.Repeat("a2", 32),
-		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz":  strings.Repeat("b1", 32),
-		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-aarch64-unknown-linux-musl.tar.gz": strings.Repeat("b2", 32),
+		"https://github.com/jdx/mise/releases/download/v2026.12.21/mise-v2026.12.21-linux-x64.tar.gz":   strings.Repeat("a1", 32),
+		"https://github.com/jdx/mise/releases/download/v2026.12.21/mise-v2026.12.21-linux-arm64.tar.gz": strings.Repeat("a2", 32),
+		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-x86_64-unknown-linux-musl.tar.gz":   strings.Repeat("b1", 32),
+		"https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-aarch64-unknown-linux-musl.tar.gz":  strings.Repeat("b2", 32),
 	}
 	deps.ReleaseChecksums = func(urls []string) ([]string, error) {
 		var published []string
@@ -105,7 +105,7 @@ func TestInitViaRoot_UsesTheInjectedHostVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"# sandman rtk-version: v1.4.0\n", "# sandman mise-version: v2026.11.8\n"}
+	want := []string{"# sandman rtk-version: v1.4.0\n", "# sandman mise-version: v2026.12.21\n"}
 	for url, sum := range sums {
 		want = append(want, "url="+url+"; sha256="+sum+" ;;")
 	}
@@ -134,7 +134,7 @@ func TestInitViaRoot_KeepsTheBundledVersionsWithoutPublishedChecksums(t *testing
 				case "rtk":
 					return "1.4.0", nil
 				case "mise":
-					return "2026.11.8", nil
+					return "2026.12.21", nil
 				}
 				return "", os.ErrNotExist
 			}
@@ -161,7 +161,7 @@ func TestInitViaRoot_KeepsTheBundledVersionsWithoutPublishedChecksums(t *testing
 					t.Errorf("Dockerfile missing %q:\n%s", line, data)
 				}
 			}
-			if strings.Contains(string(data), "v1.4.0") || strings.Contains(string(data), "v2026.11.8") {
+			if strings.Contains(string(data), "v1.4.0") || strings.Contains(string(data), "v2026.12.21") {
 				t.Errorf("a host version without checksums reached the Dockerfile:\n%s", data)
 			}
 		})

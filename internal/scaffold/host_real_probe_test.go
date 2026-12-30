@@ -437,8 +437,8 @@ func TestScaffoldDotnetResolvesHostMiseAndSDKTogether(t *testing.T) {
 		}
 	})
 	t.Run("a compatible host mise and SDK keep both", func(t *testing.T) {
-		got := scaffoldedDockerfile2(t, hostWith("2026.11.8", "8.0.404"), Options{BuildTools: "dotnet"}, nil)
-		for _, want := range []string{"# sandman mise-version: v2026.11.8\n", miseInstallFor("v2026.11.8"), "# sandman dotnet-version: 8.0.404\n", "mise use -g --pin dotnet@8.0.404\n"} {
+		got := scaffoldedDockerfile2(t, hostWith("2026.12.21", "8.0.404"), Options{BuildTools: "dotnet"}, nil)
+		for _, want := range []string{"# sandman mise-version: v2026.12.21\n", miseInstallFor("v2026.12.21"), "# sandman dotnet-version: 8.0.404\n", "mise use -g --pin dotnet@8.0.404\n"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("Dockerfile missing %q:\n%s", want, got)
 			}

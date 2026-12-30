@@ -77,15 +77,15 @@ func miseInstallFor(version string) string {
 // A host version is downloaded and checked exactly as the bundled one is, with
 // the checksums published for its own release.
 func TestHostSelectedDownloadsAreCheckedWithTheirOwnChecksums(t *testing.T) {
-	content := dockerfileFor(t, Options{BuildTools: "java"}, map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"})
+	content := dockerfileFor(t, Options{BuildTools: "java"}, map[string]string{"mise": "2026.12.21", "rtk": "1.4.0", "pmd": "7.27.1"})
 	published := func(urls ...string) archChecksums {
 		return archChecksums{amd64: publishedChecksum(urls[0]), arm64: publishedChecksum(urls[len(urls)-1])}
 	}
 	for _, want := range []string{
-		"# sandman mise-version: v2026.11.8\n",
+		"# sandman mise-version: v2026.12.21\n",
 		"# sandman rtk-version: v1.4.0\n",
 		"# sandman analyzers: pmd@7.27.1\n",
-		renderMiseInstall(miseFiles("v2026.11.8", published(miseArchiveURL("v2026.11.8", "x64"), miseArchiveURL("v2026.11.8", "arm64"))), imageDirs),
+		renderMiseInstall(miseFiles("v2026.12.21", published(miseArchiveURL("v2026.12.21", "x64"), miseArchiveURL("v2026.12.21", "arm64"))), imageDirs),
 		renderRTKInstall(rtkFiles("v1.4.0", published(rtkArchiveURL("v1.4.0"), rtkArm64ArchiveURL("v1.4.0"))), imageDirs),
 		renderPMDInstall("7.27.1", releaseFile{pmdArchiveURL("7.27.1"), publishedChecksum(pmdArchiveURL("7.27.1"))}, imageDirs),
 	} {
@@ -119,7 +119,7 @@ func TestHostVersionWithoutPublishedChecksumsKeepsTheBundledRelease(t *testing.T
 		{"shell syntax", []string{sum, sum + "; true"}, nil},
 		{"a line break", []string{sum + "\n", sum}, nil},
 	} {
-		for tool, version := range map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"} {
+		for tool, version := range map[string]string{"mise": "2026.12.21", "rtk": "1.4.0", "pmd": "7.27.1"} {
 			t.Run(answer.name+"/"+tool, func(t *testing.T) {
 				s := &Scaffolder{
 					HostVersion:      hostTools(map[string]string{tool: version}),
@@ -144,8 +144,8 @@ func TestReleaseChecksumsAreLookedUpOncePerHostRelease(t *testing.T) {
 		{"no host tools", nil, nil},
 		{"the bundled versions", map[string]string{"mise": DefaultMISEVersion, "rtk": DefaultRTKVersion, "pmd": DefaultPMDVersion}, nil},
 		{"versions that do not qualify", map[string]string{"mise": "2024.12.14", "rtk": "1.2.9", "pmd": "7.28.0"}, nil},
-		{"host versions", map[string]string{"mise": "2026.11.8", "rtk": "1.4.0", "pmd": "7.27.1"}, [][]string{
-			{miseArchiveURL("v2026.11.8", "x64"), miseArchiveURL("v2026.11.8", "arm64")},
+		{"host versions", map[string]string{"mise": "2026.12.21", "rtk": "1.4.0", "pmd": "7.27.1"}, [][]string{
+			{miseArchiveURL("v2026.12.21", "x64"), miseArchiveURL("v2026.12.21", "arm64")},
 			{rtkArchiveURL("v1.4.0"), rtkArm64ArchiveURL("v1.4.0")},
 			{pmdArchiveURL("7.27.1"), pmdArchiveURL("7.27.1")},
 		}},

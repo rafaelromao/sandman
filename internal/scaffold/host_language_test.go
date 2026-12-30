@@ -205,7 +205,7 @@ func TestHostProbesReturnWithinBoundWhenHelperHoldsOutput(t *testing.T) {
 		want   string
 	}{
 		{"language", "node", "#!/bin/sh\nsleep 8 &\nprintf '%s\\n' v22.16.0\n", probeHostLanguageVersion, "22.16.0"},
-		{"shared", "mise", "#!/bin/sh\nsleep 8 &\nprintf '%s\\n' '2026.11.8 linux-x64'\n", probeSharedToolVersion, "2026.11.8"},
+		{"shared", "mise", "#!/bin/sh\nsleep 8 &\nprintf '%s\\n' '2026.12.21 linux-x64'\n", probeSharedToolVersion, "2026.12.21"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin := t.TempDir()
