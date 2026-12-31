@@ -116,23 +116,23 @@ func markTemplate(template, nonce string) (marked string) {
 		b.WriteString(line + "\n")
 		written = at
 	}
+	// Both heading-following markers belong after the first line, including
+	// its newline when present, rather than after the section's body.
+	headingEnd := func(i int) int {
+		if nl := strings.IndexByte(sections[i].text, '\n'); nl >= 0 {
+			return offsets[i] + nl + 1
+		}
+		return offsets[i+1]
+	}
 	// A marker goes above and below the heading: a launch rewriting the section
 	// above takes only the first, an agent rewriting the step only the
 	// second.
 	if step >= 0 {
 		insert(offsets[step], structureMarker(nextStepStartMarker, nonce))
-		headingEnd := offsets[step+1]
-		if nl := strings.IndexByte(sections[step].text, '\n'); nl >= 0 {
-			headingEnd = offsets[step] + nl + 1
-		}
-		insert(headingEnd, structureMarker(nextStepBodyMarker, nonce))
+		insert(headingEnd(step), structureMarker(nextStepBodyMarker, nonce))
 	}
 	if next >= 0 {
-		headingEnd := offsets[next+1]
-		if nl := strings.IndexByte(sections[next].text, '\n'); nl >= 0 {
-			headingEnd = offsets[next] + nl + 1
-		}
-		insert(headingEnd, structureMarker(nextStepEndMarker, nonce))
+		insert(headingEnd(next), structureMarker(nextStepEndMarker, nonce))
 	}
 	closing := structureMarker(taskEndMarker, nonce)
 	if step >= 0 && next < 0 {

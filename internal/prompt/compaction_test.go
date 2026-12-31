@@ -230,6 +230,32 @@ func TestMarkTemplate_MarksTheNextStepGroupAndTheEndOfTheStructure(t *testing.T)
 	}
 }
 
+func TestMarkTemplate_PreservesHeadingLineEndings(t *testing.T) {
+	start := structureMarker(nextStepStartMarker, testNonce) + "\n"
+	body := structureMarker(nextStepBodyMarker, testNonce) + "\n"
+	end := structureMarker(nextStepEndMarker, testNonce) + "\n"
+	last := structureMarker(nextStepLastMarker, testNonce) + "\n"
+	taskEnd := structureMarker(taskEndMarker, testNonce) + "\n"
+	for _, tc := range []struct {
+		name, template, want string
+	}{
+		{"following section with body", "## Next Step\nDo this.\n## Notes\nKeep this.\n",
+			start + "## Next Step\n" + body + "Do this.\n## Notes\n" + end + "Keep this.\n" + taskEnd},
+		{"following heading at EOF", "## Next Step\nDo this.\n## Notes",
+			start + "## Next Step\n" + body + "Do this.\n## Notes\n" + end + "\n" + taskEnd},
+		{"next step heading at EOF", "## Next Step",
+			start + "## Next Step\n" + body + "\n" + last + taskEnd},
+		{"CRLF headings", "## Next Step\r\nDo this.\r\n## Notes\r\nKeep this.\r\n",
+			start + "## Next Step\r\n" + body + "Do this.\r\n## Notes\r\n" + end + "Keep this.\r\n" + taskEnd},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := markTemplate(tc.template, testNonce); got != tc.want {
+				t.Fatalf("marked = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMarkTemplate_EndsTheStructureBeforeSectionsSandmanRewrites(t *testing.T) {
 	template := "## Issue\n\n{{ISSUE_BODY}}\n\n" + managedHandoffContextHeading + "\n\n- x\n"
 
