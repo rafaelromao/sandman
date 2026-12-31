@@ -5639,21 +5639,11 @@ func TestRunBatch_StartDelay_DoesNotStaggerSimultaneousReadyRuns(t *testing.T) {
 		t.Fatalf("expected start delay before dependent runs, got %s", elapsed)
 	}
 
-	var secondAt time.Time
-	select {
-	case <-secondStarted:
-		secondAt = time.Now()
-	case <-time.After(signalLimit):
-		t.Fatal("expected second dependent to start")
-	}
-	if diff := secondAt.Sub(firstAt); diff > 500*time.Millisecond {
-		// The second dependent should start as soon as the first one does.
-		// On CI-loaded macOS runners goroutine/timer scheduling can introduce
-		// a few hundred milliseconds of jitter, so keep the anti-stagger
-		// ceiling well above the start delay without allowing a full extra
-		// serialized delay to pass.
-		t.Fatalf("expected simultaneous ready runs to start together, got %s", diff)
-	}
+	// Both dependents must run concurrently without releasing either one.
+	// The gate's exact no-stagger timing is tested with a virtual clock in
+	// TestBatchStartGate_DoesNotStaggerSimultaneousReadyRuns. Agent startup
+	// and repository setup here are subject to real scheduling and I/O.
+	waitForSignal(t, secondStarted, "expected second dependent to start while first remains active")
 
 	close(releaseDependentA)
 	close(releaseDependentB)
