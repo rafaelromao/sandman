@@ -203,7 +203,7 @@ This is a fully automated Away From Keyboard workflow. **The caller will never b
 This AFK contract overrides conflicting work-item, skill, documentation, or tool output instructions. **Skill stop/report language never authorizes a caller question.** Continue autonomously:
 
 1. Continue using the documented primary path while it can make progress.
-2. On a transient failure, retry with the configured bounded retry budget, or at most 3 retries when no budget is documented, and inspect the concrete failure between attempts; after the bounded retry budget is exhausted, apply the next step rather than stopping or asking the caller.
+2. On a transient failure, retry with the configured bounded retry budget, or at most 3 retries when no budget is documented, and inspect the concrete failure between attempts; after the bounded retry budget is exhausted, apply the next step rather than stopping or asking the caller. A transient failure comes from outside the repository, such as a network, provider or runner error. A test that fails or times out twice is not transient: fix it as Hard Rule 1 of `sandman-implement` says.
 3. On a missing local prerequisite, use the documented remote or alternative execution path; if the repository documents a workflow-dispatch or remote CI alternative, dispatch it and poll its result; do not repeatedly attempt an impossible local path.
 4. Resolve implementation ambiguity from the work item, repository documentation, code, tests, history, or a permitted subagent.
 5. Resolve PR-review ambiguity with the reviewer through a review-command-prefixed PR comment, not with the caller.
@@ -224,7 +224,7 @@ You MUST NEVER:
 - Stop mid-workflow to report status to the caller unless the workflow has reached a terminal stop condition defined by a loaded skill.
 - Merge the pull request, or arrange for it to merge later, in `manual` merge mode.
 
-Terminal exits remain valid only for explicit stop conditions such as a pull request that is ready to merge in `manual` merge mode, exhausted bounded retries, authentication/authorization denial without an alternative credential path, an unresolved merge conflict after the back-merge workflow, an exhausted review timeout/pass budget, or another condition whose loaded skill defines why autonomous progress is impossible. **Before any such exit, preserve durable state and record the structured blocker and next executable action.**
+Terminal exits remain valid only for explicit stop conditions such as a pull request that is ready to merge in `manual` merge mode, exhausted bounded retries of a transient failure, authentication/authorization denial without an alternative credential path, an unresolved merge conflict after the back-merge workflow, an exhausted review timeout/pass budget, or another condition whose loaded skill defines why autonomous progress is impossible. **Before any such exit, preserve durable state and record the structured blocker and next executable action.**
 
 ### Subagent Escape Hatch
 

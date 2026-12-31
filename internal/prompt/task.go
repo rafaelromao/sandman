@@ -35,6 +35,8 @@ You own local verification and publication; the Sandman runtime owns observation
 
 Your work is not complete while any of these remains: a required local test, format, vet or static-analysis run (including a background command that is still running), an unresolved test failure, a commit that is not yet pushed, or an incomplete publication, review-request delivery or blind review round. Wait for required verification to finish and fix its failures. Never skip, interrupt, weaken or abbreviate required verification to hand off sooner.
 
+A failing test is work you own, whether your change broke it or it failed before. Once the same test has failed twice, leave the full suite alone: run that test by itself with the options of the failing run, find the cause, fix it and commit the fix, in the test or its configuration when the fault is there, keeping everything the test asserts. Diagnose a timeout like any other failure: measure where the time goes before you blame the machine, its load or the limit. The session may end with a test failing only when the cause lies outside the repository; this rule holds over any retry budget or terminal exit that the Task names elsewhere. Then record in ` + "`## Next Step`" + ` each failing test by file and name, the command that reproduces it alone, its error, the cause and what you tried, so that the next session starts from there.
+
 Early publication of durable progress is allowed: push, open the pull request or deliver the review request while local verification continues. Publishing does not end your turn. If local work remains after you publish, say so explicitly; the runtime is not observing an external wait for you while you are still working.
 
 When required verification and your publication or request-delivery work are complete, record the durable checkpoint in ` + "`.sandman/task.md`" + ` and end the session immediately. Do not launch redundant verification, and do not poll CI or review from this session to wait for them. The runtime observes external checks and review, then decides whether to resume you.
@@ -304,7 +306,7 @@ const (
 // missing review request. It names no command and no skill, because a later
 // start can configure another review path, and says when it is done, because
 // the implementor may leave it in place.
-const ReviewRequestNextStep = "Sandman set this step because the pull request head had no review request. Finish open implementation work first. Once the head is pushed, its required checks are green and its merge state allows review, take the review path that the Review command in Runtime Context selects. Sandman refreshes that line at every start, so an earlier note about the review path is void. Once the head has its review, continue with the first unchecked checklist item."
+const ReviewRequestNextStep = "Sandman set this step because the pull request head had no review request. Finish open implementation work first; a failing test that the history below names is part of it, so fix that test before you run the full suite again. Once the head is pushed, its required checks are green and its merge state allows review, take the review path that the Review command in Runtime Context selects. Sandman refreshes that line at every start, so an earlier note about the review path is void. Once the head has its review, continue with the first unchecked checklist item."
 
 // TaskWithReviewEvidence appends a canonical "## Review Evidence" section to
 // preserved task content when the runtime resumes an agent session with
