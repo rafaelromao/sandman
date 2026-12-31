@@ -91,47 +91,45 @@ func TestHeartbeat_DisabledWhenLogPathEmpty(t *testing.T) {
 
 func TestHeartbeat_FiresAfterIdle(t *testing.T) {
 	t.Parallel()
-	stat := &statStub{mtime: time.Now().Add(-time.Hour)}
+	const tick = 10 * time.Millisecond
+	const threshold = 50 * time.Millisecond
+	logicalNow := time.Now()
+	mtime := logicalNow.Add(-time.Hour)
+	samples := 0
 	hb := &Heartbeat{
 		LogPath:      "/tmp/log",
-		IdleTimeout:  50 * time.Millisecond,
-		TickInterval: 10 * time.Millisecond,
-		stat:         stat.stat,
+		IdleTimeout:  threshold,
+		TickInterval: time.Millisecond,
+		now:          func() time.Time { return logicalNow },
+		stat: func(string) (os.FileInfo, error) {
+			// Advance logical time per poll, not per wall-clock millisecond.
+			// The initial sample establishes the unchanged log's baseline.
+			if samples > 0 {
+				logicalNow = logicalNow.Add(tick)
+			}
+			samples++
+			return fakeFileInfo{mtime: mtime}, nil
+		},
 	}
-	var (
-		mu        sync.Mutex
-		idleSeen  time.Duration
-		onIdleHit bool
-	)
+	var callbacks []string
+	var idleSeen time.Duration
 	hb.OnIdle = func(idle time.Duration) {
-		mu.Lock()
-		defer mu.Unlock()
-		onIdleHit = true
+		callbacks = append(callbacks, "idle")
 		idleSeen = idle
 	}
-	kill := atomic.Bool{}
-	start := time.Now()
-	if err := hb.Run(context.Background(), func() error { kill.Store(true); return nil }); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := hb.Run(ctx, func() error {
+		callbacks = append(callbacks, "kill")
+		return nil
+	}); err != nil {
 		t.Fatalf("Run returned %v, want nil", err)
 	}
-	elapsed := time.Since(start)
-	if !kill.Load() {
-		t.Fatal("expected processKill to be called after idle timeout")
+	if len(callbacks) != 2 || callbacks[0] != "idle" || callbacks[1] != "kill" {
+		t.Fatalf("callbacks = %v, want [idle kill]", callbacks)
 	}
-	if !onIdleHit {
-		t.Fatal("expected OnIdle to be invoked before processKill")
-	}
-	mu.Lock()
-	got := idleSeen
-	mu.Unlock()
-	if got < 50*time.Millisecond {
-		t.Errorf("OnIdle idle duration = %v, want >= 50ms", got)
-	}
-	if got > 250*time.Millisecond {
-		t.Errorf("OnIdle idle duration = %v, want ~ idle threshold", got)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Errorf("heartbeat took %v to fire, want < 500ms", elapsed)
+	if idleSeen != threshold || samples != 6 {
+		t.Errorf("OnIdle duration = %v after %d samples, want %v after 6 samples", idleSeen, samples, threshold)
 	}
 }
 
