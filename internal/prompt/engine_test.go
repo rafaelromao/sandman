@@ -96,6 +96,8 @@ func TestDefaultPrompt_AFKContractDefinesAutonomousFallback(t *testing.T) {
 		"Before any terminal exit, checkpoint green work",
 		"structured failure reason",
 		"Terminal exits remain valid only for explicit stop conditions",
+		"A test that fails or times out twice is not transient",
+		"exhausted bounded retries of a transient failure",
 	} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("AFK contract must contain %q, got:\n%s", phrase, prompt)

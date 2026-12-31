@@ -64,6 +64,36 @@ func TestImplementSkillDefinesTheHandoffBoundary(t *testing.T) {
 	}
 }
 
+// A failing test is the implementor's to fix even when it failed before the
+// change. Rerunning the whole suite and reporting a spent retry budget is how a
+// Run once ended three attempts without opening the failing test.
+func TestSkillsMakeEveryFailingTestTheImplementorsToFix(t *testing.T) {
+	implement := strings.Join(strings.Fields(readSkillFile(t, "implement/SKILL.md")), " ")
+	for _, required := range []string{
+		"You must NOT exit while any required test is failing.",
+		"That includes a test that already failed before your change",
+		"Keep everything the test asserts.",
+		"Once the same test has failed twice, leave the full suite alone: run that test by itself",
+		"measure where the time goes before you blame the machine, its load or the limit",
+	} {
+		if !strings.Contains(implement, required) {
+			t.Errorf("implement skill is missing the failing-test contract %q", required)
+		}
+	}
+	if strings.Contains(implement, "document the flake in the commit message") {
+		t.Error("implement skill must not let a failing test be documented instead of fixed")
+	}
+	run := strings.Join(strings.Fields(readSkillFile(t, "run/SKILL.md")), " ")
+	for _, required := range []string{
+		"A test that fails or times out twice is not transient",
+		"exhausted bounded retries of a transient failure",
+	} {
+		if !strings.Contains(run, required) {
+			t.Errorf("run skill is missing the failing-test contract %q", required)
+		}
+	}
+}
+
 // Delivering a review request is delivery, not observation. The capability
 // stays stateless: the handoff guidance must not turn it into an observer.
 func TestReviewRequestSkillStaysStatelessAndNeverObserves(t *testing.T) {
