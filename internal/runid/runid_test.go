@@ -138,6 +138,36 @@ func TestNewRunID(t *testing.T) {
 	}
 }
 
+// Prompt-only Batches and Runs share the same on-disk identifier format.
+// The subject is optional, and batch size does not add an issue-count suffix.
+func TestPromptOnlyBatchAndRunIDs(t *testing.T) {
+	const ts, sid = "260618113825", "abcd"
+	for _, tc := range []struct {
+		name    string
+		subject string
+		want    string
+	}{
+		{"empty subject", "", "260618113825-abcd-prompt"},
+		{"hyphen and underscore", "my-id_2", "260618113825-abcd-prompt-my-id_2"},
+		{"health repair", "health-repair", "260618113825-abcd-prompt-health-repair"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := NewRunID(KindPromptOnly, tc.subject, ts, sid)
+			if run != tc.want {
+				t.Fatalf("RunID = %q, want %q", run, tc.want)
+			}
+			for _, n := range []int{0, 1, 3} {
+				if batch := NewBatchID(KindPromptOnly, n, tc.subject, ts, sid); batch != tc.want {
+					t.Errorf("BatchID (n=%d) = %q, want %q", n, batch, tc.want)
+				}
+			}
+			if kind, ok := KindFromDirName(run); !ok || kind != KindPromptOnly {
+				t.Errorf("KindFromDirName(%q) = %v, %v; want prompt-only, true", run, kind, ok)
+			}
+		})
+	}
+}
+
 func TestIsValidUserRunID(t *testing.T) {
 	tests := []struct {
 		name    string
