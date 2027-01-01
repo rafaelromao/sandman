@@ -60,7 +60,7 @@ func (e *SatisfactionEvidence) RecordState(number int, state string) {
 }
 
 // Closed reports whether the work item was confirmed closed during this
-// command, which satisfies it relative to every Base branch.
+// command.
 func (e *SatisfactionEvidence) Closed(number int) bool {
 	return e.closed[number]
 }
@@ -132,11 +132,11 @@ func (e *SatisfactionEvidence) forBase(ctx context.Context, base string) (*block
 }
 
 // Satisfied returns the work items in states (number to the issue state read
-// for discovery) that are satisfied relative to base: confirmed or snapshot
-// closure first, then one grouped Implemented lookup for the open rest. A
-// state confirmed during this command replaces the snapshot. A client without
-// the lookup keeps the closed-only behaviour and needs no Base. A read failure
-// returns an error and no result.
+// for discovery) that are satisfied relative to base, by the rule of
+// blockerSatisfaction. A state confirmed during this command replaces the
+// snapshot. A client without the lookups keeps the closed-only behaviour and
+// needs no Base. The default branch is read only when an answer needs it. A
+// read failure returns an error and no result.
 func (e *SatisfactionEvidence) Satisfied(ctx context.Context, base string, states map[int]string) (map[int]bool, error) {
 	current := make(map[int]string, len(states))
 	open := false
@@ -147,14 +147,38 @@ func (e *SatisfactionEvidence) Satisfied(ctx context.Context, base string, state
 			open = true
 		}
 	}
-	if _, ok := e.live.implementedPRs.get(); !ok || !open {
+	finder, ok := e.live.implementedPRs.get()
+	readsClosing := false
+	if ok {
+		_, readsClosing = any(finder).(github.MergedClosingPRFinder)
+	}
+	if !ok || (!open && !readsClosing) {
 		return newBlockerSatisfaction(e.live.implementedPRs, nil).satisfied(ctx, current)
+	}
+	// With every work item closed, an unnamed Base is read only if a pull
+	// request makes an answer depend on it.
+	if !open && strings.TrimSpace(base) == "" {
+		if e.byBase[""] == nil {
+			e.byBase[""] = newBlockerSatisfaction(e.live.implementedPRs, e.RequestBase)
+		}
+		return e.byBase[""].satisfied(ctx, current)
 	}
 	answers, err := e.forBase(ctx, base)
 	if err != nil {
 		return nil, err
 	}
 	return answers.satisfied(ctx, current)
+}
+
+// HeldByPR reports whether a closed work item's answer depended on the Base it
+// was judged against, so a launch has to ask again on its own Base.
+func (e *SatisfactionEvidence) HeldByPR(number int) bool {
+	for _, answers := range e.byBase {
+		if answers.heldByPR[number] {
+			return true
+		}
+	}
+	return false
 }
 
 // SkipImplemented returns the candidates that are not Implemented into base,
