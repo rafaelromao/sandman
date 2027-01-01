@@ -144,6 +144,42 @@ func TestRun_ExternalBlockerImplementedOnlyIntoAnotherBaseStillBlocksWithTheSame
 	}
 }
 
+func TestRun_ExternalBlockerLostBeforeLaunch(t *testing.T) {
+	gh := newImplementedBlockerGitHub(map[string]map[int]int{"main": {9: 90}})
+	f := newPlanningRunnables(gh.specDiscoveryGitHubClient)
+	ctx, done, log, _, errorLog := startPreparedExecution(t, gh, f, func(req batch.Request) {
+		if !slices.Equal(req.Blocked[10], []int{9}) {
+			t.Errorf("released external blocker was not carried to the launch recheck: %v", req.Blocked)
+		}
+		// The remote proof disappears after preparation, so the launch
+		// recheck finds nothing implemented and must keep 10 blocked.
+		gh.lookupMu.Lock()
+		gh.merged = nil
+		gh.lookupMu.Unlock()
+	}, "10", "11")
+
+	// Only the independent row can start; 10 stays blocked.
+	n := nextPlanningStart(t, ctx, done, f, log, errorLog)
+	close(f.release[n])
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	assertPreparedEvents(t, log, map[int]string{10: "blocked", 11: "success"})
+	if got, want := gh.lookupBases(), []string{"main", "main", "main"}; !slices.Equal(got, want) {
+		t.Fatalf("Implemented lookups ran against %v, want selection, preparation and the launch recheck against main", got)
+	}
+	rows, _ := log.Read()
+	for _, e := range rows {
+		if e.Type != "run.blocked" {
+			continue
+		}
+		if got, ok := e.Payload["blocked_by"].([]int); !ok || !reflect.DeepEqual(got, []int{9}) {
+			t.Fatalf("run.blocked blocked_by = %#v, want [9]", e.Payload["blocked_by"])
+		}
+	}
+}
+
 func TestRun_ImplementedStateThatCannotBeReadFailsTheCommandBeforeAnyAgentRunStarts(t *testing.T) {
 	gh := newImplementedBlockerGitHub(nil)
 	gh.lookupErr = context.DeadlineExceeded

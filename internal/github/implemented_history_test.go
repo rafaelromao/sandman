@@ -178,3 +178,31 @@ func TestImplementedEmptyChangeWithoutAncestry(t *testing.T) {
 		t.Fatalf("empty replay qualified: %v, %v", got, err)
 	}
 }
+
+func TestImplementedShallowGap(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "revert", "--no-edit", h.implementation)
+	tip := gitRun(t, "rev-parse", "HEAD")
+	// Both endpoints are available but the intervening history is cut off.
+	if err := os.WriteFile(".git/shallow", []byte(tip+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	if got != nil || err == nil || !strings.Contains(err.Error(), "shallow") {
+		t.Fatalf("incomplete history: %v, %v; want shallow history error", got, err)
+	}
+}
+
+func TestImplementedConflictIgnoresLocalDriver(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "checkout", "-qb", "delivery", h.initial)
+	gitCommit(t, ".gitattributes", "implementation.txt merge=ours\n")
+	tip := gitCommit(t, "implementation.txt", "incompatible content")
+	gitRun(t, "config", "merge.ours.driver", "true")
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("driver masked a conflict: %v, %v", got, err)
+	}
+}

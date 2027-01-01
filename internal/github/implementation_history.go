@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/hostgit"
@@ -71,6 +73,15 @@ func (pr implementingPRNode) included(ctx context.Context, tip string) (bool, er
 	if !exitOne(err) {
 		return false, fmt.Errorf("check merge ancestry: %w", err)
 	}
+	// A shallow boundary can hide a merge followed by a revert. In that
+	// case a negative replay would wrongly schedule the work again.
+	shallow, err := historyGit(ctx, "rev-parse", "--is-shallow-repository").Output()
+	if err != nil {
+		return false, fmt.Errorf("check history completeness: %w", err)
+	}
+	if strings.TrimSpace(string(shallow)) != "false" {
+		return false, errors.New("cannot rule out ancestry in a shallow repository; fetch the full history")
+	}
 	return pr.equivalentChange(ctx, tip)
 }
 
@@ -93,7 +104,7 @@ func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (
 	if trees[0] == trees[1] {
 		return false, nil
 	}
-	out, err = historyGit(ctx, "merge-tree", "--write-tree", "--merge-base="+before, tip, merged).Output()
+	out, err = replayTree(ctx, before, tip, merged)
 	if exitOne(err) {
 		return false, nil // A merge conflict is not proof of inclusion.
 	}
@@ -101,4 +112,41 @@ func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (
 		return false, fmt.Errorf("replay implementation: %w", err)
 	}
 	return strings.TrimSpace(string(out)) == trees[2], nil
+}
+
+// Local merge drivers can report success while discarding the incoming
+// change. Replay in a private bare repository that borrows only the objects.
+// This also keeps the temporary merge result out of the user's object store.
+func replayTree(ctx context.Context, before, tip, merged string) ([]byte, error) {
+	out, err := historyGit(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects").Output()
+	if err != nil {
+		return nil, fmt.Errorf("locate Git objects: %w", err)
+	}
+	objects := strings.TrimSuffix(string(out), "\n")
+	if !filepath.IsAbs(objects) || strings.ContainsAny(objects, "\r\n") {
+		return nil, errors.New("invalid Git object directory")
+	}
+	dir, err := os.MkdirTemp("", "sandman-replay-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	for _, name := range []string{"objects/info", "refs", "info"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	for name, data := range map[string]string{
+		"HEAD":                    "ref: refs/heads/replay\n",
+		"objects/info/alternates": objects + "\n",
+		"info/attributes":         "* !merge\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	cmd := hostgit.CommandContext(ctx, dir, "merge-tree", "--write-tree", "--merge-base="+before, tip, merged)
+	cmd.Env = append(cmd.Environ(), "GIT_DIR="+dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ATTR_NOSYSTEM=1", "GIT_CONFIG_COUNT=0", "GIT_NO_REPLACE_OBJECTS=1")
+	return cmd.Output()
 }
