@@ -189,7 +189,15 @@ func (e *SatisfactionEvidence) SkipImplemented(ctx context.Context, base string,
 			continue
 		}
 		pr, _ := answers.implementingPR(number)
-		fmt.Fprintf(warnings, "Issue #%d is implemented (PR #%d merged into %s), skipping\n", number, pr.Number, pr.BaseRefName)
+		checkedBase, err := answers.baseBranch(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		evidence := fmt.Sprintf("PR #%d merged into %s", pr.Number, pr.BaseRefName)
+		if pr.BaseRefName != checkedBase {
+			evidence += "; change present on " + checkedBase
+		}
+		fmt.Fprintf(warnings, "Issue #%d is implemented (%s), skipping\n", number, evidence)
 		skipped++
 	}
 	return kept, skipped, nil

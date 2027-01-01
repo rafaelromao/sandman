@@ -4,7 +4,7 @@ Full setup guide: prerequisites, install methods, agent setup (OpenCode or Claud
 
 ## Prerequisites
 
-- [Git](https://git-scm.com/)
+- [Git](https://git-scm.com/) 2.40+ — dependency checks replay a merged pull request with `merge-tree --merge-base`. They also need the full history when a change cannot be proven by replay, and, in a partial clone (`--filter=blob:none`), the contents of the changed files, which the replay cannot fetch on its own.
 - [`gh` CLI](https://cli.github.com/) — authenticated and with `repo` scope
 - An agent CLI: [OpenCode](https://opencode.ai/) (the default) or [Claude Code](https://code.claude.com/) (experimental in v1, for a Claude subscription)
 - Optional but recommended: [Podman](https://podman.io/) or [Docker](https://docker.com/) for container-backed sandboxing
