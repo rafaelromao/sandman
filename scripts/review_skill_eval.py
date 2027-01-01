@@ -14,6 +14,10 @@ Each attempt is checked mechanically against the review report contract (and,
 for production, the read-only rule) and graded by an independent model call
 against the case rubric. Only PASS counts; timeouts, provider limits and
 missing decisions are reported as such and fail the run.
+
+The smoke suite gates releases on nondeterministic model answers, so there two
+equal votes decide each scenario: a third attempt runs only after a PASS and a
+FAIL, and an attempt that ends any other way fails its scenario at once.
 """
 
 import argparse
@@ -41,6 +45,9 @@ PASSTHROUGH_ENV = (
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
 )
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
+# The statuses of a complete evaluation, which alone vote on a smoke scenario.
+VOTES = ("PASS", "FAIL")
+VOTES_TO_DECIDE = 2
 # Results cost provider quota, so they never go where a reboot or a cleanup can empty them.
 VOLATILE_ROOTS = tuple(sorted({Path(name).resolve() for name in
                                ("/tmp", "/var/tmp", "/dev/shm", "/run/user", tempfile.gettempdir())}))
@@ -516,6 +523,39 @@ class Runner:
         print(f"{result['status']} {kind}/{case.name} attempt {attempt}: {result['reason'][:300]}", flush=True)
         return result
 
+    def scenario(self, kind, case):
+        """Attempt one smoke scenario, one attempt at a time, until its outcome is decided."""
+        results = []
+        while smoke_outcome(results) is None:
+            results.append(self.attempt(kind, case, len(results) + 1))
+        verdict = smoke_verdict(results)
+        print(f"scenario {verdict['outcome']} {kind}/{case.name} (votes: {', '.join(verdict['votes']) or 'none'}): "
+              f"{verdict['reason'][:300]}", flush=True)
+        return results
+
+
+def smoke_outcome(results):
+    """What the attempts of one smoke scenario decide, or None while they need another attempt.
+
+    Only a complete evaluation votes. An attempt that ended without a graded decision is neither a
+    vote nor retried: its scenario is INCOMPLETE, which fails the suite.
+    """
+    statuses = [result["status"] for result in results]
+    if any(status not in VOTES for status in statuses):
+        return "INCOMPLETE"
+    return next((vote for vote in VOTES if statuses.count(vote) == VOTES_TO_DECIDE), None)
+
+
+def smoke_verdict(results):
+    """The reported outcome of one decided smoke scenario, with its votes in order."""
+    outcome, last = smoke_outcome(results), results[-1]
+    votes = [result["status"] for result in results if result["status"] in VOTES]
+    if outcome == "INCOMPLETE":
+        reason = f"attempt {last['attempt']} ended {last['status']}: {last['reason']}"
+    else:
+        reason = f"{votes.count(outcome)} of {len(votes)} votes agree"
+    return {"outcome": outcome, "votes": votes, "reason": reason}
+
 
 def skill_loaded(events):
     """Whether the reviewer completed a skill tool call for sandman-code-review."""
@@ -571,7 +611,8 @@ def main(argv=None):
                         help="smoke: the release CI subset listed in scripts/review-evals/smoke.txt")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--grader-model", default="", help="defaults to --model")
-    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--repeat", type=int,
+                        help="attempts per case, all of which must pass (default 1); refused for the smoke suite")
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=300, help="seconds per isolated reviewer or grader call")
     parser.add_argument("--production-timeout", type=int, default=1500, help="seconds per production reviewer run")
@@ -585,6 +626,9 @@ def main(argv=None):
     parser.add_argument("--import-host-credentials", action="store_true",
                         help="local only: import the host's OpenCode credentials for authenticated models")
     args = parser.parse_args(argv)
+    if args.suite == "smoke" and args.repeat is not None:
+        parser.error("--suite smoke votes on each scenario and sets its own attempts; --repeat is for other runs")
+    args.repeat = 1 if args.repeat is None else args.repeat
     if min(args.repeat, args.workers, args.timeout, args.production_timeout) < 1:
         parser.error("attempt counts and timeouts must be positive")
     if (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")) and (
@@ -601,9 +645,9 @@ def main(argv=None):
             parser.error("OPENCODE_API_KEY is required for authenticated Review Smoke")
     args.output = results_directory(args.output)
     print(f"results: {args.output}", flush=True)
-    cases = discover(args.layer, smoke_cases() if args.suite == "smoke" else set(args.case))
+    smoke = args.suite == "smoke"
+    cases = discover(args.layer, smoke_cases() if smoke else set(args.case))
     runner = Runner(args)
-    jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
     with tempfile.TemporaryDirectory() as runtime, ThreadPoolExecutor(max_workers=args.workers) as executor:
         runner.runtime = Path(runtime)
         # Dying on a signal would leave the copied login behind and lose the report.
@@ -611,19 +655,36 @@ def main(argv=None):
                     for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
             runner.prepare()
-            results = list(executor.map(lambda job: runner.attempt(*job), jobs))
+            if smoke:
+                scenario_results = list(executor.map(lambda entry: runner.scenario(*entry), cases))
+                results = [result for attempts in scenario_results for result in attempts]
+            else:
+                jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
+                results = list(executor.map(lambda job: runner.attempt(*job), jobs))
         finally:
             for name, handler in previous.items():
                 signal.signal(name, handler)
     report = {
         "model": args.model, "grader_model": args.grader_model or args.model, "opencode": runner.cli_version,
-        "template": args.template, "layer": args.layer, "repeat": args.repeat,
+        "template": args.template, "layer": args.layer, "repeat": None if smoke else args.repeat,
         "summary": summarize(results), "results": results,
     }
-    (runner.output / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     passed = sum(result["status"] == "PASS" for result in results)
+    succeeded = passed == len(results)
+    if smoke:
+        # Every scenario must win its own vote; the share of passing attempts decides nothing.
+        verdicts = {f"{kind}/{case.name}": smoke_verdict(attempts)
+                    for (kind, case), attempts in zip(cases, scenario_results)}
+        scenarios_passed = sum(verdict["outcome"] == "PASS" for verdict in verdicts.values())
+        succeeded = scenarios_passed == len(cases)
+        report["scenarios"] = verdicts
+        report["totals"] = {"scenarios": {"passed": scenarios_passed, "total": len(cases)},
+                            "attempts": {"passed": passed, "total": len(results)}}
+    (runner.output / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if smoke:
+        print(f"{scenarios_passed}/{len(cases)} review smoke scenarios passed")
     print(f"{passed}/{len(results)} code-review evaluation attempts passed")
-    return 0 if passed == len(results) else 1
+    return 0 if succeeded else 1
 
 
 if __name__ == "__main__":
