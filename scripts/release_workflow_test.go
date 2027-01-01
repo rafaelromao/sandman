@@ -1143,7 +1143,7 @@ func TestReviewSkillSmokeGatesReleaseWithScopedCredentials(t *testing.T) {
 		strings.Count(smoke, "needs:") != 1 || regexp.MustCompile(`(?m)^    if:`).MatchString(smoke) {
 		t.Error("review smoke must start only after every tier passed")
 	}
-	for _, forbidden := range []string{"--model", "--import-host-credentials", "--layer", "continue-on-error", "|| true"} {
+	for _, forbidden := range []string{"--model", "--import-host-credentials", "--layer", "--repeat", "continue-on-error", "|| true"} {
 		if strings.Contains(smoke, forbidden) {
 			t.Errorf("review smoke must keep the pinned model and fail closed: found %q", forbidden)
 		}
