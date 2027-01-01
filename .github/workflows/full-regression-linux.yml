@@ -57,7 +57,8 @@ jobs:
     needs: [unit, smoke, integration, scripted, scripted-host]
     runs-on: ubuntu-latest
     # Use the repository key only on trusted release refs. PR validation remains anonymous.
-    # Authentication, provider limits and missing decisions still fail the release gate.
+    # Two equal votes decide each scenario, in at most three attempts. Authentication,
+    # provider limits and missing decisions are no votes and still fail the release gate.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

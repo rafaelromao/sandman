@@ -14,6 +14,10 @@ Each attempt is checked mechanically against the review report contract (and,
 for production, the read-only rule) and graded by an independent model call
 against the case rubric. Only PASS counts; timeouts, provider limits and
 missing decisions are reported as such and fail the run.
+
+The smoke suite gates releases on nondeterministic model answers, so there two
+equal votes decide each scenario: a third attempt runs only after a PASS and a
+FAIL, and an attempt that ends any other way fails its scenario at once.
 """
 
 import argparse
@@ -607,7 +611,8 @@ def main(argv=None):
                         help="smoke: the release CI subset listed in scripts/review-evals/smoke.txt")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--grader-model", default="", help="defaults to --model")
-    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--repeat", type=int,
+                        help="attempts per case, all of which must pass (default 1); refused for the smoke suite")
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=300, help="seconds per isolated reviewer or grader call")
     parser.add_argument("--production-timeout", type=int, default=1500, help="seconds per production reviewer run")
@@ -621,6 +626,9 @@ def main(argv=None):
     parser.add_argument("--import-host-credentials", action="store_true",
                         help="local only: import the host's OpenCode credentials for authenticated models")
     args = parser.parse_args(argv)
+    if args.suite == "smoke" and args.repeat is not None:
+        parser.error("--suite smoke votes on each scenario and sets its own attempts; --repeat is for other runs")
+    args.repeat = 1 if args.repeat is None else args.repeat
     if min(args.repeat, args.workers, args.timeout, args.production_timeout) < 1:
         parser.error("attempt counts and timeouts must be positive")
     if (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")) and (

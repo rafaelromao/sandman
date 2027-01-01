@@ -467,6 +467,22 @@ class HarnessContractTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual({"attempts": 2, "passed": 2, "statuses": {"PASS": 2}},
                          report["summary"]["isolated/localized-defect"])
+        self.assertEqual(2, report["repeat"])
+        # Outside the smoke suite every attempt runs and counts: nothing is voted.
+        self.configure(FAKE_GRADE="fail")
+        code, report = self.run_cases("--repeat", "3")
+        self.assertEqual(1, code)
+        self.assertEqual({"attempts": 3, "passed": 0, "statuses": {"FAIL": 3}},
+                         report["summary"]["isolated/localized-defect"])
+        self.assertEqual({"model", "grader_model", "opencode", "template", "layer", "repeat", "summary", "results"},
+                         set(report))
+
+    def test_repeat_is_refused_for_the_smoke_suite(self):
+        for count in ("1", "3"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.run_suite("--suite", "smoke", "--repeat", count)
+            self.assertIn("--repeat", stderr.getvalue())
+        self.assertFalse(self.log.exists(), "no model may be called")
 
     def host_login(self, hours):
         """A host HOME whose Claude Code login expires in the given number of hours."""

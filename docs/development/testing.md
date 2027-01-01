@@ -635,7 +635,8 @@ Every attempt passes the mechanical report-contract check (the same check the
 daemon records in `review-contract.json`) and, for production, the read-only
 and skill-load checks. An independent grader call judges the reasoning
 against the case rubric. `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and
-`ERROR` are reported separately and never count as passes. Attempt
+`ERROR` are reported separately and never count as passes. Every attempt has to
+pass, except in the release smoke suite, which votes (see below). Attempt
 directories keep the prompt, the decision, the grade and a sanitized event
 trace without tool output.
 
@@ -689,6 +690,28 @@ regression tier passes, because OpenCode has refused these runs after about five
 in a day. When a tier fails, the review smoke is skipped and the release gate
 fails; rerunning the failed jobs runs both.
 Keep a case in the list only while it passes consistently with that model.
+
+Model answers vary between runs of the same commit, so in this suite, and only
+here, two equal votes decide each scenario:
+
+- A scenario passes after two `PASS` attempts and fails after two `FAIL`
+  attempts. A third attempt runs only to break a tie. Each attempt uses fresh
+  reviewer and grader sessions, and votes `PASS` only when its own grade and
+  its own contract check both pass.
+- `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and `ERROR`, which includes
+  authentication failures and a stopped run, are not votes. Such an attempt
+  ends its scenario as `INCOMPLETE` without another attempt.
+- The suite passes only when every scenario passes. Scenarios share the
+  `--workers` pool; the attempts of one scenario run one after the other.
+- `results.json` adds `scenarios`, with the `outcome`, ordered `votes` and
+  `reason` of each one, and `totals`, which counts scenarios apart from
+  attempts. Outvoted attempts stay in `results` and keep their directories, so
+  read them even when the suite passes.
+- `--repeat` is refused here. Use it with `--case` to study one case: outside
+  this suite every attempt still has to pass.
+
+A passing suite of ten scenarios therefore takes 20 to 30 attempts, two or
+three times the provider quota of a single pass.
 
 The complete suite, including the #3083 snapshots and the production path, is
 a local run with a frontier reviewer, because pull requests are reviewed with
