@@ -78,7 +78,7 @@ Issue-driven runs require at least one selection mode. `--prompt` and `--templat
 
 Positional arguments (numbers and ranges) can be combined with `--label` and `--query`; Sandman resolves finite issue selections locally and uses search only when it needs to expand open-ended ranges or evaluate a query that cannot be matched locally.
 
-Every mode skips work items that are closed or already Implemented on the Base branch their Run would use. This also applies to children discovered during Specification expansion. The parent stops waiting for a child once it is closed or Implemented on the parent's Base.
+Every mode skips work items that are closed or already Implemented on the Base branch their Run would use. This also applies to children discovered during Specification expansion. The parent stops waiting for a child once it is Implemented on the parent's Base, or closed with a closure that Base trusts: no merged pull request closes it, one that closes it targeted the Base, or the change is Implemented into that Base; any other closure keeps the parent waiting.
 
 Sandman checks the current remote Base for a merged pull request in the same repository with a native closing link or a closing reference in its body. The merge result counts anywhere in that branch's history, even after a revert. Otherwise Sandman checks for the complete equivalent change. If Git or GitHub cannot provide the evidence, the command reports the error.
 

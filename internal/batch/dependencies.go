@@ -22,9 +22,10 @@ type ResolvedBatch struct {
 	Issues  []int
 	Deps    map[int][]int
 	Blocked map[int][]int
-	// Released holds, per issue, the open external blockers that no longer hold
-	// it back because they are Implemented into the Base branch Prepare judged
-	// them against. A closed blocker is satisfied for good and is not listed.
+	// Released holds, per issue, the external blockers that no longer hold it
+	// back: open ones Implemented into the Base branch Prepare judged them
+	// against, and closed ones whose answer depended on the Base, so a launch
+	// must ask again on its own Base.
 	Released map[int][]int
 	// ParentChildren retains accepted discovery relationships, including
 	// children removed by closed-state filtering. Deps holds executable gates.
@@ -218,8 +219,9 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 		if err != nil {
 			return nil, fmt.Errorf("check blockers of #%d: %w", issueNum, err)
 		}
-		openSatisfied := func(blocker int) bool {
-			return !github.IsClosedState(evidence.state(blocker, external[blocker]))
+		rechecked := func(blocker int) bool {
+			closed := github.IsClosedState(evidence.state(blocker, external[blocker]))
+			return !closed || evidence.HeldByPR(blocker)
 		}
 
 		var candidatesToAdd []int
@@ -248,12 +250,12 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 				continue
 			}
 			if satisfied[blocker] {
-				if openSatisfied(blocker) {
+				if rechecked(blocker) {
 					released[issueNum] = append(released[issueNum], blocker)
 				}
 				continue
 			}
-			if !includeDeps || knownBlocker {
+			if !includeDeps || knownBlocker || github.IsClosedState(evidence.state(blocker, external[blocker])) {
 				blocked[issueNum] = append(blocked[issueNum], blocker)
 				continue
 			}
@@ -293,16 +295,13 @@ func (r *DependencyResolver) resolve(ctx context.Context, issues []int, includeD
 					localChildren = append(localChildren, child)
 					continue
 				}
-				if evidence.Closed(child) {
-					continue
-				}
 				entry := blockerEntries[child]
 				if entry.err != nil || entry.issue == nil {
 					missing[child] = struct{}{}
 					continue
 				}
 				if satisfied[child] {
-					if openSatisfied(child) {
+					if rechecked(child) {
 						released[issueNum] = append(released[issueNum], child)
 					}
 				} else {

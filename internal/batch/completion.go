@@ -87,11 +87,56 @@ func mergedPRBaseMismatchCompletion(pr *github.PR, expectedBase string) map[stri
 	}
 }
 
+// mergedPRCodeOnBase reports whether the issue's implementation code was
+// found on the Run's Base branch by the client's implemented-PR lookup, even
+// though the merged closing pull request targets another branch. It returns
+// false with an empty evidence error whenever the lookup cannot apply: no
+// pull request, a pull request that is not merged or does not close the issue,
+// a blank base, or a pull request already targeting the base. Otherwise it
+// asks the shared satisfaction predicate: an error comes back as its text, and
+// whether the predicate answered for the issue decides the fact; a client
+// without the lookup makes the predicate answer false.
+func mergedPRCodeOnBase(ctx context.Context, finder optionalRole[github.ImplementedPRFinder], pr *github.PR, base string, issue int) (bool, string) {
+	if pr == nil || (!pr.Merged && !strings.EqualFold(pr.State, "merged")) || !pr.ClosesIssue(issue) ||
+		strings.TrimSpace(base) == "" || mergedPRBaseMatches(pr.BaseRefName, base) {
+		return false, ""
+	}
+	answers, err := newBlockerSatisfaction(finder, explicitBaseBranch(base)).satisfied(ctx, map[int]string{issue: "open"})
+	if err != nil {
+		return false, err.Error()
+	}
+	return answers[issue], ""
+}
+
+// closedWorkAbsentFromBase returns the failure diagnostic of a Run that ended
+// success on a closed work item whose code the Base branch lacks, and nil
+// otherwise. A merged pull request of the Run's own was already judged by the
+// lifecycle; without one, closure is judged like a closed blocker's.
+func (s *runSession) closedWorkAbsentFromBase(ctx context.Context, issue *github.Issue, branch string) map[string]any {
+	if !s.isIssueDriven() || s.deps.github.client == nil || !github.IsIssueClosed(issue) {
+		return nil
+	}
+	pr, err := s.deps.github.client.FindPRByBranch(ctx, branch)
+	if err == nil && pr != nil && (pr.Merged || strings.EqualFold(pr.State, "merged")) && pr.ClosesIssue(s.issueNumber) {
+		return nil
+	}
+	satisfied, err := newRoleSatisfaction(s.deps.github, explicitBaseBranch(s.baseBranch)).
+		satisfied(ctx, map[int]string{s.issueNumber: issue.State})
+	if err == nil && satisfied[s.issueNumber] {
+		return nil
+	}
+	completion := mergedPRBaseMismatchCompletion(nil, s.baseBranch)
+	if err != nil {
+		completion["evidence_error"] = err.Error()
+	}
+	return map[string]any{"completion": completion}
+}
+
 type mergedPRIssueCheck struct {
 	decision lifecycleDecision
 }
 
-func checkMergedPRForIssue(ctx context.Context, client github.Client, branch string, issueNumber int, expectedBase string) mergedPRIssueCheck {
+func checkMergedPRForIssue(ctx context.Context, client github.Client, implementedPRs optionalRole[github.ImplementedPRFinder], branch string, issueNumber int, expectedBase string) mergedPRIssueCheck {
 	if client == nil || strings.TrimSpace(branch) == "" || issueNumber <= 0 {
 		return mergedPRIssueCheck{}
 	}
@@ -111,10 +156,13 @@ func checkMergedPRForIssue(ctx context.Context, client github.Client, branch str
 		// handling for it.
 		return mergedPRIssueCheck{}
 	}
+	codeOnBase, codeEvidenceError := mergedPRCodeOnBase(ctx, implementedPRs, pr, expectedBase, issueNumber)
 	decision := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:         pr,
-		baseBranch: expectedBase,
-		mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: true},
+		pr:                pr,
+		baseBranch:        expectedBase,
+		mergeFacts:        &mergedMergeFacts{mergedWithClosingIntent: true},
+		codeOnBase:        codeOnBase,
+		codeEvidenceError: codeEvidenceError,
 	})
 	return mergedPRIssueCheck{decision: decision}
 }

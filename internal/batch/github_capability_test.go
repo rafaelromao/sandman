@@ -201,6 +201,29 @@ func TestMissingCapability_ImplementedLookupKeepsTheClosedOnlyAnswer(t *testing.
 	})
 }
 
+// Without the closing pull request lookup, closure alone settles a closed
+// work item: the Implemented lookup and the Base branch must stay unread.
+func TestMissingCapability_ClosingPRLookupKeepsClosedSatisfied(t *testing.T) {
+	core := &githubtest.Client{Issues: map[int]*github.Issue{7: {Number: 7, State: "closed"}}}
+	finder := githubtest.ImplementedPRFinder(func(context.Context, string, []int) (map[int]github.ImplementingPR, error) {
+		t.Error("the Implemented lookup must not run when closure settles the work item")
+		return nil, nil
+	})
+	resolve := func(context.Context) (string, error) {
+		t.Error("the Base branch must not be read when closure settles the work item")
+		return "", errors.New("the Base branch must not be read")
+	}
+	client := struct {
+		*githubtest.Client
+		githubtest.ImplementedPRFinder
+	}{core, finder}
+
+	got, err := NewSatisfactionEvidence(client, resolve).Satisfied(t.Context(), "", map[int]string{7: "closed"})
+	if err != nil || !reflect.DeepEqual(got, map[int]bool{7: true}) {
+		t.Errorf("Satisfied = %v, %v, want only the closed work item satisfied", got, err)
+	}
+}
+
 func TestMissingCapability_DefaultBranchIsUnknown(t *testing.T) {
 	const reason = "the GitHub client cannot report it"
 	core := &githubtest.Client{}
