@@ -1383,8 +1383,8 @@ func TestLifecycle_MergedElsewhereFollowsTheCodeOnTheBase(t *testing.T) {
 					t.Fatalf("completion diagnostic = %#v, want reason %q", finished.Payload["completion"], tc.wantReason)
 				}
 				if tc.wantErr != "" {
-					if got, _ := completion["evidence_error"].(string); got != tc.wantErr {
-						t.Fatalf("evidence_error = %q, want %q", got, tc.wantErr)
+					if got, _ := completion["evidence_error"].(string); !strings.Contains(got, tc.wantErr) {
+						t.Fatalf("evidence_error = %q, want it to contain %q", got, tc.wantErr)
 					}
 				} else if _, ok := completion["evidence_error"]; ok {
 					t.Fatalf("completion diagnostic carries evidence_error without a lookup error: %#v", completion)

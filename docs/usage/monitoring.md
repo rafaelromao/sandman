@@ -100,7 +100,7 @@ Emitted when one or more `BlockedBy` issues are not satisfied at the dependent s
 
 | Field | Description |
 |-------|-------------|
-| `blocked_by` | List of issue numbers that caused the block (in-batch blockers that finished `failure` or `blocked`, or open external blockers that are not Implemented into the dependent's Base branch) |
+| `blocked_by` | List of issue numbers that caused the block (in-batch blockers that finished `failure` or `blocked`, or external blockers whose code the dependent's Base branch lacks: open ones not Implemented into it, and closed ones with a closure that Base does not trust) |
 | `batch_id` | Public BatchId for the batch that evaluated the dependency gate, when available |
 
 #### `run.retry`

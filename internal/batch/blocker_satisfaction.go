@@ -62,8 +62,8 @@ func UnknownDefaultBranchError(err error) error {
 // branch (ADR-0069). Closure is a shortcut, not a proof: a closed blocker is
 // satisfied without a look at history when no merged pull request closes it,
 // so there is no code to look for, or when one targeted the Base. Inside a
-// Batch the terminal status stands in for this decision, so only blockers
-// outside the batch come here.
+// Batch the terminal status stands in for this decision; a Run's own closed
+// work item comes here too.
 //
 // A blockerSatisfaction remembers the Base branch and the Implemented
 // answers it has read, so one DependencyResolver pass asks GitHub about each
@@ -168,8 +168,8 @@ func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]stri
 }
 
 // settleClosed marks in result the closed blockers that need no code check and
-// returns the others. A client that cannot list closing pull requests settles
-// every closed blocker.
+// returns the others. A client that cannot list closing pull requests or
+// cannot check the code settles every closed blocker.
 func (s *blockerSatisfaction) settleClosed(ctx context.Context, closed []int, result map[int]bool) ([]int, error) {
 	lookup, lists := s.closingPRs.get()
 	if _, checks := s.finder.get(); !lists || !checks {

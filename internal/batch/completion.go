@@ -92,24 +92,20 @@ func mergedPRBaseMismatchCompletion(pr *github.PR, expectedBase string) map[stri
 // though the merged closing pull request targets another branch. It returns
 // false with an empty evidence error whenever the lookup cannot apply: no
 // pull request, a pull request that is not merged or does not close the issue,
-// a blank base, a pull request already targeting the base, or a client without
-// the capability. Otherwise it asks the finder: an error comes back as its
-// text, and whether the finder answered for the issue decides the fact.
+// a blank base, or a pull request already targeting the base. Otherwise it
+// asks the shared satisfaction predicate: an error comes back as its text, and
+// whether the predicate answered for the issue decides the fact; a client
+// without the lookup makes the predicate answer false.
 func mergedPRCodeOnBase(ctx context.Context, finder optionalRole[github.ImplementedPRFinder], pr *github.PR, base string, issue int) (bool, string) {
 	if pr == nil || (!pr.Merged && !strings.EqualFold(pr.State, "merged")) || !pr.ClosesIssue(issue) ||
 		strings.TrimSpace(base) == "" || mergedPRBaseMatches(pr.BaseRefName, base) {
 		return false, ""
 	}
-	role, ok := finder.get()
-	if !ok {
-		return false, ""
-	}
-	found, err := role.FindImplementingPRs(ctx, base, []int{issue})
+	answers, err := newBlockerSatisfaction(finder, explicitBaseBranch(base)).satisfied(ctx, map[int]string{issue: "open"})
 	if err != nil {
 		return false, err.Error()
 	}
-	_, ok = found[issue]
-	return ok, ""
+	return answers[issue], ""
 }
 
 // closedWorkAbsentFromBase returns the failure diagnostic of a Run that ended
