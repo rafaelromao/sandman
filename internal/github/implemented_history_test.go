@@ -194,6 +194,22 @@ func TestImplementedShallowGap(t *testing.T) {
 	}
 }
 
+func TestImplementedShallowEquivalentChange(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "checkout", "-qb", "delivery", h.initial)
+	gitCommit(t, "other.txt", "unrelated work")
+	gitRun(t, "cherry-pick", h.implementation)
+	tip := gitRun(t, "rev-parse", "HEAD")
+	if err := os.WriteFile(".git/shallow", []byte(tip+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	if err != nil || got[17].Number != 40 {
+		t.Fatalf("cherry-pick proven by replay despite shallow history: %v, %v", got, err)
+	}
+}
+
 func TestImplementedConflictIgnoresLocalDriver(t *testing.T) {
 	t.Chdir(t.TempDir())
 	h := newGitHistory(t)

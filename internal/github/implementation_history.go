@@ -73,6 +73,9 @@ func (pr implementingPRNode) included(ctx context.Context, tip string) (bool, er
 	if !exitOne(err) {
 		return false, fmt.Errorf("check merge ancestry: %w", err)
 	}
+	if present, err := pr.equivalentChange(ctx, tip); present || err != nil {
+		return present, err
+	}
 	// A shallow boundary can hide a merge followed by a revert. In that
 	// case a negative replay would wrongly schedule the work again.
 	shallow, err := historyGit(ctx, "rev-parse", "--is-shallow-repository").Output()
@@ -82,7 +85,7 @@ func (pr implementingPRNode) included(ctx context.Context, tip string) (bool, er
 	if strings.TrimSpace(string(shallow)) != "false" {
 		return false, errors.New("cannot rule out ancestry in a shallow repository; fetch the full history")
 	}
-	return pr.equivalentChange(ctx, tip)
+	return false, nil
 }
 
 // Use the PR's base at merge, not the merge result's last parent: a rebase
