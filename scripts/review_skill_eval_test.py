@@ -78,8 +78,9 @@ if cfg.get("FAKE_SPANS"):
             f.write(f"{event} {case}\n")
     span("start")
     atexit.register(span, "end")
+    alone = spans.with_suffix(".alone")  # once one call waited in vain, no other call waits
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
+    while not alone.exists() and time.monotonic() < deadline:
         live = most = 0
         for line in spans.read_text().splitlines():
             live += 1 if line.startswith("start") else -1
@@ -87,6 +88,8 @@ if cfg.get("FAKE_SPANS"):
         if most >= cfg["FAKE_MEET"]:
             break
         time.sleep(0.02)
+    else:
+        alone.touch()
 if mode == "hang" and "run" in args and not grading:
     pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
     time.sleep(60)
