@@ -227,8 +227,14 @@ func (c *CLIClient) fetchImplementingPRs(ctx context.Context, owner, repo, refVa
 		}
 	}
 	for _, number := range issues {
+		raw, ok := payload.Data.Repository[fmt.Sprintf("i%d", number)]
+		if !ok {
+			// An omitted item is not evidence of implementation. Preserve
+			// the pre-history-lookup behavior without masking GraphQL errors.
+			continue
+		}
 		var node implementingPRIssue
-		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
+		if err := json.Unmarshal(raw, &node); err != nil {
 			return implementingPRFetch{}, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
 		}
 		fetch.nodes[number] = node

@@ -104,3 +104,12 @@ func TestFindMergedClosingPRs_GraphQLErrorFails(t *testing.T) {
 		t.Fatalf("FindMergedClosingPRs() = %+v with error %v, want no partial result", got, err)
 	}
 }
+
+// An omitted item carries no pull request, so it keeps the answer a closed item
+// had before this lookup, as the implemented-work lookup does.
+func TestFindMergedClosingPRs_MissingAliasHasNoEntry(t *testing.T) {
+	got, _, err := mergedClosingLookup(t, []int{17}, `{"data":{"repository":{}}}`)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("FindMergedClosingPRs() = %+v, %v; want no entry and no error", got, err)
+	}
+}

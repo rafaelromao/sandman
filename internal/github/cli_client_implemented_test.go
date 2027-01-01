@@ -272,13 +272,17 @@ func TestCLIClient_FindImplementingPRs_FailsClosedOnLookupErrors(t *testing.T) {
 					issues = append(issues, 100+n)
 				}
 			}
-			client := &CLIClient{runner: &fakeRunner{responses: tt.responses}}
+			runner := &fakeRunner{responses: tt.responses}
+			client := &CLIClient{runner: runner}
 			got, err := client.FindImplementingPRs(context.Background(), "main", issues)
 			if err == nil {
 				t.Fatalf("FindImplementingPRs() = %+v, want an error", got)
 			}
 			if got != nil {
 				t.Fatalf("FindImplementingPRs() = %+v with error %v, want no partial result", got, err)
+			}
+			if strings.HasPrefix(tt.name, "second group") && (len(runner.calls) != 3 || !strings.HasPrefix(err.Error(), "gh api graphql:")) {
+				t.Fatalf("FindImplementingPRs() error = %v after %d calls, want the second group error", err, len(runner.calls))
 			}
 		})
 	}
@@ -291,6 +295,44 @@ func TestCLIClient_FindImplementingPRs_ItemGraphQLReportsNullHasNoImplementation
 	}
 	if len(got) != 0 {
 		t.Fatalf("FindImplementingPRs() = %+v, want none", got)
+	}
+}
+
+func TestCLIClient_FindImplementingPRs_MissingAliasHasNoImplementation(t *testing.T) {
+	tests := []struct {
+		name    string
+		issues  []int
+		graphql string
+		want    map[int]ImplementingPR
+	}{
+		{
+			name:    "empty repository response used by hermetic gh fixtures",
+			issues:  []int{1},
+			graphql: `{"data":{"repository":{}}}`,
+			want:    map[int]ImplementingPR{},
+		},
+		{
+			name:    "absent and null aliases do not hide a qualifying PR",
+			issues:  []int{17, 18, 19, 20},
+			graphql: lookupResponse(tipOID, `"i18":null,`+nativeLinks(19, closingNode(40, "main", beforeOID, tipOID))),
+			want:    map[int]ImplementingPR{19: {Number: 40, BaseRefName: "main"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := implementedLookup(t, "main", tt.issues, tt.graphql)
+			if err != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("FindImplementingPRs() = %+v, %v; want %+v, nil", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCLIClient_FindImplementingPRs_MalformedAliasFailsClosed(t *testing.T) {
+	graphql := lookupResponse(tipOID, nativeLinks(17, closingNode(40, "main", beforeOID, tipOID))+`,"i18":"malformed"`)
+	got, _, err := implementedLookup(t, "main", []int{17, 18}, graphql)
+	if err == nil || !strings.Contains(err.Error(), "parse implementing PRs for #18") || got != nil {
+		t.Fatalf("FindImplementingPRs() = %+v, %v; want no partial result and alias parse error", got, err)
 	}
 }
 
