@@ -1,5 +1,7 @@
 """Hermetic contracts for scripts/review_skill_eval.py; run with python3 this_file.py."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -8,19 +10,21 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("review_skill_eval", HERE / "review_skill_eval.py")
 evals = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(evals)
 PRODUCTION_ROOT = evals.PRODUCTION_ROOT
+SMOKE_MANIFEST = evals.SMOKE_MANIFEST
 
 DECISION = """## Summary\n\nOK.\n\n## Standards\n\n0 findings.\n\n## Spec\n\n0 findings.\n\n## Quality check\n\nNone.\n
 ## Findings\n\nEscalation: Level 0 — none.\n\n## Suggested next steps\n\nNo author changes requested.\n
 ## Decision\n\n**APPROVED**\n"""
 
 FAKE_OPENCODE = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys, time
+import json, os, pathlib, re, sys, time
 args = sys.argv[1:]
 if args == ["--version"]:
     print("opencode v0.0.0-fake"); sys.exit(0)
@@ -30,12 +34,35 @@ mode = cfg.get("FAKE_MODE", "pass")
 message = sys.stdin.read()
 grading = message.startswith("You are an independent grader")
 log = pathlib.Path(cfg["FAKE_LOG"])
+decision, passed = cfg["FAKE_DECISION"], cfg.get("FAKE_GRADE", "pass") == "pass"
+case = attempt = None
+if cfg.get("FAKE_SCRIPT"):
+    # Each scenario follows its own list of attempt outcomes. The reviewer is recognised by its prompt
+    # and signs its decision, so the grader of the same attempt can follow the same outcome.
+    script = cfg["FAKE_SCRIPT"]
+    if grading:
+        case, attempt = re.search(r"scripted ([a-z0-9-]+) attempt ([0-9]+)", message).groups()
+        attempt = int(attempt)
+    else:
+        case = next(name for name, entry in script.items() if message.endswith(entry["scenario"]))
+        earlier = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        attempt = 1 + sum(call["case"] == case and not call["grading"] for call in earlier)
+        decision = decision.replace("OK.", f"scripted {case} attempt {attempt}")
+    outcomes = script[case]["attempts"]
+    outcome = outcomes[attempt - 1] if attempt <= len(outcomes) else "UNSCRIPTED"
+    passed = outcome != "FAIL"
+    if outcome == "GAP":
+        decision = decision.replace("## Standards", "## Norms")
+    elif outcome.startswith("GRADER_") == grading:
+        mode = {"SILENT": "silent", "HANG": "hang", "LIMIT": "limit", "AUTH": "auth",
+                "GARBLED": "garbled"}.get(outcome.removeprefix("GRADER_"), mode)
 with log.open("a") as f:
     login = pathlib.Path(os.environ["HOME"], ".claude", ".credentials.json")
     record = {"grading": grading, "cwd": os.getcwd(), "home": os.environ["HOME"], "args": args,
               "message": message[:200], "config": os.environ.get("OPENCODE_CONFIG_CONTENT", ""),
               "claude_login": oct(login.stat().st_mode & 0o777) if login.exists() else None,
-              "opencode_key_present": bool(os.environ.get("OPENCODE_API_KEY"))}
+              "opencode_key_present": bool(os.environ.get("OPENCODE_API_KEY")),
+              "case": case, "attempt": attempt}
     if mode == "production" and not grading:
         import subprocess
         record["skill"] = pathlib.Path(".agents/skills/sandman/code-review/SKILL.md").read_text()
@@ -63,8 +90,10 @@ if mode == "echo-key":
         text(json.dumps({"passed": True, "reason": "fake grade " + key}))
     else:
         text(cfg["FAKE_DECISION"] + "\n" + key)
+elif mode == "garbled":
+    text("I would rather not grade this.")
 elif grading:
-    text(json.dumps({"passed": cfg.get("FAKE_GRADE", "pass") == "pass", "reason": "fake grade"}))
+    text(json.dumps({"passed": passed, "reason": "fake grade"}))
 elif mode == "silent":
     pass
 elif mode == "production":
@@ -76,7 +105,7 @@ elif mode == "production":
         pathlib.Path("README.md").write_text("tampered\n")
     text("done")
 else:
-    text(cfg["FAKE_DECISION"])
+    text(decision)
 '''
 
 FAKE_HELPER = r'''#!/usr/bin/env python3
@@ -130,6 +159,7 @@ class HarnessContractTest(unittest.TestCase):
 
     def tearDown(self):
         evals.PRODUCTION_ROOT = PRODUCTION_ROOT
+        evals.SMOKE_MANIFEST = SMOKE_MANIFEST
         evals.VOLATILE_ROOTS = self.volatile_roots
         os.environ.clear()
         os.environ.update(self.saved)
@@ -147,6 +177,27 @@ class HarnessContractTest(unittest.TestCase):
         output = self.tmp / f"suite-{self.runs}"
         code = evals.main(["--output", str(output), "--opencode", self.opencode, "--helper", self.helper, *extra])
         return code, json.loads((output / "results.json").read_text())
+
+    def script_smoke(self, scripts):
+        """Select exactly these smoke scenarios, each following its scripted attempt outcomes."""
+        evals.SMOKE_MANIFEST = self.tmp / "smoke.txt"
+        evals.SMOKE_MANIFEST.write_text("\n".join(scripts) + "\n")
+        cases = {case.name: case for _, case in evals.discover("isolated", set(scripts))}
+        self.configure(FAKE_SCRIPT={name: {"scenario": evals.compose_isolated(cases[name])[0], "attempts": outcomes}
+                                    for name, outcomes in scripts.items()})
+        self.log.unlink(missing_ok=True)
+
+    def run_smoke(self, scripts, *extra):
+        self.script_smoke(scripts)
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            code, report = self.run_suite("--suite", "smoke", *extra)
+        self.printed = stdout.getvalue()
+        return code, report
+
+    def calls(self, case, grading):
+        """The attempt numbers of this scenario that reached the reviewer or the grader, in order."""
+        return [call["attempt"] for call in map(json.loads, self.log.read_text().splitlines())
+                if call["case"] == case and call["grading"] == grading]
 
     def test_every_case_is_complete(self):
         cases = evals.discover("all", set())
@@ -245,6 +296,78 @@ class HarnessContractTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.run_suite("--suite", "smoke", *extra)
 
+    def test_two_equal_votes_decide_a_smoke_scenario(self):
+        for votes, outcome in ((["PASS", "PASS"], "PASS"), (["FAIL", "FAIL"], "FAIL"),
+                               (["PASS", "FAIL", "PASS"], "PASS"), (["FAIL", "PASS", "PASS"], "PASS"),
+                               (["PASS", "FAIL", "FAIL"], "FAIL"), (["FAIL", "PASS", "FAIL"], "FAIL")):
+            with self.subTest(votes=votes):
+                # The script continues past the decision, so an extra attempt would show in the calls.
+                code, report = self.run_smoke({"localized-defect": votes + ["PASS", "PASS"]})
+                self.assertEqual(0 if outcome == "PASS" else 1, code)
+                attempts = list(range(1, len(votes) + 1))
+                self.assertEqual(attempts, self.calls("localized-defect", grading=False))
+                self.assertEqual(attempts, self.calls("localized-defect", grading=True))
+                scenario = report["scenarios"]["isolated/localized-defect"]
+                self.assertEqual((outcome, votes), (scenario["outcome"], scenario["votes"]))
+
+    def test_a_passing_vote_needs_the_grade_and_the_contract_of_one_attempt(self):
+        # Attempt 1 satisfies only the grader and attempt 2 only the contract: together they are no pass.
+        code, report = self.run_smoke({"localized-defect": ["GAP", "FAIL"]})
+        self.assertEqual(1, code)
+        self.assertEqual([(True, ["missing section ## Standards"]), (False, [])],
+                         [(result["grade"]["passed"], result["contract"]["gaps"]) for result in report["results"]])
+        self.assertEqual({"outcome": "FAIL", "votes": ["FAIL", "FAIL"]},
+                         {key: report["scenarios"]["isolated/localized-defect"][key] for key in ("outcome", "votes")})
+
+    def assert_incomplete(self, outcomes, status, *extra):
+        """The scenario ends at the last of these outcomes, with the earlier votes and without a retry."""
+        code, report = self.run_smoke({"localized-defect": outcomes + ["PASS", "PASS"]}, *extra)
+        self.assertEqual(1, code)
+        self.assertEqual(list(range(1, len(outcomes) + 1)), self.calls("localized-defect", grading=False))
+        self.assertEqual(outcomes[:-1] + [status], [result["status"] for result in report["results"]])
+        scenario = report["scenarios"]["isolated/localized-defect"]
+        self.assertEqual(("INCOMPLETE", outcomes[:-1]), (scenario["outcome"], scenario["votes"]))
+        self.assertIn(f"attempt {len(outcomes)} ended {status}", scenario["reason"])
+
+    def test_an_incomplete_evaluation_is_no_vote_and_ends_the_scenario(self):
+        for outcome, status in (("SILENT", "NO_DECISION"), ("LIMIT", "PROVIDER_LIMIT"), ("AUTH", "ERROR"),
+                                ("GRADER_LIMIT", "PROVIDER_LIMIT"), ("GRADER_AUTH", "ERROR"),
+                                ("GRADER_GARBLED", "ERROR")):
+            with self.subTest(outcome=outcome):
+                self.assert_incomplete(["PASS", outcome], status)
+        self.assert_incomplete(["HANG"], "TIMEOUT", "--timeout", "2")
+
+    def test_an_incomplete_evaluation_ends_the_scenario_wherever_it_comes(self):
+        for earlier in ([], ["PASS"], ["FAIL"], ["PASS", "FAIL"], ["FAIL", "PASS"]):
+            with self.subTest(earlier=earlier):
+                self.assert_incomplete(earlier + ["LIMIT"], "PROVIDER_LIMIT")
+
+    def test_a_stop_between_attempts_leaves_the_scenario_incomplete(self):
+        attempt = evals.Runner.attempt
+
+        def attempt_then_stop(runner, *args):
+            result = attempt(runner, *args)
+            runner.stop()
+            return result
+
+        with mock.patch.object(evals.Runner, "attempt", attempt_then_stop):
+            code, report = self.run_smoke({"localized-defect": ["PASS", "PASS"]})
+        self.assertEqual(1, code)
+        self.assertEqual([1], self.calls("localized-defect", grading=False))
+        scenario = report["scenarios"]["isolated/localized-defect"]
+        self.assertEqual(("INCOMPLETE", ["PASS"]), (scenario["outcome"], scenario["votes"]))
+        self.assertIn("run stopped before this attempt", scenario["reason"])
+
+    def test_a_stopped_smoke_run_keeps_only_the_outcomes_already_decided(self):
+        names = ["failed-architectural-remediation", "localized-defect", "resolved-finding"]
+        self.script_smoke(dict(zip(names, (["PASS", "PASS"], ["PASS", "HANG"], ["PASS", "PASS"]))))
+        output = self.tmp / "stopped"
+        self.assertEqual(1, self.stop_while_hanging("--output", str(output), "--suite", "smoke", "--workers", "1"))
+        report = json.loads((output / "results.json").read_text())
+        self.assertEqual(dict(zip(names, ("PASS", "INCOMPLETE", "INCOMPLETE"))),
+                         {name: report["scenarios"][f"isolated/{name}"]["outcome"] for name in names})
+        self.assertEqual([[1, 2], [1, 2], []], [self.calls(name, grading=False) for name in names])
+
     def test_results_are_refused_in_temporary_directories(self):
         evals.VOLATILE_ROOTS = self.volatile_roots
         for output in ("/tmp/review-evals", "/var/tmp/review-evals", str(self.tmp / "out"), "/dev/shm",
@@ -326,26 +449,31 @@ class HarnessContractTest(unittest.TestCase):
         self.assertEqual(earlier, (self.tmp / "out/results.json").read_text())
         self.assertFalse(self.log.exists(), "no model may be called for a refused output")
 
-    def test_a_stopped_run_removes_the_login_copies_and_keeps_its_results(self):
-        self.host_login(5)
-        self.configure(FAKE_MODE="hang")
-        output = self.tmp / "stopped"
+    def stop_while_hanging(self, *args):
+        """Send SIGTERM once the fake reviewer hangs, and return the exit code."""
         # A real process, because only a real SIGTERM shows what survives it.
-        program = ("import importlib.util, sys\n"
+        program = ("import importlib.util, pathlib, sys\n"
                    f"spec = importlib.util.spec_from_file_location('e', {str(HERE / 'review_skill_eval.py')!r})\n"
                    "evals = importlib.util.module_from_spec(spec); spec.loader.exec_module(evals)\n"
                    "evals.VOLATILE_ROOTS = ()\n"
+                   f"evals.SMOKE_MANIFEST = pathlib.Path({str(evals.SMOKE_MANIFEST)!r})\n"
                    "sys.exit(evals.main(sys.argv[1:]))\n")
         process = subprocess.Popen(
-            [sys.executable, "-c", program, "--output", str(output), "--case", "localized-defect",
-             "--repeat", "2", "--workers", "1", "--model", "claude-agent/haiku", "--import-host-credentials",
-             "--opencode", self.opencode, "--helper", self.helper],
+            [sys.executable, "-c", program, *args, "--opencode", self.opencode, "--helper", self.helper],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=str(self.tmp)))
         deadline = time.monotonic() + 30
         while not (self.tmp / "pid").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         process.terminate()
-        self.assertEqual(1, process.wait(timeout=30))
+        return process.wait(timeout=30)
+
+    def test_a_stopped_run_removes_the_login_copies_and_keeps_its_results(self):
+        self.host_login(5)
+        self.configure(FAKE_MODE="hang")
+        output = self.tmp / "stopped"
+        self.assertEqual(1, self.stop_while_hanging(
+            "--output", str(output), "--case", "localized-defect", "--repeat", "2", "--workers", "1",
+            "--model", "claude-agent/haiku", "--import-host-credentials"))
         calls = [call for call in map(json.loads, self.log.read_text().splitlines()) if "run" in call["args"]]
         self.assertEqual(1, len(calls), "no further model call may start after the stop")
         self.assertFalse(Path(calls[0]["home"]).exists(), "the login copy must not survive the run")

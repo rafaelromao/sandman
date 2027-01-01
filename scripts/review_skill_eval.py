@@ -41,6 +41,9 @@ PASSTHROUGH_ENV = (
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
 )
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
+# Two equal votes decide a smoke scenario, so a third attempt only ever breaks a tie.
+VOTES = ("PASS", "FAIL")
+VOTES_TO_DECIDE = 2
 # Results cost provider quota, so they never go where a reboot or a cleanup can empty them.
 VOLATILE_ROOTS = tuple(sorted({Path(name).resolve() for name in
                                ("/tmp", "/var/tmp", "/dev/shm", "/run/user", tempfile.gettempdir())}))
@@ -516,6 +519,25 @@ class Runner:
         print(f"{result['status']} {kind}/{case.name} attempt {attempt}: {result['reason'][:300]}", flush=True)
         return result
 
+    def scenario(self, kind, case):
+        """Attempt one smoke scenario, one attempt at a time, until its outcome is decided."""
+        results = []
+        while smoke_outcome(results) is None:
+            results.append(self.attempt(kind, case, len(results) + 1))
+        return results
+
+
+def smoke_outcome(results):
+    """What the attempts of one smoke scenario decide, or None while they need another attempt.
+
+    Only a complete evaluation votes. An attempt that ended without a graded decision is neither a
+    vote nor retried: its scenario is INCOMPLETE, which fails the suite.
+    """
+    statuses = [result["status"] for result in results]
+    if any(status not in VOTES for status in statuses):
+        return "INCOMPLETE"
+    return next((vote for vote in VOTES if statuses.count(vote) == VOTES_TO_DECIDE), None)
+
 
 def skill_loaded(events):
     """Whether the reviewer completed a skill tool call for sandman-code-review."""
@@ -558,6 +580,21 @@ def summarize(results):
         entry["passed"] += result["status"] == "PASS"
         entry["statuses"][result["status"]] = entry["statuses"].get(result["status"], 0) + 1
     return cases
+
+
+def smoke_scenarios(results):
+    """The outcome, the votes in order and the reason of every smoke scenario."""
+    attempts = {}
+    for result in results:
+        attempts.setdefault(f"{result['layer']}/{result['case']}", []).append(result)
+    scenarios = {}
+    for name, group in attempts.items():
+        outcome, last = smoke_outcome(group), group[-1]
+        votes = [result["status"] for result in group if result["status"] in VOTES]
+        reason = (f"attempt {last['attempt']} ended {last['status']}: {last['reason']}" if outcome == "INCOMPLETE"
+                  else f"{votes.count(outcome)} of {len(votes)} votes")
+        scenarios[name] = {"outcome": outcome, "votes": votes, "reason": reason}
+    return scenarios
 
 
 def main(argv=None):
@@ -611,7 +648,11 @@ def main(argv=None):
                     for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
             runner.prepare()
-            results = list(executor.map(lambda job: runner.attempt(*job), jobs))
+            if args.suite == "smoke":
+                results = [result for attempts in executor.map(lambda entry: runner.scenario(*entry), cases)
+                           for result in attempts]
+            else:
+                results = list(executor.map(lambda job: runner.attempt(*job), jobs))
         finally:
             for name, handler in previous.items():
                 signal.signal(name, handler)
@@ -620,9 +661,13 @@ def main(argv=None):
         "template": args.template, "layer": args.layer, "repeat": args.repeat,
         "summary": summarize(results), "results": results,
     }
+    if args.suite == "smoke":
+        report["scenarios"] = smoke_scenarios(results)
     (runner.output / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     passed = sum(result["status"] == "PASS" for result in results)
     print(f"{passed}/{len(results)} code-review evaluation attempts passed")
+    if args.suite == "smoke":
+        return 0 if all(scenario["outcome"] == "PASS" for scenario in report["scenarios"].values()) else 1
     return 0 if passed == len(results) else 1
 
 
