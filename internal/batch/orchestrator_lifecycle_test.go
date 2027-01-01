@@ -1479,3 +1479,25 @@ func TestLifecycle_ClosedWorkItemAlreadyResolvedNeedsItsCodeOnTheBase(t *testing
 		}
 	}
 }
+
+// The gathered code-on-base fact reaches the full decision, not only the probe.
+func TestDecideLifecycleForAttempt_CodeOnBaseAcceptsMergedElsewhere(t *testing.T) {
+	for _, tc := range []struct {
+		codeOnBase bool
+		want       lifecycleAction
+	}{{codeOnBase: true, want: lifecycleSuccess}, {codeOnBase: false, want: lifecycleFailure}} {
+		verdict := decideLifecycleForAttempt(lifecycleAttemptSnapshot{
+			stage: attemptObserved, branch: gateTestBranch, attemptStatus: "success", issueNumber: 42,
+			pr: &github.PR{
+				Number: 42, State: "merged", Merged: true, Body: "Closes #42",
+				HeadRefOid: "head-1", HeadRefName: gateTestBranch, BaseRefName: "release",
+			},
+			headSHA: "head-1", worktreeHeadSHA: "head-1", baseBranch: "main",
+			mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: true},
+			codeOnBase: tc.codeOnBase,
+		})
+		if verdict.Action != tc.want {
+			t.Errorf("codeOnBase = %t: action = %v, want %v", tc.codeOnBase, verdict.Action, tc.want)
+		}
+	}
+}

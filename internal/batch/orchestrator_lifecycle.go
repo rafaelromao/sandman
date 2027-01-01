@@ -1166,6 +1166,8 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 		reviewDiagnostics     map[string]any
 		reviewResolution      expiredReviewResolution
 	)
+	var codeOnBase bool
+	var codeEvidenceError string
 	// finish freezes what this pass has read so far into the snapshot.
 	finish := func(stage lifecycleAttemptStage) lifecycleAttemptSnapshot {
 		return lifecycleAttemptSnapshot{
@@ -1195,6 +1197,8 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 			reviewDiagnostics:        reviewDiagnostics,
 			reviewResolution:         reviewResolution,
 			ciFailureInconclusive:    ciFailureInconclusive,
+			codeOnBase:               codeOnBase,
+			codeEvidenceError:        codeEvidenceError,
 		}
 	}
 	shortageHistoryUnavailable := func(err error) lifecycleAttemptSnapshot {
@@ -1447,10 +1451,11 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 	// Merged PRs resolve before retained evidence is consulted, so stale or
 	// malformed review records cannot override verified completion. The
 	// probe runs without the confirmed-request check: verified outcomes
-	// never need it, and merged verification must not perform extra
-	// repository lookups. The probe is the pure decision itself; gathering
-	// stops when it verifies completion.
-	codeOnBase, codeEvidenceError := mergedPRCodeOnBase(ctx, s.deps.github.implementedPRs, pr, s.baseBranch, s.issueNumber)
+	// never need it. Merged verification performs one repository lookup:
+	// a merged closing pull request that targets another branch asks
+	// whether its code is on the Base before the probe. The probe is the
+	// pure decision itself; gathering stops when it verifies completion.
+	codeOnBase, codeEvidenceError = mergedPRCodeOnBase(ctx, s.deps.github.implementedPRs, pr, s.baseBranch, s.issueNumber)
 	probe := decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                pr,
 		headSHA:           headSHA,
@@ -1771,6 +1776,11 @@ type lifecycleAttemptSnapshot struct {
 	reviewResolution      expiredReviewResolution
 	ciFailureInconclusive bool
 	now                   time.Time
+
+	// Whether the implemented code was verified on the Base, and the error
+	// that verification returned.
+	codeOnBase        bool
+	codeEvidenceError string
 }
 
 // decideLifecycleForAttempt selects the lifecycle verdict for one gathered
@@ -1809,6 +1819,8 @@ func decideLifecycleForAttempt(snapshot lifecycleAttemptSnapshot) lifecycleVerdi
 		outcomes:           snapshot.outcomes,
 
 		ciFailureInconclusive: snapshot.ciFailureInconclusive,
+		codeOnBase:            snapshot.codeOnBase,
+		codeEvidenceError:     snapshot.codeEvidenceError,
 	})
 	deferredDeadlineGate := gate("")
 	deferredDeadlineEvidence := map[string]any(nil)
