@@ -187,7 +187,7 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 				break
 			}
 			if result.err != nil && failed == nil {
-				failed = fmt.Errorf("check PR #%d on %q: %w", pr.Number, baseBranch, result.err)
+				failed = fmt.Errorf("check PR #%d on %q: %w", pr.Number, baseBranch, withStderr(result.err))
 			}
 		}
 		if failed != nil {

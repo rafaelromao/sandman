@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -270,4 +271,29 @@ func TestImplementedAdvancedBase(t *testing.T) {
 			check(true)
 		})
 	}
+}
+
+func TestImplementedErrorsCarryGitsExplanation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	fails := func(graphql string, wants ...string) {
+		t.Helper()
+		_, _, err := implementedLookup(t, "main", []int{17}, graphql)
+		for _, want := range wants {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("lookup error = %v; want it to contain %q", err, want)
+			}
+		}
+	}
+	// No origin to fetch the missing merge commit from.
+	fails(historyResponse(h.tip, h.implementationHead, beforeOID), "does not appear to be a git repository")
+
+	// As in a blobless partial clone: the trees are here, a file's content is not.
+	gitRun(t, "checkout", "-qb", "delivery", h.initial)
+	tip := gitCommit(t, "implementation.txt", "incompatible content")
+	blob := gitRun(t, "rev-parse", "HEAD:implementation.txt")
+	if err := os.Remove(filepath.Join(".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	fails(historyResponse(tip, h.implementationHead, h.implementation), "Git 2.40", "partial clone", blob)
 }

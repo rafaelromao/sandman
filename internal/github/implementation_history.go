@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,16 @@ import (
 func validGitOID(oid string) bool {
 	_, err := hex.DecodeString(oid)
 	return len(oid) == 40 && err == nil && oid != strings.Repeat("0", 40)
+}
+
+// An ExitError's text is only the status. Output keeps Git's stderr, which
+// says what the user has to fix.
+func withStderr(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+	}
+	return err
 }
 
 // Ignore local replace refs when judging the remote history.
@@ -44,7 +55,7 @@ func ensureCommits(ctx context.Context, oids ...string) error {
 		return nil
 	}
 	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin"}
-	if err := historyGit(ctx, append(args, missing...)...).Run(); err != nil {
+	if _, err := historyGit(ctx, append(args, missing...)...).Output(); err != nil {
 		return fmt.Errorf("fetch implementation history from origin: %w", err)
 	}
 	return nil
@@ -66,7 +77,7 @@ func (pr implementingPRNode) included(ctx context.Context, tip string) (bool, er
 	if err := ensureCommits(ctx, tip, merged); err != nil {
 		return false, err
 	}
-	err := historyGit(ctx, "merge-base", "--is-ancestor", merged, tip).Run()
+	_, err := historyGit(ctx, "merge-base", "--is-ancestor", merged, tip).Output()
 	if err == nil {
 		return true, nil
 	}
@@ -120,7 +131,7 @@ func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (
 		return false, nil // A merge conflict is not proof of inclusion.
 	}
 	if err != nil {
-		return false, fmt.Errorf("replay implementation: %w", err)
+		return false, fmt.Errorf("replay implementation (needs Git 2.40 or newer, and the changed files' contents in a partial clone): %w", err)
 	}
 	return strings.TrimSpace(string(out)) == trees[2], nil
 }

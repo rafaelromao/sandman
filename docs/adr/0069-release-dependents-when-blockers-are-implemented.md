@@ -141,9 +141,14 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > the Base tree unchanged. This recognizes cherry-picks, split changes and
 > larger squashes. Conflicts and partial matches do not qualify.
 >
+> The change replayed is the pull request head's, from its merge base with the
+> merge result's first parent: GitHub's `baseRefOid` can stay behind when the
+> base moves before the merge.
+>
 > The pre-launch check reads the dependent's remote Base again. Unavailable
-> evidence fails the lookup. Closed issues, in-batch `success`, ready
-> continuations and the strict target check for a Run's own pull request
+> evidence fails the lookup, unless another pull request for the same work item
+> proves inclusion. Closed issues, in-batch `success`, ready continuations and
+> the strict target check for a Run's own pull request
 > (`merged-pr-base-mismatch`) keep their existing rules.
 
 ## Consequences
