@@ -1,0 +1,122 @@
+package github
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+type gitHistory struct {
+	initial, implementation, tip string
+}
+
+func TestImplementedRechecksRemoteTip(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "revert", "--no-edit", h.implementation)
+	reverted := gitRun(t, "rev-parse", "HEAD")
+	runner := &fakeRunner{responses: []fakeResponse{
+		{output: implementedRepoResponse},
+		{output: historyResponse(reverted, h.initial, h.implementation)},
+		{output: historyResponse(h.initial, h.initial, h.implementation)},
+	}}
+	client := NewCLIClient(WithRunner(runner))
+	for _, want := range []bool{true, false} {
+		got, err := client.FindImplementingPRs(context.Background(), "feature/x", []int{17})
+		if err != nil || (got[17].Number == 40) != want {
+			t.Fatalf("lookup after revert, then branch recreation: got %v, %v; want included=%t", got, err, want)
+		}
+	}
+}
+
+// The tip includes the implementation and an unrelated change.
+func newGitHistory(t *testing.T) gitHistory {
+	t.Helper()
+	gitRun(t, "init")
+	gitRun(t, "symbolic-ref", "HEAD", "refs/heads/main")
+	gitRun(t, "config", "user.name", "Sandman Test")
+	gitRun(t, "config", "user.email", "sandman-test@example.invalid")
+	gitRun(t, "config", "commit.gpgSign", "false")
+	initial := gitCommit(t, "base.txt", "initial content")
+	implementation := gitCommit(t, "implementation.txt", "implementation content")
+	tip := gitCommit(t, "unrelated.txt", "unrelated content")
+	return gitHistory{initial: initial, implementation: implementation, tip: tip}
+}
+
+// gitCommit writes name with content and commits it on the current branch,
+// returning the new commit SHA.
+func gitCommit(t *testing.T, name, content string) string {
+	t.Helper()
+	if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+	gitRun(t, "add", "--", name)
+	gitRun(t, "commit", "--quiet", "--message", "add "+name)
+	return gitRun(t, "rev-parse", "HEAD")
+}
+
+func gitRun(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func historyResponse(tip, before, merged string) string {
+	return lookupResponse(tip, nativeLinks(17, closingNode(40, "feature/x", before, merged)))
+}
+
+func TestImplementedPromotedMerge(t *testing.T) {
+	t.Chdir(t.TempDir())
+	history := newGitHistory(t)
+	if history.implementation == "" || history.tip == history.implementation {
+		t.Fatal("fixture needs distinct implementation and tip commits")
+	}
+	graphql := historyResponse(history.tip, history.initial, history.implementation)
+	got, _, err := implementedLookup(t, "main", []int{17}, graphql)
+	if err != nil {
+		t.Fatalf("FindImplementingPRs() error = %v", err)
+	}
+	if pr := got[17]; pr.Number != 40 || pr.BaseRefName != "feature/x" {
+		t.Fatalf("FindImplementingPRs() = %+v, want issue 17 implemented by promoted PR 40 from feature/x", got)
+	}
+}
+
+func TestImplementedRemoteObjectsWithoutCheckout(t *testing.T) {
+	origin := t.TempDir()
+	t.Chdir(origin)
+	h := newGitHistory(t)
+	t.Chdir(t.TempDir())
+	gitRun(t, "init")
+	gitRun(t, "remote", "add", "origin", origin)
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.tip, h.initial, h.implementation))
+	if err != nil || got[17].Number != 40 {
+		t.Fatalf("lookup before first local fetch: %v, %v", got, err)
+	}
+	if refs := gitRun(t, "for-each-ref"); refs != "" {
+		t.Fatalf("lookup created refs: %s", refs)
+	}
+	if _, err := os.Stat(".git/FETCH_HEAD"); !os.IsNotExist(err) {
+		t.Fatalf("lookup wrote FETCH_HEAD: %v", err)
+	}
+}
+
+func TestImplementedMissingEvidenceFailsLookup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gitRun(t, "init")
+	for _, response := range []string{
+		historyResponse("", beforeOID, tipOID),
+		historyResponse(tipOID, beforeOID, ""),
+		historyResponse(tipOID, beforeOID, "--help"),
+		historyResponse(tipOID, beforeOID, beforeOID), // No objects and no remote.
+	} {
+		got, _, err := implementedLookup(t, "main", []int{17}, response)
+		if err == nil || got != nil || !strings.Contains(err.Error(), "PR #40") {
+			t.Errorf("incomplete evidence: got %v, %v; want a lookup error naming PR #40", got, err)
+		}
+	}
+}

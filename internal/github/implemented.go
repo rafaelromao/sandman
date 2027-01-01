@@ -1,14 +1,16 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// ImplementingPR identifies the merged pull request that implements a work
-// item into a Base branch.
+// ImplementingPR identifies a qualifying pull request. BaseRefName is its
+// original target, which can differ from the branch that now includes it.
 type ImplementingPR struct {
 	Number      int
 	BaseRefName string
@@ -29,7 +31,7 @@ var _ ImplementedPRFinder = (*CLIClient)(nil)
 const implementedLookupGroupSize = 20
 
 // FindImplementingPRs returns, for each work item, the merged pull request
-// into baseBranch that implements it. It sends one GraphQL request per group of
+// whose change reached baseBranch. It sends one GraphQL request per group of
 // at most implementedLookupGroupSize items.
 func (c *CLIClient) FindImplementingPRs(ctx context.Context, baseBranch string, issues []int) (map[int]ImplementingPR, error) {
 	result := make(map[int]ImplementingPR)
@@ -71,9 +73,14 @@ func positiveUniqueIssueNumbers(issues []int) []int {
 }
 
 func implementingPRQuery(issues []int) string {
-	const prFields = "number merged baseRefName repository{nameWithOwner}"
+	// mergeCommit and baseRefOid let the caller verify that a merged pull
+	// request really landed in the requested base, instead of trusting the
+	// branch name GitHub reports for it.
+	const prFields = "number merged baseRefName baseRefOid mergeCommit{oid} repository{nameWithOwner}"
 	var b strings.Builder
-	b.WriteString("query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){")
+	b.WriteString("query($owner:String!,$repo:String!,$ref:String!){repository(owner:$owner,name:$repo){")
+	// Pin every comparison in the group to the same remote tip.
+	b.WriteString("ref(qualifiedName:$ref){target{oid}}")
 	for _, number := range issues {
 		// issueOrPullRequest keeps a blocker that names a pull request from
 		// failing the whole request: only an Issue has anything to report.
@@ -92,10 +99,22 @@ type implementingPRNode struct {
 	Number      int    `json:"number"`
 	Merged      bool   `json:"merged"`
 	BaseRefName string `json:"baseRefName"`
-	Body        string `json:"body"`
-	Repository  struct {
+	BaseRefOID  string `json:"baseRefOid"`
+	MergeCommit struct {
+		OID string `json:"oid"`
+	} `json:"mergeCommit"`
+	Body       string `json:"body"`
+	Repository struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
+}
+
+// implementingPRRef is the base branch reference the lookup resolves through
+// $ref: its target oid fixes the tip the merge commits are compared against.
+type implementingPRRef struct {
+	Target struct {
+		OID string `json:"oid"`
+	} `json:"target"`
 }
 
 type implementingPRIssue struct {
@@ -113,13 +132,14 @@ type implementingPRIssue struct {
 func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, baseBranch string, issues []int) (map[int]ImplementingPR, error) {
 	// owner and repo are Strings: -f sends them as is, where -F would turn a
 	// repository named like a number or a boolean into a non-String.
-	out, err := c.readCommand(ctx, "gh api graphql", "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo, "-f", "query="+implementingPRQuery(issues))
+	out, err := c.readCommand(ctx, "gh api graphql", "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo,
+		"-f", "ref=refs/heads/"+baseBranch, "-f", "query="+implementingPRQuery(issues))
 	if err != nil {
 		return nil, fmt.Errorf("gh api graphql: %w", err)
 	}
 	var payload struct {
 		Data struct {
-			Repository map[string]*implementingPRIssue `json:"repository"`
+			Repository map[string]json.RawMessage `json:"repository"`
 		} `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
@@ -133,39 +153,43 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 	if len(payload.Errors) > 0 {
 		return nil, fmt.Errorf("graphql implementing PRs: %s", payload.Errors[0].Message)
 	}
-	found := make(map[int]ImplementingPR, len(issues))
-	for _, number := range issues {
-		node := payload.Data.Repository[fmt.Sprintf("i%d", number)]
-		if node == nil {
-			continue
+	var ref implementingPRRef
+	if raw := payload.Data.Repository["ref"]; raw != nil {
+		if err := json.Unmarshal(raw, &ref); err != nil {
+			return nil, fmt.Errorf("parse base branch %q: %w", baseBranch, err)
 		}
-		if pr, ok := implementingPR(number, owner+"/"+repo, baseBranch, node); ok {
-			found[number] = pr
+	}
+	ctx, cancel := c.boundContext(ctx)
+	defer cancel()
+	found := make(map[int]ImplementingPR, len(issues))
+	checked := make(map[int]bool)
+	for _, number := range issues {
+		var node implementingPRIssue
+		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
+			return nil, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
+		}
+		for _, pr := range node.candidates(number, owner+"/"+repo) {
+			included, known := checked[pr.Number]
+			if !known {
+				included, err = pr.included(ctx, ref.Target.OID)
+				if err != nil {
+					return nil, fmt.Errorf("check PR #%d on %q: %w", pr.Number, baseBranch, err)
+				}
+				checked[pr.Number] = included
+			}
+			if included {
+				found[number] = ImplementingPR{Number: pr.Number, BaseRefName: pr.BaseRefName}
+				break
+			}
 		}
 	}
 	return found, nil
 }
 
-// implementingPR picks the lowest-numbered pull request that implements the
-// issue into baseBranch. A pull request counts only when it is merged into
-// baseBranch of this repository, and either holds a native closing link to the
-// issue or carries a closing reference to it in its body; a plain mention
-// never counts.
-func implementingPR(issue int, repository, baseBranch string, node *implementingPRIssue) (ImplementingPR, bool) {
-	var best ImplementingPR
-	consider := func(pr implementingPRNode) {
-		// A pull request from a fork or another repository targets a branch
-		// of that repository, whatever its name.
-		if !pr.Merged || pr.BaseRefName != baseBranch || !strings.EqualFold(pr.Repository.NameWithOwner, repository) {
-			return
-		}
-		if best.Number == 0 || pr.Number < best.Number {
-			best = ImplementingPR{Number: pr.Number, BaseRefName: pr.BaseRefName}
-		}
-	}
-	for _, pr := range node.ClosedBy.Nodes {
-		consider(pr)
-	}
+// Search in number order so the lowest qualifying PR wins regardless of
+// whether GitHub supplied a native link, a closing body reference, or both.
+func (node *implementingPRIssue) candidates(issue int, repository string) []implementingPRNode {
+	prs := node.ClosedBy.Nodes
 	for _, entry := range node.Timeline.Nodes {
 		// A pull request in another repository numbers its issues in that
 		// repository, so its closing keywords say nothing about this issue.
@@ -175,7 +199,11 @@ func implementingPR(issue int, repository, baseBranch string, node *implementing
 		if !(&PR{Body: entry.Source.Body}).ClosesIssue(issue) {
 			continue
 		}
-		consider(*entry.Source)
+		prs = append(prs, *entry.Source)
 	}
-	return best, best.Number > 0
+	prs = slices.DeleteFunc(prs, func(pr implementingPRNode) bool {
+		return pr.Number <= 0 || !pr.Merged || !strings.EqualFold(pr.Repository.NameWithOwner, repository)
+	})
+	slices.SortFunc(prs, func(a, b implementingPRNode) int { return cmp.Compare(a.Number, b.Number) })
+	return prs
 }

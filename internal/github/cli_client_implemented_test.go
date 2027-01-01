@@ -13,10 +13,27 @@ import (
 
 const implementedRepoResponse = `{"name":"sandman","owner":{"login":"owner"}}`
 
+// Most lookup fixtures put the remote tip exactly at the PR's merge result.
+// Tests of eligibility can then exercise the GitHub response without a clone.
+const tipOID = "1111111111111111111111111111111111111111"
+const beforeOID = "2222222222222222222222222222222222222222"
+
+func lookupResponse(tip, issues string) string {
+	return fmt.Sprintf(`{"data":{"repository":{"ref":{"target":{"oid":%q}},%s}}}`, tip, issues)
+}
+
+func closingNode(number int, base, before, merge string) string {
+	return fmt.Sprintf(`{"number":%d,"merged":true,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"baseRefOid":%q,"mergeCommit":{"oid":%q}}`, number, base, before, merge)
+}
+
+func nativeLinks(issue int, nodes ...string) string {
+	return fmt.Sprintf(`"i%d":{"closedByPullRequestsReferences":{"nodes":[%s]},"timelineItems":{"nodes":[]}}`, issue, strings.Join(nodes, ","))
+}
+
 func TestCLIClient_FindImplementingPRs_MergedNativeClosingLinkIntoBase(t *testing.T) {
 	runner := &fakeRunner{responses: []fakeResponse{
 		{output: implementedRepoResponse},
-		{output: `{"data":{"repository":{"i17":{"closedByPullRequestsReferences":{"nodes":[{"number":40,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"owner/sandman"}}]},"timelineItems":{"nodes":[]}}}}}`},
+		{output: lookupResponse(tipOID, nativeLinks(17, closingNode(40, "main", beforeOID, tipOID)))},
 	}}
 	client := &CLIClient{runner: runner}
 
@@ -37,6 +54,7 @@ func TestCLIClient_FindImplementingPRs_MergedNativeClosingLinkIntoBase(t *testin
 	for _, want := range []string{
 		"closedByPullRequestsReferences(first:50,includeClosedPrs:true)",
 		"itemTypes:[CROSS_REFERENCED_EVENT]",
+		"mergeCommit{oid}", "baseRefOid", "target{oid}",
 	} {
 		if !strings.Contains(query, want) {
 			t.Fatalf("query %q does not contain %q", query, want)
@@ -56,7 +74,9 @@ func implementedLookup(t *testing.T, base string, issues []int, graphql string) 
 	return got, runner, err
 }
 
-func TestCLIClient_FindImplementingPRs_OnlyMergedPRsIntoTheBaseBranchCount(t *testing.T) {
+func TestCLIClient_FindImplementingPRs_OnlyMergedPRsPresentOnTheBaseCount(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
 	tests := []struct {
 		name  string
 		base  string
@@ -76,27 +96,31 @@ func TestCLIClient_FindImplementingPRs_OnlyMergedPRsIntoTheBaseBranchCount(t *te
 			want:  map[int]ImplementingPR{},
 		},
 		{
-			name:  "merged into another base does not implement into main",
+			name:  "other base has changes missing from main",
 			base:  "main",
-			nodes: `{"number":42,"merged":true,"baseRefName":"feature/x","repository":{"nameWithOwner":"owner/sandman"}}`,
+			nodes: closingNode(42, "feature/x", h.initial, h.tip),
 			want:  map[int]ImplementingPR{},
 		},
 		{
 			name:  "merged into a non-default base implements into that base",
 			base:  "feature/x",
-			nodes: `{"number":42,"merged":true,"baseRefName":"feature/x","repository":{"nameWithOwner":"owner/sandman"}}`,
+			nodes: closingNode(42, "feature/x", h.initial, h.implementation),
 			want:  map[int]ImplementingPR{17: {Number: 42, BaseRefName: "feature/x"}},
 		},
 		{
-			name:  "lowest qualifying pull request number wins",
-			base:  "main",
-			nodes: `{"number":60,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"owner/sandman"}},{"number":45,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"owner/sandman"}},{"number":30,"merged":true,"baseRefName":"other","repository":{"nameWithOwner":"owner/sandman"}}`,
-			want:  map[int]ImplementingPR{17: {Number: 45, BaseRefName: "main"}},
+			name: "lowest qualifying pull request number wins",
+			base: "main",
+			nodes: strings.Join([]string{
+				closingNode(60, "main", h.initial, h.implementation),
+				closingNode(45, "main", h.initial, h.implementation),
+				closingNode(30, "other", h.initial, h.tip),
+			}, ","),
+			want: map[int]ImplementingPR{17: {Number: 45, BaseRefName: "main"}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			graphql := `{"data":{"repository":{"i17":{"closedByPullRequestsReferences":{"nodes":[` + tt.nodes + `]},"timelineItems":{"nodes":[]}}}}}`
+			graphql := lookupResponse(h.implementation, nativeLinks(17, tt.nodes))
 			got, _, err := implementedLookup(t, tt.base, []int{17}, graphql)
 			if err != nil {
 				t.Fatalf("FindImplementingPRs() error = %v", err)
@@ -109,6 +133,8 @@ func TestCLIClient_FindImplementingPRs_OnlyMergedPRsIntoTheBaseBranchCount(t *te
 }
 
 func TestCLIClient_FindImplementingPRs_CrossReferencingPRCountsOnlyWithBodyClosingReference(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
 	tests := []struct {
 		name       string
 		crossRepo  bool
@@ -125,7 +151,7 @@ func TestCLIClient_FindImplementingPRs_CrossReferencingPRCountsOnlyWithBodyClosi
 		{name: "closing keyword for another issue never counts", merged: true, base: "main", body: "Closes #18"},
 		{name: "closing keyword for a longer number never counts", merged: true, base: "main", body: "Closes #170"},
 		{name: "unmerged pull request never counts", merged: false, base: "main", body: "Closes #17"},
-		{name: "other base never counts", merged: true, base: "feature/x", body: "Closes #17"},
+		{name: "other base with missing changes", merged: true, base: "feature/x", body: "Closes #17"},
 		{name: "pull request from another repository never counts", crossRepo: true, merged: true, base: "main", body: "Closes #17"},
 	}
 	for _, tt := range tests {
@@ -134,8 +160,12 @@ func TestCLIClient_FindImplementingPRs_CrossReferencingPRCountsOnlyWithBodyClosi
 			if err != nil {
 				t.Fatal(err)
 			}
-			graphql := fmt.Sprintf(`{"data":{"repository":{"i17":{"closedByPullRequestsReferences":{"nodes":[]},"timelineItems":{"nodes":[{"isCrossRepository":%t,"source":{"number":50,"merged":%t,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"body":%s}}]}}}}}`,
-				tt.crossRepo, tt.merged, tt.base, body)
+			merge := h.implementation
+			if tt.base == "feature/x" {
+				merge = h.tip
+			}
+			graphql := lookupResponse(h.implementation, fmt.Sprintf(`"i17":{"closedByPullRequestsReferences":{"nodes":[]},"timelineItems":{"nodes":[{"isCrossRepository":%t,"source":{"number":50,"merged":%t,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"body":%s,"baseRefOid":%q,"mergeCommit":{"oid":%q}}}]}}`,
+				tt.crossRepo, tt.merged, tt.base, body, h.initial, merge))
 			got, _, err := implementedLookup(t, "main", []int{17}, graphql)
 			if err != nil {
 				t.Fatalf("FindImplementingPRs() error = %v", err)
@@ -170,14 +200,14 @@ func TestCLIClient_FindImplementingPRs_SendsOneRequestPerBoundedGroup(t *testing
 	}
 	issues = append(issues, 3, 0, -4) // duplicates and non-positive numbers are dropped
 	answer := func(number int) string {
-		return fmt.Sprintf(`"i%d":{"closedByPullRequestsReferences":{"nodes":[{"number":%d,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"owner/sandman"}}]},"timelineItems":{"nodes":[]}}`, number, 1000+number)
+		return nativeLinks(number, closingNode(1000+number, "main", beforeOID, tipOID))
 	}
 	group := func(from, to int) string {
 		parts := make([]string, 0, to-from+1)
 		for n := from; n <= to; n++ {
 			parts = append(parts, answer(n))
 		}
-		return `{"data":{"repository":{` + strings.Join(parts, ",") + `}}}`
+		return lookupResponse(tipOID, strings.Join(parts, ","))
 	}
 	runner := &fakeRunner{responses: []fakeResponse{
 		{output: implementedRepoResponse},
@@ -290,7 +320,7 @@ func TestCLIClient_FindImplementingPRs_NativeClosingLinkFromAnotherRepositoryNev
 }
 
 func TestCLIClient_FindImplementingPRs_RepositoryNameComparisonIgnoresCase(t *testing.T) {
-	graphql := `{"data":{"repository":{"i17":{"closedByPullRequestsReferences":{"nodes":[{"number":40,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"Owner/Sandman"}}]},"timelineItems":{"nodes":[]}}}}}`
+	graphql := lookupResponse(tipOID, nativeLinks(17, strings.Replace(closingNode(40, "main", beforeOID, tipOID), "owner/sandman", "Owner/Sandman", 1)))
 	got, _, err := implementedLookup(t, "main", []int{17}, graphql)
 	if err != nil {
 		t.Fatalf("FindImplementingPRs() error = %v", err)
@@ -304,7 +334,7 @@ func TestCLIClient_FindImplementingPRs_ABlockerThatIsAPullRequestHasNoImplementa
 	// "## Blocked by #N" may name a pull request. GraphQL answers an
 	// issueOrPullRequest lookup of one with an empty object for the Issue
 	// fragment, where issue(number:) would fail the whole request.
-	graphql := `{"data":{"repository":{"i17":{},"i18":{"closedByPullRequestsReferences":{"nodes":[{"number":40,"merged":true,"baseRefName":"main","repository":{"nameWithOwner":"owner/sandman"}}]},"timelineItems":{"nodes":[]}}}}}`
+	graphql := lookupResponse(tipOID, `"i17":{},`+nativeLinks(18, closingNode(40, "main", beforeOID, tipOID)))
 	got, runner, err := implementedLookup(t, "main", []int{17, 18}, graphql)
 	if err != nil {
 		t.Fatalf("FindImplementingPRs() error = %v", err)
