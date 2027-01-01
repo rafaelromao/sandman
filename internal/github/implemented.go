@@ -164,7 +164,7 @@ type implementingPRRef struct {
 type implementingPRIssue struct {
 	ClosedBy struct {
 		PageInfo implementingPRPageInfo `json:"pageInfo"`
-		Nodes    []implementingPRNode  `json:"nodes"`
+		Nodes    []implementingPRNode   `json:"nodes"`
 	} `json:"closedByPullRequestsReferences"`
 	Timeline struct {
 		PageInfo implementingPRPageInfo `json:"pageInfo"`
