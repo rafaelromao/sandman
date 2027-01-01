@@ -70,6 +70,23 @@ with log.open("a") as f:
         record["diff"] = pathlib.Path(".sandman/review.diff").read_text()
     f.write(json.dumps(record) + "\n")
 def text(t): print(json.dumps({"type": "text", "part": {"text": t}}))
+if cfg.get("FAKE_SPANS"):
+    import atexit
+    spans = pathlib.Path(cfg["FAKE_SPANS"])
+    def span(event):
+        with spans.open("a") as f:
+            f.write(f"{event} {case}\n")
+    span("start")
+    atexit.register(span, "end")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        live = most = 0
+        for line in spans.read_text().splitlines():
+            live += 1 if line.startswith("start") else -1
+            most = max(most, live)
+        if most >= cfg["FAKE_MEET"]:
+            break
+        time.sleep(0.02)
 if mode == "hang" and "run" in args and not grading:
     pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
     time.sleep(60)
@@ -341,6 +358,66 @@ class HarnessContractTest(unittest.TestCase):
         for earlier in ([], ["PASS"], ["FAIL"], ["PASS", "FAIL"], ["FAIL", "PASS"]):
             with self.subTest(earlier=earlier):
                 self.assert_incomplete(earlier + ["LIMIT"], "PROVIDER_LIMIT")
+
+    def test_every_smoke_scenario_must_pass_on_its_own(self):
+        code, report = self.run_smoke({"failed-architectural-remediation": ["FAIL", "PASS", "PASS"],
+                                       "localized-defect": ["PASS", "PASS"]})
+        self.assertEqual(0, code, "an outvoted attempt must not fail the suite")
+        self.assertEqual({"scenarios": {"passed": 2, "total": 2}, "attempts": {"passed": 4, "total": 5}},
+                         report["totals"])
+        # Most attempts pass here, but two scenarios did not.
+        code, report = self.run_smoke({
+            "failed-architectural-remediation": ["PASS", "FAIL", "PASS"], "first-review-systemic-defect": ["PASS", "PASS"],
+            "localized-defect": ["PASS", "FAIL", "FAIL"], "resolved-finding": ["PASS", "LIMIT"],
+            "successful-architectural-remediation": ["PASS", "PASS"]})
+        self.assertEqual(1, code)
+        self.assertEqual({"isolated/failed-architectural-remediation": "PASS", "isolated/localized-defect": "FAIL",
+                          "isolated/first-review-systemic-defect": "PASS", "isolated/resolved-finding": "INCOMPLETE",
+                          "isolated/successful-architectural-remediation": "PASS"},
+                         {name: scenario["outcome"] for name, scenario in report["scenarios"].items()})
+        self.assertEqual({"scenarios": {"passed": 3, "total": 5}, "attempts": {"passed": 8, "total": 12}},
+                         report["totals"])
+
+    def test_an_outvoted_attempt_stays_visible(self):
+        code, report = self.run_smoke({"localized-defect": ["GAP", "PASS", "PASS"]})
+        self.assertEqual(0, code)
+        outvoted = report["results"][0]
+        self.assertEqual(("FAIL", 1), (outvoted["status"], outvoted["attempt"]))
+        self.assertEqual("contract: missing section ## Standards", outvoted["reason"])
+        self.assertEqual((True, ["missing section ## Standards"]),
+                         (outvoted["grade"]["passed"], outvoted["contract"]["gaps"]))
+        self.assertEqual({"attempts": 3, "passed": 2, "statuses": {"FAIL": 1, "PASS": 2}},
+                         report["summary"]["isolated/localized-defect"])
+        attempts = self.tmp / f"suite-{self.runs}/isolated/localized-defect"
+        for number in (1, 2, 3):
+            for name in ("prompt.md", "decision.md", "reviewer.json", "grader.json", "result.json"):
+                self.assertTrue((attempts / f"attempt-{number}" / name).is_file(), (number, name))
+        self.assertEqual(outvoted, json.loads((attempts / "attempt-1/result.json").read_text()))
+        self.assertIsNone(report["repeat"], "voting decides the number of attempts")
+        for line in ("FAIL isolated/localized-defect attempt 1: contract: missing section ## Standards",
+                     "scenario PASS isolated/localized-defect (votes: FAIL, PASS, PASS): 2 of 3 votes agree",
+                     "1/1 review smoke scenarios passed", "2/3 code-review evaluation attempts passed"):
+            self.assertIn(line, self.printed.splitlines())
+
+    def test_smoke_scenarios_share_the_workers_and_never_overlap_themselves(self):
+        names = ["failed-architectural-remediation", "first-review-systemic-defect", "localized-defect",
+                 "resolved-finding"]
+        # Calls wait for a second one, so a run that never overlaps scenarios is caught without timing luck.
+        self.configure(FAKE_MEET=2, FAKE_SPANS=str(self.tmp / "spans"))
+        code, _ = self.run_smoke({name: ["PASS", "FAIL", "PASS"] for name in names}, "--workers", "2")
+        self.assertEqual(0, code)
+        live, most = [], 0
+        for line in (self.tmp / "spans").read_text().splitlines():
+            event, name = line.split()
+            if event == "end":
+                live.remove(name)
+                continue
+            self.assertNotIn(name, live, "attempts of one scenario must follow each other")
+            live.append(name)
+            most = max(most, len(live))
+        self.assertEqual(2, most)
+        homes = [call["home"] for call in map(json.loads, self.log.read_text().splitlines())]
+        self.assertEqual(len(names) * 3 * 2, len(set(homes)), "every reviewer and grader session is fresh")
 
     def test_a_stop_between_attempts_leaves_the_scenario_incomplete(self):
         attempt = evals.Runner.attempt
