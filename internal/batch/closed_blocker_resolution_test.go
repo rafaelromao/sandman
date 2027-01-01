@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/rafaelromao/sandman/internal/github"
@@ -69,5 +70,28 @@ func TestDependencyResolver_ClosedBlockerChildGatesItsParent(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Blocked[4], []int{2}) {
 		t.Errorf("Blocked = %v, want the parent held by closed child 2", got.Blocked)
+	}
+}
+
+// A recheck judges a closed blocker's pull request against the row's Base
+// branch, not the Base the blocker happened to target when the row was built.
+func TestRecheckBlockedBy_ClosedBlockerIsJudgedOnTheRowsBase(t *testing.T) {
+	for _, tc := range []struct {
+		name, closingBase, base string
+		want                    []int
+	}{
+		{name: "pull request targets another branch", closingBase: "release", base: "main", want: []int{2}},
+		{name: "pull request targets the base", closingBase: "main", base: "main"},
+		{name: "pull request targets the base of the row", closingBase: "release", base: "release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := recheckBlockedBy(t.Context(), resolveGitHubRoles(closedResolutionClient(tc.closingBase)), []int{2}, tc.base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("recheck = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

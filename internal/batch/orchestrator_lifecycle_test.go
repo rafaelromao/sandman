@@ -65,7 +65,8 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 // runLifecycleCaseWithIssueStateWrapped runs the same lifecycle case but lets
 // the caller wrap the fake GitHub client, for example to add an optional
 // capability interface before the orchestrator resolves its GitHub roles.
-func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubClient) github.Client, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
+// taskContent replaces the seeded "# Task\n" when given.
+func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubClient) github.Client, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool, taskContent ...string) (AgentRunResult, []events.Event, int) {
 	t.Helper()
 	if pr != nil && pr.HeadRefOid == "" {
 		pr.HeadRefOid = "current-sha"
@@ -88,7 +89,11 @@ func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubCl
 	if err := os.MkdirAll(filepath.Join(worktreePath, ".sandman"), 0o755); err != nil {
 		t.Fatalf("create worktree task directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(worktreePath, ".sandman", "task.md"), []byte("# Task\n"), 0o644); err != nil {
+	seed := "# Task\n"
+	if len(taskContent) > 0 {
+		seed = taskContent[0]
+	}
+	if err := os.WriteFile(filepath.Join(worktreePath, ".sandman", "task.md"), []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed task: %v", err)
 	}
 	eventLog := &events.JSONLLogger{Path: filepath.Join(t.TempDir(), "events.jsonl")}
@@ -1425,5 +1430,52 @@ func TestLifecycle_ClosedWorkItemWithoutOwnPRNeedsItsCodeOnTheBase(t *testing.T)
 				t.Fatalf("run status = %q, want %s; finished %v", result.Status, tc.wantStatus, findEvent(logs, "run.finished").Payload)
 			}
 		})
+	}
+}
+
+// A Run whose task says the work item is already resolved is judged like a
+// fresh success: a closed work item still needs proof that its code is on the
+// Base branch, in a fresh Run and in a --continue.
+func TestLifecycle_ClosedWorkItemAlreadyResolvedNeedsItsCodeOnTheBase(t *testing.T) {
+	for _, mode := range []struct {
+		name    string
+		mode    IssueMode
+		priorID string
+	}{
+		{name: "fresh", mode: ModeFresh},
+		{name: "continue", mode: ModeContinue, priorID: "prior-run"},
+	} {
+		for _, tc := range []struct {
+			name       string
+			closingPR  string // target of the merged closing pull request; "" for none
+			wantStatus string
+		}{
+			{name: "no closing pull request", wantStatus: "success"},
+			{name: "code absent from the base", closingPR: "release", wantStatus: "failure"},
+		} {
+			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
+				result, logs, _ := runLifecycleCaseWithIssueStateWrapped(t,
+					func(client *fakeGitHubClient) github.Client {
+						return struct {
+							*githubtest.Client
+							githubtest.ImplementedPRFinder
+							githubtest.MergedClosingPRFinder
+						}{
+							client,
+							func(context.Context, string, []int) (map[int]github.ImplementingPR, error) { return nil, nil },
+							func(context.Context, []int) (map[int]github.ClosingPRs, error) {
+								if tc.closingPR == "" {
+									return nil, nil
+								}
+								return map[int]github.ClosingPRs{42: {Merged: []github.ImplementingPR{{Number: 7, BaseRefName: tc.closingPR}}}}, nil
+							},
+						}
+					},
+					"closed", nil, mode.mode, mode.priorID, "success", false, "## Status: already resolved")
+				if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
+					t.Fatalf("run status = %q, want %s; finished %v", result.Status, tc.wantStatus, findEvent(logs, "run.finished").Payload)
+				}
+			})
+		}
 	}
 }
