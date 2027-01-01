@@ -1085,6 +1085,9 @@ func (s *runSession) runOnce(
 
 	var terminalExtras map[string]any
 	ownedWorkRetry := false
+	// oracleVerifiedOnBase records that the verification oracle proved the
+	// work on the Base branch; that proof supersedes the closed-work probe.
+	oracleVerifiedOnBase := false
 loop:
 	for attempt := firstAttempt; attempt < attempts; attempt++ {
 		if ctx.Err() != nil {
@@ -1387,6 +1390,7 @@ loop:
 						// the oracle proved the issue is already resolved.
 						// The work item itself is left as the team's delivery
 						// flow found it.
+						oracleVerifiedOnBase = true
 						result.Status = "success"
 						break
 					}
@@ -1439,6 +1443,7 @@ loop:
 									result.Status = "failure"
 									break
 								}
+								oracleVerifiedOnBase = true
 								result.Status = "success"
 								break
 							}
@@ -1485,7 +1490,7 @@ loop:
 			break loop
 		}
 	}
-	if events.RunStatusFromPayload(result.Status).IsSuccess() && ctx.Err() == nil {
+	if events.RunStatusFromPayload(result.Status).IsSuccess() && ctx.Err() == nil && !oracleVerifiedOnBase {
 		if extras := s.closedWorkAbsentFromBase(ctx, issue, branch); extras != nil {
 			terminalExtras = mergeLifecycleDiagnostics(terminalExtras, extras)
 			s.lifecycleTerminal = true

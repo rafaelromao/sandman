@@ -548,7 +548,8 @@ Run's Base branch; otherwise it is a permanent structured failure
 and carries `evidence_error` when the code could not be checked; the merge cannot be
 undone, so it never relaunches. A Run that ends `success` on a closed work item
 without a merged pull request of its own is held to the closed-blocker rule, and
-fails with the same reason and `pull_request` 0.
+fails with the same reason and `pull_request` 0, unless the verification oracle
+verified the work on the Base.
 External prerequisite admission checks the Base branch's current remote state
 instead (see [Duration and dependencies](#duration-and-dependencies)). Fresh
 attempts, `--continue`

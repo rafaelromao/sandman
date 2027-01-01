@@ -67,6 +67,13 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 // capability interface before the orchestrator resolves its GitHub roles.
 // taskContent replaces the seeded "# Task\n" when given.
 func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubClient) github.Client, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool, taskContent ...string) (AgentRunResult, []events.Event, int) {
+	return runLifecycleCaseWithIssueStateWrappedWithVerify(t, wrap, issueState, pr, mode, prevRunID, attemptStatus, usageLimit, nil, taskContent...)
+}
+
+// runLifecycleCaseWithIssueStateWrappedWithVerify runs the same lifecycle case
+// with an injected verification path; verify nil keeps the orchestrator
+// default.
+func runLifecycleCaseWithIssueStateWrappedWithVerify(t *testing.T, wrap func(*fakeGitHubClient) github.Client, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool, verify VerifyPathFunc, taskContent ...string) (AgentRunResult, []events.Event, int) {
 	t.Helper()
 	if pr != nil && pr.HeadRefOid == "" {
 		pr.HeadRefOid = "current-sha"
@@ -115,16 +122,16 @@ func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubCl
 	if wrap != nil {
 		ghClient = wrap(client)
 	}
-	o := newTestOrchestrator(
-		ghClient,
-		&retryRenderer{result: "rendered prompt"},
-		nil,
-		eventLog,
+	opts := []OrchestratorOpt{
 		WithErrorLog(io.Discard),
 		WithSandboxFactory(&retrySandboxFactory{sandbox: sb}),
 		WithRunnableFactory(factory),
 		WithRunSessionOpts(runOpts),
-	)
+	}
+	if verify != nil {
+		opts = append(opts, WithVerifyPath(verify))
+	}
+	o := newTestOrchestrator(ghClient, &retryRenderer{result: "rendered prompt"}, nil, eventLog, opts...)
 
 	bc := BatchConfig{
 		Cfg:              &config.Config{WorktreeDir: "worktrees", Git: config.GitConfig{BaseBranch: "main"}},
@@ -1448,13 +1455,20 @@ func TestLifecycle_ClosedWorkItemAlreadyResolvedNeedsItsCodeOnTheBase(t *testing
 		for _, tc := range []struct {
 			name       string
 			closingPR  string // target of the merged closing pull request; "" for none
+			oracle     VerifyPathFunc
 			wantStatus string
 		}{
 			{name: "no closing pull request", wantStatus: "success"},
 			{name: "code absent from the base", closingPR: "release", wantStatus: "failure"},
+			{name: "oracle verifies the work on the base", closingPR: "release",
+				oracle:     VerifyPathFunc(func(VerifyInput) (VerifyOutcome, []OracleCheck) { return VerifyVerified, nil }),
+				wantStatus: "success"},
+			{name: "oracle abstains on absent code", closingPR: "release",
+				oracle:     VerifyPathFunc(func(VerifyInput) (VerifyOutcome, []OracleCheck) { return VerifyNoSignal, nil }),
+				wantStatus: "failure"},
 		} {
 			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
-				result, logs, _ := runLifecycleCaseWithIssueStateWrapped(t,
+				result, logs, _ := runLifecycleCaseWithIssueStateWrappedWithVerify(t,
 					func(client *fakeGitHubClient) github.Client {
 						return struct {
 							*githubtest.Client
@@ -1471,7 +1485,7 @@ func TestLifecycle_ClosedWorkItemAlreadyResolvedNeedsItsCodeOnTheBase(t *testing
 							},
 						}
 					},
-					"closed", nil, mode.mode, mode.priorID, "success", false, "## Status: already resolved")
+					"closed", nil, mode.mode, mode.priorID, "success", false, tc.oracle, "## Status: already resolved")
 				if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
 					t.Fatalf("run status = %q, want %s; finished %v", result.Status, tc.wantStatus, findEvent(logs, "run.finished").Payload)
 				}

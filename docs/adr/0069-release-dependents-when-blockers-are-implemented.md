@@ -159,7 +159,8 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > only when the code is not there or the lookup cannot be read, and the
 > completion diagnostic then carries `evidence_error`. A Run that ends `success`
 > on a closed work item without a merged pull request of its own is judged like a
-> closed blocker. A closed external blocker
+> closed blocker, unless the verification oracle verified the work on the Base. A
+> closed external blocker
 > is satisfied when no merged pull request closes it (nothing to check), or one
 > of them targeted the Base (trusted without reading history), or the change is
 > Implemented on the Base; otherwise it keeps the dependent blocked and
