@@ -212,9 +212,10 @@ A config whose `env` holds a credential fails to load, and the error names the k
 
 `git.base_branch` is the repository's base branch: every Run starts from it and
 opens its pull request against it, and the "already resolved" check compares
-against it. A Run succeeds only when its merged pull request targets this
-branch; a merge into any other base finishes as a terminal failure
-(`merged-pr-base-mismatch`). Set it once per repository, with
+against it. A Run succeeds when its issue is Implemented on this
+branch, even if its merged pull request targets another base; it finishes as a
+terminal failure (`merged-pr-base-mismatch`) only when the code is not there or
+the lookup cannot be read. Set it once per repository, with
 `sandman init --base-branch <branch>` or `sandman config set git.base_branch <branch>`;
 without either, `sandman init` records the branch `origin/HEAD` points to, else
 `main`. A Run started with neither `git.base_branch` nor `--base-branch` uses the

@@ -838,7 +838,7 @@ func TestDependencyResolverResolve_ClosedAndInBatchBlockersNeedNoImplementedLook
 		t.Fatalf("expected the closed blocker satisfied and the in-batch blocker kept as an edge, got deps %v blocked %v", resolved.Deps, resolved.Blocked)
 	}
 	if len(resolved.Released) != 0 {
-		t.Fatalf("a closed blocker is satisfied for good and needs no launch recheck, got %v", resolved.Released)
+		t.Fatalf("a closed blocker with no pull request to check needs no launch recheck, got %v", resolved.Released)
 	}
 	if len(client.lookups) != 0 {
 		t.Fatalf("expected no Implemented lookup, got %+v", client.lookups)

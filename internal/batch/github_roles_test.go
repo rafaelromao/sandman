@@ -16,6 +16,7 @@ type everyCapabilityClient struct {
 	githubtest.IssueStateFetcher
 	githubtest.DefaultBranchFetcher
 	githubtest.ImplementedPRFinder
+	githubtest.MergedClosingPRFinder
 	githubtest.OpenIssueLister
 	githubtest.IssueCommentPoster
 	githubtest.IssueLabeler
@@ -57,8 +58,8 @@ func resolvedRoles(t *testing.T, roles githubRoles) map[string]reflect.Type {
 		}
 		resolved[name] = behind
 	}
-	if len(resolved) != 19 {
-		t.Errorf("resolved %d roles, want 19", len(resolved))
+	if len(resolved) != 20 {
+		t.Errorf("resolved %d roles, want 20", len(resolved))
 	}
 	return resolved
 }
@@ -104,6 +105,10 @@ func TestOptionalGitHubRolesFailClosedWithoutTheCapability(t *testing.T) {
 		"issueComments": func() error { return roles.issueComments.role.PostIssueComment(ctx, 1, "body") },
 		"implementedPRs": func() error {
 			_, err := roles.implementedPRs.role.FindImplementingPRs(ctx, "main", []int{1})
+			return err
+		},
+		"mergedClosingPRs": func() error {
+			_, err := roles.mergedClosingPRs.role.FindMergedClosingPRs(ctx, []int{1})
 			return err
 		},
 		"ensure label":   func() error { return labels.EnsureLabel(ctx, github.StatusLabel{}) },

@@ -2010,7 +2010,7 @@ func recheckBlockedBy(ctx context.Context, roles githubRoles, blockers []int, ba
 		states[blocker] = state
 	}
 
-	satisfied, err := newBlockerSatisfaction(roles.implementedPRs, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
+	satisfied, err := newRoleSatisfaction(roles, explicitBaseBranch(baseBranch)).satisfied(ctx, states)
 	if err != nil {
 		return nil, err
 	}

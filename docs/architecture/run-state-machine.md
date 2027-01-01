@@ -539,14 +539,17 @@ are recovery inputs, not alternate lifecycle authorities.
 
 Verified merged completion wins over retained review or quota signals. A Run
 succeeds only when its work item is Implemented: the merged PR carries the
-required closing intent and targets the Run's Base branch. A merged PR without
+required closing intent. A merged PR without
 closing intent is a structured failure
-(`merged-pr-missing-closing-reference`). A merged PR into any other base, or
-whose base cannot be read, is a permanent structured failure
-(`merged-pr-base-mismatch`) that names the PR, its base and the Base branch;
-the merge cannot be undone, so it never relaunches. This strictness applies
-only to the Run's own pull request: a merged PR that targets another base fails
-here even when its merge result later reached the Base branch's history.
+(`merged-pr-missing-closing-reference`). A merged PR that targets another base,
+or whose base cannot be read, succeeds only when the code is present on the
+Run's Base branch; otherwise it is a permanent structured failure
+(`merged-pr-base-mismatch`) that names the PR, its base and the Base branch,
+and carries `evidence_error` when the code could not be checked; the merge cannot be
+undone, so it never relaunches. A Run that ends `success` on a closed work item
+without a merged pull request of its own is held to the closed-blocker rule, and
+fails with the same reason and `pull_request` 0, unless the verification oracle
+verified the work on the Base.
 External prerequisite admission checks the Base branch's current remote state
 instead (see [Duration and dependencies](#duration-and-dependencies)). Fresh
 attempts, `--continue`
@@ -805,8 +808,10 @@ delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.
 Abort propagates aborted. Unknown/non-terminal prerequisite state cannot
 authorize admission and keeps the dependent queued. External prerequisites are
-rechecked before launch against the Run's own Base branch: one that is closed,
-whatever the close reason, or Implemented into that base is satisfied, any other
+rechecked before launch against the Run's own Base branch: one that is
+Implemented into that base is satisfied, as is one that is closed and trusted by
+that base — no merged pull request closes it, one that closes it targeted that
+base, or the change is Implemented into that base; any other
 keeps the dependent blocked, and an unreadable answer is an early failure rather
 than a guess. For this external check, Implemented does not require the pull
 request to target that base: the actual merged closing pull request's merge

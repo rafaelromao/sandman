@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,16 +58,21 @@ func UnknownDefaultBranchError(err error) error {
 }
 
 // blockerSatisfaction is the one place that decides whether an external
-// blocker no longer holds its dependent back: it is satisfied when it is
-// Implemented into the Base branch, or when it is closed, whatever its close
-// reason (ADR-0069). Inside a Batch the terminal status stands in for this
-// decision, so only blockers outside the batch come here.
+// blocker no longer holds its dependent back: its code must be on the Base
+// branch (ADR-0069). Closure is a shortcut, not a proof: a closed blocker is
+// satisfied without a look at history when no merged pull request closes it,
+// so there is no code to look for, or when one targeted the Base. Inside a
+// Batch the terminal status stands in for this decision; a Run's own closed
+// work item comes here too.
 //
 // A blockerSatisfaction remembers the Base branch and the Implemented
 // answers it has read, so one DependencyResolver pass asks GitHub about each
 // blocker once. Build a new one wherever a fresh read is required.
 type blockerSatisfaction struct {
-	finder      optionalRole[github.ImplementedPRFinder]
+	finder optionalRole[github.ImplementedPRFinder]
+	// closingPRs lists the pull requests that close a closed blocker. Without
+	// it, closure alone settles one.
+	closingPRs  optionalRole[github.MergedClosingPRFinder]
 	resolveBase baseBranchResolver
 	base        string
 	baseKnown   bool
@@ -76,14 +82,27 @@ type blockerSatisfaction struct {
 	// implementing holds the merged pull request behind every true answer, so a
 	// caller can say which one made a work item satisfied.
 	implementing map[int]github.ImplementingPR
+	// closing holds every closed blocker's pull requests already read; nil
+	// when it has none.
+	closing map[int]*github.ClosingPRs
+	// heldByPR marks the closed blockers whose answer depends on the Base,
+	// because a pull request closes them or may do so.
+	heldByPR map[int]bool
 }
 
 func newBlockerSatisfaction(finder optionalRole[github.ImplementedPRFinder], resolveBase baseBranchResolver) *blockerSatisfaction {
-	return &blockerSatisfaction{finder: finder, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}}
+	return &blockerSatisfaction{finder: finder, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}, closing: map[int]*github.ClosingPRs{}, heldByPR: map[int]bool{}}
+}
+
+// newRoleSatisfaction builds the predicate from everything the client can do.
+func newRoleSatisfaction(roles githubRoles, resolveBase baseBranchResolver) *blockerSatisfaction {
+	s := newBlockerSatisfaction(roles.implementedPRs, resolveBase)
+	s.closingPRs = roles.mergedClosingPRs
+	return s
 }
 
 // implementingPR names the merged pull request that made a work item
-// satisfied by being Implemented; a closed work item has none.
+// satisfied by being Implemented; one settled by closure has none.
 func (s *blockerSatisfaction) implementingPR(blocker int) (github.ImplementingPR, bool) {
 	pr, ok := s.implementing[blocker]
 	return pr, ok
@@ -91,21 +110,28 @@ func (s *blockerSatisfaction) implementingPR(blocker int) (github.ImplementingPR
 
 // satisfied returns the set of blockers in states (blocker number to its GitHub
 // issue state) that are satisfied; an absent blocker still holds. Closed
-// blockers need no lookup. Open blockers are looked up in one grouped call to
-// the client's Implemented lookup; a client without that capability keeps the
-// closed-only behaviour. A read failure of the lookup or of the Base branch
-// returns an error and no result, so callers fail closed exactly where their
-// closure checks failed closed.
+// blockers are settled first by settleClosed. The open ones, and the closed
+// ones it could not settle, are looked up in one grouped call to the client's
+// Implemented lookup; a client without that capability keeps the closed-only
+// behaviour. A read failure of a lookup or of the Base branch returns an error
+// and no result, so callers fail closed exactly where their closure checks
+// failed closed.
 func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]string) (map[int]bool, error) {
 	result := make(map[int]bool, len(states))
-	var open []int
+	var open, closed []int
 	for blocker, state := range states {
 		if github.IsClosedState(state) {
-			result[blocker] = true
+			closed = append(closed, blocker)
 			continue
 		}
 		open = append(open, blocker)
 	}
+	sort.Ints(closed)
+	unsettled, err := s.settleClosed(ctx, closed, result)
+	if err != nil {
+		return nil, err
+	}
+	open = append(open, unsettled...)
 	sort.Ints(open)
 
 	var unknown []int
@@ -139,6 +165,59 @@ func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]stri
 		}
 	}
 	return result, nil
+}
+
+// settleClosed marks in result the closed blockers that need no code check and
+// returns the others. A client that cannot list closing pull requests or
+// cannot check the code settles every closed blocker.
+func (s *blockerSatisfaction) settleClosed(ctx context.Context, closed []int, result map[int]bool) ([]int, error) {
+	lookup, lists := s.closingPRs.get()
+	if _, checks := s.finder.get(); !lists || !checks {
+		for _, blocker := range closed {
+			result[blocker] = true
+		}
+		return nil, nil
+	}
+
+	var unread []int
+	for _, blocker := range closed {
+		if _, known := s.closing[blocker]; !known {
+			unread = append(unread, blocker)
+		}
+	}
+	if len(unread) > 0 {
+		found, err := lookup.FindMergedClosingPRs(ctx, unread)
+		if err != nil {
+			return nil, fmt.Errorf("find merged closing pull requests: %w", err)
+		}
+		for _, blocker := range unread {
+			if prs, ok := found[blocker]; ok {
+				s.closing[blocker] = &prs
+			} else {
+				s.closing[blocker] = nil
+			}
+		}
+	}
+
+	var unsettled []int
+	for _, blocker := range closed {
+		prs := s.closing[blocker]
+		if prs == nil {
+			result[blocker] = true
+			continue
+		}
+		s.heldByPR[blocker] = true
+		base, err := s.baseBranch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(prs.Merged, func(pr github.ImplementingPR) bool { return pr.BaseRefName == base }) {
+			result[blocker] = true
+			continue
+		}
+		unsettled = append(unsettled, blocker)
+	}
+	return unsettled, nil
 }
 
 func (s *blockerSatisfaction) baseBranch(ctx context.Context) (string, error) {

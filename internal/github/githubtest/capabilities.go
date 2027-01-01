@@ -39,6 +39,13 @@ func (f ImplementedPRFinder) FindImplementingPRs(ctx context.Context, baseBranch
 	return f(ctx, baseBranch, issues)
 }
 
+// MergedClosingPRFinder implements github.MergedClosingPRFinder.
+type MergedClosingPRFinder func(ctx context.Context, issues []int) (map[int]github.ClosingPRs, error)
+
+func (f MergedClosingPRFinder) FindMergedClosingPRs(ctx context.Context, issues []int) (map[int]github.ClosingPRs, error) {
+	return f(ctx, issues)
+}
+
 // OpenIssueLister implements github.OpenIssueLister.
 type OpenIssueLister func(ctx context.Context) ([]github.Issue, error)
 

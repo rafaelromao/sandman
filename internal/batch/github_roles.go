@@ -33,6 +33,7 @@ type githubRoles struct {
 	// without the capability. Two callers of one role may do different things.
 	issueComments     optionalRole[github.IssueCommentPoster]
 	implementedPRs    optionalRole[github.ImplementedPRFinder]
+	mergedClosingPRs  optionalRole[github.MergedClosingPRFinder]
 	issueLabels       optionalRole[github.IssueLabeler]
 	reviews           optionalRole[github.PRReviewLister]
 	reviewComments    optionalRole[github.PRReviewCommentLister]
@@ -87,6 +88,7 @@ func resolveGitHubRoles(client github.Client) githubRoles {
 
 		issueComments:     githubRole[github.IssueCommentPoster](client, missing),
 		implementedPRs:    githubRole[github.ImplementedPRFinder](client, missing),
+		mergedClosingPRs:  githubRole[github.MergedClosingPRFinder](client, missing),
 		issueLabels:       githubRole[github.IssueLabeler](client, missing),
 		reviews:           githubRole[github.PRReviewLister](client, missing),
 		reviewComments:    githubRole[github.PRReviewCommentLister](client, missing),
@@ -160,6 +162,10 @@ func (missingGitHubRole) PostIssueComment(context.Context, int, string) error {
 }
 
 func (missingGitHubRole) FindImplementingPRs(context.Context, string, []int) (map[int]github.ImplementingPR, error) {
+	return nil, errMissingGitHubRole
+}
+
+func (missingGitHubRole) FindMergedClosingPRs(context.Context, []int) (map[int]github.ClosingPRs, error) {
 	return nil, errMissingGitHubRole
 }
 
