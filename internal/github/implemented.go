@@ -168,8 +168,14 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 	}
 	checked := make(map[int]outcome)
 	for _, number := range issues {
+		raw, ok := payload.Data.Repository[fmt.Sprintf("i%d", number)]
+		if !ok {
+			// An omitted item is not evidence of implementation. Preserve
+			// the pre-history-lookup behavior without masking GraphQL errors.
+			continue
+		}
 		var node implementingPRIssue
-		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
+		if err := json.Unmarshal(raw, &node); err != nil {
 			return nil, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
 		}
 		// One unreadable candidate must not hide another that proves
