@@ -20,17 +20,12 @@ func parseIssueRange(s string) (start, end int, isRange bool, err error) {
 		return 0, 0, false, fmt.Errorf("invalid range %q: empty range", s)
 	}
 
-	if lower == "" {
-		end, err := parsePositiveInt(upper)
+	start = 1
+	if lower != "" {
+		start, err = parsePositiveInt(lower)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("invalid range %q", s)
 		}
-		return 1, end, true, nil
-	}
-
-	start, err = parsePositiveInt(lower)
-	if err != nil {
-		return 0, 0, false, fmt.Errorf("invalid range %q", s)
 	}
 
 	if upper == "" {
