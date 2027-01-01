@@ -120,3 +120,61 @@ func TestImplementedMissingEvidenceFailsLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestImplementedCombinedSquash(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "checkout", "-qb", "delivery", h.initial)
+	gitRun(t, "checkout", h.tip, "--", "implementation.txt", "unrelated.txt")
+	tip := gitCommit(t, "extra.txt", "part of the larger squash")
+	if err := os.WriteFile("extra.txt", []byte("local edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "add", "extra.txt")
+	if err := os.WriteFile("extra.txt", []byte("unstaged edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		return gitRun(t, "show-ref", "--head") + gitRun(t, "diff", "--cached") + gitRun(t, "diff")
+	}
+	before := snapshot()
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.tip))
+	if err != nil || got[17].Number != 40 {
+		t.Fatalf("complete change included by squash: %v, %v", got, err)
+	}
+	if snapshot() != before {
+		t.Fatal("lookup changed refs, index or checkout")
+	}
+}
+
+func TestImplementedCherryPicks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "checkout", "-qb", "delivery", h.initial)
+	gitCommit(t, "extra.txt", "unrelated work")
+	gitRun(t, "cherry-pick", h.tip)
+	check := func(want bool) {
+		t.Helper()
+		tip := gitRun(t, "rev-parse", "HEAD")
+		got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.tip))
+		if err != nil || (got[17].Number == 40) != want {
+			t.Fatalf("lookup %s: %v, %v; want included=%t", tip, got, err, want)
+		}
+	}
+	check(false) // Only the last commit of a multi-commit change.
+	gitRun(t, "cherry-pick", h.implementation)
+	check(true)
+	gitCommit(t, "implementation.txt", "conflicting edit")
+	check(false)
+}
+
+func TestImplementedEmptyChangeWithoutAncestry(t *testing.T) {
+	t.Chdir(t.TempDir())
+	h := newGitHistory(t)
+	gitRun(t, "commit", "--allow-empty", "-m", "empty")
+	empty := gitRun(t, "rev-parse", "HEAD")
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.initial, h.tip, empty))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty replay qualified: %v, %v", got, err)
+	}
+}
