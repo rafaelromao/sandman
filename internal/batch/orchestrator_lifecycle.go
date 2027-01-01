@@ -86,6 +86,13 @@ type implementationPRFacts struct {
 	// PR's failed workflow was read but is inconclusive. While current-head
 	// CI is still running, the failed check is not yet authoritative.
 	ciFailureInconclusive bool
+	// codeOnBase reports that the implemented-PR lookup found this issue's
+	// code on the Run's Base branch even though the merged closing PR
+	// targets another branch. The zero value keeps the pre-lookup failure.
+	codeOnBase bool
+	// codeEvidenceError carries the implemented-PR lookup error text so the
+	// completion diagnostic can explain a base mismatch it could not clear.
+	codeEvidenceError string
 }
 
 // lifecycleDecision is the outcome of decideImplementationPRLifecycle. The
@@ -178,14 +185,18 @@ func decidePRLifecycleGate(in implementationPRFacts) lifecycleDecision {
 	}
 	switch gate {
 	case lifecycleGateResolved:
-		if !mergedPRBaseMatches(in.pr.BaseRefName, in.baseBranch) {
+		if !in.codeOnBase && !mergedPRBaseMatches(in.pr.BaseRefName, in.baseBranch) {
+			completion := mergedPRBaseMismatchCompletion(in.pr, in.baseBranch)
+			if in.codeEvidenceError != "" {
+				completion["evidence_error"] = in.codeEvidenceError
+			}
 			return lifecycleDecision{
 				action:            lifecycleFailure,
 				gate:              lifecycleGateResolved,
 				handled:           true,
 				completionFailure: true,
 				failureExtras: map[string]any{
-					"completion": mergedPRBaseMismatchCompletion(in.pr, in.baseBranch),
+					"completion": completion,
 				},
 			}
 		}
@@ -1439,6 +1450,7 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 	// never need it, and merged verification must not perform extra
 	// repository lookups. The probe is the pure decision itself; gathering
 	// stops when it verifies completion.
+	codeOnBase, codeEvidenceError := mergedPRCodeOnBase(ctx, s.deps.github.implementedPRs, pr, s.baseBranch, s.issueNumber)
 	probe := decideImplementationPRLifecycle(implementationPRFacts{
 		pr:                pr,
 		headSHA:           headSHA,
@@ -1447,6 +1459,8 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 		attemptStatus:     attemptStatus,
 		afterAgentAttempt: afterAgentAttempt,
 		outcomes:          s.continuityTable(),
+		codeOnBase:        codeOnBase,
+		codeEvidenceError: codeEvidenceError,
 	})
 	if probe.needMergeFacts {
 		if ctx.Err() != nil {
@@ -1466,6 +1480,8 @@ func (s *lifecycleObserver) gatherLifecycleForAttempt(ctx context.Context, reque
 			attemptStatus:     attemptStatus,
 			afterAgentAttempt: afterAgentAttempt,
 			outcomes:          s.continuityTable(),
+			codeOnBase:        codeOnBase,
+			codeEvidenceError: codeEvidenceError,
 		})
 		if ctx.Err() != nil {
 			return finish(attemptCancelled)

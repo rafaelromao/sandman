@@ -1354,7 +1354,7 @@ loop:
 			break loop
 		}
 		if mergeRequired {
-			mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
+			mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, s.deps.github.implementedPRs, branch, s.issueNumber, s.baseBranch)
 			if events.RunStatusFromPayload(result.Status).IsAborted() {
 				continue
 			}
@@ -1416,7 +1416,7 @@ loop:
 		} else {
 			if events.RunStatusFromPayload(result.Status).IsSuccess() || alreadyResolved {
 				if issue != nil && s.deps.github.client != nil {
-					mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
+					mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, s.deps.github.implementedPRs, branch, s.issueNumber, s.baseBranch)
 					if mergeCheck.decision.action == lifecycleFailure {
 						terminalExtras = mergeLifecycleDiagnostics(terminalExtras, lifecycleFailureExtras(mergeCheck.decision, s.issueNumber))
 						s.lifecycleTerminal = true
@@ -1610,7 +1610,7 @@ func (s *runSession) prepareIssueAttempt(ctx context.Context, branch string, wt 
 		// prompt. The merged PR is the sole success signal for
 		// issue-driven runs (see #860). Prompt-only runs use a separate
 		// retry preparation helper without this guard.
-		mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, branch, s.issueNumber, s.baseBranch)
+		mergeCheck := checkMergedPRForIssue(ctx, s.deps.github.client, s.deps.github.implementedPRs, branch, s.issueNumber, s.baseBranch)
 		if mergeCheck.decision.action == lifecycleFailure {
 			result := AgentRunResult{
 				IssueNumber: s.issueNumber, Issue: issueRef(s.issueNumber),

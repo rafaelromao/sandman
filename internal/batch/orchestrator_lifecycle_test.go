@@ -12,6 +12,7 @@ import (
 	"github.com/rafaelromao/sandman/internal/config"
 	"github.com/rafaelromao/sandman/internal/events"
 	"github.com/rafaelromao/sandman/internal/github"
+	"github.com/rafaelromao/sandman/internal/github/githubtest"
 	"github.com/rafaelromao/sandman/internal/paths"
 	"github.com/rafaelromao/sandman/internal/prompt"
 	"github.com/rafaelromao/sandman/internal/testenv"
@@ -58,6 +59,13 @@ func runLifecycleCaseForIssueWithAttemptStatusAndUsage(t *testing.T, pr *github.
 }
 
 func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
+	return runLifecycleCaseWithIssueStateWrapped(t, nil, issueState, pr, mode, prevRunID, attemptStatus, usageLimit)
+}
+
+// runLifecycleCaseWithIssueStateWrapped runs the same lifecycle case but lets
+// the caller wrap the fake GitHub client, for example to add an optional
+// capability interface before the orchestrator resolves its GitHub roles.
+func runLifecycleCaseWithIssueStateWrapped(t *testing.T, wrap func(*fakeGitHubClient) github.Client, issueState string, pr *github.PR, mode IssueMode, prevRunID, attemptStatus string, usageLimit bool) (AgentRunResult, []events.Event, int) {
 	t.Helper()
 	if pr != nil && pr.HeadRefOid == "" {
 		pr.HeadRefOid = "current-sha"
@@ -98,8 +106,12 @@ func runLifecycleCaseWithIssueState(t *testing.T, issueState string, pr *github.
 	if mode == ModeContinue {
 		runOpts.awaitResumeMax = 1
 	}
+	ghClient := github.Client(client)
+	if wrap != nil {
+		ghClient = wrap(client)
+	}
 	o := newTestOrchestrator(
-		client,
+		ghClient,
 		&retryRenderer{result: "rendered prompt"},
 		nil,
 		eventLog,
@@ -1262,5 +1274,117 @@ func TestLifecycle_EntryTerminalDecisionsSkipLegacyArbitration(t *testing.T) {
 				t.Fatalf("terminal payload carries merge_conflict: %#v", log.events[0].Payload)
 			}
 		})
+	}
+}
+
+// TestLifecycle_MergedElsewhereFollowsTheCodeOnTheBase pins that a merged
+// closing pull request targeting a branch other than the Run's Base branch
+// still succeeds when the client's implemented-PR lookup finds the issue's
+// code on the Base branch, and still fails with merged-pr-base-mismatch when
+// the lookup comes back empty or errors. A pull request already targeting the
+// Base branch never consults the lookup.
+func TestLifecycle_MergedElsewhereFollowsTheCodeOnTheBase(t *testing.T) {
+	lookupErr := errors.New("implemented lookup exploded")
+	for _, mode := range []struct {
+		name    string
+		mode    IssueMode
+		priorID string
+		launch  int
+	}{
+		{name: "fresh", mode: ModeFresh, launch: 1},
+		{name: "continue", mode: ModeContinue, priorID: "prior-run", launch: 0},
+	} {
+		for _, tc := range []struct {
+			name       string
+			prBase     string
+			find       func(context.Context, string, []int) (map[int]github.ImplementingPR, error)
+			wantStatus string
+			wantReason string
+			wantErr    string
+			wantCalls  int
+		}{
+			{
+				name: "code on base succeeds",
+				find: func(context.Context, string, []int) (map[int]github.ImplementingPR, error) {
+					return map[int]github.ImplementingPR{42: {Number: 42, BaseRefName: "release"}}, nil
+				},
+				wantStatus: "success",
+				wantCalls:  1,
+			},
+			{
+				name: "code elsewhere fails",
+				find: func(context.Context, string, []int) (map[int]github.ImplementingPR, error) {
+					return map[int]github.ImplementingPR{}, nil
+				},
+				wantStatus: "failure",
+				wantReason: "merged-pr-base-mismatch",
+				wantCalls:  1,
+			},
+			{
+				name:       "lookup error fails",
+				find:       func(context.Context, string, []int) (map[int]github.ImplementingPR, error) { return nil, lookupErr },
+				wantStatus: "failure",
+				wantReason: "merged-pr-base-mismatch",
+				wantErr:    lookupErr.Error(),
+				wantCalls:  1,
+			},
+			{
+				name:       "pr targeting base skips the lookup",
+				prBase:     "main",
+				find:       func(context.Context, string, []int) (map[int]github.ImplementingPR, error) { return nil, lookupErr },
+				wantStatus: "success",
+				wantCalls:  0,
+			},
+		} {
+			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
+				calls := 0
+				pr := &github.PR{
+					Number:      42,
+					State:       "merged",
+					Merged:      true,
+					Body:        "Closes #42",
+					HeadRefName: gateTestBranch,
+					BaseRefName: "release",
+				}
+				if tc.prBase != "" {
+					pr.BaseRefName = tc.prBase
+				}
+				result, logs, launches := runLifecycleCaseWithIssueStateWrapped(t,
+					func(client *fakeGitHubClient) github.Client {
+						return struct {
+							*githubtest.Client
+							githubtest.ImplementedPRFinder
+						}{client, githubtest.ImplementedPRFinder(func(ctx context.Context, base string, issues []int) (map[int]github.ImplementingPR, error) {
+							calls++
+							return tc.find(ctx, base, issues)
+						})}
+					},
+					"open", pr, mode.mode, mode.priorID, "success", false)
+				if launches != mode.launch {
+					t.Fatalf("agent launches = %d, want %d", launches, mode.launch)
+				}
+				if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
+					t.Fatalf("run status = %q, finished = %q, want %s", result.Status, finishedStatus(t, logs), tc.wantStatus)
+				}
+				if calls != tc.wantCalls {
+					t.Fatalf("implemented-PR lookups = %d, want %d", calls, tc.wantCalls)
+				}
+				if tc.wantStatus != "failure" {
+					return
+				}
+				finished := findEvent(logs, "run.finished")
+				completion, ok := finished.Payload["completion"].(map[string]any)
+				if !ok || completion["reason"] != tc.wantReason {
+					t.Fatalf("completion diagnostic = %#v, want reason %q", finished.Payload["completion"], tc.wantReason)
+				}
+				if tc.wantErr != "" {
+					if got, _ := completion["evidence_error"].(string); got != tc.wantErr {
+						t.Fatalf("evidence_error = %q, want %q", got, tc.wantErr)
+					}
+				} else if _, ok := completion["evidence_error"]; ok {
+					t.Fatalf("completion diagnostic carries evidence_error without a lookup error: %#v", completion)
+				}
+			})
+		}
 	}
 }

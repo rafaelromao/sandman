@@ -87,11 +87,36 @@ func mergedPRBaseMismatchCompletion(pr *github.PR, expectedBase string) map[stri
 	}
 }
 
+// mergedPRCodeOnBase reports whether the issue's implementation code was
+// found on the Run's Base branch by the client's implemented-PR lookup, even
+// though the merged closing pull request targets another branch. It returns
+// false with an empty evidence error whenever the lookup cannot apply: no
+// pull request, a pull request that is not merged or does not close the issue,
+// a blank base, a pull request already targeting the base, or a client without
+// the capability. Otherwise it asks the finder: an error comes back as its
+// text, and whether the finder answered for the issue decides the fact.
+func mergedPRCodeOnBase(ctx context.Context, finder optionalRole[github.ImplementedPRFinder], pr *github.PR, base string, issue int) (bool, string) {
+	if pr == nil || (!pr.Merged && !strings.EqualFold(pr.State, "merged")) || !pr.ClosesIssue(issue) ||
+		strings.TrimSpace(base) == "" || mergedPRBaseMatches(pr.BaseRefName, base) {
+		return false, ""
+	}
+	role, ok := finder.get()
+	if !ok {
+		return false, ""
+	}
+	found, err := role.FindImplementingPRs(ctx, base, []int{issue})
+	if err != nil {
+		return false, err.Error()
+	}
+	_, ok = found[issue]
+	return ok, ""
+}
+
 type mergedPRIssueCheck struct {
 	decision lifecycleDecision
 }
 
-func checkMergedPRForIssue(ctx context.Context, client github.Client, branch string, issueNumber int, expectedBase string) mergedPRIssueCheck {
+func checkMergedPRForIssue(ctx context.Context, client github.Client, implementedPRs optionalRole[github.ImplementedPRFinder], branch string, issueNumber int, expectedBase string) mergedPRIssueCheck {
 	if client == nil || strings.TrimSpace(branch) == "" || issueNumber <= 0 {
 		return mergedPRIssueCheck{}
 	}
@@ -111,10 +136,13 @@ func checkMergedPRForIssue(ctx context.Context, client github.Client, branch str
 		// handling for it.
 		return mergedPRIssueCheck{}
 	}
+	codeOnBase, codeEvidenceError := mergedPRCodeOnBase(ctx, implementedPRs, pr, expectedBase, issueNumber)
 	decision := decideImplementationPRLifecycle(implementationPRFacts{
-		pr:         pr,
-		baseBranch: expectedBase,
-		mergeFacts: &mergedMergeFacts{mergedWithClosingIntent: true},
+		pr:                pr,
+		baseBranch:        expectedBase,
+		mergeFacts:        &mergedMergeFacts{mergedWithClosingIntent: true},
+		codeOnBase:        codeOnBase,
+		codeEvidenceError: codeEvidenceError,
 	})
 	return mergedPRIssueCheck{decision: decision}
 }
