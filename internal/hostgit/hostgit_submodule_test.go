@@ -146,6 +146,7 @@ func testFormsStartNoGitProcessInASubmodule(t *testing.T, autostash bool) {
 		{"diff", "HEAD~1", "HEAD"},
 		{"fetch", "origin"},
 		{"merge-base", "--is-ancestor", "HEAD~1", "HEAD"},
+		{"merge-tree", "--write-tree", "--merge-base=HEAD", "HEAD", "origin/main"},
 		{"remote", "get-url", "origin"},
 		{"rev-parse", "--verify", "HEAD^{commit}"},
 		{"status", "--porcelain", "--untracked-files=all"},
