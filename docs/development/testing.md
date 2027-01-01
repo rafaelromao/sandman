@@ -691,13 +691,14 @@ in a day. When a tier fails, the review smoke is skipped and the release gate
 fails; rerunning the failed jobs runs both.
 Keep a case in the list only while it passes consistently with that model.
 
-Model answers vary between runs of the same commit, so in this suite, and only
-here, two equal votes decide each scenario:
+Model answers vary between runs of the same commit, so in this suite two equal
+votes decide each scenario:
 
 - A scenario passes after two `PASS` attempts and fails after two `FAIL`
   attempts. A third attempt runs only to break a tie. Each attempt uses fresh
   reviewer and grader sessions, and votes `PASS` only when its own grade and
-  its own contract check both pass.
+  its own contract check both pass. A decision that lacks a required section is
+  a `FAIL` vote.
 - `TIMEOUT`, `PROVIDER_LIMIT`, `NO_DECISION` and `ERROR`, which includes
   authentication failures and a stopped run, are not votes. Such an attempt
   ends its scenario as `INCOMPLETE` without another attempt.
@@ -707,10 +708,10 @@ here, two equal votes decide each scenario:
   `reason` of each one, and `totals`, which counts scenarios apart from
   attempts. Outvoted attempts stay in `results` and keep their directories, so
   read them even when the suite passes.
-- `--repeat` is refused here. Use it with `--case` to study one case: outside
-  this suite every attempt still has to pass.
+- `--repeat` is refused and reported as `null`. To study one case, use it with
+  `--case` instead of `--suite smoke`.
 
-A passing suite of ten scenarios therefore takes 20 to 30 attempts, two or
+A passing suite takes two or three attempts per scenario, so it costs two to
 three times the provider quota of a single pass.
 
 The complete suite, including the #3083 snapshots and the production path, is

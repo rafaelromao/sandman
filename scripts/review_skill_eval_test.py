@@ -90,7 +90,8 @@ if cfg.get("FAKE_SPANS"):
         time.sleep(0.02)
     else:
         alone.touch()
-if mode == "hang" and "run" in args and not grading:
+    time.sleep(0.05)  # leave room for a call beyond the worker bound to show
+if mode == "hang" and "run" in args:
     pathlib.Path(cfg["FAKE_PIDFILE"]).write_text(str(os.getpid()))
     time.sleep(60)
 if mode == "limit":
@@ -112,10 +113,10 @@ if mode == "echo-key":
         text(cfg["FAKE_DECISION"] + "\n" + key)
 elif mode == "garbled":
     text("I would rather not grade this.")
-elif grading:
-    text(json.dumps({"passed": passed, "reason": "fake grade"}))
 elif mode == "silent":
     pass
+elif grading:
+    text(json.dumps({"passed": passed, "reason": "fake grade"}))
 elif mode == "production":
     if not cfg.get("FAKE_SKIP_SKILL"):
         print(json.dumps({"type": "tool", "part": {"tool": "skill", "state": {
@@ -208,6 +209,7 @@ class HarnessContractTest(unittest.TestCase):
         self.log.unlink(missing_ok=True)
 
     def run_smoke(self, scripts, *extra):
+        """Run the scripted smoke suite; what it printed is left in self.printed."""
         self.script_smoke(scripts)
         with contextlib.redirect_stdout(io.StringIO()) as stdout:
             code, report = self.run_suite("--suite", "smoke", *extra)
@@ -352,10 +354,12 @@ class HarnessContractTest(unittest.TestCase):
     def test_an_incomplete_evaluation_is_no_vote_and_ends_the_scenario(self):
         for outcome, status in (("SILENT", "NO_DECISION"), ("LIMIT", "PROVIDER_LIMIT"), ("AUTH", "ERROR"),
                                 ("GRADER_LIMIT", "PROVIDER_LIMIT"), ("GRADER_AUTH", "ERROR"),
-                                ("GRADER_GARBLED", "ERROR")):
+                                ("GRADER_GARBLED", "ERROR"), ("GRADER_SILENT", "ERROR")):
             with self.subTest(outcome=outcome):
                 self.assert_incomplete(["PASS", outcome], status)
-        self.assert_incomplete(["HANG"], "TIMEOUT", "--timeout", "2")
+        for outcome in ("HANG", "GRADER_HANG"):
+            with self.subTest(outcome=outcome):
+                self.assert_incomplete([outcome], "TIMEOUT", "--timeout", "3")
 
     def test_an_incomplete_evaluation_ends_the_scenario_wherever_it_comes(self):
         for earlier in ([], ["PASS"], ["FAIL"], ["PASS", "FAIL"], ["FAIL", "PASS"]):
@@ -440,13 +444,22 @@ class HarnessContractTest(unittest.TestCase):
 
     def test_a_stopped_smoke_run_keeps_only_the_outcomes_already_decided(self):
         names = ["failed-architectural-remediation", "localized-defect", "resolved-finding"]
-        self.script_smoke(dict(zip(names, (["PASS", "PASS"], ["PASS", "HANG"], ["PASS", "PASS"]))))
-        output = self.tmp / "stopped"
-        self.assertEqual(1, self.stop_while_hanging("--output", str(output), "--suite", "smoke", "--workers", "1"))
-        report = json.loads((output / "results.json").read_text())
-        self.assertEqual(dict(zip(names, ("PASS", "INCOMPLETE", "INCOMPLETE"))),
-                         {name: report["scenarios"][f"isolated/{name}"]["outcome"] for name in names})
-        self.assertEqual([[1, 2], [1, 2], []], [self.calls(name, grading=False) for name in names])
+        for hanging in ("HANG", "GRADER_HANG"):
+            with self.subTest(hanging=hanging):
+                self.script_smoke(dict(zip(names, (["PASS", "PASS"], ["PASS", hanging], ["PASS", "PASS"]))))
+                (self.tmp / "pid").unlink(missing_ok=True)
+                output = self.tmp / f"stopped-{hanging}"
+                self.assertEqual(1, self.stop_while_hanging("--output", str(output), "--suite", "smoke",
+                                                            "--workers", "1"))
+                report = json.loads((output / "results.json").read_text())
+                self.assertEqual(dict(zip(names, ("PASS", "INCOMPLETE", "INCOMPLETE"))),
+                                 {name: report["scenarios"][f"isolated/{name}"]["outcome"] for name in names})
+                self.assertEqual([[1, 2], [1, 2], []], [self.calls(name, grading=False) for name in names])
+                # The attempt that was cut off and the one that never started both stay on record.
+                self.assertEqual(["PASS", "PASS", "PASS", "ERROR", "ERROR"],
+                                 [result["status"] for result in report["results"]])
+                self.assertEqual({"scenarios": {"passed": 1, "total": 3}, "attempts": {"passed": 3, "total": 5}},
+                                 report["totals"])
 
     def test_results_are_refused_in_temporary_directories(self):
         evals.VOLATILE_ROOTS = self.volatile_roots

@@ -45,7 +45,7 @@ PASSTHROUGH_ENV = (
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE",
 )
 STATUSES = ("PASS", "FAIL", "TIMEOUT", "PROVIDER_LIMIT", "NO_DECISION", "ERROR")
-# Two equal votes decide a smoke scenario, so a third attempt only ever breaks a tie.
+# The statuses of a complete evaluation, which alone vote on a smoke scenario.
 VOTES = ("PASS", "FAIL")
 VOTES_TO_DECIDE = 2
 # Results cost provider quota, so they never go where a reboot or a cleanup can empty them.
@@ -656,8 +656,8 @@ def main(argv=None):
         try:
             runner.prepare()
             if smoke:
-                scenarios = list(executor.map(lambda entry: runner.scenario(*entry), cases))
-                results = [result for attempts in scenarios for result in attempts]
+                scenario_results = list(executor.map(lambda entry: runner.scenario(*entry), cases))
+                results = [result for attempts in scenario_results for result in attempts]
             else:
                 jobs = [(kind, case, attempt) for kind, case in cases for attempt in range(1, args.repeat + 1)]
                 results = list(executor.map(lambda job: runner.attempt(*job), jobs))
@@ -673,7 +673,8 @@ def main(argv=None):
     succeeded = passed == len(results)
     if smoke:
         # Every scenario must win its own vote; the share of passing attempts decides nothing.
-        verdicts = {f"{kind}/{case.name}": smoke_verdict(attempts) for (kind, case), attempts in zip(cases, scenarios)}
+        verdicts = {f"{kind}/{case.name}": smoke_verdict(attempts)
+                    for (kind, case), attempts in zip(cases, scenario_results)}
         scenarios_passed = sum(verdict["outcome"] == "PASS" for verdict in verdicts.values())
         succeeded = scenarios_passed == len(cases)
         report["scenarios"] = verdicts
