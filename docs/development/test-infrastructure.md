@@ -88,7 +88,7 @@ Common subcommands:
 | `gh repo view` | Resolve repo owner/name, or its default branch with `--json defaultBranchRef` | `owner.login`, `name`; `defaultBranchRef.name` |
 | `gh api repos/{owner}/{repo}/issues/{n}` | Fetch work item data | `number`, `title`, `body`, `labels`, `blocked_by` |
 | `gh api repos/{owner}/{repo}/issues/{n}/events` | Fetch dependency events | Array of event objects, often `[]` |
-| `gh pr list` | List change requests | `number`, `state`, `mergedAt`, `headRefName`, `headRefOid`, `baseRefName` (a merged change request without a readable base fails the Run as `merged-pr-base-mismatch`) |
+| `gh pr list` | List change requests | `number`, `state`, `mergedAt`, `headRefName`, `headRefOid`, `baseRefName` (a merged change request without a readable base fails the Run as `merged-pr-base-mismatch` only when the code is not Implemented into the Run's `base_branch`, or that could not be checked) |
 | `gh pr create` | Create a change request | Writes args/body to test-owned state, outputs a URL |
 | `gh pr checks` | Check status | Text output used to simulate passing checks |
 | `gh pr comment` | Post a review command | Text output |
