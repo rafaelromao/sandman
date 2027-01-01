@@ -130,6 +130,22 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > still reads it as open; absence from an open-issue search is not such a
 > confirmation. The pre-launch recheck still reads GitHub again.
 
+> **Later change (annotated 2027-01-01, #3250):** A branch can receive work
+> through another branch, or be recreated without work once merged into it.
+> The shared predicate still requires a merged pull request in the same
+> repository with a native closing link or a closing reference in its body.
+> It checks the current remote Base branch for that pull request's merge
+> result. An ancestor or equal commit counts even after a revert. This keeps
+> later edits from scheduling the original work again; track rework separately.
+> Without ancestry, a clean replay of the complete, nonempty change must leave
+> the Base tree unchanged. This recognizes cherry-picks, split changes and
+> larger squashes. Conflicts and partial matches do not qualify.
+>
+> The pre-launch check reads the dependent's remote Base again. Unavailable
+> evidence fails the lookup. Closed issues, in-batch `success`, ready
+> continuations and the strict target check for a Run's own pull request
+> (`merged-pr-base-mismatch`) keep their existing rules.
+
 ## Consequences
 
 ### Positive
