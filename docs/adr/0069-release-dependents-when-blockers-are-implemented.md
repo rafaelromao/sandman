@@ -151,6 +151,22 @@ by the shared predicate for dependency resolution and the pre-launch recheck
 > the strict target check for a Run's own pull request
 > (`merged-pr-base-mismatch`) keep their existing rules.
 
+> **Later change (annotated 2027-01-01, #3255):** A dependency or a Run is
+> judged by whether the implementation code is on the Run's Base branch, not by
+> the branch a pull request targeted or by the issue being closed. A Run's own
+> merged closing pull request that targets another branch now succeeds when the
+> issue is Implemented on the Run's Base; it fails with `merged-pr-base-mismatch`
+> only when the code is not there or the lookup cannot be read, and the
+> completion diagnostic then carries `evidence_error`. A Run that ends `success`
+> on a closed work item without a merged pull request of its own is judged like a
+> closed blocker. A closed external blocker
+> is satisfied when no merged pull request closes it (nothing to check), or one
+> of them targeted the Base (trusted without reading history), or the change is
+> Implemented on the Base; otherwise it keeps the dependent blocked and
+> `--include-dependencies` does not run it. Closed Specification children
+> outside the batch gate their parent by the same rule. Selection and
+> Specification expansion still skip closed work items.
+
 ## Consequences
 
 ### Positive
