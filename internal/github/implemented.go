@@ -73,10 +73,10 @@ func positiveUniqueIssueNumbers(issues []int) []int {
 }
 
 func implementingPRQuery(issues []int) string {
-	// mergeCommit and baseRefOid let the caller verify that a merged pull
-	// request really landed in the requested base, instead of trusting the
-	// branch name GitHub reports for it.
-	const prFields = "number merged baseRefName baseRefOid mergeCommit{oid} repository{nameWithOwner}"
+	// mergeCommit and headRefOid let the caller replay the pull request's own
+	// commits to verify that a merged pull request really landed in the
+	// requested base, instead of trusting the branch name GitHub reports for it.
+	const prFields = "number merged baseRefName headRefOid mergeCommit{oid} repository{nameWithOwner}"
 	var b strings.Builder
 	b.WriteString("query($owner:String!,$repo:String!,$ref:String!){repository(owner:$owner,name:$repo){")
 	// Pin every comparison in the group to the same remote tip.
@@ -99,7 +99,7 @@ type implementingPRNode struct {
 	Number      int    `json:"number"`
 	Merged      bool   `json:"merged"`
 	BaseRefName string `json:"baseRefName"`
-	BaseRefOID  string `json:"baseRefOid"`
+	HeadRefOID  string `json:"headRefOid"`
 	MergeCommit struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"`
@@ -162,25 +162,36 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 	ctx, cancel := c.boundContext(ctx)
 	defer cancel()
 	found := make(map[int]ImplementingPR, len(issues))
-	checked := make(map[int]bool)
+	type outcome struct {
+		included bool
+		err      error
+	}
+	checked := make(map[int]outcome)
 	for _, number := range issues {
 		var node implementingPRIssue
 		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
 			return nil, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
 		}
+		// One unreadable candidate must not hide another that proves
+		// inclusion, so its error stands only when no candidate does.
+		var failed error
 		for _, pr := range node.candidates(number, owner+"/"+repo) {
-			included, known := checked[pr.Number]
+			result, known := checked[pr.Number]
 			if !known {
-				included, err = pr.included(ctx, ref.Target.OID)
-				if err != nil {
-					return nil, fmt.Errorf("check PR #%d on %q: %w", pr.Number, baseBranch, err)
-				}
-				checked[pr.Number] = included
+				result.included, result.err = pr.included(ctx, ref.Target.OID)
+				checked[pr.Number] = result
 			}
-			if included {
+			if result.included {
 				found[number] = ImplementingPR{Number: pr.Number, BaseRefName: pr.BaseRefName}
+				failed = nil
 				break
 			}
+			if result.err != nil && failed == nil {
+				failed = fmt.Errorf("check PR #%d on %q: %w", pr.Number, baseBranch, result.err)
+			}
+		}
+		if failed != nil {
+			return nil, failed
 		}
 	}
 	return found, nil

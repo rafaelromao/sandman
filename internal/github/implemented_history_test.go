@@ -10,6 +10,8 @@ import (
 
 type gitHistory struct {
 	initial, implementation, tip string
+	// Pull request heads, whose changes arrived as implementation and tip.
+	implementationHead, tipHead string
 }
 
 func TestImplementedRechecksRemoteTip(t *testing.T) {
@@ -19,8 +21,8 @@ func TestImplementedRechecksRemoteTip(t *testing.T) {
 	reverted := gitRun(t, "rev-parse", "HEAD")
 	runner := &fakeRunner{responses: []fakeResponse{
 		{output: implementedRepoResponse},
-		{output: historyResponse(reverted, h.initial, h.implementation)},
-		{output: historyResponse(h.initial, h.initial, h.implementation)},
+		{output: historyResponse(reverted, h.implementationHead, h.implementation)},
+		{output: historyResponse(h.initial, h.implementationHead, h.implementation)},
 	}}
 	client := NewCLIClient(WithRunner(runner))
 	for _, want := range []bool{true, false} {
@@ -42,7 +44,11 @@ func newGitHistory(t *testing.T) gitHistory {
 	initial := gitCommit(t, "base.txt", "initial content")
 	implementation := gitCommit(t, "implementation.txt", "implementation content")
 	tip := gitCommit(t, "unrelated.txt", "unrelated content")
-	return gitHistory{initial: initial, implementation: implementation, tip: tip}
+	head := func(result string) string {
+		return gitRun(t, "commit-tree", result+"^{tree}", "-p", initial, "-m", "pull request head")
+	}
+	return gitHistory{initial: initial, implementation: implementation, tip: tip,
+		implementationHead: head(implementation), tipHead: head(tip)}
 }
 
 // gitCommit writes name with content and commits it on the current branch,
@@ -66,8 +72,8 @@ func gitRun(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func historyResponse(tip, before, merged string) string {
-	return lookupResponse(tip, nativeLinks(17, closingNode(40, "feature/x", before, merged)))
+func historyResponse(tip, head, merged string) string {
+	return lookupResponse(tip, nativeLinks(17, closingNode(40, "feature/x", head, merged)))
 }
 
 func TestImplementedPromotedMerge(t *testing.T) {
@@ -76,7 +82,7 @@ func TestImplementedPromotedMerge(t *testing.T) {
 	if history.implementation == "" || history.tip == history.implementation {
 		t.Fatal("fixture needs distinct implementation and tip commits")
 	}
-	graphql := historyResponse(history.tip, history.initial, history.implementation)
+	graphql := historyResponse(history.tip, history.implementationHead, history.implementation)
 	got, _, err := implementedLookup(t, "main", []int{17}, graphql)
 	if err != nil {
 		t.Fatalf("FindImplementingPRs() error = %v", err)
@@ -93,7 +99,7 @@ func TestImplementedRemoteObjectsWithoutCheckout(t *testing.T) {
 	t.Chdir(t.TempDir())
 	gitRun(t, "init")
 	gitRun(t, "remote", "add", "origin", origin)
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.tip, h.initial, h.implementation))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.tip, h.implementationHead, h.implementation))
 	if err != nil || got[17].Number != 40 {
 		t.Fatalf("lookup before first local fetch: %v, %v", got, err)
 	}
@@ -138,7 +144,7 @@ func TestImplementedCombinedSquash(t *testing.T) {
 		return gitRun(t, "show-ref", "--head") + gitRun(t, "diff", "--cached") + gitRun(t, "diff")
 	}
 	before := snapshot()
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.tip))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.tipHead, h.tip))
 	if err != nil || got[17].Number != 40 {
 		t.Fatalf("complete change included by squash: %v, %v", got, err)
 	}
@@ -156,7 +162,7 @@ func TestImplementedCherryPicks(t *testing.T) {
 	check := func(want bool) {
 		t.Helper()
 		tip := gitRun(t, "rev-parse", "HEAD")
-		got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.tip))
+		got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.tipHead, h.tip))
 		if err != nil || (got[17].Number == 40) != want {
 			t.Fatalf("lookup %s: %v, %v; want included=%t", tip, got, err, want)
 		}
@@ -173,7 +179,7 @@ func TestImplementedEmptyChangeWithoutAncestry(t *testing.T) {
 	h := newGitHistory(t)
 	gitRun(t, "commit", "--allow-empty", "-m", "empty")
 	empty := gitRun(t, "rev-parse", "HEAD")
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.initial, h.tip, empty))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(h.initial, gitRun(t, "commit-tree", empty+"^{tree}", "-p", h.tip, "-m", "pull request head"), empty))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("empty replay qualified: %v, %v", got, err)
 	}
@@ -188,7 +194,7 @@ func TestImplementedShallowGap(t *testing.T) {
 	if err := os.WriteFile(".git/shallow", []byte(tip+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.implementationHead, h.implementation))
 	if got != nil || err == nil || !strings.Contains(err.Error(), "shallow") {
 		t.Fatalf("incomplete history: %v, %v; want shallow history error", got, err)
 	}
@@ -204,7 +210,7 @@ func TestImplementedShallowEquivalentChange(t *testing.T) {
 	if err := os.WriteFile(".git/shallow", []byte(tip+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.implementationHead, h.implementation))
 	if err != nil || got[17].Number != 40 {
 		t.Fatalf("cherry-pick proven by replay despite shallow history: %v, %v", got, err)
 	}
@@ -217,8 +223,51 @@ func TestImplementedConflictIgnoresLocalDriver(t *testing.T) {
 	gitCommit(t, ".gitattributes", "implementation.txt merge=ours\n")
 	tip := gitCommit(t, "implementation.txt", "incompatible content")
 	gitRun(t, "config", "merge.ours.driver", "true")
-	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.initial, h.implementation))
+	got, _, err := implementedLookup(t, "main", []int{17}, historyResponse(tip, h.implementationHead, h.implementation))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("driver masked a conflict: %v, %v", got, err)
+	}
+}
+
+func TestImplementedAdvancedBase(t *testing.T) {
+	for _, method := range []string{"squash", "merge", "rebase"} {
+		t.Run(method, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			h := newGitHistory(t)
+			gitRun(t, "checkout", "-qb", "integration", h.initial)
+			gitCommit(t, "another-pr.txt", "landed after the last push")
+			switch method {
+			case "merge":
+				gitRun(t, "merge", "--no-ff", "-m", "merge", h.tip)
+			case "squash":
+				gitRun(t, "merge", "--squash", h.tip)
+				gitRun(t, "commit", "-m", "squash")
+			case "rebase":
+				gitRun(t, "cherry-pick", h.implementation, h.tip)
+			}
+			merged := gitRun(t, "rev-parse", "HEAD")
+			node := closingNode(40, "integration", h.tip, merged)
+			gitRun(t, "checkout", "-qb", "release", h.initial)
+			gitCommit(t, "release.txt", "release only")
+			check := func(want bool) {
+				t.Helper()
+				tip := gitRun(t, "rev-parse", "HEAD")
+				got, _, err := implementedLookup(t, "release", []int{17}, lookupResponse(tip, nativeLinks(17, node)))
+				if err != nil || (got[17].Number == 40) != want {
+					t.Fatalf("lookup on %s: %v, %v; want included=%t", method, got, err, want)
+				}
+			}
+			switch method {
+			case "rebase":
+				gitRun(t, "cherry-pick", merged)
+				check(false)
+				gitRun(t, "cherry-pick", merged+"^")
+			case "merge":
+				gitRun(t, "cherry-pick", "-m", "1", merged)
+			case "squash":
+				gitRun(t, "cherry-pick", merged)
+			}
+			check(true)
+		})
 	}
 }

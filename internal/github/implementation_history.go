@@ -88,15 +88,23 @@ func (pr implementingPRNode) included(ctx context.Context, tip string) (bool, er
 	return false, nil
 }
 
-// Use the PR's base at merge, not the merge result's last parent: a rebase
-// can have delivered several commits. An explicit base also keeps the replay
-// independent of which intermediate commits the destination already has.
+// Replay the pull request's own commits since it forked from the branch it
+// merged into. The fork point is the merge base of the merge result's first
+// parent and the pull request head, which holds for merge commits, squashes
+// and rebase merges alike; the PR's baseRefOid goes stale when the base moved.
 func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (bool, error) {
-	before, merged := pr.BaseRefOID, pr.MergeCommit.OID
-	if err := ensureCommits(ctx, before); err != nil {
-		return false, fmt.Errorf("read pre-merge base: %w", err)
+	head, merged := pr.HeadRefOID, pr.MergeCommit.OID
+	if head == merged {
+		return false, errors.New("cannot determine where the change starts: the merge result is the pull request head")
 	}
-	out, err := historyGit(ctx, "rev-parse", before+"^{tree}", merged+"^{tree}", tip+"^{tree}").Output()
+	if err := ensureCommits(ctx, head); err != nil {
+		return false, fmt.Errorf("read pull request head: %w", err)
+	}
+	fork, err := mergeBase(ctx, merged+"^1", head)
+	if err != nil {
+		return false, fmt.Errorf("find where the change starts: %w", err)
+	}
+	out, err := historyGit(ctx, "rev-parse", fork+"^{tree}", head+"^{tree}", tip+"^{tree}").Output()
 	if err != nil {
 		return false, fmt.Errorf("read implementation trees: %w", err)
 	}
@@ -107,7 +115,7 @@ func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (
 	if trees[0] == trees[1] {
 		return false, nil
 	}
-	out, err = replayTree(ctx, before, tip, merged)
+	out, err = replayTree(ctx, fork, tip, head)
 	if exitOne(err) {
 		return false, nil // A merge conflict is not proof of inclusion.
 	}
@@ -115,6 +123,20 @@ func (pr implementingPRNode) equivalentChange(ctx context.Context, tip string) (
 		return false, fmt.Errorf("replay implementation: %w", err)
 	}
 	return strings.TrimSpace(string(out)) == trees[2], nil
+}
+
+// rev-parse prints the merge bases of a...b with a leading ^.
+func mergeBase(ctx context.Context, a, b string) (string, error) {
+	out, err := historyGit(ctx, "rev-parse", a+"..."+b).Output()
+	if err != nil {
+		return "", err
+	}
+	for _, rev := range strings.Fields(string(out)) {
+		if base, ok := strings.CutPrefix(rev, "^"); ok {
+			return base, nil
+		}
+	}
+	return "", errors.New("no common ancestor")
 }
 
 // Local merge drivers can report success while discarding the incoming

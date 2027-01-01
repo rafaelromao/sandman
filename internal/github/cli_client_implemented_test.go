@@ -22,8 +22,8 @@ func lookupResponse(tip, issues string) string {
 	return fmt.Sprintf(`{"data":{"repository":{"ref":{"target":{"oid":%q}},%s}}}`, tip, issues)
 }
 
-func closingNode(number int, base, before, merge string) string {
-	return fmt.Sprintf(`{"number":%d,"merged":true,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"baseRefOid":%q,"mergeCommit":{"oid":%q}}`, number, base, before, merge)
+func closingNode(number int, base, head, merge string) string {
+	return fmt.Sprintf(`{"number":%d,"merged":true,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"headRefOid":%q,"mergeCommit":{"oid":%q}}`, number, base, head, merge)
 }
 
 func nativeLinks(issue int, nodes ...string) string {
@@ -54,7 +54,7 @@ func TestCLIClient_FindImplementingPRs_MergedNativeClosingLinkIntoBase(t *testin
 	for _, want := range []string{
 		"closedByPullRequestsReferences(first:50,includeClosedPrs:true)",
 		"itemTypes:[CROSS_REFERENCED_EVENT]",
-		"mergeCommit{oid}", "baseRefOid", "target{oid}",
+		"mergeCommit{oid}", "headRefOid", "target{oid}",
 	} {
 		if !strings.Contains(query, want) {
 			t.Fatalf("query %q does not contain %q", query, want)
@@ -98,22 +98,22 @@ func TestCLIClient_FindImplementingPRs_OnlyMergedPRsPresentOnTheBaseCount(t *tes
 		{
 			name:  "other base has changes missing from main",
 			base:  "main",
-			nodes: closingNode(42, "feature/x", h.initial, h.tip),
+			nodes: closingNode(42, "feature/x", h.tipHead, h.tip),
 			want:  map[int]ImplementingPR{},
 		},
 		{
 			name:  "merged into a non-default base implements into that base",
 			base:  "feature/x",
-			nodes: closingNode(42, "feature/x", h.initial, h.implementation),
+			nodes: closingNode(42, "feature/x", h.implementationHead, h.implementation),
 			want:  map[int]ImplementingPR{17: {Number: 42, BaseRefName: "feature/x"}},
 		},
 		{
 			name: "lowest qualifying pull request number wins",
 			base: "main",
 			nodes: strings.Join([]string{
-				closingNode(60, "main", h.initial, h.implementation),
-				closingNode(45, "main", h.initial, h.implementation),
-				closingNode(30, "other", h.initial, h.tip),
+				closingNode(60, "main", h.implementationHead, h.implementation),
+				closingNode(45, "main", h.implementationHead, h.implementation),
+				closingNode(30, "other", h.tipHead, h.tip),
 			}, ","),
 			want: map[int]ImplementingPR{17: {Number: 45, BaseRefName: "main"}},
 		},
@@ -160,12 +160,12 @@ func TestCLIClient_FindImplementingPRs_CrossReferencingPRCountsOnlyWithBodyClosi
 			if err != nil {
 				t.Fatal(err)
 			}
-			merge := h.implementation
+			merge, head := h.implementation, h.implementationHead
 			if tt.base == "feature/x" {
-				merge = h.tip
+				merge, head = h.tip, h.tipHead
 			}
-			graphql := lookupResponse(h.implementation, fmt.Sprintf(`"i17":{"closedByPullRequestsReferences":{"nodes":[]},"timelineItems":{"nodes":[{"isCrossRepository":%t,"source":{"number":50,"merged":%t,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"body":%s,"baseRefOid":%q,"mergeCommit":{"oid":%q}}}]}}`,
-				tt.crossRepo, tt.merged, tt.base, body, h.initial, merge))
+			graphql := lookupResponse(h.implementation, fmt.Sprintf(`"i17":{"closedByPullRequestsReferences":{"nodes":[]},"timelineItems":{"nodes":[{"isCrossRepository":%t,"source":{"number":50,"merged":%t,"baseRefName":%q,"repository":{"nameWithOwner":"owner/sandman"},"body":%s,"headRefOid":%q,"mergeCommit":{"oid":%q}}}]}}`,
+				tt.crossRepo, tt.merged, tt.base, body, head, merge))
 			got, _, err := implementedLookup(t, "main", []int{17}, graphql)
 			if err != nil {
 				t.Fatalf("FindImplementingPRs() error = %v", err)
