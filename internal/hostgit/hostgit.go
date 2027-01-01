@@ -93,6 +93,8 @@ type form struct {
 //     overrides merge.stat and merge.autoStash, but not these options. An
 //     autostash that is already there is applied whatever the options say, so
 //     the form is refused then.
+//   - merge-tree --write-tree reads revisions and writes objects without
+//     checking out files, updating the index or recursing into submodules.
 //   - rm: without -f it starts `git status` inside each matching submodule.
 //     The caller checks what -f no longer does.
 //   - worktree add: it checks the branch out in the new worktree, whose
@@ -110,6 +112,7 @@ var forms = []form{
 	{args: []string{"fetch"}},
 	{args: []string{"merge", "--ff-only"}, config: []string{"-c", "maintenance.auto=false"}, options: []string{"--no-stat", "--no-autostash"}, refuse: mergeAutostash},
 	{args: []string{"merge-base", "--is-ancestor"}},
+	{args: []string{"merge-tree", "--write-tree"}},
 	{args: []string{"remote", "get-url"}, startsNoHook: always},
 	{args: []string{"reset", "--hard", "--no-recurse-submodules"}},
 	{args: []string{"rev-parse"}, startsNoHook: namesNoObject},

@@ -16,7 +16,7 @@ _Avoid_: local blocker, sibling blocker.
 
 ### **External blocker**:
 
-A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. Sandman has no batch signal for it, so it consults GitHub at the instant just before start time, and the dependent may start once the blocker is either Implemented into the dependent's Base branch, whatever its open or closed state, or `closed`, whatever the close reason. A merged pull request into the Base branch implements the blocker when it holds a native closing link to it or closes it with a body closing reference; a plain mention such as `Refs #N` never counts. A blocker implemented only into another base, or not implemented and still open, keeps the dependent blocked with the blocker named in `blocked_by`. Dependency resolution and the pre-launch recheck share this one rule (ADR-0069).
+A blocker named in an AgentRun's BlockedBy that is not a member of the current Batch. Sandman has no batch signal for it, so it consults GitHub at the instant just before start time, and the dependent may start once the blocker is either Implemented into the dependent's Base branch, whatever its open or closed state, or `closed`, whatever the close reason. A merged same-repo pull request that holds a native closing link to the blocker or closes it with a body closing reference implements it when its merge result is in the current remote history of the Base branch, even if later reverted, and a complete nonempty equivalent change verifiably present on that branch also implements it; a bare branch name, a label, or a plain mention such as `Refs #N` never counts. A blocker implemented only into another base, or not implemented and still open, keeps the dependent blocked with the blocker named in `blocked_by`. Dependency resolution and the pre-launch recheck share this one rule (ADR-0069).
 _Avoid_: outside blocker, third-party blocker.
 
 ### **Agent**:
@@ -564,7 +564,7 @@ _Avoid_: Ticket, story.
 
 ### **Implemented**:
 
-A work item whose implementation pull request merged into the AgentRun's Base branch, whatever its open or closed state. Selection and Specification expansion skip an Implemented work item the way they skip a closed one, so rework on an Implemented work item goes in a new work item (ADR-0069).
+A work item whose implementation is verifiably present on the AgentRun's Base branch, whatever its open or closed state: a merged same-repo pull request that holds a native closing link to the work item or closes it with a body closing reference counts when its merge result is in the current remote history of the Base branch, even if later reverted, and a complete nonempty equivalent change verifiably present on that branch also counts. A bare branch name, a label, or a plain mention never counts. Selection and Specification expansion skip an Implemented work item the way they skip a closed one, so rework on an Implemented work item goes in a new work item (ADR-0069).
 _Avoid_: completed, done, resolved, closed.
 
 ### **Status label**:

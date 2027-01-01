@@ -544,7 +544,12 @@ closing intent is a structured failure
 (`merged-pr-missing-closing-reference`). A merged PR into any other base, or
 whose base cannot be read, is a permanent structured failure
 (`merged-pr-base-mismatch`) that names the PR, its base and the Base branch;
-the merge cannot be undone, so it never relaunches. Fresh attempts, `--continue`
+the merge cannot be undone, so it never relaunches. This strictness applies
+only to the Run's own pull request: a merged PR that targets another base fails
+here even when its merge result later reached the Base branch's history.
+External prerequisite admission checks the Base branch's current remote state
+instead (see [Duration and dependencies](#duration-and-dependencies)). Fresh
+attempts, `--continue`
 (whether or not GitHub already closed the issue), await observation and retry
 preparation all reach the same decision. The already-resolved exception requires
 the existing live verification path; Task prose is not an alternate lifecycle
@@ -800,8 +805,14 @@ delivery flow still releases its dependent, and a retained Specification starts
 once its children succeed. Failure or blocked produces a blocked dependent.
 Abort propagates aborted. Unknown/non-terminal prerequisite state cannot
 authorize admission and keeps the dependent queued. External prerequisites are
-rechecked before launch against the Run's own Base branch: one that is closed or
-Implemented into that base is satisfied, any other keeps the dependent blocked,
-and an unreadable answer is an early failure rather than a guess. Artifact
+rechecked before launch against the Run's own Base branch: one that is closed,
+whatever the close reason, or Implemented into that base is satisfied, any other
+keeps the dependent blocked, and an unreadable answer is an early failure rather
+than a guess. For this external check, Implemented does not require the pull
+request to target that base: the actual merged closing pull request's merge
+result must be in the Base branch's current remote history, even if later
+reverted, or a full nonempty equivalent change must be verifiably present on
+that branch via a clean replay leaving an identical tree. Evidence that cannot be
+read fails closed rather than counting as Implemented. Artifact
 cleanup, archive location, and socket liveness do not revise these lifecycle
 outcomes.
