@@ -26,6 +26,23 @@ type ImplementedPRFinder interface {
 
 var _ ImplementedPRFinder = (*CLIClient)(nil)
 
+// ClosingPRs are the merged pull requests that close a work item, whichever
+// branch holds their change now.
+type ClosingPRs struct {
+	Merged []ImplementingPR
+	// Truncated reports that GitHub holds more references than one page shows,
+	// so an empty Merged proves nothing.
+	Truncated bool
+}
+
+// MergedClosingPRFinder optionally lists each work item's ClosingPRs. An item
+// with no merged closing pull request and a complete page has no entry.
+type MergedClosingPRFinder interface {
+	FindMergedClosingPRs(ctx context.Context, issues []int) (map[int]ClosingPRs, error)
+}
+
+var _ MergedClosingPRFinder = (*CLIClient)(nil)
+
 // implementedLookupGroupSize bounds how many work items one GraphQL request
 // asks about, keeping every request small enough for GitHub's node limits.
 const implementedLookupGroupSize = 20
@@ -51,6 +68,33 @@ func (c *CLIClient) FindImplementingPRs(ctx context.Context, baseBranch string, 
 		}
 		for number, pr := range found {
 			result[number] = pr
+		}
+	}
+	return result, nil
+}
+
+// FindMergedClosingPRs returns, for each work item, every merged pull request
+// that closes it, whichever branch holds their change now. It sends one
+// GraphQL request per group of at most implementedLookupGroupSize items,
+// resolving the query through HEAD, and runs no git command.
+func (c *CLIClient) FindMergedClosingPRs(ctx context.Context, issues []int) (map[int]ClosingPRs, error) {
+	result := make(map[int]ClosingPRs)
+	numbers := positiveUniqueIssueNumbers(issues)
+	if len(numbers) == 0 {
+		return result, nil
+	}
+	owner, repo, err := c.resolveRepo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for start := 0; start < len(numbers); start += implementedLookupGroupSize {
+		group := numbers[start:min(start+implementedLookupGroupSize, len(numbers))]
+		found, err := c.findMergedClosingPRGroup(ctx, owner, repo, group)
+		if err != nil {
+			return nil, err
+		}
+		for number, prs := range found {
+			result[number] = prs
 		}
 	}
 	return result, nil
@@ -88,7 +132,7 @@ func implementingPRQuery(issues []int) string {
 		// request that finally merged is among the latest references. A page
 		// that does not show the implementing pull request leaves the item
 		// unsatisfied, never falsely satisfied.
-		fmt.Fprintf(&b, "i%d:issueOrPullRequest(number:%d){... on Issue{closedByPullRequestsReferences(first:50,includeClosedPrs:true){nodes{%s}}timelineItems(last:50,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{isCrossRepository source{... on PullRequest{%s body}}}}}}}",
+		fmt.Fprintf(&b, "i%d:issueOrPullRequest(number:%d){... on Issue{closedByPullRequestsReferences(first:50,includeClosedPrs:true){pageInfo{hasNextPage} nodes{%s}}timelineItems(last:50,itemTypes:[CROSS_REFERENCED_EVENT]){pageInfo{hasPreviousPage} nodes{... on CrossReferencedEvent{isCrossRepository source{... on PullRequest{%s body}}}}}}}",
 			number, number, prFields, prFields)
 	}
 	b.WriteString("}}")
@@ -119,23 +163,43 @@ type implementingPRRef struct {
 
 type implementingPRIssue struct {
 	ClosedBy struct {
-		Nodes []implementingPRNode `json:"nodes"`
+		PageInfo implementingPRPageInfo `json:"pageInfo"`
+		Nodes    []implementingPRNode  `json:"nodes"`
 	} `json:"closedByPullRequestsReferences"`
 	Timeline struct {
-		Nodes []struct {
+		PageInfo implementingPRPageInfo `json:"pageInfo"`
+		Nodes    []struct {
 			IsCrossRepository bool                `json:"isCrossRepository"`
 			Source            *implementingPRNode `json:"source"`
 		} `json:"nodes"`
 	} `json:"timelineItems"`
 }
 
-func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, baseBranch string, issues []int) (map[int]ImplementingPR, error) {
+// implementingPRPageInfo reports whether GitHub holds references beyond the
+// requested page, which no answer of that page can prove absent.
+type implementingPRPageInfo struct {
+	HasNextPage     bool `json:"hasNextPage"`
+	HasPreviousPage bool `json:"hasPreviousPage"`
+}
+
+// implementingPRFetch is one GraphQL answer to implementingPRQuery: the issue
+// node of every requested work item, whether each of those pages was
+// truncated, and the reference the query resolved through.
+type implementingPRFetch struct {
+	ref       implementingPRRef
+	nodes     map[int]implementingPRIssue
+	truncated map[int]bool
+}
+
+// fetchImplementingPRs sends implementingPRQuery through the reference value
+// given and parses the whole group's answer.
+func (c *CLIClient) fetchImplementingPRs(ctx context.Context, owner, repo, refValue string, issues []int) (implementingPRFetch, error) {
 	// owner and repo are Strings: -f sends them as is, where -F would turn a
 	// repository named like a number or a boolean into a non-String.
 	out, err := c.readCommand(ctx, "gh api graphql", "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo,
-		"-f", "ref=refs/heads/"+baseBranch, "-f", "query="+implementingPRQuery(issues))
+		"-f", "ref="+refValue, "-f", "query="+implementingPRQuery(issues))
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %w", err)
+		return implementingPRFetch{}, fmt.Errorf("gh api graphql: %w", err)
 	}
 	var payload struct {
 		Data struct {
@@ -146,18 +210,37 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &payload); err != nil {
-		return nil, fmt.Errorf("parse graphql implementing PRs: %w", err)
+		return implementingPRFetch{}, fmt.Errorf("parse graphql implementing PRs: %w", err)
 	}
 	// A partial answer could hide the very pull request that implements an
 	// item, so any reported error fails the whole lookup.
 	if len(payload.Errors) > 0 {
-		return nil, fmt.Errorf("graphql implementing PRs: %s", payload.Errors[0].Message)
+		return implementingPRFetch{}, fmt.Errorf("graphql implementing PRs: %s", payload.Errors[0].Message)
 	}
-	var ref implementingPRRef
+	fetch := implementingPRFetch{
+		nodes:     make(map[int]implementingPRIssue, len(issues)),
+		truncated: make(map[int]bool, len(issues)),
+	}
 	if raw := payload.Data.Repository["ref"]; raw != nil {
-		if err := json.Unmarshal(raw, &ref); err != nil {
-			return nil, fmt.Errorf("parse base branch %q: %w", baseBranch, err)
+		if err := json.Unmarshal(raw, &fetch.ref); err != nil {
+			return implementingPRFetch{}, fmt.Errorf("parse ref %q: %w", refValue, err)
 		}
+	}
+	for _, number := range issues {
+		var node implementingPRIssue
+		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
+			return implementingPRFetch{}, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
+		}
+		fetch.nodes[number] = node
+		fetch.truncated[number] = node.ClosedBy.PageInfo.HasNextPage || node.Timeline.PageInfo.HasPreviousPage
+	}
+	return fetch, nil
+}
+
+func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, baseBranch string, issues []int) (map[int]ImplementingPR, error) {
+	fetch, err := c.fetchImplementingPRs(ctx, owner, repo, "refs/heads/"+baseBranch, issues)
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := c.boundContext(ctx)
 	defer cancel()
@@ -168,17 +251,14 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 	}
 	checked := make(map[int]outcome)
 	for _, number := range issues {
-		var node implementingPRIssue
-		if err := json.Unmarshal(payload.Data.Repository[fmt.Sprintf("i%d", number)], &node); err != nil {
-			return nil, fmt.Errorf("parse implementing PRs for #%d: %w", number, err)
-		}
+		node := fetch.nodes[number]
 		// One unreadable candidate must not hide another that proves
 		// inclusion, so its error stands only when no candidate does.
 		var failed error
 		for _, pr := range node.candidates(number, owner+"/"+repo) {
 			result, known := checked[pr.Number]
 			if !known {
-				result.included, result.err = pr.included(ctx, ref.Target.OID)
+				result.included, result.err = pr.included(ctx, fetch.ref.Target.OID)
 				checked[pr.Number] = result
 			}
 			if result.included {
@@ -193,6 +273,30 @@ func (c *CLIClient) findImplementingPRGroup(ctx context.Context, owner, repo, ba
 		if failed != nil {
 			return nil, failed
 		}
+	}
+	return found, nil
+}
+
+func (c *CLIClient) findMergedClosingPRGroup(ctx context.Context, owner, repo string, issues []int) (map[int]ClosingPRs, error) {
+	// HEAD needs no replayed merge commit: a merged pull request closes the
+	// work item whichever branch now holds its change.
+	fetch, err := c.fetchImplementingPRs(ctx, owner, repo, "HEAD", issues)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[int]ClosingPRs, len(issues))
+	for _, number := range issues {
+		node := fetch.nodes[number]
+		var merged []ImplementingPR
+		for _, pr := range node.candidates(number, owner+"/"+repo) {
+			merged = append(merged, ImplementingPR{Number: pr.Number, BaseRefName: pr.BaseRefName})
+		}
+		// An item with nothing merged and a complete page has no entry; a
+		// truncated page only says the empty list proves nothing.
+		if len(merged) == 0 && !fetch.truncated[number] {
+			continue
+		}
+		found[number] = ClosingPRs{Merged: merged, Truncated: fetch.truncated[number]}
 	}
 	return found, nil
 }
