@@ -1485,6 +1485,13 @@ loop:
 			break loop
 		}
 	}
+	if events.RunStatusFromPayload(result.Status).IsSuccess() && ctx.Err() == nil {
+		if extras := s.closedWorkAbsentFromBase(ctx, issue, branch); extras != nil {
+			terminalExtras = mergeLifecycleDiagnostics(terminalExtras, extras)
+			s.lifecycleTerminal = true
+			result.Status = "failure"
+		}
+	}
 	if result.UsageLimitReached && !result.ContextExhausted &&
 		!events.RunStatusFromPayload(result.Status).IsSuccess() {
 		terminalExtras = mergeLifecycleDiagnostics(terminalExtras, map[string]any{

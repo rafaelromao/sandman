@@ -1388,3 +1388,42 @@ func TestLifecycle_MergedElsewhereFollowsTheCodeOnTheBase(t *testing.T) {
 		}
 	}
 }
+
+// A Run that succeeds on a closed work item with no merged pull request of its
+// own is judged by the closed-blocker rule: closure is not proof that the code
+// is on the Base branch.
+func TestLifecycle_ClosedWorkItemWithoutOwnPRNeedsItsCodeOnTheBase(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		closingPR  string // target of the merged closing pull request; "" for none
+		wantStatus string
+	}{
+		{name: "no closing pull request", wantStatus: "success"},
+		{name: "closing pull request targets the base", closingPR: "main", wantStatus: "success"},
+		{name: "code absent from the base", closingPR: "release", wantStatus: "failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, logs, _ := runLifecycleCaseWithIssueStateWrapped(t,
+				func(client *fakeGitHubClient) github.Client {
+					return struct {
+						*githubtest.Client
+						githubtest.ImplementedPRFinder
+						githubtest.MergedClosingPRFinder
+					}{
+						client,
+						func(context.Context, string, []int) (map[int]github.ImplementingPR, error) { return nil, nil },
+						func(context.Context, []int) (map[int]github.ClosingPRs, error) {
+							if tc.closingPR == "" {
+								return nil, nil
+							}
+							return map[int]github.ClosingPRs{42: {Merged: []github.ImplementingPR{{Number: 7, BaseRefName: tc.closingPR}}}}, nil
+						},
+					}
+				},
+				"closed", nil, ModeFresh, "", "success", false)
+			if result.Status != tc.wantStatus || finishedStatus(t, logs) != tc.wantStatus {
+				t.Fatalf("run status = %q, want %s; finished %v", result.Status, tc.wantStatus, findEvent(logs, "run.finished").Payload)
+			}
+		})
+	}
+}

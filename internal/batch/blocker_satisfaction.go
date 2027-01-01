@@ -69,7 +69,10 @@ func UnknownDefaultBranchError(err error) error {
 // answers it has read, so one DependencyResolver pass asks GitHub about each
 // blocker once. Build a new one wherever a fresh read is required.
 type blockerSatisfaction struct {
-	finder      optionalRole[github.ImplementedPRFinder]
+	finder optionalRole[github.ImplementedPRFinder]
+	// closingPRs lists the pull requests that close a closed blocker. Without
+	// it, closure alone settles one.
+	closingPRs  optionalRole[github.MergedClosingPRFinder]
 	resolveBase baseBranchResolver
 	base        string
 	baseKnown   bool
@@ -89,6 +92,13 @@ type blockerSatisfaction struct {
 
 func newBlockerSatisfaction(finder optionalRole[github.ImplementedPRFinder], resolveBase baseBranchResolver) *blockerSatisfaction {
 	return &blockerSatisfaction{finder: finder, resolveBase: resolveBase, implemented: map[int]bool{}, implementing: map[int]github.ImplementingPR{}, closing: map[int]*github.ClosingPRs{}, heldByPR: map[int]bool{}}
+}
+
+// newRoleSatisfaction builds the predicate from everything the client can do.
+func newRoleSatisfaction(roles githubRoles, resolveBase baseBranchResolver) *blockerSatisfaction {
+	s := newBlockerSatisfaction(roles.implementedPRs, resolveBase)
+	s.closingPRs = roles.mergedClosingPRs
+	return s
 }
 
 // implementingPR names the merged pull request that made a work item
@@ -161,12 +171,8 @@ func (s *blockerSatisfaction) satisfied(ctx context.Context, states map[int]stri
 // returns the others. A client that cannot list closing pull requests settles
 // every closed blocker.
 func (s *blockerSatisfaction) settleClosed(ctx context.Context, closed []int, result map[int]bool) ([]int, error) {
-	finder, ok := s.finder.get()
-	var lookup github.MergedClosingPRFinder
-	if ok {
-		lookup, ok = any(finder).(github.MergedClosingPRFinder)
-	}
-	if !ok {
+	lookup, lists := s.closingPRs.get()
+	if _, checks := s.finder.get(); !lists || !checks {
 		for _, blocker := range closed {
 			result[blocker] = true
 		}

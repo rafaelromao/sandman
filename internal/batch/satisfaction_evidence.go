@@ -126,7 +126,7 @@ func (e *SatisfactionEvidence) forBase(ctx context.Context, base string) (*block
 		base = resolved
 	}
 	if e.byBase[base] == nil {
-		e.byBase[base] = newBlockerSatisfaction(e.live.implementedPRs, explicitBaseBranch(base))
+		e.byBase[base] = newRoleSatisfaction(e.live, explicitBaseBranch(base))
 	}
 	return e.byBase[base], nil
 }
@@ -147,11 +147,8 @@ func (e *SatisfactionEvidence) Satisfied(ctx context.Context, base string, state
 			open = true
 		}
 	}
-	finder, ok := e.live.implementedPRs.get()
-	readsClosing := false
-	if ok {
-		_, readsClosing = any(finder).(github.MergedClosingPRFinder)
-	}
+	_, ok := e.live.implementedPRs.get()
+	_, readsClosing := e.live.mergedClosingPRs.get()
 	if !ok || (!open && !readsClosing) {
 		return newBlockerSatisfaction(e.live.implementedPRs, nil).satisfied(ctx, current)
 	}
@@ -159,7 +156,7 @@ func (e *SatisfactionEvidence) Satisfied(ctx context.Context, base string, state
 	// request makes an answer depend on it.
 	if !open && strings.TrimSpace(base) == "" {
 		if e.byBase[""] == nil {
-			e.byBase[""] = newBlockerSatisfaction(e.live.implementedPRs, e.RequestBase)
+			e.byBase[""] = newRoleSatisfaction(e.live, e.RequestBase)
 		}
 		return e.byBase[""].satisfied(ctx, current)
 	}

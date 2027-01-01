@@ -112,6 +112,30 @@ func mergedPRCodeOnBase(ctx context.Context, finder optionalRole[github.Implemen
 	return ok, ""
 }
 
+// closedWorkAbsentFromBase returns the failure diagnostic of a Run that ended
+// success on a closed work item whose code the Base branch lacks, and nil
+// otherwise. A merged pull request of the Run's own was already judged by the
+// lifecycle; without one, closure is judged like a closed blocker's.
+func (s *runSession) closedWorkAbsentFromBase(ctx context.Context, issue *github.Issue, branch string) map[string]any {
+	if !s.isIssueDriven() || s.deps.github.client == nil || !github.IsIssueClosed(issue) {
+		return nil
+	}
+	pr, err := s.deps.github.client.FindPRByBranch(ctx, branch)
+	if err == nil && pr != nil && (pr.Merged || strings.EqualFold(pr.State, "merged")) && pr.ClosesIssue(s.issueNumber) {
+		return nil
+	}
+	satisfied, err := newRoleSatisfaction(s.deps.github, explicitBaseBranch(s.baseBranch)).
+		satisfied(ctx, map[int]string{s.issueNumber: issue.State})
+	if err == nil && satisfied[s.issueNumber] {
+		return nil
+	}
+	completion := mergedPRBaseMismatchCompletion(nil, s.baseBranch)
+	if err != nil {
+		completion["evidence_error"] = err.Error()
+	}
+	return map[string]any{"completion": completion}
+}
+
 type mergedPRIssueCheck struct {
 	decision lifecycleDecision
 }
