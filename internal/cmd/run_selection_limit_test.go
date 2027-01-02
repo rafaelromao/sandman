@@ -43,7 +43,9 @@ func TestSearchPositionalIssuesPreservesCompleteResults(t *testing.T) {
 		results[i] = github.Issue{Number: len(results) - i, State: "open"}
 	}
 	client := &fakeGitHubClient{searchIssuesResult: results}
-	r := runInvocation{cmd: &cobra.Command{}, githubClient: newCachedGitHubClient(client)}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	r := runInvocation{cmd: cmd, githubClient: newCachedGitHubClient(client)}
 	got, err := r.searchPositionalIssues("author:me")
 	if err != nil || len(got) != len(results) || client.searchIssuesQuery != "author:me" {
 		t.Fatalf("search returned %d results, err=%v, query=%q", len(got), err, client.searchIssuesQuery)
@@ -58,7 +60,9 @@ func TestSearchPositionalIssuesPreservesCompleteResults(t *testing.T) {
 func TestSearchPositionalIssuesPreservesSearchError(t *testing.T) {
 	sentinel := errors.New("search unavailable")
 	client := &fakeGitHubClient{searchIssuesResult: make([]github.Issue, 1000), searchIssuesError: sentinel}
-	r := runInvocation{cmd: &cobra.Command{}, githubClient: newCachedGitHubClient(client)}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	r := runInvocation{cmd: cmd, githubClient: newCachedGitHubClient(client)}
 	got, err := r.searchPositionalIssues("is:open")
 	var usage *UsageError
 	if got != nil || !errors.Is(err, sentinel) || errors.As(err, &usage) || err.Error() != "search issues: search unavailable" {
@@ -78,8 +82,10 @@ func TestSelectIssues_QueryOnlyPreservesSearchAtPositionalLimit(t *testing.T) {
 		issues:             map[int]*github.Issue{42: &results[41]},
 	}
 	// Exercise production selection and admission, stopping before Run launch.
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
 	r := runInvocation{
-		cmd: &cobra.Command{}, query: "author:me", issueSelectionProvided: true,
+		cmd: cmd, query: "author:me", issueSelectionProvided: true,
 		githubClient: newCachedGitHubClient(gh),
 		admission:    newRunAdmission(gh, io.Discard, "", "main", false, nil, nil, "", ""),
 	}

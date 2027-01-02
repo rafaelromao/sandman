@@ -143,7 +143,8 @@ func (r *runInvocation) searchPositionalIssues(query string) ([]github.Issue, er
 	if err != nil {
 		return nil, err
 	}
-	if len(results) >= 1000 {
+	const githubSearchResultCap = 1000
+	if len(results) >= githubSearchResultCap {
 		return nil, MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 	}
 	return results, nil
