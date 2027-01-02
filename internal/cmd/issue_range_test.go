@@ -116,6 +116,12 @@ func TestParseIssueRange_PreservesRangeErrors(t *testing.T) {
 		want  string
 	}{
 		{":", `invalid range ":": empty range`},
+		{":0", `invalid range ":0"`},
+		{":-1", `invalid range ":-1"`},
+		{":abc", `invalid range ":abc"`},
+		{": 1", `invalid range ": 1"`},
+		{"0:", `invalid range "0:"`},
+		{"1:0", `invalid range "1:0"`},
 		{"42::", `invalid range "42::"`},
 		{"::42", `invalid range "::42"`},
 		{"42:43:44", `invalid range "42:43:44"`},
@@ -127,6 +133,17 @@ func TestParseIssueRange_PreservesRangeErrors(t *testing.T) {
 			if start != 0 || end != 0 || isRange || err == nil || err.Error() != tc.want {
 				t.Fatalf("parseIssueRange(%q) = (%d, %d, %t, %v); want (0, 0, false, %q)",
 					tc.input, start, end, isRange, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseIssueRange_LowerBoundSpellings(t *testing.T) {
+	for _, input := range []string{":1", ":+1", ":01", "1:1", "+1:01"} {
+		t.Run(input, func(t *testing.T) {
+			start, end, isRange, err := parseIssueRange(input)
+			if start != 1 || end != 1 || !isRange || err != nil {
+				t.Fatalf("parseIssueRange(%q) = (%d, %d, %t, %v); want (1, 1, true, nil)", input, start, end, isRange, err)
 			}
 		})
 	}
