@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/rafaelromao/sandman/internal/batch"
+	"github.com/rafaelromao/sandman/internal/github"
 )
 
 type runCandidates struct {
@@ -105,12 +106,9 @@ func (r *runInvocation) selectIssueArgs(args []string, s *runCandidates) error {
 		}
 		s.issues = append(s.issues, resolved...)
 		if hasUnboundedEnd {
-			searchResults, err := searchIssues(cmd.Context(), r.githubClient, buildIssueQuery(r.label, r.query))
+			searchResults, err := r.searchPositionalIssues(buildIssueQuery(r.label, r.query))
 			if err != nil {
 				return err
-			}
-			if len(searchResults) >= 1000 {
-				return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 			}
 			recordIssueStates(s.resultStates, searchResults)
 			for _, issue := range searchResults {
@@ -127,17 +125,28 @@ func (r *runInvocation) selectIssueArgs(args []string, s *runCandidates) error {
 		if r.label == "" && r.query == "" {
 			searchQuery = "is:open"
 		}
-		searchResults, err := searchIssues(cmd.Context(), r.githubClient, searchQuery)
+		searchResults, err := r.searchPositionalIssues(searchQuery)
 		if err != nil {
 			return err
-		}
-		if len(searchResults) >= 1000 {
-			return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 		}
 		recordIssueStates(s.resultStates, searchResults)
 		s.issues = filterIssuesBySelection(searchResults, selection, orderedIssues, hasUnboundedEnd)
 	}
 	return nil
+}
+
+// searchPositionalIssues rejects a potentially truncated result set before
+// applying positional selection. Label/query-only selection keeps its existing
+// search behavior.
+func (r *runInvocation) searchPositionalIssues(query string) ([]github.Issue, error) {
+	results, err := searchIssues(r.cmd.Context(), r.githubClient, query)
+	if err != nil {
+		return nil, err
+	}
+	if len(results) >= 1000 {
+		return nil, MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
+	}
+	return results, nil
 }
 
 func (r *runInvocation) selectExplicitIssues(s *runCandidates, selection issueSelection, orderedIssues []int, hasUnboundedEnd bool) error {
@@ -170,12 +179,9 @@ func (r *runInvocation) selectExplicitIssues(s *runCandidates, selection issueSe
 	}
 	var extension []int
 	if hasUnboundedEnd {
-		searchResults, err := searchIssues(cmd.Context(), r.githubClient, "is:open")
+		searchResults, err := r.searchPositionalIssues("is:open")
 		if err != nil {
 			return err
-		}
-		if len(searchResults) >= 1000 {
-			return MarkUsage(fmt.Errorf("issue selection exceeds search result limit"))
 		}
 		// The explicit numbers were judged above, and the merged
 		// continuations are ready ones: neither joins twice.
